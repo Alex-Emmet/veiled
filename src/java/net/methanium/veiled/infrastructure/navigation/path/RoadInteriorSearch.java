@@ -69,10 +69,10 @@ final class RoadInteriorSearch {
         while (page < pages.size()) {
             if (!work.available()) return new PathJourneyPlanner.Result.Incomplete();
             var key = new RoadAssetKey.Interior(pages.get(page), ordinal);
-            try (var lease = RoadPages.acquire(assets, key)) {
-                if (lease == null) return request(key);
+            try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
+                if (lease == null) return request(key, work.checkpoint());
                 if (lease.value() instanceof RoadIndex.Absent && ordinal == 0) {
-                    work.take();
+                    work.spend(1);
                     page++;
                     continue;
                 }
@@ -104,12 +104,12 @@ final class RoadInteriorSearch {
         return null;
     }
 
-    private PathJourneyPlanner.Result request(RoadAssetKey.Interior key) {
+    private PathJourneyPlanner.Result request(RoadAssetKey.Interior key, Runnable checkpoint) {
         var requests = new LinkedHashSet<PathAssetKey>();
         requests.add(key);
         if (page > 0) {
             for (int next = page + 1; next < pages.size() && requests.size() < RoadPages.REQUEST_BATCH_SIZE; next++)
-                RoadPages.requestIfMissing(assets, requests, new RoadAssetKey.Interior(pages.get(next), 0));
+                RoadPages.requestIfMissing(assets, requests, new RoadAssetKey.Interior(pages.get(next), 0), checkpoint);
         }
         return new PathJourneyPlanner.Result.AwaitingPaths(Collections.unmodifiableSet(requests));
     }
@@ -138,7 +138,7 @@ final class RoadInteriorSearch {
                 var pending = check(entry, attachment, atOrigin, incumbent, work);
                 if (pending != null) return pending;
             }
-            if (work.remaining() == before) work.take();
+            if (work.remaining() == before) work.spend(1);
             resolving++;
         }
         return resolving == options.size() ? null : new PathJourneyPlanner.Result.Incomplete();
@@ -148,14 +148,14 @@ final class RoadInteriorSearch {
             boolean atOrigin, double incumbent, PathWork work) throws IOException {
         if (checking == null) {
             try {
-                var node = graph.requireNode(entry.witness()).geometry();
+                var node = graph.requireNode(entry.witness(), work.checkpoint()).geometry();
                 if (!node.position().equals(entry.position())) throw new IOException("Interior road witness position mismatch");
                 if (atOrigin && (node.kind() == NavigationNodeKind.LADDER) != context.climbing()) return null;
             } catch (NavigationPagePending pending) {
                 return new PathJourneyPlanner.Result.AwaitingPhysical(Set.of(pending.key()));
             }
             var key = new RoadAssetKey.Outgoing(entry.fromId(), entry.outgoingPage());
-            try (var lease = RoadPages.acquire(assets, key)) {
+            try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
                 if (lease == null) return new PathJourneyPlanner.Result.AwaitingPaths(Set.of(key));
                 if (!(lease.value() instanceof RoadIndex.Outgoing outgoing) || entry.outgoingOffset() >= outgoing.routes().size())
                     throw new IOException("Missing interior road direction: " + key);

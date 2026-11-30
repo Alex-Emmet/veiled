@@ -7,6 +7,7 @@
 
 const float directRadius = 6.0;
 const float directGuard = ceil(directRadius + cutoutOverhang + lightReceiverOffset);
+const float secondaryRetention = 0.85;
 
 float directCoverageMargin(vec3 receiver) {
     vec3 position = lpvPosition(receiver);

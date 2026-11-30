@@ -3,6 +3,7 @@ package net.methanium.veiled.infrastructure.navigation.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicLong;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
@@ -43,20 +45,18 @@ class PagedForwardSearchTest {
     private static final Runnable CHECKPOINT = () -> {};
     private static final Vec3 START = new Vec3(2, 1, 2);
     private static final BlockPos DOOR = new BlockPos(54, 1, 2);
-    private static final NavigationSeedGeometry SEED = seedAt(START);
+    private static final NavigationSeedGeometry SEED = new NavigationSeedGeometry(
+        new NavigationObstacles(List.of(new AABB(0, 0, 0, 16, 1, 4))), Set.of(), Set.of(), Set.of(), Set.of(ChunkPos.pack(0, 0)));
 
     @Test
     void makesProgressPastAMissingPageWithoutAcceptingAnExpensiveGoal(@TempDir Path scratch) throws Exception {
-        var target = START.add(8, 0, 0);
-        var course = new Course(target);
-        var start = course.node(START, NavigationNodeKind.GROUND);
-        var shortcut = course.node(START.add(4, 0, 0), NavigationNodeKind.GROUND);
-        var detour = course.node(START.add(4, 0, 4), NavigationNodeKind.GROUND);
-        var goal = course.node(target, NavigationNodeKind.GROUND);
-        course.link(start, shortcut, TraversalType.WALK);
-        course.link(start, detour, TraversalType.WALK);
-        course.link(shortcut, goal, TraversalType.WALK);
-        course.link(detour, goal, TraversalType.WALK);
+        var fork = Fork.create(true);
+        var course = fork.course();
+        var target = course.goal;
+        var start = fork.start();
+        var shortcut = fork.shortcut();
+        var detour = fork.detour();
+        var goal = fork.goal();
         var shortPage = Key.adjacency(shortcut, ShardedNavigationPage.Kind.OUTGOING, 0);
         var detourPage = Key.adjacency(detour, ShardedNavigationPage.Kind.OUTGOING, 0);
 
@@ -65,16 +65,16 @@ class PagedForwardSearchTest {
                 Key.nodes(goal.page(), 0), Key.adjacency(start, ShardedNavigationPage.Kind.OUTGOING, 0)));
             var search = new PagedForwardSearch(graph, region(target).target(), START, start, START, null,
                 NavigationObstacles.EMPTY, null, Set.of());
-            var first = assertInstanceOf(PagedRouteResult.Searching.class, search.advance(64, null));
+            var first = assertInstanceOf(PagedRouteResult.Searching.class, search.advance(64, null, NavigationDeadline.countOnly()));
             assertEquals(List.of(shortPage, detourPage), List.copyOf(
                 assertInstanceOf(NavigationSearchResult.AwaitingPages.class, first.state()).pages()));
 
             graph.load(Set.of(detourPage));
-            var crossing = assertInstanceOf(PagedRouteResult.Searching.class, search.advance(64, null));
+            var crossing = assertInstanceOf(PagedRouteResult.Searching.class, search.advance(64, null, NavigationDeadline.countOnly()));
             assertEquals(Set.of(shortPage), assertInstanceOf(NavigationSearchResult.AwaitingPages.class, crossing.state()).pages());
 
             graph.load(Set.of(shortPage));
-            var result = assertInstanceOf(PagedRouteResult.Ready.class, search.advance(64, null));
+            var result = assertInstanceOf(PagedRouteResult.Ready.class, search.advance(64, null, NavigationDeadline.countOnly()));
             assertEquals(List.of(START, START.add(4, 0, 0), target), result.window().route().waypoints());
         }
     }
@@ -123,7 +123,7 @@ class PagedForwardSearchTest {
         var movedAgain = START.add(12, 0, 0);
         try (var artifact = course.open(scratch); var local = new Remote(artifact, true); var fresh = new Remote(artifact, true);
                 var planner = new PagedNavigationPlanner(local, goal, START, false, SEED, null, Set.of());
-                var baseline = new PagedNavigationPlanner(fresh, goal, moved, false, seedAt(moved), null, Set.of())) {
+                var baseline = new PagedNavigationPlanner(fresh, goal, moved, false, SEED, null, Set.of())) {
             var cold = measure(artifact, course.goal, Set.of(), true);
             var warm = measure(local, planner);
             assertEquals(cold.route(), warm.route());
@@ -136,7 +136,7 @@ class PagedForwardSearchTest {
             long preparationLookups = local.lookups - lookupsBeforePreparation;
             double preparationMs = (System.nanoTime() - preparationStarted) / 1_000_000.0;
 
-            planner.moveStart(moved, false, seedAt(moved));
+            planner.moveStart(moved, false, SEED);
             var seeded = measure(local, planner);
             var rebuilt = measure(fresh, baseline);
             assertEquals(moved, seeded.route().waypoints().getFirst());
@@ -146,7 +146,7 @@ class PagedForwardSearchTest {
             assertTrue(seeded.route().waypoints().stream().noneMatch(point -> point.z == 10));
 
             planner.access(Set.of(DOOR));
-            planner.moveStart(movedAgain, false, seedAt(movedAgain));
+            planner.moveStart(movedAgain, false, SEED);
             var repaired = measure(local, planner);
             assertEquals(movedAgain, repaired.route().waypoints().getFirst());
             assertEquals(course.goal, repaired.route().waypoints().getLast());
@@ -172,17 +172,63 @@ class PagedForwardSearchTest {
                 var planner = new PagedNavigationPlanner(graph, region(course.goal), START, false, SEED, null, Set.of())) {
             var partial = assertInstanceOf(PagedRouteResult.Searching.class, planner.searchWindows(1, null));
             assertInstanceOf(NavigationSearchResult.Incomplete.class, partial.state());
-            planner.moveStart(next, false, seedAt(next));
+            planner.moveStart(next, false, SEED);
             var repaired = measure(graph, planner);
             assertEquals(next, repaired.route().waypoints().getFirst());
             assertEquals(course.goal, repaired.route().waypoints().getLast());
         }
     }
 
-    private static NavigationSeedGeometry seedAt(Vec3 position) {
-        var floor = new AABB(position.x - 2, 0, position.z - 2, position.x + 2, 1, position.z + 2);
-        return new NavigationSeedGeometry(new NavigationObstacles(List.of(floor)), Set.of(), Set.of(), Set.of(),
-            Set.of(ChunkPos.pack((int) position.x >> 4, (int) position.z >> 4)));
+    @Test
+    void elapsedBudgetYieldsAndResumesAtPhysicalWorkBoundaries(@TempDir Path scratch) throws IOException {
+        var course = Fork.create(false).course();
+        var goal = region(course.goal);
+        try (var artifact = course.open(scratch); var local = new Remote(artifact, true); var fresh = new Remote(artifact, true);
+                var sliced = new PagedNavigationPlanner(local, goal, START, false, SEED, null, Set.of());
+                var baseline = new PagedNavigationPlanner(fresh, goal, START, false, SEED, null, Set.of())) {
+            var expected = measure(fresh, baseline).route();
+            var firstClock = new AtomicLong();
+            var first = assertInstanceOf(PagedRouteResult.Searching.class,
+                sliced.searchWindows(64, null, new NavigationDeadline(firstClock::getAndIncrement, 2, CHECKPOINT)));
+            assertInstanceOf(NavigationSearchResult.Incomplete.class, first.state());
+
+            int yielded = 0;
+            for (int slice = 0; slice < 1_000; slice++) {
+                var clock = new AtomicLong();
+                switch (sliced.searchWindows(64, null, new NavigationDeadline(clock::getAndIncrement, 5, CHECKPOINT))) {
+                    case PagedRouteResult.Ready(var window) -> {
+                        assertTrue(window.last());
+                        assertEquals(expected, window.route());
+                        assertTrue(yielded > 1);
+                        return;
+                    }
+                    case PagedRouteResult.Searching(var state) -> {
+                        if (state instanceof NavigationSearchResult.AwaitingPages(var pages)) local.load(pages);
+                        else {
+                            assertInstanceOf(NavigationSearchResult.Incomplete.class, state);
+                            yielded++;
+                        }
+                    }
+                }
+            }
+            throw new AssertionError("Physical planner stalled after an elapsed-time yield");
+        }
+    }
+
+    @Test
+    void changedCollisionGeometryRequiresAReplacementPlanner(@TempDir Path scratch) throws Exception {
+        var course = Fork.create(true).course();
+        var target = course.goal;
+        var obstruction = new AABB(5, 1, 1.5, 6, 2, 2.5);
+        var changed = new NavigationSeedGeometry(new NavigationObstacles(List.of(SEED.obstacles().boxes().getFirst(), obstruction)),
+            SEED.climbableCells(), SEED.portalCells(), SEED.hazards(), SEED.loadedChunks());
+        try (var artifact = course.open(scratch); var graph = new Remote(artifact, true);
+                var old = new PagedNavigationPlanner(graph, region(target), START, false, changed, null, Set.of());
+                var replacement = new PagedNavigationPlanner(graph, region(target), START, false, SEED, null, Set.of())) {
+            assertEquals(List.of(START, START.add(4, 0, 4), target), measure(graph, old).route().waypoints());
+            assertThrows(IllegalArgumentException.class, () -> old.moveStart(START, false, SEED));
+            assertEquals(List.of(START, START.add(4, 0, 0), target), measure(graph, replacement).route().waypoints());
+        }
     }
 
     private static Measurement measure(PagedNavigationFile artifact, Vec3 goal, Set<BlockPos> blocked, boolean forward)
@@ -295,6 +341,25 @@ class PagedForwardSearchTest {
         }
 
         @Override public void close() { cache.close(); }
+    }
+
+    private record Fork(Course course, NavigationNodeRef start, NavigationNodeRef shortcut, NavigationNodeRef detour,
+            NavigationNodeRef goal) {
+        static Fork create(boolean alternate) {
+            var target = START.add(8, 0, 0);
+            var course = new Course(target);
+            var start = course.node(START, NavigationNodeKind.GROUND);
+            var shortcut = course.node(START.add(4, 0, 0), NavigationNodeKind.GROUND);
+            var goal = course.node(target, NavigationNodeKind.GROUND);
+            course.link(start, shortcut, TraversalType.WALK);
+            course.link(shortcut, goal, TraversalType.WALK);
+            if (!alternate) return new Fork(course, start, shortcut, null, goal);
+
+            var detour = course.node(START.add(4, 0, 4), NavigationNodeKind.GROUND);
+            course.link(start, detour, TraversalType.WALK);
+            course.link(detour, goal, TraversalType.WALK);
+            return new Fork(course, start, shortcut, detour, goal);
+        }
     }
 
     private static final class Course {

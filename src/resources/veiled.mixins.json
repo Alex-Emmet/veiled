@@ -23,6 +23,8 @@
     "editor.EditorBlockEntityMixin",
     "editor.LevelMixin",
     "editor.EditorLevelTickMixin",
+    "editor.ChunkMapRetirementMixin",
+    "editor.EntitySectionRetirementMixin",
     "chat.MsgCommandMixin",
     "chat.ProximityChatMixin",
     "chat.TeamMsgCommandMixin",
@@ -44,8 +46,14 @@
     "movement.BoundaryMovePacketMixin"
   ],
   "client": [
+    "client.atmosphere.ClientOpticalChunkCacheMixin",
     "client.atmosphere.IrisAtmosphereUniformMixin",
+    "client.atmosphere.IrisOpticalSceneMixin",
     "client.atmosphere.MinecraftShaderHistoryMixin",
+    "client.reflection.ReflectionSpriteContents",
+    "client.reflection.ReflectionSpriteLoaderMixin",
+    "client.reflection.ReflectionTextureAtlasMixin",
+    "client.reflection.IrisReflectionSamplerMixin",
     "client.temporal.LevelTemporalFrameMixin",
     "client.temporal.ClientLightingRevisionMixin",
     "client.temporal.IrisTemporalPipelineMixin",

@@ -83,11 +83,11 @@ final class LocalConnectorSearch implements AutoCloseable {
         try {
             return advanceAvailable(candidates, work, first, upperBound);
         } catch (NavigationPagePending pending) {
-            return awaitExpansion(pending.key());
+            return awaitExpansion(pending.key(), work);
         }
     }
 
-    private Step awaitExpansion(Key required) throws IOException {
+    private Step awaitExpansion(Key required, PathWork work) throws IOException {
         var missing = new LinkedHashSet<Key>();
         missing.add(required);
         // An adjacency transfer can include neighboring nodes' adjacency pages from the same shard.
@@ -95,17 +95,17 @@ final class LocalConnectorSearch implements AutoCloseable {
         if (required.kind() != ShardedNavigationPage.Kind.NODES && required.firstOrdinal() == 0)
             requestedAdjacencyShards.add(Key.nodes(required.coordinate(), required.shard()));
         for (var entry : store.leadingEntries(PAGE_BATCH_SIZE)) {
-            if (missing.size() == PAGE_BATCH_SIZE) break;
+            if (missing.size() == PAGE_BATCH_SIZE || !work.hasTime()) break;
             var node = entry.node();
             if (store.settled(node) || store.get(node).cost() != entry.cost()) continue;
 
             var key = Key.nodes(node.page(), node.shard());
-            switch (graph.acquire(key)) {
+            switch (graph.acquire(key, work.checkpoint())) {
                 case NavigationPageLookup.Available(var lease) -> {
                     try (lease) {
                         if (!requestedAdjacencyShards.contains(key) && node.localId() < lease.nodeCount()
                                 && lease.node(node.localId()).outgoing() > 0
-                                && addMissing(missing, Key.adjacency(node, ShardedNavigationPage.Kind.OUTGOING, 0)))
+                                && addMissing(missing, Key.adjacency(node, ShardedNavigationPage.Kind.OUTGOING, 0), work))
                             requestedAdjacencyShards.add(key);
                     }
                 }
@@ -116,9 +116,9 @@ final class LocalConnectorSearch implements AutoCloseable {
         return new Step.AwaitingPage(Collections.unmodifiableSet(missing));
     }
 
-    private boolean addMissing(Set<Key> missing, Key key) {
+    private boolean addMissing(Set<Key> missing, Key key, PathWork work) {
         if (missing.contains(key)) return false;
-        return switch (graph.acquire(key)) {
+        return switch (graph.acquire(key, work.checkpoint())) {
             case NavigationPageLookup.Available(var lease) -> {
                 lease.close();
                 yield false;
@@ -132,18 +132,19 @@ final class LocalConnectorSearch implements AutoCloseable {
             double upperBound) throws IOException {
         if (first && seedPage < seedPages.size() && work.available() && !context.climbing()) {
             for (var point : candidates) {
+                work.checkpoint().run();
                 if (point.position().equals(context.origin())) continue;
                 var connector = seeds.to(point.position());
                 if (connector == null) continue;
 
                 try {
-                    var node = graph.requireNode(point.binding()).geometry();
+                    var node = graph.requireNode(point.binding(), work.checkpoint()).geometry();
                     if (node.kind() != NavigationNodeKind.GROUND || !node.position().equals(point.position()))
                         throw new IOException("Compiled path point binding mismatch");
                 } catch (NavigationPagePending pending) {
                     return new Step.AwaitingPage(Set.of(pending.key()));
                 }
-                work.take();
+                work.spend(1);
                 direct = new Direct(new Attachment(point, connector.cost()), connector);
                 return new Step.Complete(List.of(direct.attachment()), false);
             }
@@ -160,7 +161,7 @@ final class LocalConnectorSearch implements AutoCloseable {
                 if (next.cost() > upperBound) return new Step.Complete(attachments(candidates), false);
 
                 if (store.settled(next.node()) || next.cost() != store.get(next.node()).cost()) {
-                    work.take();
+                    work.spend(1);
                     store.remove();
                     continue;
                 }
@@ -171,10 +172,10 @@ final class LocalConnectorSearch implements AutoCloseable {
             var ref = expanding.node();
             var position = store.get(ref).position();
             if (!store.settled(ref)) {
-                var node = graph.requireNode(ref);
+                var node = graph.requireNode(ref, work.checkpoint());
                 if (!node.geometry().position().equals(position)) throw new IOException("Connector endpoint mismatch");
                 edgeCount = node.outgoing();
-                work.take();
+                work.spend(1);
                 store.remove();
                 store.settle(ref);
                 if (candidates.stream().anyMatch(point -> point.binding().equals(ref))) {
@@ -191,7 +192,7 @@ final class LocalConnectorSearch implements AutoCloseable {
             if (!work.available()) break;
 
             var key = Key.adjacency(ref, ShardedNavigationPage.Kind.OUTGOING, edgeOffset);
-            try (var lease = graph.require(key)) {
+            try (var lease = graph.require(key, work.checkpoint())) {
                 var edges = lease.outgoing(ref, key.firstOrdinal());
                 if (edges.size() != Math.min(edgeCount - key.firstOrdinal(), ShardedNavigationPage.ADJACENCY_PER_PAGE))
                     throw new IOException("Connector references an incomplete continuation");
@@ -216,16 +217,16 @@ final class LocalConnectorSearch implements AutoCloseable {
             if (!work.available()) return new Step.Incomplete();
             var page = seedPages.get(seedPage);
             var key = Key.nodes(page, seedShard);
-            switch (graph.acquire(key)) {
+            switch (graph.acquire(key, work.checkpoint())) {
                 case NavigationPageLookup.Missing ignored -> {
                     var missing = new LinkedHashSet<Key>();
                     missing.add(key);
                     for (int i = seedPage + 1; i < seedPages.size() && missing.size() < PAGE_BATCH_SIZE; i++)
-                        addMissing(missing, Key.nodes(seedPages.get(i), 0));
+                        addMissing(missing, Key.nodes(seedPages.get(i), 0), work);
                     return new Step.AwaitingPage(Collections.unmodifiableSet(missing));
                 }
                 case NavigationPageLookup.Absent ignored -> {
-                    work.take();
+                    work.spend(1);
                     seedPage++;
                     seedShard = 0;
                 }

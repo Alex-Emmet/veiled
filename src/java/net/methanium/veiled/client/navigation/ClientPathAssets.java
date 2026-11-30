@@ -1,6 +1,8 @@
 package net.methanium.veiled.client.navigation;
 
 import java.io.IOException;
+import java.nio.channels.ClosedChannelException;
+import java.util.concurrent.CancellationException;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,6 +13,7 @@ import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
@@ -73,6 +76,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     private final LinkedHashMap<PathAssetKey, Decoded> prefetched = new LinkedHashMap<>();
     private Cached catalogue;
     private int tick;
+    private boolean closed;
 
     ClientPathAssets(NavigationManifestPayload manifest, byte[] header, NavigationAccounting accounting,
             WorldIoExecutor worker, ClientPagedPreload preload, Runnable decoded) throws IOException {
@@ -89,44 +93,73 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     @Override public boolean hasCatalogue() { return present; }
     @Override public boolean pagedRoads() { return pagedRoads; }
 
-    @Override public synchronized Asset<PathCatalogue> catalogue() {
-        return asset(CATALOGUE, decoded -> decoded.catalogue);
+    @Override public Asset<PathCatalogue> catalogue() { return catalogue(() -> {}); }
+    @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) { return chunk(key, () -> {}); }
+    @Override public Asset<RoadIndex.Page> page(RoadAssetKey key) { return page(key, () -> {}); }
+
+    @Override public Asset<PathCatalogue> catalogue(Runnable checkpoint) {
+        return asset(CATALOGUE, decoded -> decoded.catalogue, checkpoint);
     }
 
-    @Override public synchronized Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) {
-        return asset(key, decoded -> decoded.pieces);
+    @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key, Runnable checkpoint) {
+        return asset(key, decoded -> decoded.pieces, checkpoint);
     }
 
-    @Override public synchronized Asset<RoadIndex.Page> page(RoadAssetKey key) {
-        return asset(key, decoded -> decoded.road);
+    @Override public Asset<RoadIndex.Page> page(RoadAssetKey key, Runnable checkpoint) {
+        return asset(key, decoded -> decoded.road, checkpoint);
     }
 
-    private <T> Asset<T> asset(PathAssetKey key, Function<Decoded, T> value) {
-        var entry = cachedEntry(key);
-        var bundled = prefetched.remove(key);
-        if (bundled != null) {
-            entry = new Cached(bundled, null, 0);
-            finish(key, entry);
+    private <T> Asset<T> asset(PathAssetKey key, Function<Decoded, T> value, Runnable checkpoint) {
+        checkpoint.run();
+        ClientNavigationReader.Read read;
+        synchronized (this) {
+            if (closed) return retiredAsset();
+            var entry = promote(key);
+            if (entry != null && entry.decoded() != null) return entry.decoded().acquire(value.apply(entry.decoded()));
+            read = preload.retainReader();
+            if (read == null) return entry == null ? new Asset.Missing<>() : new Asset.Failed<>(entry.failure());
         }
-        var file = preload.file();
-        if ((entry == null || entry.failure() != null) && file != null) {
-            try {
-                Runnable checkpoint = new net.methanium.veiled.infrastructure.world.storage.IoCancellation()::check;
-                var decoded = key instanceof RoadAssetKey road ? decodeRoad(file.road(road, checkpoint))
-                    : decode(key, file.transferPath(key, checkpoint), checkpoint);
-                entry = new Cached(decoded, null, 0);
-                finish(key, entry);
-            } catch (IOException failure) {
-                return new Asset.Failed<>(failure);
+
+        Decoded decoded = null;
+        try (read; var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_LOCAL_ROAD_READ)) {
+            var file = read.file();
+            decoded = key instanceof RoadAssetKey road ? decodeRoad(file.road(road, checkpoint))
+                : decode(key, file.transferPath(key, checkpoint), checkpoint);
+            checkpoint.run();
+            synchronized (this) {
+                if (closed || !preload.owns(read)) return retiredAsset();
+                var winner = promote(key);
+                if (winner != null && winner.decoded() != null) return winner.decoded().acquire(value.apply(winner.decoded()));
+                finish(key, new Cached(decoded, null, 0));
+                var retained = decoded;
+                decoded = null;
+                return retained.acquire(value.apply(retained));
             }
+        } catch (IOException failure) {
+            synchronized (this) {
+                if (closed || !preload.owns(read)) return retiredAsset();
+                if (failure instanceof ClosedChannelException) failure = preload.readerFailed(read, failure);
+            }
+            return new Asset.Failed<>(failure);
+        } finally {
+            if (decoded != null) decoded.close();
         }
-        if (entry == null) return new Asset.Missing<>();
-        if (entry.failure() != null) return new Asset.Failed<>(entry.failure());
-        return entry.decoded().acquire(value.apply(entry.decoded()));
+    }
+
+    private Cached promote(PathAssetKey key) {
+        var bundled = prefetched.remove(key);
+        if (bundled == null) return cachedEntry(key);
+        var entry = new Cached(bundled, null, 0);
+        finish(key, entry);
+        return entry;
+    }
+
+    private static <T> Asset<T> retiredAsset() {
+        return new Asset.Failed<>(new CancellationException("Navigation paths retired"));
     }
 
     synchronized boolean ready(Set<PathAssetKey> keys) {
-        return keys.isEmpty() || preload.file() != null || keys.stream().anyMatch(this::cached);
+        return keys.isEmpty() || preload.preloaded() || keys.stream().anyMatch(this::cached);
     }
 
     private boolean cached(PathAssetKey key) {
@@ -145,7 +178,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     }
 
     synchronized void request(Set<PathAssetKey> keys, int tick) {
-        if (!present || preload.file() != null) return;
+        if (!present || preload.preloaded()) return;
         downloads.request(keys, tick, this::cached, this::fail);
         var outgoing = new LinkedHashSet<PathAssetKey>();
         for (var key : keys) {
@@ -254,6 +287,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     }
 
     @Override public synchronized void close() {
+        closed = true;
         downloads.close();
         if (catalogue != null) catalogue.close();
         catalogue = null;

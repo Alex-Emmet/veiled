@@ -8,13 +8,19 @@ public final class RendererOptionPolicy {
     private static final String LPV = "VEILED_LPV";
     private static final String REPLACE = "VEILED_LPV_REPLACE";
     private static final String DIRECT = "VEILED_DIRECT_BLOCK_LIGHTS";
+    private static final String REFLECTIONS = "VEILED_REFLECTIONS";
     private static final String TAA = "VEILED_TAA";
     private static final String LAYERED = "VEILED_LAYERED_ATMOSPHERE";
 
     public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
             boolean perBufferBlending) {
+        return resolve(requested, bridgeFailure, lpvFailure, perBufferBlending, "optical scene adapter unavailable");
+    }
+
+    public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
+            boolean perBufferBlending, String directFailure) {
         Map<String, String> disabled = new LinkedHashMap<>();
-        for (String option : new String[]{LPV, REPLACE, DIRECT, TAA, LAYERED}) {
+        for (String option : new String[]{LPV, REPLACE, DIRECT, REFLECTIONS, TAA, LAYERED}) {
             if (!Boolean.TRUE.equals(requested.get(option))) continue;
 
             String reason = bridgeFailure;
@@ -22,9 +28,11 @@ public final class RendererOptionPolicy {
                 reason = switch (option) {
                     case LPV -> lpvFailure;
                     case REPLACE -> "legacy LPV intensity replacement removed";
-                    case DIRECT -> "optical baseline and secondary field have no validated client publication";
-                    case TAA -> perBufferBlending ? null : "Iris per-buffer blending unavailable";
-                    case LAYERED -> "translucent routes have not been validated on the client";
+                    case DIRECT -> Boolean.TRUE.equals(requested.get(LPV))
+                        ? (lpvFailure != null ? lpvFailure : directFailure) : "direct lighting requires LPV";
+                    case REFLECTIONS -> Boolean.TRUE.equals(requested.get(DIRECT))
+                        ? disabled.get(DIRECT) : "reflections require traced terrain";
+                    case TAA, LAYERED -> perBufferBlending ? null : "Iris per-buffer blending unavailable";
                     default -> throw new IllegalArgumentException(option);
                 };
             }

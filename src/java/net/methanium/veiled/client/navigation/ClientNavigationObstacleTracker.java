@@ -14,12 +14,16 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Tracks normalized local block snapshots and only revalidates edges near changed cells. */
 final class ClientNavigationObstacleTracker {
     record Update(NavigationObstacles obstacles, Map<NavigationEdge, Boolean> edgeChanges) {}
-    private record Snapshot(Long2ObjectOpenHashMap<BlockState> states, NavigationObstacles obstacles) {}
+    private record Snapshot(Long2ObjectOpenHashMap<BlockState> states, Map<Long, List<AABB>> shapes, NavigationObstacles obstacles) {}
+    private static final Comparator<AABB> BOX_ORDER = Comparator.comparingDouble((AABB box) -> box.minX)
+        .thenComparingDouble(box -> box.minY).thenComparingDouble(box -> box.minZ)
+        .thenComparingDouble(box -> box.maxX).thenComparingDouble(box -> box.maxY).thenComparingDouble(box -> box.maxZ);
     private final Long2ObjectOpenHashMap<BlockState> previous = new Long2ObjectOpenHashMap<>();
     private final Map<NavigationEdge, Boolean> blocked = new IdentityHashMap<>();
     Update update(ClientLevel level, BlockPos center, PreparedNavigationGraph prepared) {
@@ -80,8 +84,6 @@ final class ClientNavigationObstacleTracker {
         }
     }
 
-    static NavigationObstacles localObstacles(ClientLevel level, BlockPos center) { return capture(level, center).obstacles(); }
-
     static NavigationSeedGeometry seedGeometry(ClientLevel level, BlockPos center) {
         var snapshot = capture(level, center);
         var climbable = new HashSet<BlockPos>();
@@ -97,27 +99,33 @@ final class ClientNavigationObstacleTracker {
                     || state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS)) portals.add(pos);
             if (!state.getFluidState().isEmpty() || NavigationHazards.isHazard(state)) hazards.add(pos);
         }
-        return new NavigationSeedGeometry(snapshot.obstacles(), climbable, portals, hazards, chunks);
+        return new NavigationSeedGeometry(snapshot.obstacles(), climbable, portals, hazards, chunks, snapshot.shapes());
     }
 
     private static Snapshot capture(ClientLevel level, BlockPos center) {
         var current = new Long2ObjectOpenHashMap<BlockState>();
-        var obstacles = new ArrayList<net.minecraft.world.phys.AABB>();
+        var shapes = new TreeMap<Long, List<AABB>>();
         for (BlockPos pos : BlockPos.betweenClosed(center.offset(-3, -2, -3), center.offset(3, 4, 3))) {
             if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
             BlockState state = level.getBlockState(pos);
             current.put(pos.asLong(), state);
             var kind = NavigationBlockPolicy.classify(level, pos, state);
-            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET
-                    || kind == NavigationBlockPolicy.Kind.LADDER) continue;
-            if (kind == NavigationBlockPolicy.Kind.HAZARD) { obstacles.add(new net.minecraft.world.phys.AABB(pos)); continue; }
-            if (kind == NavigationBlockPolicy.Kind.DOOR) state = state.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true);
-            if (kind == NavigationBlockPolicy.Kind.TRAPDOOR && state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS))
-                state = state.setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, true);
-            for (var shape : state.getCollisionShape(level, pos, net.minecraft.world.phys.shapes.CollisionContext.empty()).toAabbs())
-                obstacles.add(shape.move(pos));
+            List<AABB> boxes = switch (kind) {
+                case AIR, CARPET, LADDER -> List.of();
+                case HAZARD -> List.of(new AABB(pos));
+                default -> {
+                    if (kind == NavigationBlockPolicy.Kind.DOOR)
+                        state = state.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true);
+                    if (kind == NavigationBlockPolicy.Kind.TRAPDOOR && state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS))
+                        state = state.setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, true);
+                    var at = pos.immutable();
+                    yield state.getCollisionShape(level, pos, net.minecraft.world.phys.shapes.CollisionContext.empty())
+                        .toAabbs().stream().map(box -> box.move(at)).distinct().sorted(BOX_ORDER).toList();
+                }
+            };
+            shapes.put(pos.asLong(), boxes);
         }
-        return new Snapshot(current, new NavigationObstacles(obstacles));
+        return new Snapshot(current, shapes, new NavigationObstacles(shapes.values().stream().flatMap(List::stream).toList()));
     }
 
     private static boolean insideObservedVolume(ClientLevel level, NavigationGraph graph, NavigationEdge edge, BlockPos center) {

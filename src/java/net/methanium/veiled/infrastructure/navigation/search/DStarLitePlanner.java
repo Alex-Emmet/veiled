@@ -9,7 +9,6 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 
 import java.util.*;
-import java.util.concurrent.CancellationException;
 import it.unimi.dsi.fastutil.ints.Int2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -63,10 +62,10 @@ public final class DStarLitePlanner {
         return 1L + g.size() + rhs.size() + pending.size() + goals.size() + open.size();
     }
 
-    private int initializeGoals(int budget) {
+    private int initializeGoals(int budget, Runnable checkpoint) {
         if (goalCandidates == null) return budget;
         while (budget > 0 && goalCandidates.hasNext()) {
-            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            checkpoint.run();
             int candidate = goalCandidates.nextInt();
             Vec3 point = prepared.graph().nodes().get(candidate).position();
             if (target.target().contains(point.x, point.y, point.z)
@@ -96,13 +95,17 @@ public final class DStarLitePlanner {
     }
 
     public NavigationSearchResult repairAndExtract(int expansionBudget) {
+        return repairAndExtract(expansionBudget, NavigationDeadline.countOnly().checkpoint());
+    }
+
+    public NavigationSearchResult repairAndExtract(int expansionBudget, Runnable checkpoint) {
         var stage = initialized ? PerformanceStage.NAVIGATION_DSTAR_REPAIR : PerformanceStage.NAVIGATION_DSTAR_INITIAL;
         var counter = initialized ? PerformanceCounter.NAVIGATION_DSTAR_REPAIRS : PerformanceCounter.NAVIGATION_DSTAR_INITIAL_SEARCHES;
         PerformanceRegistry.shared.add(counter, 1);
         try (var ignored = PerformanceTimer.start(stage)) {
-            int remaining = initializeGoals(Math.max(1, expansionBudget));
+            int remaining = initializeGoals(Math.max(1, expansionBudget), checkpoint);
             if (goalCandidates == null && goals.isEmpty()) return new NavigationSearchResult.Unreachable();
-            boolean complete = goalCandidates == null && computeShortestPath(remaining);
+            boolean complete = goalCandidates == null && computeShortestPath(remaining, checkpoint);
             PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_DSTAR_EXPANSIONS, lastExpansions);
             if (!complete) {
                 PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_DSTAR_INCOMPLETE_TASKS, 1);
@@ -110,11 +113,15 @@ public final class DStarLitePlanner {
             }
             initialized = true;
             if (!Double.isFinite(g.get(start))) return new NavigationSearchResult.Unreachable();
-            return new NavigationSearchResult.Found(extract());
+            return new NavigationSearchResult.Found(extract(checkpoint));
         }
     }
 
     public NavigationRoutePlan extract() {
+        return extract(NavigationDeadline.countOnly().checkpoint());
+    }
+
+    private NavigationRoutePlan extract(Runnable checkpoint) {
         var nodes = new ArrayList<Integer>();
         var edges = new ArrayList<NavigationEdge>();
         var route = new ArrayList<Vec3>();
@@ -123,7 +130,7 @@ public final class DStarLitePlanner {
         int current = start;
         nodes.add(current); route.add(prepared.graph().nodes().get(current).position()); seen.add(current);
         while (!goals.contains(current)) {
-            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            checkpoint.run();
             NavigationEdge best = null;
             double bestValue = INF;
             for (var edge : prepared.graph().adjacency().get(current)) {
@@ -151,15 +158,15 @@ public final class DStarLitePlanner {
         var affected = new IntOpenHashSet();
         for (var edge : changed) affected.add(edge.from());
         affected.forEach((int node) -> {
-            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            NavigationDeadline.countOnly().checkpoint().run();
             updateVertex(node);
         });
     }
-    private boolean computeShortestPath(int budget) {
+    private boolean computeShortestPath(int budget, Runnable checkpoint) {
         int expanded = 0;
         lastExpansions = 0;
         while (topKey().compareTo(calculateKey(start)) < 0 || Double.compare(rhs.get(start), g.get(start)) != 0) {
-            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            checkpoint.run();
             if (expanded >= budget) { lastExpansions = expanded; return false; }
             Entry entry = popValid();
             if (entry == null) throw new IllegalStateException("Inconsistent D* Lite priority queue");

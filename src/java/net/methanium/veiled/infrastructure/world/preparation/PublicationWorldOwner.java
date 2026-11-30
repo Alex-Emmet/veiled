@@ -46,6 +46,7 @@ import net.minecraft.world.level.Level;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationCoordinator;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.world.hosting.RuntimeWorldAcquisition;
 
 final class PublicationWorldOwner {
     private final MinecraftServer server;
@@ -72,7 +73,6 @@ final class PublicationWorldOwner {
         this.retire = retire;
         this.io = io;
     }
-    private CompletableFuture<RuntimeMap> acquireAsync(String id, WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource source) { return acquire.acquire(id,purpose,owner,map,source); }
     private void invalidatePublishedAcoustics(String id, long revision) { artifactResidency.invalidate(id, revision); }
     public void publishEditorWorld(RuntimeMap editorWorld, MapDefinition definition) {
         requirePublicationLease(editorWorld, definition);
@@ -128,11 +128,11 @@ final class PublicationWorldOwner {
     private CompletableFuture<Void> prepareMatchTemplate(MapDefinition definition, AcousticTopology topology,
             WorldSource.Template source, Function<RuntimeMap, CompletableFuture<Void>> publish) {
         String id = "match_template_" + UUID.randomUUID().toString().replace("-", "");
-        return acquireAsync(id, WorldPurpose.PREVIEW, null, definition, source)
+        return acquire.acquire(id, WorldPurpose.PREVIEW, null, definition, source)
             .thenComposeAsync(runtime -> {
                 CompletableFuture<Void> ready;
                 try {
-                    ready = preparations.prepareTemplate(runtime, definition, topology, () -> publish.apply(runtime));
+                    ready = preparations.prepareTemplate(runtime, topology, () -> publish.apply(runtime));
                 } catch (RuntimeException failure) { ready = CompletableFuture.failedFuture(failure); }
                 return ready.handleAsync((ignored, failure) -> retire.apply(runtime).handle((released, cleanup) -> {
                     if (failure != null) {

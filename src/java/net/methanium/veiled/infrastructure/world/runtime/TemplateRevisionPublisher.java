@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.minecraft.server.MinecraftServer;
 
 final class TemplateRevisionPublisher {
@@ -61,18 +63,18 @@ final class TemplateRevisionPublisher {
         RuntimeServerThread.require(server);
         RuntimeLevelRegistry.RuntimeLevel source = runtimes.requireRuntime(sourceId);
         if (runtimes.hasSourceSnapshot(source.level())) throw new IllegalStateException("Runtime is already being copied: " + sourceId);
-        long flushStart = System.nanoTime();
         progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.SAVING_WORLD);
-        runtimes.holdSourceSnapshot(source.level());
+        boolean snapshotHeld = false;
         try {
-            source.storage().saveDataTag(server.getWorldData());
+            try (var ignored = PerformanceTimer.start(PerformanceStage.TEMPLATE_FLUSH)) {
+                runtimes.holdSourceSnapshot(source.level());
+                snapshotHeld = true;
+                source.storage().saveDataTag(server.getWorldData());
+            }
             Path dimension = source.storage().getDimensionPath(source.key());
             String stemSourceId = source.stemSourceId();
-            Veiled.LOGGER.info("Template {} world flushing completed in {} ms", targetId, (System.nanoTime() - flushStart) / 1_000_000.0);
-            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
-                net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_FLUSH, System.nanoTime() - flushStart);
             progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COPYING_WORLD);
-            var copy = io.<Void>submitTimed(net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_COPY, () -> {
+            var copy = io.<Void>submitTimed(PerformanceStage.TEMPLATE_COPY, () -> {
                 long start = System.nanoTime();
                 destination.publish(targetId, revision, dimension, stemSourceId);
                 Veiled.LOGGER.info("Template {} copying completed in {} ms", targetId, (System.nanoTime() - start) / 1_000_000.0);
@@ -81,7 +83,13 @@ final class TemplateRevisionPublisher {
             return copy.workerFinished().thenCompose(ignored -> copy.completion())
                 .whenCompleteAsync((ignored, failure) -> runtimes.releaseSourceSnapshot(source.level()), server).copy();
         } catch (RuntimeException | Error failure) {
-            runtimes.releaseSourceSnapshot(source.level());
+            if (snapshotHeld) {
+                try {
+                    runtimes.releaseSourceSnapshot(source.level());
+                } catch (RuntimeException | Error cleanup) {
+                    if (cleanup != failure) failure.addSuppressed(cleanup);
+                }
+            }
             throw failure;
         }
     }

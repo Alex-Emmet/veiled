@@ -97,7 +97,7 @@ void main() {
 
     vec4 metadata = texelFetch(colortex9, pixel, 0);
     vec4 direct = texelFetch(colortex1, pixel, 0);
-    if (metadata.w != staticSurfacePolicy || direct.a != 1.0 || all(lessThanEqual(direct.rgb, vec3(0.0)))) return;
+    if (!(metadata.w >= staticSurfacePolicy) || direct.a != 1.0 || all(lessThanEqual(direct.rgb, vec3(0.0)))) return;
 
     float opaque = texelFetch(depthtex2, pixel, 0).r;
     float front = texelFetch(depthtex0, pixel, 0).r;

@@ -18,6 +18,8 @@ import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PublicLobbyRuntime {
+    private static final net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot NAVIGATION_ACCESS =
+        new net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot(0, true, Set.of());
     private final PreparedSpatialRuntime prepared;
     private final LobbyRelease release;
     private final Map<UUID, ServerPlayer> occupants = new HashMap<>();
@@ -108,7 +110,7 @@ public final class PublicLobbyRuntime {
             }
         }
         prepared.acoustics().tick(occupants.values(), AcousticMode.DAY);
-        navigation.tick(occupants.values(), player -> new net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot(0, true, Set.of()));
+        navigation.tick(occupants.values(), player -> NAVIGATION_ACCESS);
         cartography.tick(occupants.values());
         occupants.values().forEach(destinations::publish);
     }

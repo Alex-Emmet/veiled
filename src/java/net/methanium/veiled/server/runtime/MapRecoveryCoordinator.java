@@ -52,7 +52,10 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
             var result = mapStorage.submit(reservation, this::recoverDeletionsDetached);
             server.managedBlock(result::isDone);
             installDeletionRecovery(result.join());
-        } finally { reservation.close(); }
+        } finally {
+            try { worldHost.invalidateTemplateAvailability(); }
+            finally { reservation.close(); }
+        }
     }
 
     public java.util.concurrent.CompletableFuture<Void> recoverReserved(net.methanium.veiled.map.persistence.MapStorageCoordinator.Reservation reservation, String mapId) {
@@ -66,7 +69,7 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
             if (mapId != null && recovery.blocksMap(mapId))
                 throw new IllegalStateException("Map recovery remains blocked: " + mapId);
             if (result.deletions() != null) installDeletionRecovery(result.deletions());
-        }, server);
+        }, server).whenCompleteAsync((ignored, failure) -> worldHost.invalidateTemplateAvailability(), server);
     }
     public java.util.concurrent.CompletableFuture<Void> retryMapRecovery() {
         var reservation = mapStorage.reserve();

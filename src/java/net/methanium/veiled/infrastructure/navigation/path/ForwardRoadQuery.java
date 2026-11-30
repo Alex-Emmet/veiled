@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.io.IOException;
+import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -118,7 +119,7 @@ final class ForwardRoadQuery implements AutoCloseable {
 
         while (reconstruct == null && work.available()) {
             if (expanding == null) {
-                work.take();
+                work.spend(1);
                 var next = store.pollBest();
                 if (next != null && next.generation() != next.label().generation()) continue;
                 if (next == null || goal != null && pastGoal(next.label())) {
@@ -141,7 +142,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                     }
                 }
             } else if (catalogue != null) {
-                work.take();
+                work.spend(1);
                 var outgoing = catalogue.outgoing(expanding.point());
                 if (edgeOffset == outgoing.size()) {
                     expanding = null;
@@ -176,10 +177,10 @@ final class ForwardRoadQuery implements AutoCloseable {
         var point = expanding.point();
         if (!approachChecked) {
             var key = new RoadAssetKey.Approach(point, destination);
-            try (var lease = RoadPages.acquire(assets, key)) {
+            try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
                 if (lease == null) return await(key);
                 switch (lease.value()) {
-                    case RoadIndex.Absent ignored -> work.take();
+                    case RoadIndex.Absent ignored -> work.spend(1);
                     case RoadIndex.Approach(var route) -> {
                         if (!point.equals(route.fromId()) || !destination.equals(route.destination()))
                             throw new IOException("Road approach does not match its key");
@@ -192,7 +193,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                             if (pending != null) return pending;
                             if (status == PathPassage.Availability.ALLOWED) goal = improved;
                         }
-                        if (work.remaining() == before) work.take();
+                        if (work.remaining() == before) work.spend(1);
                     }
                     default -> throw new IOException("Invalid road approach page");
                 }
@@ -202,10 +203,10 @@ final class ForwardRoadQuery implements AutoCloseable {
         }
 
         var key = new RoadAssetKey.Outgoing(point, outgoingPage);
-        try (var lease = RoadPages.acquire(assets, key)) {
+        try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
             if (lease == null) return await(key);
             if (lease.value() instanceof RoadIndex.Absent && outgoingPage == 0) {
-                work.take();
+                work.spend(1);
                 expanding = null;
                 return null;
             }
@@ -231,7 +232,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                     if (status == PathPassage.Availability.ALLOWED) relax(arc.toId(), passage, score);
                     else if (detour != null) detour.consider(passage);
                 }
-                if (work.remaining() == before) work.take();
+                if (work.remaining() == before) work.spend(1);
                 edgeOffset++;
             }
             if (edgeOffset < routes.size()) return Step.INCOMPLETE;
@@ -310,7 +311,11 @@ final class ForwardRoadQuery implements AutoCloseable {
     RoadAssetKey awaiting() { return awaiting; }
 
     Set<PathAssetKey> requestedPages() {
-        if (awaiting instanceof RoadAssetKey.Dependencies) return dependencies.requestedPages();
+        return requestedPages(NavigationDeadline.countOnly().checkpoint());
+    }
+
+    Set<PathAssetKey> requestedPages(Runnable checkpoint) {
+        if (awaiting instanceof RoadAssetKey.Dependencies) return dependencies.requestedPages(checkpoint);
         if (destinationIndex == null
                 || !(awaiting instanceof RoadAssetKey.Approach || awaiting instanceof RoadAssetKey.Outgoing))
             return Set.of(awaiting);
@@ -324,7 +329,7 @@ final class ForwardRoadQuery implements AutoCloseable {
             boolean terminal = hint.nextPoint() == null;
             RoadAssetKey key = terminal ? new RoadAssetKey.Approach(point, destination)
                 : new RoadAssetKey.Outgoing(point, hint.nextRoadPage());
-            RoadPages.requestIfMissing(assets, pages, key);
+            RoadPages.requestIfMissing(assets, pages, key, checkpoint);
             if (terminal) break;
             point = hint.nextPoint();
         }

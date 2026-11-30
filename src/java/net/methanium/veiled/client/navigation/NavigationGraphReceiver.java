@@ -97,7 +97,6 @@ public final class NavigationGraphReceiver {
     private static long connectionEpoch;
     private static boolean stopping;
     private static java.util.concurrent.CompletableFuture<Void> shutdown;
-    private static ClientNavigationPages shutdownPages;
     private record PageRetirement(ClientNavigationPages owner, java.util.concurrent.CompletableFuture<Void> settled) {}
     private static final java.util.concurrent.ConcurrentLinkedQueue<PageRetirement> retiredPages = new java.util.concurrent.ConcurrentLinkedQueue<>();
     public static NavigationAccounting.Usage usage() { return accounting.usage(); }
@@ -147,7 +146,8 @@ public final class NavigationGraphReceiver {
             drainCompletions();
 
             if (decoded != null && manifest != null) install(manifest, decoded);
-            if (pageTransfers != null && current(manifest)) pageTransfers.tick(ticks);
+            if (pageTransfers != null && current(manifest) && pageTransfers.tick(ticks))
+                ClientNavigationService.assetsReady(client, pageTransfers);
             if (manifest != null && !manifest.paged() && !ready && activeDecode == null && ticks >= retryAt && retries < 3 && current(manifest)) request();
         });
         // Let the route search see decoded pages on the tick that installs them.
@@ -333,7 +333,7 @@ public final class NavigationGraphReceiver {
         activeDecode = null;
         if (transfer != null) transfer.close();
         if (decoded != null) decoded.close();
-        shutdownPages = pageTransfers;
+        var pages = pageTransfers;
         pageTransfers = null;
         manifest = null;
         transfer = null;
@@ -344,13 +344,8 @@ public final class NavigationGraphReceiver {
         var decoding = planners.handle((ignored, failure) -> null).thenCompose(ignored -> worker.drain());
         var priorPages = java.util.concurrent.CompletableFuture.allOf(retiredPages.stream().map(PageRetirement::settled)
             .toArray(java.util.concurrent.CompletableFuture[]::new));
-        shutdown = java.util.concurrent.CompletableFuture.allOf(planners, decoding, priorPages).thenRun(() -> {
-            if (shutdownPages != null) {
-                shutdownPages.close();
-                shutdownPages = null;
-            }
-            cache.close();
-        });
+        var pagesSettled = pages == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null) : pages.retire();
+        shutdown = java.util.concurrent.CompletableFuture.allOf(planners, decoding, priorPages, pagesSettled).thenRun(cache::close);
         return shutdown.copy();
     }
 
@@ -367,18 +362,10 @@ public final class NavigationGraphReceiver {
         if (pageTransfers != null) {
             var pages = pageTransfers;
             pageTransfers = null;
-            var retirement = new PageRetirement(pages, new java.util.concurrent.CompletableFuture<>());
+            var retirement = new PageRetirement(pages, pages.retire());
             retiredPages.add(retirement);
-            ClientNavigationService.retiredPlanners().whenComplete((ignored, failure) -> {
-                if (failure != null) {
-                    retirement.settled().completeExceptionally(failure);
-                    return;
-                }
-                try {
-                    pages.close();
-                    retiredPages.remove(retirement);
-                    retirement.settled().complete(null);
-                } catch (RuntimeException | Error cleanup) { retirement.settled().completeExceptionally(cleanup); }
+            retirement.settled().whenComplete((ignored, failure) -> {
+                if (failure == null) retiredPages.remove(retirement);
             });
         }
     }

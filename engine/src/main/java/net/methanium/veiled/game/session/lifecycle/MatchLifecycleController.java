@@ -380,6 +380,10 @@ public final class MatchLifecycleController {
     }
 
     public void beginGameEnd() {
+        beginGameEnd(session.sampledServerTick());
+    }
+
+    public void beginGameEnd(long terminalWorkTick) {
         session.leavePauseForGameEnd();
         if (phase() == MatchPhase.GAME_END) return;
         if (session.resolution().failure() != null)
@@ -416,7 +420,7 @@ public final class MatchLifecycleController {
         session.presentation().revealAllLifeStates();
         session.choices().revealConcealedSelections();
         session.positionController().clearLocks();
-        advanceTerminalPreparation(session.sampledServerTick());
+        advanceTerminalPreparation(terminalWorkTick);
         session.views().publishAll();
         if (prepareLive) tickGameEnd(currentTick);
     }
@@ -429,7 +433,6 @@ public final class MatchLifecycleController {
     }
 
     public void prepareTerminalForShutdown(java.util.function.BooleanSupplier mayStart) {
-        beginGameEnd();
         while (!session.actionExecutions().terminalPrepared() && mayStart.getAsBoolean())
             session.actionExecutions().finishSlice(session.factContext(), mayStart);
         session.resolution().retryTerminalCleanup(mayStart);

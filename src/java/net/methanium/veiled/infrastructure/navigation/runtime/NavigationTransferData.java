@@ -1,7 +1,9 @@
 package net.methanium.veiled.infrastructure.navigation.runtime;
 
+import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
+import java.util.Set;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
@@ -16,6 +18,7 @@ import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile
 import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.minecraft.core.BlockPos;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLease;
 
 public final class NavigationTransferData {
@@ -102,6 +105,28 @@ public final class NavigationTransferData {
 
     public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(PathAssetKey key) {
         return prefetch((lease, cancellation) -> lease.pagedFile().transferPath(key, cancellation::check));
+    }
+
+    public WorldIoExecutor.CancellableSubmission<List<Set<BlockPos>>> prepareAccess(
+            NavigationAccessSnapshot access, int partSize) {
+        if (partSize <= 0) throw new IllegalArgumentException("Invalid navigation access part size");
+        var cancellation = new IoCancellation();
+        return worker.submitCancellable(() -> {
+            cancellation.check();
+            var positions = new ArrayList<>(access.blockedPositions());
+            positions.sort((left, right) -> {
+                cancellation.check();
+                return left.compareTo(right);
+            });
+            var parts = new ArrayList<Set<BlockPos>>();
+            for (int first = 0; first < positions.size();) {
+                cancellation.check();
+                int end = first + Math.min(partSize, positions.size() - first);
+                parts.add(Set.copyOf(positions.subList(first, end)));
+                first = end;
+            }
+            return parts.isEmpty() ? List.of(Set.of()) : List.copyOf(parts);
+        }, cancellation::request);
     }
 
     @FunctionalInterface

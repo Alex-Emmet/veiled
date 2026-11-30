@@ -2,8 +2,10 @@ package net.methanium.veiled.game.items.item.transaction;
 
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import net.methanium.veiled.game.items.item.model.ItemKind;
@@ -17,8 +19,8 @@ final class ItemRuntimeIndexes {
     private final TreeSet<Due> delivery = new TreeSet<>(
         Comparator.comparingLong(Due::tick).thenComparingLong(Due::sequence));
     private long nextSequence;
-    private final Map<UUID, TreeSet<UUID>> lanterns = new HashMap<>();
-    private Map<UUID, UUID> lanternSnapshot;
+    private final Set<UUID> groundedLanterns = new HashSet<>();
+    private Set<UUID> groundedLanternSnapshot;
     private final LinkedHashSet<UUID> dirtyHolders = new LinkedHashSet<>();
 
     void changed(Map<UUID, MatchItem> items, Map<UUID, MatchItem> writes, long tick) {
@@ -28,8 +30,8 @@ final class ItemRuntimeIndexes {
     void rebuild(Map<UUID, MatchItem> items) {
         scheduled.clear();
         delivery.clear();
-        lanterns.clear();
-        lanternSnapshot = null;
+        groundedLanterns.clear();
+        groundedLanternSnapshot = null;
         items.values().stream().sorted(Comparator.comparing(MatchItem::id)).forEach(item -> update(null, item, 0));
     }
 
@@ -42,16 +44,10 @@ final class ItemRuntimeIndexes {
         if (previousHolder != null) dirtyHolders.add(previousHolder);
         if (nextHolder != null) dirtyHolders.add(nextHolder);
 
-        var previousLantern = before != null && before.kind() == ItemKind.LANTERN ? previousHolder : null;
-        var nextLantern = after.kind() == ItemKind.LANTERN ? nextHolder : null;
-        if (java.util.Objects.equals(previousLantern, nextLantern)) return;
-        if (previousLantern != null) {
-            var held = lanterns.get(previousLantern);
-            held.remove(after.id());
-            if (held.isEmpty()) lanterns.remove(previousLantern);
+        boolean groundLantern = after.kind() == ItemKind.LANTERN && after.location() instanceof ItemLocation.Ground;
+        if (groundLantern ? groundedLanterns.add(after.id()) : groundedLanterns.remove(after.id())) {
+            groundedLanternSnapshot = null;
         }
-        if (nextLantern != null) lanterns.computeIfAbsent(nextLantern, ignored -> new TreeSet<>()).add(after.id());
-        lanternSnapshot = null;
     }
 
     private static UUID directHolder(MatchItem item) {
@@ -77,13 +73,9 @@ final class ItemRuntimeIndexes {
         return due.item();
     }
 
-    Map<UUID, UUID> lanternHolders() {
-        if (lanternSnapshot == null) {
-            var members = new HashMap<UUID, UUID>();
-            lanterns.forEach((holder, ids) -> members.put(holder, ids.first()));
-            lanternSnapshot = Map.copyOf(members);
-        }
-        return lanternSnapshot;
+    Set<UUID> groundedLanterns() {
+        if (groundedLanternSnapshot == null) groundedLanternSnapshot = Set.copyOf(groundedLanterns);
+        return groundedLanternSnapshot;
     }
 
     UUID pollDirtyHolder() {

@@ -7,10 +7,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationCoordinator;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.runtime.EditorWorldMutationTracker;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -21,13 +25,31 @@ final class EditorAcousticInspections {
     private final AcousticCompilationCoordinator acoustics;
     private final int geometryCacheSections;
     private final Consumer<RuntimeMap> validate;
-    private final Map<AcousticCompilationKey, CompletableFuture<MapCompilationResult>> inspections = new HashMap<>();
-    private final Map<AcousticCompilationKey, ChunkPreparationHandle> inspectionLoads = new HashMap<>();
+    private final RuntimeRetirements.WorkSettlements runtimeWork;
+    private final Function<AutoCloseable, CompletableFuture<Void>> retireCleanup;
+    private final Map<AcousticCompilationKey, Inspection> inspections = new HashMap<>();
+
+    private static final class Inspection {
+        final CompletableFuture<MapCompilationResult> result = new CompletableFuture<>();
+        final CompletableFuture<Void> settled = new CompletableFuture<>();
+        final java.util.List<CompletableFuture<Void>> cleanups = new java.util.ArrayList<>();
+        CompletableFuture<Void> compiler = CompletableFuture.completedFuture(null);
+        ChunkPreparationHandle loading;
+        boolean cancelled;
+
+        void cancel() {
+            cancelled = true;
+            loading.cancel();
+        }
+    }
 
     EditorAcousticInspections(MinecraftServer server, WorldPreparationService preparation,
-            AcousticCompilationCoordinator acoustics, int geometryCacheSections, Consumer<RuntimeMap> validate) {
+            AcousticCompilationCoordinator acoustics, int geometryCacheSections, Consumer<RuntimeMap> validate,
+            RuntimeRetirements.WorkSettlements runtimeWork, Function<AutoCloseable, CompletableFuture<Void>> retireCleanup) {
         this.server = server; this.preparation = preparation; this.acoustics = acoustics;
         this.geometryCacheSections = geometryCacheSections; this.validate = validate;
+        this.runtimeWork = runtimeWork;
+        this.retireCleanup = retireCleanup;
     }
 
     CompletableFuture<MapCompilationResult> compile(RuntimeMap runtime, MapDefinition definition, AcousticCompilationKey key) {
@@ -42,76 +64,142 @@ final class EditorAcousticInspections {
     CompletableFuture<MapCompilationResult> compile(RuntimeMap runtime, MapDefinition definition, AcousticCompilationKey key,
             PreparationTrace trace, NavigationCompileSource source) {
         validate.accept(runtime);
-        var cached = acoustics.cachedOwned(key);
-        var geometryStore = net.methanium.veiled.map.runtime.EditorWorldMutationTracker.geometry(runtime.level());
-        if (geometryStore != null) geometryStore.snapshots.maximumSections(geometryCacheSections);
-        if (cached.isPresent()) {
-            var owned = cached.get();
-            return owned.completion().thenCombine(owned.workerFinished(), (topology, ignored) -> topology);
-        }
+        runtimeWork.requireAccepting(runtime.runtimeId());
         boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
         var existing = inspections.get(key);
         if (existing != null) {
             if (publication) throw new IllegalStateException("Publication compilation already owned");
-            return existing.copy();
+            return existing.result.copy();
         }
-        long loadingStarted = System.nanoTime();
+        var cached = acoustics.cachedOwned(key);
+        var geometryStore = EditorWorldMutationTracker.geometry(runtime.level());
+        if (geometryStore != null) geometryStore.snapshots.maximumSections(geometryCacheSections);
+        if (cached.isPresent()) {
+            var owned = cached.get();
+            return owned.completion().thenCombine(owned.ownershipSettled(), (topology, ignored) -> topology);
+        }
+        var inspection = new Inspection();
+        runtimeWork.retain(runtime.runtimeId(), inspection, inspection.settled);
         var loadSpan = trace.enterAwait(PreparationTrace.Stage.CHUNK_LOAD, trace.now(), PreparationTrace.Stage.ACCEPTED);
-        net.methanium.veiled.map.runtime.EditorWorldMutationTracker.protect(runtime.level());
-        final ChunkPreparationHandle loading;
-        try { loading = preparation.prepareAcousticAreaAsync(runtime.level(), definition); }
-        catch (RuntimeException failure) {
-            loadSpan.close();
-            net.methanium.veiled.map.runtime.EditorWorldMutationTracker.unprotect(runtime.level());
+        EditorWorldMutationTracker.protect(runtime.level());
+        final WorldPreparationService.AcousticCaptureChunkWindow columns;
+        try { columns = preparation.prepareAcousticCapture(runtime.level(), definition); }
+        catch (RuntimeException | Error failure) {
+            try {
+                loadSpan.close();
+                EditorWorldMutationTracker.unprotect(runtime.level());
+                inspection.settled.complete(null);
+            } catch (RuntimeException cleanupFailure) {
+                inspection.settled.completeExceptionally(cleanupFailure);
+                failure.addSuppressed(cleanupFailure);
+            }
             throw failure;
         }
-        inspectionLoads.put(key, loading);
-        var work = loading.future().whenComplete((lease, failure) -> {
+        var loading = columns.handle();
+        inspection.loading = loading;
+        inspection.cleanups.add(columns.retirement());
+        inspections.put(key, inspection);
+        loading.future().whenComplete((lease, failure) -> {
             if (failure == null) loadSpan.complete(loading.completedChunks(), 0);
             loadSpan.close();
-        }).thenComposeAsync(lease -> {
+        });
+        CompletableFuture<MapCompilationResult> work;
+        try {
+            var compilation = acoustics.submitOwned(key, runtime.level(), definition, trace, source, columns);
+            inspection.compiler = compilation.ownershipSettled();
+            var settled = compilation.workerFinished().handle((ignored, failure) -> failure);
+            work = compilation.completion().handle(CompilationDelivery::new)
+                .thenCombineAsync(settled, (delivery, settlementFailure) -> {
+                    try {
+                        if (delivery.failure() != null) throw new CompletionException(delivery.failure());
+                        if (settlementFailure != null) throw new CompletionException(settlementFailure);
+                        if (inspection.cancelled) throw new CancellationException("Inspection cancelled before delivery");
+                        validate.accept(runtime);
+                        return delivery.products();
+                    } catch (RuntimeException | Error failure) {
+                        if (publication && delivery.products() != null) discard(inspection, delivery.products());
+                        throw failure;
+                    }
+                }, server);
+        } catch (RuntimeException | Error failure) {
+            work = CompletableFuture.failedFuture(failure);
+        }
+        work.whenCompleteAsync((products, failure) -> {
             try {
-                net.methanium.veiled.Veiled.LOGGER.info("Map {} chunk loading completed in {} ms", definition.id(),
-                    (System.nanoTime() - loadingStarted) / 1_000_000.0);
-                validate.accept(runtime);
-                var compilation = acoustics.submitOwned(key, runtime.level(), definition, trace, source);
-                var settled = compilation.workerFinished().handle((ignored, failure) -> failure);
-                return compilation.completion().handle(CompilationDelivery::new)
-                    .thenCombineAsync(settled, (delivery, settlementFailure) -> {
-                        try {
-                            lease.release();
-                            if (delivery.failure() != null) throw new java.util.concurrent.CompletionException(delivery.failure());
-                            if (settlementFailure != null) throw new java.util.concurrent.CompletionException(settlementFailure);
-                            validate.accept(runtime);
-                            return delivery.products();
-                        } catch (RuntimeException | Error failure) {
-                            if (publication && delivery.products() != null) delivery.products().discard();
-                            throw failure;
-                        }
-                    }, server);
-            } catch (RuntimeException failure) {
-                lease.release();
-                return CompletableFuture.failedFuture(failure);
+                loading.cancel();
+                columns.retirement().whenCompleteAsync((ignored, retirementFailure) ->
+                    finish(runtime, key, inspection, products, failure == null ? retirementFailure : failure), server);
+            } catch (RuntimeException | Error retirementFailure) {
+                inspection.cleanups.add(CompletableFuture.failedFuture(retirementFailure));
+                finish(runtime, key, inspection, products, retirementFailure);
             }
         }, server);
-        var result = new CompletableFuture<MapCompilationResult>();
-        inspections.put(key, result);
-        work.whenCompleteAsync((products, failure) -> {
-            net.methanium.veiled.map.runtime.EditorWorldMutationTracker.unprotect(runtime.level());
-            inspections.remove(key, result);
-            inspectionLoads.remove(key, loading);
-            if (failure != null) result.completeExceptionally(failure);
-            else if (!result.complete(products) && publication) products.discard();
-        }, server);
-        return publication ? result : result.copy();
+        return publication ? inspection.result : inspection.result.copy();
+    }
+
+    private void finish(RuntimeMap runtime, AcousticCompilationKey key, Inspection inspection,
+            MapCompilationResult products, Throwable failure) {
+        boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
+        if (publication) inspections.remove(key, inspection);
+        try {
+            EditorWorldMutationTracker.unprotect(runtime.level());
+            if (failure == null && inspection.cancelled)
+                failure = new CancellationException("Inspection cancelled before delivery");
+            if (publication) {
+                if (failure != null) {
+                    inspection.result.completeExceptionally(failure);
+                    if (products != null) discard(inspection, products);
+                } else if (!inspection.result.complete(products)) {
+                    discard(inspection, products);
+                }
+            }
+        } catch (RuntimeException | Error cleanupFailure) {
+            if (publication && products != null && !inspection.result.isDone()) discard(inspection, products);
+            if (publication) inspection.result.completeExceptionally(cleanupFailure);
+            else failure = cleanupFailure;
+            inspection.cleanups.add(CompletableFuture.failedFuture(cleanupFailure));
+        } finally {
+            inspection.cleanups.add(inspection.compiler);
+            CompletableFuture.allOf(inspection.cleanups.toArray(CompletableFuture[]::new))
+                .whenComplete((nothing, settlementFailure) -> {
+                    if (settlementFailure == null) inspection.settled.complete(null);
+                    else inspection.settled.completeExceptionally(settlementFailure);
+                });
+        }
+        if (!publication) {
+            var deliveryFailure = failure;
+            inspection.settled.whenCompleteAsync((ignored, settlementFailure) -> {
+                inspections.remove(key, inspection);
+                var rejected = deliveryFailure == null ? settlementFailure : deliveryFailure;
+                if (rejected != null) {
+                    inspection.result.completeExceptionally(rejected);
+                    return;
+                }
+                try {
+                    if (inspection.cancelled) throw new CancellationException("Inspection cancelled before delivery");
+                    runtimeWork.requireAccepting(runtime.runtimeId());
+                    validate.accept(runtime);
+                    inspection.result.complete(products);
+                } catch (RuntimeException | Error unavailable) {
+                    inspection.result.completeExceptionally(unavailable);
+                }
+            }, server);
+        }
+    }
+
+    private void discard(Inspection inspection, MapCompilationResult products) {
+        try {
+            inspection.cleanups.add(retireCleanup.apply(products));
+        } catch (RuntimeException failure) {
+            inspection.cleanups.add(CompletableFuture.failedFuture(failure));
+            products.discard();
+            throw failure;
+        }
     }
 
     private record CompilationDelivery(MapCompilationResult products, Throwable failure) {}
 
     Optional<MatchPreparationProgress> progress(AcousticCompilationKey key) {
-        var chunks = inspectionLoads.get(key);
-        if (chunks != null && !chunks.future().isDone()) return java.util.Optional.of(new MatchPreparationProgress(
-            MatchPreparationStage.LOADING_CHUNKS, chunks.completedChunks(), chunks.requiredChunks(), ""));
         return acoustics.progress(key).map(value -> new MatchPreparationProgress(
             value.phase() == net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationJob.Phase.BUILDING_ROOMS
                 ? MatchPreparationStage.BUILDING_ROOMS : MatchPreparationStage.SCANNING_ACOUSTICS,
@@ -130,15 +218,15 @@ final class EditorAcousticInspections {
     }
 
     void cancel(String runtimeId) {
-        acoustics.invalidateRuntime(runtimeId);
-        for (var entry : List.copyOf(inspectionLoads.entrySet())) {
+        for (var entry : List.copyOf(inspections.entrySet())) {
             if (entry.getKey().runtimeId().equals(runtimeId)) entry.getValue().cancel();
         }
+        acoustics.invalidateRuntime(runtimeId);
     }
 
     boolean shutdownSettled() { return inspections.isEmpty(); }
 
     void cancelAll() {
-        for (var handle : List.copyOf(inspectionLoads.values())) handle.cancel();
+        for (var inspection : List.copyOf(inspections.values())) inspection.cancel();
     }
 }

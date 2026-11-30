@@ -37,6 +37,10 @@ public record NavigationAccessPayload(UUID matchId, long contextSequence, String
 
     public boolean paged() { return parts > 0; }
 
+    public static long encodedPartBound(int positions) {
+        return 512L + Long.BYTES * (long) positions;
+    }
+
     public static final Type<NavigationAccessPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_access_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationAccessPayload> CODEC = StreamCodec.of(
         (buf, value) -> {

@@ -1,42 +1,25 @@
 package net.methanium.veiled.server.spatial;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-import net.methanium.veiled.spatial.SpatialContextView;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.runtime.AssetSendScheduler;
+import net.methanium.veiled.spatial.SpatialContextView;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -44,15 +27,41 @@ public final class SpatialNavigationDelivery {
     private static final int MAX_PREFETCHED_FRAGMENTS = 32;
     private static final int MAX_PREFETCHED_PAGES = 8;
     private static final int MAX_PREFETCHED_PRELOAD_PAGES = 4;
-    private static final class Delivery extends SpatialTransfers.Recipient {
+    private static final class AccessProjection {
+        final NavigationAccessSnapshot source;
+        int recipients;
+        boolean failed;
+        WorldIoExecutor.CancellableSubmission<List<Set<BlockPos>>> work;
+        List<Set<BlockPos>> parts;
+
+        AccessProjection(NavigationAccessSnapshot source) { this.source = source; }
+    }
+
+    private static final class AccessSend {
+        final AccessProjection projection;
+        final long revision;
+        int next;
+
+        AccessSend(AccessProjection projection, long revision) {
+            this.projection = projection;
+            this.revision = revision;
+        }
+    }
+
+    private final class Delivery extends SpatialTransfers.Recipient {
         NavigationAccessSnapshot desiredAccess;
         long desiredAccessRevision;
         long sentAccessRevision;
+        final Object accessKey = new Object();
+        AccessProjection projection;
+        AccessSend accessSend;
         int bulkStart;
-        net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor.CancellableSubmission<NavigationTransferData.Fragment> prefetch;
+        WorldIoExecutor.CancellableSubmission<NavigationTransferData.Fragment> prefetch;
         NavigationPageDelivery pages;
 
         @Override void retired() {
+            releaseAccess(this);
+            desiredAccess = null;
             if (pages != null) pages.clear();
             var work = prefetch;
             prefetch = null;
@@ -67,7 +76,9 @@ public final class SpatialNavigationDelivery {
     private final SpatialContextView context;
     private final NavigationTransferData data;
     private final SpatialTransfers<Delivery> deliveries;
+    private final HashMap<NavigationAccessSnapshot, AccessProjection> projections = new HashMap<>();
     private long accessRevision;
+    private AccessProjection lastProjection;
     public SpatialNavigationDelivery(MinecraftServer server, PlayerSpatialContexts contexts, SpatialContextView context, NavigationTransferData data) {
         this.server = server; this.context = context; this.data = data;
         deliveries = new SpatialTransfers<>(server, contexts, context, Delivery::new);
@@ -77,6 +88,8 @@ public final class SpatialNavigationDelivery {
         if (data == null) return;
         var scheduler = ServerRuntime.get(server).assetSendScheduler();
         if (data.paged()) {
+            projections.values().forEach(this::prepareAccess);
+            for (var delivery : deliveries.active()) offerAccess(delivery, scheduler);
             tickPages(false);
             tickPages(true);
             return;
@@ -141,11 +154,22 @@ public final class SpatialNavigationDelivery {
     }
 
     private void publish(Delivery delivery, NavigationAccessSnapshot access) {
+        if (!deliveries.canPublish(delivery)) {
+            releaseAccess(delivery);
+            delivery.desiredAccess = null;
+            return;
+        }
         if (!access.equals(delivery.desiredAccess)) {
+            releaseAccess(delivery);
             delivery.desiredAccess = access;
             delivery.desiredAccessRevision = ++accessRevision;
+            if (data.paged()) {
+                if (lastProjection == null || lastProjection.source != access)
+                    lastProjection = projections.computeIfAbsent(access, AccessProjection::new);
+                delivery.projection = lastProjection;
+                delivery.projection.recipients++;
+            }
         }
-        if (!deliveries.canPublish(delivery)) return;
         try {
             if (!delivery.manifestSent) {
                 var manifest = data.paged() ? new NavigationManifestPayload(context.id().value(), delivery.sequence,
@@ -157,8 +181,9 @@ public final class SpatialNavigationDelivery {
                 delivery.manifestSent = true;
             }
             long revision = delivery.desiredAccessRevision;
-            if (delivery.sentAccessRevision != revision) {
-                publishAccess(delivery, access, revision);
+            if (!data.paged() && delivery.sentAccessRevision != revision) {
+                ServerPlayNetworking.send(delivery.player, new NavigationAccessPayload(context.id().value(), delivery.sequence,
+                    data.hash(), revision, access.permitted(), access.blockedPortals()));
                 delivery.sentAccessRevision = revision;
             }
         } catch (RuntimeException failure) {
@@ -166,21 +191,57 @@ public final class SpatialNavigationDelivery {
         }
     }
 
-    private void publishAccess(Delivery delivery, NavigationAccessSnapshot access, long revision) {
-        if (!data.paged()) {
-            ServerPlayNetworking.send(delivery.player, new NavigationAccessPayload(context.id().value(), delivery.sequence,
-                data.hash(), revision, access.permitted(), access.blockedPortals()));
-            return;
+    private void prepareAccess(AccessProjection projection) {
+        if (projection.parts != null || projection.failed) return;
+        if (projection.work == null) {
+            var work = data.prepareAccess(projection.source, NavigationAccessPayload.POSITIONS_PER_PART);
+            if (work.admitted()) projection.work = work;
+            else return;
         }
+        if (!projection.work.workerFinished().isDone()) return;
 
-        var positions = access.blockedPositions().stream().sorted().toList();
-        int size = NavigationAccessPayload.POSITIONS_PER_PART;
-        int parts = Math.max(1, Math.ceilDiv(positions.size(), size));
-        for (int index = 0; index < parts; index++) {
-            int from = index * size;
-            var part = Set.copyOf(positions.subList(from, from + Math.min(size, positions.size() - from)));
-            ServerPlayNetworking.send(delivery.player, new NavigationAccessPayload(context.id().value(), delivery.sequence,
-                data.hash(), revision, access.permitted(), Set.of(), index, parts, part));
+        try {
+            projection.parts = projection.work.completion().join();
+        } catch (RuntimeException failure) {
+            projection.failed = true;
+            Veiled.LOGGER.debug("Navigation access preparation failed", failure);
+        }
+        projection.work = null;
+    }
+
+    private void offerAccess(Delivery delivery, AssetSendScheduler scheduler) {
+        var projection = delivery.projection;
+        if (!delivery.manifestSent || !deliveries.canPublish(delivery) || projection == null || projection.parts == null
+                || delivery.sentAccessRevision == delivery.desiredAccessRevision) return;
+
+        if (delivery.accessSend == null) delivery.accessSend = new AccessSend(projection, delivery.desiredAccessRevision);
+        var send = delivery.accessSend;
+        var parts = send.projection.parts;
+        scheduler.offer(delivery.accessKey, delivery.player, () -> NavigationAccessPayload.encodedPartBound(parts.get(send.next).size()),
+            sender -> {
+                if (!deliveries.canPublish(delivery) || delivery.accessSend != send
+                        || delivery.projection != send.projection || delivery.desiredAccessRevision != send.revision) return false;
+
+                sender.send(new NavigationAccessPayload(context.id().value(), delivery.sequence, data.hash(), send.revision,
+                    send.projection.source.permitted(), Set.of(), send.next, parts.size(), parts.get(send.next)));
+                if (++send.next < parts.size()) return true;
+                delivery.sentAccessRevision = send.revision;
+                delivery.accessSend = null;
+                return false;
+            });
+    }
+
+    private void releaseAccess(Delivery delivery) {
+        var projection = delivery.projection;
+        if (projection == null) return;
+
+        ServerRuntime.get(server).assetSendScheduler().cancel(delivery.accessKey);
+        delivery.accessSend = null;
+        delivery.projection = null;
+        if (--projection.recipients == 0) {
+            projections.remove(projection.source);
+            if (lastProjection == projection) lastProjection = null;
+            if (projection.work != null) projection.work.cancel();
         }
     }
 

@@ -15,7 +15,7 @@ void main() {
     uint baseline = 0u;
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
     if (opticalBaselineDescriptorMatches() && opticalCellKnown(cell)) {
-        baseline = texelFetch(veiledOpticalBaselineTex, cell, 0).r;
+        baseline = opticalMaterial(cell);
     }
 #endif
     if (lpvWriteA()) imageStore(veiledMaterialA, cell, uvec4(baseline));

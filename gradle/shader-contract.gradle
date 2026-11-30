@@ -18,6 +18,12 @@ if (!(contract.volumeSizes instanceof List) || !contract.volumeSizes ||
 if (contract.shadowFilterQualities != [0, 1, 2]) {
     throw new GradleException('Unsupported shadow filter quality tiers')
 }
+['reflectionDepth': (0..4).toList(), 'reflectionWork': [32, 64, 96, 128, 192]].each { option, ceiling ->
+    Map settings = contract[option]
+    if (settings == null || settings.allowed != ceiling || !ceiling.contains(settings.value)) {
+        throw new GradleException("Invalid reflection limits: ${option}")
+    }
+}
 if (!(contract.booleanDefaults instanceof Map) || !contract.booleanDefaults ||
         contract.booleanDefaults.any { name, value ->
             !(name ==~ /VEILED_[A-Z0-9_]+/) || !(value instanceof Boolean)
@@ -33,7 +39,9 @@ ext.veiledRendererContract = [
     defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes,
     numericOptions: [
         LPV_SIZE: [value: contract.volumeSizes.first(), allowed: contract.volumeSizes],
-        SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities]
+        SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities],
+        REFLECTION_DEPTH: contract.reflectionDepth,
+        REFLECTION_WORK: contract.reflectionWork
     ],
     profiles: contract.profiles.collectEntries { name, overrides ->
         if (!(name ==~ /[A-Z][A-Z0-9_]*/) || !(overrides instanceof Map) ||

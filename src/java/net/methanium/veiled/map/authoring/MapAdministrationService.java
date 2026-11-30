@@ -31,6 +31,10 @@ public final class MapAdministrationService {
         if (!waiting.getAsBoolean()) throw new GameRuleException("MAP_EDITING_REQUIRES_WAITING");
     }
 
+    public void requireWaitingForAdministration() {
+        requireWaiting();
+    }
+
     private MapEditorService editor() {
         requireWaiting();
         return editor;

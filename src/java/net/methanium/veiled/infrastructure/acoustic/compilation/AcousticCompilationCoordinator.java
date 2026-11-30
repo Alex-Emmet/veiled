@@ -22,14 +22,15 @@ public final class AcousticCompilationCoordinator {
     private final PartitionWindow partitions;
     private final net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits captureCredits;
     private final Map<AcousticCompilationKey, AcousticCompilationJob> jobs = new LinkedHashMap<>();
-    private record Cached(MapCompilationResult result, CompletableFuture<Void> workerFinished) {}
+    private record Cached(MapCompilationResult result, CompletableFuture<Void> workerFinished,
+            CompletableFuture<Void> ownershipSettled) {}
     private final Map<AcousticCompilationKey, Cached> cache = new HashMap<>();
     private int rotation;
     private final net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode;
     private final NavigationArtifactStore staging;
     private final AcousticArtifactStore acousticStaging;
 
-    private final java.util.function.Consumer<AutoCloseable> cleanupAdmission;
+    private final java.util.function.Function<AutoCloseable, CompletableFuture<Void>> cleanupAdmission;
 
     public AcousticCompilationCoordinator(AcousticCompilationBudget budget) {
         this(budget, java.util.concurrent.ForkJoinPool.commonPool());
@@ -65,7 +66,7 @@ public final class AcousticCompilationCoordinator {
             net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode navigationMode,
             NavigationArtifactStore staging, AcousticArtifactStore acousticStaging,
             java.util.concurrent.Executor captureWriter, int captureBatches, PartitionWindow partitions,
-            java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
+            java.util.function.Function<AutoCloseable, CompletableFuture<Void>> cleanupAdmission) {
         this.cleanupAdmission = cleanupAdmission;
         this.budget = budget;
         this.captureWriter = captureWriter;
@@ -86,10 +87,11 @@ public final class AcousticCompilationCoordinator {
     public Optional<Handle> cachedOwned(AcousticCompilationKey key) {
         var cached = cache.get(key);
         return cached == null ? Optional.empty() : Optional.of(new Handle(
-            CompletableFuture.completedFuture(cached.result()), cached.workerFinished().copy()));
+            CompletableFuture.completedFuture(cached.result()), cached.workerFinished().copy(), cached.ownershipSettled().copy()));
     }
 
-    public record Handle(CompletableFuture<MapCompilationResult> completion, CompletableFuture<Void> workerFinished) {}
+    public record Handle(CompletableFuture<MapCompilationResult> completion, CompletableFuture<Void> workerFinished,
+            CompletableFuture<Void> ownershipSettled) {}
 
     public CompletableFuture<MapCompilationResult> submit(AcousticCompilationKey key, ServerLevel level, MapDefinition map) {
         return submitOwned(key, level, map).completion();
@@ -104,10 +106,16 @@ public final class AcousticCompilationCoordinator {
 
     public Handle submitOwned(AcousticCompilationKey key, ServerLevel level, MapDefinition map, PreparationTrace trace,
             NavigationCompileSource source) {
+        return submitOwned(key, level, map, trace, source, null);
+    }
+
+    public Handle submitOwned(AcousticCompilationKey key, ServerLevel level, MapDefinition map, PreparationTrace trace,
+            NavigationCompileSource source, AcousticSnapshotCapture.Columns columns) {
         return submitOwned(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION
             ? net.methanium.veiled.map.publication.PublicationProfile.forKind(map.kind()).navigationMode(navigationMode)
             : net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED, captureWriter)
             .cleanupAdmission(cleanupAdmission)
+            .captureColumns(columns)
             .captureCredits(captureCredits)
             .partitions(partitions)
             .trace(trace)
@@ -125,7 +133,7 @@ public final class AcousticCompilationCoordinator {
         AcousticCompilationJob existing = jobs.get(key);
         if (existing != null) {
             if (key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION) throw new IllegalStateException("Publication compilation already owned");
-            return new Handle(existing.future().copy(), existing.workerFinished());
+            return new Handle(existing.future().copy(), existing.workerFinished(), existing.ownershipSettled());
         }
         AcousticCompilationJob job = factory.get();
         jobs.put(key, job);
@@ -133,23 +141,30 @@ public final class AcousticCompilationCoordinator {
         boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
         var delivery = new CompletableFuture<MapCompilationResult>();
         job.future().whenComplete((result, failure) -> {
-            jobs.remove(key, job);
-            if (failure == null) {
-                boolean superseded = cache.keySet().stream().anyMatch(old -> old.runtimeId().equals(key.runtimeId())
-                    && (old.definitionRevision() > key.definitionRevision() || old.worldRevision() > key.worldRevision()));
-                if (!superseded && key.purpose() != AcousticCompilationKey.Purpose.PUBLICATION
-                        && result.topology().stagedAcoustics() == null) {
-                    cache.keySet().removeIf(old -> old.runtimeId().equals(key.runtimeId()));
-                    cache.put(key, new Cached(result, job.workerFinished()));
+            try {
+                jobs.remove(key, job);
+                if (failure == null) {
+                    boolean superseded = cache.keySet().stream().anyMatch(old -> old.runtimeId().equals(key.runtimeId())
+                        && (old.definitionRevision() > key.definitionRevision() || old.worldRevision() > key.worldRevision()));
+                    if (!superseded && !publication && result.topology().stagedAcoustics() == null) {
+                        cache.keySet().removeIf(old -> old.runtimeId().equals(key.runtimeId()));
+                        cache.put(key, new Cached(result, job.workerFinished(), job.ownershipSettled()));
+                    }
+                    if (publication && !delivery.complete(result)) job.discardOnWorker(result);
+                    Veiled.LOGGER.info("Acoustic compilation completed {} {}", key, job.progress());
+                } else {
+                    if (job.phase() == AcousticCompilationJob.Phase.CANCELLED)
+                        Veiled.LOGGER.info("Acoustic compilation cancelled {} {}", key, job.progress());
+                    else Veiled.LOGGER.error("Acoustic compilation failed {} {}", key, job.progress(), failure);
+                    if (publication) delivery.completeExceptionally(failure);
                 }
-                if (publication && !delivery.complete(result)) job.discardOnWorker(result);
-                Veiled.LOGGER.info("Acoustic compilation completed {} {}", key, job.progress());
-            } else if (job.phase() == AcousticCompilationJob.Phase.CANCELLED) {
-                Veiled.LOGGER.info("Acoustic compilation cancelled {} {}", key, job.progress());
-            } else Veiled.LOGGER.error("Acoustic compilation failed {} {}", key, job.progress(), failure);
-            if (publication && failure != null) delivery.completeExceptionally(failure);
+                job.finishDelivery(null);
+            } catch (RuntimeException | Error cleanupFailure) {
+                delivery.completeExceptionally(cleanupFailure);
+                job.finishDelivery(cleanupFailure);
+            }
         });
-        return new Handle(publication ? delivery : job.future().copy(), job.workerFinished());
+        return new Handle(publication ? delivery : job.future().copy(), job.workerFinished(), job.ownershipSettled());
     }
 
     public void tick() {

@@ -1,0 +1,267 @@
+package net.methanium.veiled.infrastructure.world.preparation;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
+import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
+import net.methanium.veiled.infrastructure.world.WorldSource;
+import net.methanium.veiled.infrastructure.world.WorldState;
+import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
+import net.methanium.veiled.infrastructure.world.hosting.RuntimeWorldAcquisition;
+import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.minecraft.server.MinecraftServer;
+
+final class RuntimeCreator {
+    private final MinecraftServer server;
+    private final RuntimeWorldAcquisition acquisition;
+    private final DynamicDimensionBackend backend;
+    private final WorldIoExecutor artifactIo;
+    private final RuntimeArtifactResidency residency;
+    private final RuntimeRetirements.WorkSettlements work;
+    private final Map<String, ResolvedMatchSource> runtimeSources;
+    private final Function<RuntimeMap, CompletableFuture<Void>> retire;
+    private final Set<Creation> active = new HashSet<>();
+
+    RuntimeCreator(MinecraftServer server, RuntimeWorldAcquisition acquisition, DynamicDimensionBackend backend,
+            WorldIoExecutor artifactIo, RuntimeArtifactResidency residency, RuntimeRetirements.WorkSettlements work,
+            Map<String, ResolvedMatchSource> runtimeSources, Function<RuntimeMap, CompletableFuture<Void>> retire) {
+        this.server = server;
+        this.acquisition = acquisition;
+        this.backend = backend;
+        this.artifactIo = artifactIo;
+        this.residency = residency;
+        this.work = work;
+        this.runtimeSources = runtimeSources;
+        this.retire = retire;
+    }
+
+    RuntimeCreation open(String id, WorldPurpose purpose, UUID owner, MapDefinition map,
+            WorldSource source, Runnable rejected) {
+        var creation = new Creation(id, rejected);
+        if (source instanceof WorldSource.Template template && template.store() == null)
+            creation.verifyTemplate(purpose, owner, map, template);
+        else creation.acquire(purpose, owner, map, source, false);
+        return creation;
+    }
+
+    RuntimeCreation open(String id, WorldPurpose purpose, UUID owner, MapDefinition map,
+            PublishedMatchSource publication, Path staging, Function<WorldTemplateStore, WorldSource> source,
+            boolean keepSource, Runnable rejected) {
+        var creation = new Creation(id, rejected);
+        creation.materialize(purpose, owner, map, publication, staging, source, keepSource);
+        return creation;
+    }
+
+    CompletableFuture<RuntimeMap> deliver(RuntimeCreation creation) {
+        var delivered = new CompletableFuture<RuntimeMap>();
+        delivered.whenComplete((ignored, failure) -> {
+            if (delivered.isCancelled()) server.execute(creation::cancel);
+        });
+        creation.result().whenCompleteAsync((result, failure) -> {
+            if (failure != null) delivered.completeExceptionally(failure);
+            else if (delivered.isCancelled()) creation.cancel();
+            else {
+                try {
+                    var claimed = creation.take();
+                    if (!delivered.complete(claimed)) retire.apply(claimed);
+                } catch (RuntimeException rejected) {
+                    delivered.completeExceptionally(rejected);
+                }
+            }
+        }, server);
+        return delivered;
+    }
+
+    void cancelAll() {
+        for (var creation : List.copyOf(active)) creation.cancel();
+    }
+
+    boolean settled() {
+        active.removeIf(creation -> {
+            if (creation.settled.state() != java.util.concurrent.Future.State.SUCCESS) return false;
+            if (!creation.attached) work.forget(creation.id);
+            return true;
+        });
+        return active.isEmpty();
+    }
+
+    private final class Creation implements RuntimeCreation {
+        private final String id;
+        private final Runnable rejected;
+        private final CompletableFuture<RuntimeMap> result = new CompletableFuture<>();
+        private final CompletableFuture<Void> workersFinished = new CompletableFuture<>();
+        private final CompletableFuture<Void> quiesced = new CompletableFuture<>();
+        private final CompletableFuture<Void> cloneSettled = new CompletableFuture<>();
+        private final CompletableFuture<Void> ownerFinished = new CompletableFuture<>();
+        private final CompletableFuture<Void> settled = CompletableFuture.allOf(quiesced, cloneSettled, ownerFinished);
+        private final List<CompletableFuture<Void>> cleanup = Collections.synchronizedList(new ArrayList<>());
+        private OwnerResultMailbox<ResolvedMatchSource> materialization;
+        private ResolvedMatchSource source;
+        private RuntimeMap runtime;
+        private boolean attached;
+        private boolean taken;
+        private boolean cancelled;
+
+        Creation(String id, Runnable rejected) {
+            this.id = id;
+            this.rejected = rejected;
+            work.retain(id, this, quiesced);
+            active.add(this);
+        }
+
+        void verifyTemplate(WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource.Template template) {
+            backend.templateStateAsync(template.templateId(), template.revision(), template.allowLegacyEditor())
+                .whenCompleteAsync((state, failure) -> {
+                    if (cancelled || failure != null || state == WorldState.FAILED || state == WorldState.UNAVAILABLE) {
+                        cloneSettled.complete(null);
+                        if (cancelled) failure = new CancellationException("Runtime creation cancelled");
+                        if (failure == null) failure = VeiledOperationException.translated("error.veiled.map.missing_template",
+                            map.id(), template.templateId() + "@" + template.revision());
+                        finish(null, failure, false, null);
+                    } else if (state == WorldState.PENDING) {
+                        verifyTemplate(purpose, owner, map, template);
+                    } else {
+                        acquire(purpose, owner, map, template, false);
+                    }
+                }, server);
+        }
+
+        void materialize(WorldPurpose purpose, UUID owner, MapDefinition map, PublishedMatchSource publication,
+                Path staging, Function<WorldTemplateStore, WorldSource> worldSource, boolean keepSource) {
+            var cancellation = new IoCancellation();
+            var submitted = artifactIo.submitCancellable(() -> publication.materialize(staging, cancellation,
+                resource -> cleanup.add(residency.retireCleanupTracked(resource))), cancellation::request, this::discardSource);
+            var mailbox = new OwnerResultMailbox<>(submitted, this::discardSource);
+            materialization = mailbox;
+            mailbox.workerReturned().thenApplyAsync(ignored -> mailbox.takeAfterWorkerReturned(), server)
+                .thenCompose(offered -> mailbox.settled().thenApply(ignored -> offered))
+                .whenCompleteAsync((offered, failure) -> {
+                    Throwable mailboxFailure = failure;
+                    if (failure == null && offered != null) {
+                        failure = offered.failure();
+                        source = offered.value();
+                    }
+                    materialization = null;
+                    if (failure != null || cancelled || offered == null) {
+                        cloneSettled.complete(null);
+                        finish(null, failure == null ? new CancellationException("Runtime creation cancelled") : failure,
+                            false, mailboxFailure);
+                        return;
+                    }
+                    try {
+                        acquire(purpose, owner, map, worldSource.apply(source.templates()), keepSource);
+                    } catch (RuntimeException invalidSource) {
+                        cloneSettled.complete(null);
+                        finish(null, invalidSource, false, null);
+                    }
+                }, server);
+        }
+
+        void acquire(WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource worldSource, boolean keepSource) {
+            try {
+                var clone = acquisition.acquireOwned(id, purpose, owner, map, worldSource, ignored -> {});
+                clone.settled().whenComplete((ignored, failure) -> complete(cloneSettled, failure));
+                clone.result().whenComplete((runtime, failure) -> clone.quiesced()
+                    .whenCompleteAsync((ignored, workFailure) -> finish(runtime, failure, keepSource, workFailure), server));
+            } catch (RuntimeException failure) {
+                cloneSettled.complete(null);
+                finish(null, failure, false, null);
+            }
+        }
+
+        private void discardSource(ResolvedMatchSource unclaimed) {
+            cleanup.add(residency.retireSourceTracked(unclaimed));
+        }
+
+        private void finish(RuntimeMap completed, Throwable failure, boolean keepSource, Throwable workFailure) {
+            complete(workersFinished, workFailure);
+            attached = completed != null;
+            runtime = completed;
+            if (failure == null) failure = workFailure;
+            try {
+                if (source != null) {
+                    if (keepSource && attached) {
+                        if (runtimeSources.putIfAbsent(id, source) != null)
+                            throw new IllegalStateException("Runtime source already attached: " + id);
+                    } else {
+                        discardSource(source);
+                    }
+                    source = null;
+                }
+                if (runtime == null) rejected.run();
+            } catch (RuntimeException cleanupFailure) {
+                cleanup.add(CompletableFuture.failedFuture(cleanupFailure));
+                if (failure == null) failure = cleanupFailure;
+                else failure.addSuppressed(cleanupFailure);
+            }
+            cleanup.add(workersFinished);
+            CompletableFuture.allOf(cleanup.toArray(CompletableFuture[]::new))
+                .whenComplete((ignored, cleanupFailure) -> complete(quiesced, cleanupFailure));
+
+            if (failure != null) result.completeExceptionally(failure);
+            else if (cancelled) result.completeExceptionally(new CancellationException("Runtime creation cancelled"));
+            else result.complete(runtime);
+            if (runtime == null) ownerFinished.complete(null);
+            else if (cancelled || failure != null) retireUnclaimed();
+        }
+
+        @Override public String runtimeId() { return id; }
+        @Override public CompletableFuture<RuntimeMap> result() { return result.copy(); }
+        @Override public CompletableFuture<Void> workersFinished() { return workersFinished.copy(); }
+        @Override public CompletableFuture<Void> quiesced() { return quiesced.copy(); }
+        @Override public CompletableFuture<Void> settled() { return settled.copy(); }
+        @Override public java.util.concurrent.Future.State settlementState() { return settled.state(); }
+
+        @Override public RuntimeMap take() {
+            if (!server.isSameThread()) throw new IllegalStateException("Runtime creation requires the server thread");
+            if (cancelled || taken || !result.isDone()) throw new IllegalStateException("Runtime cannot be taken: " + id);
+            var claimed = result.join();
+            taken = true;
+            runtime = null;
+            ownerFinished.complete(null);
+            return claimed;
+        }
+
+        @Override public void cancel() {
+            if (!server.isSameThread()) throw new IllegalStateException("Runtime creation requires the server thread");
+            if (taken || cancelled) return;
+            cancelled = true;
+            if (materialization != null) materialization.close();
+            backend.cancelClone(id);
+            result.completeExceptionally(new CancellationException("Runtime creation cancelled"));
+            if (runtime != null) retireUnclaimed();
+        }
+
+        private void retireUnclaimed() {
+            try {
+                var receipt = retire.apply(runtime);
+                runtime = null;
+                receipt.whenComplete((ignored, failure) -> complete(ownerFinished, failure));
+            } catch (RuntimeException failure) {
+                ownerFinished.completeExceptionally(failure);
+            }
+        }
+    }
+
+    private static void complete(CompletableFuture<Void> receipt, Throwable failure) {
+        if (failure == null) receipt.complete(null);
+        else receipt.completeExceptionally(failure);
+    }
+}

@@ -49,6 +49,9 @@ final class LobbyReleaseCodecTest {
         var document = LobbyReleaseCodec.decode("legacy-prices", bytes);
         assertArrayEquals(bytes, document.bytes());
         assertEquals("lobby", document.release().definition().id());
+
+        products(source).getAsJsonObject("notebook").addProperty("kind", "INSTANT_DEVELOPER");
+        assertRejectedUnchanged(source.toString());
     }
 
     @Test void unknownPriceFieldsAndInexactIntegersAreRejected() throws IOException {

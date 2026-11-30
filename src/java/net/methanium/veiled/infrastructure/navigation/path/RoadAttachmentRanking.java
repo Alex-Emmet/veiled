@@ -42,10 +42,9 @@ final class RoadAttachmentRanking {
 
         var points = List.copyOf(targets.keySet());
         int budget = Math.min(remaining, work.remaining());
-        var probe = new PathWork(budget);
+        var probe = work.slice(budget);
         var result = local.advance(points, probe, false, upperBound);
         int used = budget - probe.remaining();
-        work.spend(used);
         remaining -= used;
         if (result instanceof LocalConnectorSearch.Step.AwaitingPage
                 || remaining == 0 && result instanceof LocalConnectorSearch.Step.Incomplete) {

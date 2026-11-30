@@ -152,25 +152,27 @@ final class RuntimeArtifactResidency {
     int loadCount() { return loads.size(); }
 
     void retireSource(ResolvedMatchSource source) {
+        retireSourceTracked(source);
+    }
+
+    CompletableFuture<Void> retireSourceTracked(ResolvedMatchSource source) {
         var definition = source.definition();
         var key = new Key(source.namespace(), definition.worldTemplateId(), definition.artifactRevision(), "", "", "");
-        discardOwned(key, new LoadedArtifacts(null, null, null, false, source::close, null, null, null));
+        return discardOwnedTracked(key, new LoadedArtifacts(null, null, null, false, source::close, null, null, null));
     }
 
     void retireCleanup(AutoCloseable resource) {
-        discardOwned(COMPILER_CLEANUP, new LoadedArtifacts(null, null, null, false, () -> {
+        retireCleanupTracked(resource);
+    }
+
+    CompletableFuture<Void> retireCleanupTracked(AutoCloseable resource) {
+        return discardOwnedTracked(COMPILER_CLEANUP, new LoadedArtifacts(null, null, null, false, () -> {
             try {
                 resource.close();
             } catch (Exception failure) {
                 throw new IllegalStateException("Compiler resource cleanup incomplete", failure);
             }
         }, null, null, null));
-    }
-
-    <T> CompletableFuture<T> trackSourceHandoff(CompletableFuture<T> handoff) {
-        pendingDeliveries.incrementAndGet();
-        handoff.whenComplete((result, failure) -> pendingDeliveries.decrementAndGet());
-        return handoff.copy();
     }
 
     Callable<LoadedArtifacts> lobbyRead(RuntimeMap runtime, LobbyRelease release,
@@ -456,7 +458,11 @@ final class RuntimeArtifactResidency {
     }
 
     private void discardOwned(Key key, LoadedArtifacts loaded) {
-        artifacts.discardOwned(key, loaded, weight(loaded), loaded::close);
+        discardOwnedTracked(key, loaded);
+    }
+
+    private CompletableFuture<Void> discardOwnedTracked(Key key, LoadedArtifacts loaded) {
+        return artifacts.discardOwnedTracked(key, loaded, weight(loaded), loaded::close);
     }
 
     private static ArtifactResidency.Weight weight(LoadedArtifacts loaded) {

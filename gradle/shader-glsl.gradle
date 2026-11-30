@@ -88,12 +88,18 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         [VEILED_LOCAL_FOG: 1, VEILED_FOG_SHADOWS: 1, VEILED_CONTACT_SHADOWS: 1, LPV_SIZE: 64, SHADOW_FILTER_QUALITY: 2])
     withOverrides('VEILED_MAP/direct/gl460/volume48', profiles.VEILED_MAP, [VEILED_DIRECT_BLOCK_LIGHTS: true],
         full, [LPV_SIZE: 48])
+    withOverrides('VEILED_MAP/reflection/gl460/depth4', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true], full, [REFLECTION_DEPTH: 4, REFLECTION_WORK: 192])
     withOverrides('VEILED_MAP/bloom/gl460', profiles.VEILED_MAP, [VEILED_FILTERED_BLOOM: true], full,
         [VEILED_RENDER_DEBUG: 20])
     withOverrides('BASE/bloom/gl330/18-targets', profiles.BASE, [VEILED_FILTERED_BLOOM: true], lowTargets,
         [VEILED_CONTACT_SHADOWS: 1, VEILED_RENDER_DEBUG: 12, SHADOW_FILTER_QUALITY: 0])
-    withOverrides('VEILED_MAP/layered/gl460/offline-only', profiles.VEILED_MAP,
-        [VEILED_LAYERED_ATMOSPHERE: true], full, [VEILED_AUDITED_FORWARD_ROUTES: 1])
+    withOverrides('VEILED_MAP/layered/gl460', profiles.VEILED_MAP,
+        [VEILED_LAYERED_ATMOSPHERE: true], full, [:])
+    withOverrides('BASE/layered/gl330', profiles.BASE,
+        [VEILED_LAYERED_ATMOSPHERE: true], lowTargets, [:])
+    withOverrides('BASE/layered/gl330/no-blending', profiles.BASE,
+        [VEILED_LAYERED_ATMOSPHERE: true], noImages, [:])
 
     def programs = shaders.listFiles().findAll { it.name ==~ /.+\.(?:vsh|fsh|csh)/ }
         .groupBy { it.name.substring(0, it.name.lastIndexOf('.')) }
@@ -106,7 +112,6 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
             Map abi = [MC_GLSL_VERSION: environment.version, MAX_COLOR_BUFFERS: environment.targets]
             stages.each { key, value -> abi["MC_RENDER_STAGE_${key}".toString()] = value }
             environment.features.each { abi["IRIS_FEATURE_${it}".toString()] = 1 }
-            if (testCase.macros?.containsKey('VEILED_AUDITED_FORWARD_ROUTES')) abi.VEILED_AUDITED_FORWARD_ROUTES = 1
             Map selectedNumeric = numeric.collectEntries { name, entry ->
                 int value = (testCase.macros ?: [:]).getOrDefault(name, entry.value)
                 if (!entry.allowed.contains(value)) throw new GradleException("Unsupported ${name}: ${value}")

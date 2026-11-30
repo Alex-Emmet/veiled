@@ -26,7 +26,7 @@ public final class AcousticStartupGameTests {
         var grid = new net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid(-1, 1, 80, 80, -1, 1);
         manager.acousticArtifacts.save(id, 1, new net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology(grid,
             net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder.buildAll(grid), List.of(), List.of()));
-        EditorWorldTestFixture.prepare(manager, id, UUID.randomUUID(), 1).thenCompose(editor -> {
+        MapWorldTestFixture.prepare(manager, id, UUID.randomUUID(), 1).thenCompose(editor -> {
                 manager.worldHost.publishEditorWorld(editor, map);
                 manager.worldHost.release(editor);
                 return manager.worldHost.createMatchWorldAsync(map, MatchId.create());
@@ -73,7 +73,7 @@ public final class AcousticStartupGameTests {
     public void invalidHouseRejectsSessionAndReleasesFailedMatchClone(GameTestHelper helper) {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         String id = "invalid_acoustic_" + UUID.randomUUID().toString().replace("-", "");
-        EditorWorldTestFixture.prepare(manager, id, UUID.randomUUID(), 3)
+        MapWorldTestFixture.prepare(manager, id, UUID.randomUUID(), 3)
             .whenComplete((editor, failure) -> helper.runAfterDelay(1, () -> {
                 try {
                     if (failure != null) throw new IllegalStateException("Editor preparation failed", failure);

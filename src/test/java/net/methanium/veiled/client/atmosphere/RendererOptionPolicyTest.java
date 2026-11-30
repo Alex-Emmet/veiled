@@ -9,6 +9,16 @@ import org.junit.jupiter.api.Test;
 
 class RendererOptionPolicyTest {
     @Test
+    void directLightingRequiresTheOpticalBridgeAndWorkingLpv() {
+        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true);
+        var incompatible = RendererOptionPolicy.resolve(requested, null, null, true, "no optical upload");
+        assertEquals(Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", false), incompatible.effective());
+        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true, null).effective());
+        assertFalse(RendererOptionPolicy.resolve(requested, null, "no LPV", true, null)
+            .effective().get("VEILED_DIRECT_BLOCK_LIGHTS"));
+    }
+
+    @Test
     void imageAndBlendingFallbacksKeepTheOtherFeature() {
         var requested = Map.of("VEILED_LPV", true, "VEILED_TAA", true);
         var noImages = RendererOptionPolicy.resolve(requested, null, "no images", true);
@@ -17,6 +27,14 @@ class RendererOptionPolicyTest {
         var noBlending = RendererOptionPolicy.resolve(requested, null, null, false);
         assertEquals(Map.of("VEILED_LPV", true, "VEILED_TAA", false), noBlending.effective());
         assertEquals(requested, noBlending.requested());
+    }
+
+    @Test
+    void layeredAtmosphereCanRunWithoutTaaWhenBlendingIsAvailable() {
+        var requested = Map.of("VEILED_LAYERED_ATMOSPHERE", true, "VEILED_TAA", false);
+        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true).effective());
+        assertFalse(RendererOptionPolicy.resolve(requested, null, null, false)
+            .effective().get("VEILED_LAYERED_ATMOSPHERE"));
     }
 
     @Test

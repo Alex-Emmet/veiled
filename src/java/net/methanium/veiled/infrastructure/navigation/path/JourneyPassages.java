@@ -62,7 +62,7 @@ final class JourneyPassages implements Closeable {
             (flags & 2) != 0, firstPiece);
     }
 
-    Set<PathAssetKey> requestedGeometry(PathGraphAccess assets, long index, long chunk) throws IOException {
+    Set<PathAssetKey> requestedGeometry(PathGraphAccess assets, long index, long chunk, Runnable checkpoint) throws IOException {
         var requests = new LinkedHashSet<PathAssetKey>();
         var passage = get(index);
         requests.add(passage.key(chunk));
@@ -70,7 +70,7 @@ final class JourneyPassages implements Closeable {
         int remaining = RoadPages.REQUEST_BATCH_SIZE - 1;
         for (long ordinal = chunk + 1; remaining > 0; ordinal = passage.firstChunk()) {
             while (ordinal < passage.chunks() && remaining > 0) {
-                RoadPages.requestIfMissing(assets, requests, passage.key(ordinal++));
+                RoadPages.requestIfMissing(assets, requests, passage.key(ordinal++), checkpoint);
                 remaining--;
             }
             if (remaining == 0 || ++index == size) break;

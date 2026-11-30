@@ -15,6 +15,7 @@ import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeo
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.search.AStarPathfinder;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchController;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
@@ -24,6 +25,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class ClientRouteRepair {
+    static final double REJOIN_DISTANCE_SQUARED = .75 * .75;
+
+    record Rejoined(NavigationRoute route, NavigationRouteProgress progress, ClientRoutePlayback.Join connection) {}
+
     private static final int NODES_PER_TICK = 24;
     private record Job(AStarPathfinder.Rejoin search, NavigationAccounting.Charge charge, NavigationWorkLeases leases) {}
 
@@ -40,11 +45,24 @@ final class ClientRouteRepair {
     }
 
     boolean active() { return job != null; }
-    ClientRoutePlayback.Join rejoin(Minecraft client, ClientRoutePlayback playback, Vec3 position, String dimension,
-            Set<BlockPos> blocked) {
+    Rejoined rejoin(Minecraft client, ClientRoutePlayback playback, Vec3 position, String dimension,
+            Set<BlockPos> blocked, java.util.function.Supplier<NavigationSeedGeometry> sample) {
+        var join = connect(client, playback, position, dimension, blocked, sample);
+        if (join == null) return null;
+        var route = playback.splice(join);
+        var progress = new NavigationRouteProgress();
+        progress.update(route, position);
+        if (progress.distanceSquared() > REJOIN_DISTANCE_SQUARED
+                || !join.direct() && !ClientRouteConnectors.clear(client, route, progress, position, dimension, blocked, sample.get()))
+            return null;
+        return new Rejoined(route, progress, join);
+    }
+
+    private ClientRoutePlayback.Join connect(Minecraft client, ClientRoutePlayback playback, Vec3 position, String dimension,
+            Set<BlockPos> blocked, java.util.function.Supplier<NavigationSeedGeometry> sample) {
         if (job == null) {
             started = System.nanoTime();
-            var geometry = ClientNavigationObstacleTracker.seedGeometry(client.level, client.player.blockPosition());
+            var geometry = sample.get();
             var boundary = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), dimension);
             var validator = new NavigationSeedValidator(position, ClientRouteConnectors.climbing(client), geometry, boundary, blocked);
             var join = playback.directRejoin(position, validator);
@@ -80,7 +98,7 @@ final class ClientRouteRepair {
         if (result != null || searches.searching()) return;
         var current = job;
         searchWait.resume(System.nanoTime(), PerformanceRegistry.shared);
-        searches.request(() -> current.search().advance(NODES_PER_TICK), route -> {
+        searches.request(checkpoint -> current.search().advance(NODES_PER_TICK, checkpoint), route -> {
             current.charge().resize(current.search().retainedUnits());
             result = route;
             if (route == null) searchWait.pause(PerformanceStage.NAVIGATION_REJOIN_RESUBMIT_WAIT, System.nanoTime());

@@ -9,9 +9,24 @@ public interface PathGraphAccess {
     Asset<PathCatalogue> catalogue();
     Asset<List<CompiledPathPiece>> chunk(PathAssetKey key);
 
+    default Asset<PathCatalogue> catalogue(Runnable checkpoint) {
+        checkpoint.run();
+        return catalogue();
+    }
+
+    default Asset<List<CompiledPathPiece>> chunk(PathAssetKey key, Runnable checkpoint) {
+        checkpoint.run();
+        return chunk(key);
+    }
+
     default boolean pagedRoads() { return false; }
     default Asset<RoadIndex.Page> page(RoadAssetKey key) {
         throw new UnsupportedOperationException("Historical authored navigation has no road index pages");
+    }
+
+    default Asset<RoadIndex.Page> page(RoadAssetKey key, Runnable checkpoint) {
+        checkpoint.run();
+        return page(key);
     }
 
     sealed interface Asset<T> {

@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.game.items.item.model.ItemKind;
-import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.MatchItem;
 import net.methanium.veiled.game.session.random.RandomDomain;
 import net.methanium.veiled.game.session.state.GameSession;
@@ -14,7 +13,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.infrastructure.voice.DeviceVoiceRouting;
 import net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot;
-import net.methanium.veiled.item.VeiledItems;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.item.ItemStackAdapter;
 import net.methanium.veiled.server.item.physical.MatchPhysicalAccess;
@@ -26,7 +24,6 @@ import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.HitResult;
@@ -292,11 +289,7 @@ public final class MatchAudioDevices {
     }
 
     public static MatchItem held(ServerPlayer player, InteractionHand hand, GameSession session, ItemKind kind) {
-        var stack = player.getItemInHand(hand);
-        if (VeiledItems.kind(stack.getItem()) != kind) return null;
-        int slot = hand == InteractionHand.MAIN_HAND ? player.getInventory().getSelectedSlot() : Inventory.SLOT_OFFHAND;
-        var item = new ItemStackAdapter().validate(stack, session.matchId().value(), session.items());
-        return item != null && item.location().equals(new ItemLocation.Held(player.getUUID(), slot)) ? item : null;
+        return new ItemStackAdapter().held(player, hand, kind, session.matchId().value(), session.items());
     }
 
     public static void feedback(ServerPlayer player, String key, Object... args) {

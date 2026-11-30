@@ -6,9 +6,13 @@ import net.methanium.veiled.game.items.item.transaction.*;
 import java.util.UUID;
 import net.methanium.veiled.game.items.item.definitions.ItemDefinitionRegistry;
 import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.transaction.ItemService;
 import net.methanium.veiled.game.items.item.model.MatchItem;
 import net.methanium.veiled.item.VeiledItems;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 
 public final class ItemStackAdapter {
@@ -40,6 +44,15 @@ public final class ItemStackAdapter {
     public MatchItem validate(ItemStack stack, UUID matchId, ItemService items) {
         IdentityResult result = inspectCurrent(stack, matchId, items);
         return result.identity() == StackIdentity.MATCH_ITEM ? result.item() : null;
+    }
+
+    public MatchItem held(ServerPlayer player, InteractionHand hand, ItemKind kind, UUID matchId, ItemService items) {
+        var stack = player.getItemInHand(hand);
+        if (VeiledItems.kind(stack.getItem()) != kind) return null;
+
+        int slot = hand == InteractionHand.MAIN_HAND ? player.getInventory().getSelectedSlot() : Inventory.SLOT_OFFHAND;
+        var item = validate(stack, matchId, items);
+        return item != null && item.location().equals(new ItemLocation.Held(player.getUUID(), slot)) ? item : null;
     }
 
     public IdentityResult inspect(ItemStack stack, UUID matchId, ItemService items) {

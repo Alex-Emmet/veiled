@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
 import java.util.Set;
+import java.util.LinkedHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
@@ -13,6 +14,7 @@ public final class PreparedChunkLease {
     private final LongConsumer releaseTicket;
     private final Consumer<PreparedChunkLease> retire;
     private final CompletableFuture<Void> released = new CompletableFuture<>();
+    private final LinkedHashMap<Long, Runnable> partial = new LinkedHashMap<>();
     private Set<Long> retained;
     private java.util.Iterator<Long> cursor;
     private Long retry;
@@ -58,9 +60,27 @@ public final class PreparedChunkLease {
         releasedChunks = Math.incrementExact(releasedChunks);
     }
 
+    void retireChunk(long packed, Runnable acknowledged) {
+        requireOwner();
+        if (!chunks.contains(packed) || partial.putIfAbsent(packed, acknowledged) != null)
+            throw new IllegalStateException("Chunk is not available for retirement: " + packed);
+        retire.accept(this);
+    }
+
     int retire(int allowance) {
         requireOwner();
         int examined = 0;
+        while (examined < allowance && cursor == null && !partial.isEmpty()) {
+            var entry = partial.firstEntry();
+            examined++;
+            try {
+                releaseChunk(entry.getKey());
+            } catch (RuntimeException failure) {
+                return examined;
+            }
+            partial.pollFirstEntry();
+            entry.getValue().run();
+        }
         while (examined < allowance && cursor != null) {
             if (retry == null) {
                 if (!cursor.hasNext()) {
@@ -76,13 +96,15 @@ public final class PreparedChunkLease {
                 catch (RuntimeException failure) { return examined; }
                 cursor.remove();
                 releasedChunks = Math.incrementExact(releasedChunks);
+                var acknowledged = partial.remove(retry);
+                if (acknowledged != null) acknowledged.run();
             }
             retry = null;
         }
         return examined;
     }
 
-    boolean retiring() { return cursor != null; }
+    boolean retiring() { return cursor != null || !partial.isEmpty(); }
 
     private void requireOwner() {
         if (!level.getServer().isSameThread())

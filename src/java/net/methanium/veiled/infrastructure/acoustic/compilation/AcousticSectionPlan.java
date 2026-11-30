@@ -30,18 +30,27 @@ public final class AcousticSectionPlan {
         }
 
         public Key advance() {
+            return advance(peek());
+        }
+
+        Key advance(Key key) {
             if (complete) throw new IllegalStateException("Section cursor is complete");
-            if (y == minY && !area.intersectsChunk(x, z)) {
+            if (key == null) {
                 advanceProgress(maxY - minY + 1L);
                 nextColumn();
                 return null;
             }
-            var key = new Key(x, y, z);
             advanceProgress(1);
             if (y == maxY) nextColumn();
             else y++;
             return key;
         }
+
+        Key peek() {
+            return y == minY && !area.intersectsChunk(x, z) ? null : new Key(x, y, z);
+        }
+
+        boolean lastInColumn() { return y == maxY; }
 
         private void advanceProgress(long sections) {
             processed = processed > Long.MAX_VALUE - sections ? Long.MAX_VALUE : processed + sections;

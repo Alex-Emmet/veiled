@@ -41,11 +41,11 @@ final class PhysicalRouteWitness implements Closeable {
     }
 
     void append(NavigationNodeRef source, NavigationNodeRef target, TraversalType traversal,
-            List<Vec3> points, List<BlockPos> portals) throws IOException {
+            List<Vec3> points, List<BlockPos> portals, Runnable checkpoint) throws IOException {
         if (sealed) throw new IllegalStateException("Physical witness is sealed");
         if (points.isEmpty() || points.size() > NavigationRoute.MAX_WAYPOINTS || portals.size() > 16)
             throw new IOException("Invalid physical witness passage");
-        PagedNavigationPlanner.checkpoint();
+        checkpoint.run();
         file.seek(writeOffset);
         writeRef(source);
         writeRef(target);
@@ -53,7 +53,10 @@ final class PhysicalRouteWitness implements Closeable {
         file.writeInt(points.size());
         file.writeInt(portals.size());
         writePoint(end);
-        for (var point : points) writePoint(point);
+        for (var point : points) {
+            checkpoint.run();
+            writePoint(point);
+        }
         for (var portal : portals) file.writeLong(portal.asLong());
         long nextOffset = file.getFilePointer();
         long nextRecords = Math.incrementExact(records);
@@ -62,19 +65,19 @@ final class PhysicalRouteWitness implements Closeable {
         records = nextRecords;
     }
 
-    void append(NavigationNodeRef source, NavigationPage.Arc arc) throws IOException {
-        append(source, arc.target(), arc.traversal(), arc.passage(), arc.portals());
+    void append(NavigationNodeRef source, NavigationPage.Arc arc, Runnable checkpoint) throws IOException {
+        append(source, arc.target(), arc.traversal(), arc.passage(), arc.portals(), checkpoint);
     }
 
     void seal() { sealed = true; }
     long retainedUnits() { return 1L + (display == null ? 0 : display.retainedUnits()) + (passage == null ? 0 : passage.points().size()); }
 
-    RouteWindow advance(RouteWindow previous, int budget) throws IOException {
+    RouteWindow advance(RouteWindow previous, int budget, NavigationDeadline deadline) throws IOException {
         if (!sealed) throw new IllegalStateException("Physical witness is not sealed");
         if (previous != preceding) throw new IllegalArgumentException("Stale physical witness window");
         if (display == null) display = new RouteWindowBuilder(origin, previous);
-        for (int work = 0; work < budget; work++) {
-            PagedNavigationPlanner.checkpoint();
+        for (int work = 0; work < budget && deadline.canStartStep(); work++) {
+            deadline.recordWork(1);
             if (passage == null) {
                 if (readRecords == records) return finish(true);
                 file.seek(readOffset);
@@ -86,7 +89,10 @@ final class PhysicalRouteWitness implements Closeable {
                     throw new IOException("Invalid physical witness record");
                 if (!readPoint().equals(display.end())) throw new IOException("Discontinuous physical witness");
                 var points = new ArrayList<Vec3>(count);
-                for (int i = 0; i < count; i++) points.add(readPoint());
+                for (int i = 0; i < count; i++) {
+                    deadline.checkpoint().run();
+                    points.add(readPoint());
+                }
                 for (int i = 0; i < portals; i++) file.readLong();
                 readOffset = file.getFilePointer();
                 readRecords = Math.incrementExact(readRecords);

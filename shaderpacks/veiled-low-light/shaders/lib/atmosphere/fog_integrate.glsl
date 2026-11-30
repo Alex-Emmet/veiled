@@ -7,6 +7,7 @@
 #include "/lib/atmosphere/endpoint.glsl"
 #include "/lib/pipeline/coordinates.glsl"
 #include "/lib/localLight.glsl"
+uniform ivec2 eyeBrightness;
 #ifdef VEILED_CLOUD_SHADOWS
 #include "/lib/cloudShadow.glsl"
 #endif
@@ -88,15 +89,15 @@ FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
     float localExtinction = extinction * fogDensityAtHeight(camera.y);
 
     vec3 sky = skyIrradiance();
-    float skyAccess = cameraSkylight();
-    float localAccess = clamp(float(eyeBrightnessSmooth.x) / 240.0, 0.0, 1.0);
+    float skyAccess = eyeBrightness.y > 0 ? cameraSkylight() : 0.0;
+    float localAccess = eyeBrightness.x > 0 ? clamp(float(eyeBrightnessSmooth.x) / 240.0, 0.0, 1.0) : 0.0;
     bool lunar;
     vec3 skyDirection = skyLightDirection(lunar);
     vec3 worldLight = worldDirectionFromView(skyDirection);
     float towardLight = max(dot(direction, skyDirection), 0.0);
     float phase = lunar ? 0.025 + 0.72 * pow(towardLight, 15.0)
         : 0.085 + 0.47 * pow(towardLight, 9.0);
-    vec3 ambient = sky * (0.020 + 0.10 * skyAccess);
+    vec3 ambient = sky * (0.120 * skyAccess);
     ambient += blockLightColor * 0.035 * pow(localAccess, 2.0);
 
 #ifdef VEILED_CLOUD_SHADOWS
@@ -107,7 +108,7 @@ FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
     bool hasDirectLight = hasSkylight && directional.g > 0.0;
 #ifndef VEILED_FOG_SHADOWS
     if (hasDirectLight) {
-        directional *= (0.28 + 0.72 * skyAccess) * skyShaftVisibility(skyDirection, endpoint.fullUv);
+        directional *= skyAccess * skyShaftVisibility(skyDirection, endpoint.fullUv);
     }
 #endif
 
@@ -135,7 +136,7 @@ FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
             const float lightTransmission = 1.0;
 #endif
             vec3 playerPosition = playerPointFromView(vec3(0.0)) + worldPath * at;
-            float visibility = fogShadowVisibility(shadowOrigin + shadowPath * at, playerPosition);
+            float visibility = fogShadowVisibility(shadowOrigin + shadowPath * at, playerPosition, skyAccess);
             shafts += (transmission - nextTransmission) * directional * visibility * lightTransmission;
             transmission = nextTransmission;
         }

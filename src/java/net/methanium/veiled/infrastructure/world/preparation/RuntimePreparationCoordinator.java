@@ -1,35 +1,43 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
-import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
-import net.methanium.veiled.infrastructure.world.WorldLease;
-import net.methanium.veiled.infrastructure.world.WorldPurpose;
-import net.methanium.veiled.infrastructure.world.runtime.RoomBorderCleanupJob;
-import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
-
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import java.util.function.LongSupplier;
-import net.methanium.veiled.map.runtime.RuntimeMap;
+
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticPageKey;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
+import net.methanium.veiled.infrastructure.world.WorldLease;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
+import net.methanium.veiled.infrastructure.world.runtime.RoomBorderCleanupJob;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
-import net.methanium.veiled.server.lobby.LobbyRelease;
-import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
-import net.methanium.veiled.server.spatial.VoiceContributionSink;
-import net.methanium.veiled.spatial.SpatialContextId;
-import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.position.RuntimePositionPlanBuilder;
 import net.methanium.veiled.position.boundary.BoundaryCompiler;
 import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.CompiledBoundaryVolume;
+import net.methanium.veiled.server.lobby.LobbyRelease;
+import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
 import net.methanium.veiled.server.spatial.PlayerMovementPlan;
+import net.methanium.veiled.server.spatial.VoiceContributionSink;
+import net.methanium.veiled.spatial.SpatialContextId;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.ChunkPos;
 
 final class RuntimePreparationCoordinator {
     private static final class State {
@@ -38,6 +46,7 @@ final class RuntimePreparationCoordinator {
         MatchChunkPreparation match;
         MatchChunkPreparation prefetch;
         RoomBorderCleanupJob cleanup;
+        TemplateBorderCursor templateBorders;
         MatchPortalGeometryValidator.Job portalValidation;
         java.util.function.Consumer<MatchPreparationProgress> progress;
         Runnable acousticPreparation;
@@ -48,8 +57,56 @@ final class RuntimePreparationCoordinator {
             retiredChunks = retiredChunks == null ? receipt : CompletableFuture.allOf(retiredChunks, receipt);
         }
 
-        boolean chunksRetired() { return retiredChunks == null || retiredChunks.isDone(); }
+        boolean chunksRetired() {
+            if (retiredChunks == null) return true;
+            if (!retiredChunks.isDone()) return false;
+            retiredChunks.join();
+            return true;
+        }
     }
+    private static final class TemplateBorderCursor {
+        private static final int PAGES_PER_READ = 16;
+        private final AcousticTopology topology;
+        private final IoCancellation cancellation = new IoCancellation();
+        private long offset;
+
+        TemplateBorderCursor(AcousticTopology topology) {
+            this.topology = topology;
+        }
+
+        record Batch(List<BlockPos> positions, boolean complete) {}
+
+        void cancel() { cancellation.request(); }
+        void check() { cancellation.check(); }
+
+        Batch read() throws IOException {
+            var positions = new ArrayList<BlockPos>();
+            if (!topology.paged()) {
+                var borders = topology.roomBorderPositions();
+                cancellation.check();
+                if (offset == borders.size()) return new Batch(positions, true);
+                long column = ChunkPos.pack(borders.get((int) offset));
+                while (offset < borders.size() && positions.size() < AcousticPageKey.CELL_COUNT) {
+                    var position = borders.get((int) offset);
+                    if (ChunkPos.pack(position) != column) break;
+                    positions.add(position);
+                    offset++;
+                }
+                return new Batch(positions, offset == borders.size());
+            }
+
+            long pages = topology.pageCount();
+            for (int examined = 0; offset < pages && examined < PAGES_PER_READ && positions.isEmpty(); examined++) {
+                cancellation.check();
+                var page = topology.page(offset++);
+                for (int cell = 0; cell < AcousticPageKey.CELL_COUNT; cell++) {
+                    if (page.typeAt(cell) == AcousticCellType.ROOM_BORDER) positions.add(page.key().position(cell));
+                }
+            }
+            return new Batch(positions, offset == pages);
+        }
+    }
+
     private record MatchGeometry(RuntimePositionPlan positions, MatchPortalGeometryValidator.Plan portals,
             java.util.List<net.minecraft.core.BlockPos> borders, Set<Long> borderChunks, CompiledBoundaryVolume boundary) {}
 
@@ -88,8 +145,10 @@ final class RuntimePreparationCoordinator {
     private State state(RuntimeMap runtime) { return states.computeIfAbsent(runtime.runtimeId(), ignored -> new State()); }
     private void prune(String id, State state) {
         if (state.spatial == null && state.preparation == null && state.match == null && state.prefetch == null
-                && state.cleanup == null && state.portalValidation == null && state.progress == null && state.acousticPreparation == null
-                && state.chunksRetired()) states.remove(id, state);
+                && state.cleanup == null && state.templateBorders == null
+                && state.portalValidation == null && state.progress == null && state.acousticPreparation == null
+                && (state.retiredChunks == null || state.retiredChunks.state() == java.util.concurrent.Future.State.SUCCESS))
+            states.remove(id, state);
     }
     CompletableFuture<PreparedSpatialRuntime> prepareSpatialWorld(RuntimeMap runtime, LobbyRelease release,
             SpatialContextId contextId, VoiceContributionSink sink) {
@@ -130,7 +189,8 @@ final class RuntimePreparationCoordinator {
                 || !attempt.artifactCleanup().isDone()))
             throw new IllegalStateException("Primary lobby preparation is still settling");
         if (awaitSettlement) attempt.artifactCleanup().join();
-        owned.retainRetirement(owned.spatial.chunkSettlement());
+        owned.retainRetirement(CompletableFuture.allOf(attempt.workersFinished(), attempt.settled(),
+            attempt.artifactCleanup(), owned.spatial.chunkSettlement()));
         owned.spatial = null;
         prune(runtime.runtimeId(), owned);
     }
@@ -298,6 +358,7 @@ final class RuntimePreparationCoordinator {
     void releasePreparation(RuntimeMap runtime) {
         var owned = states.get(runtime.runtimeId());
         if (owned == null) return;
+        if (owned.templateBorders != null) owned.templateBorders.cancel();
         if (owned.cleanup != null) {
             owned.cleanup.cancel();
             owned.cleanup = null;
@@ -365,23 +426,67 @@ final class RuntimePreparationCoordinator {
         owned.progress = null;
         releasePreparation(runtime);
     }
-    CompletableFuture<Void> prepareTemplate(RuntimeMap runtime, net.methanium.veiled.map.model.MapDefinition definition,
+    CompletableFuture<Void> prepareTemplate(RuntimeMap runtime,
             net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology topology, java.util.function.Supplier<CompletableFuture<Void>> publish) {
-        var handle = preparation.prepareMatch(runtime.level(), definition);
-        var ready = registerPreparation(runtime, WorldPurpose.PREVIEW, handle);
+        requireLease(runtime, WorldPurpose.PREVIEW);
         var owned = state(runtime);
-        var planning = geometryTasks.submit(topology::roomBorderPositions);
-        // Emergency result cancellation must not release publication products still read by this worker.
-        var borders = planning.workerFinished().thenCompose(ignored -> planning.completion());
-        return ready.thenCombine(borders, (ignored, positions) -> positions).thenComposeAsync(positions -> {
+        if (owned.templateBorders != null || owned.preparation != null)
+            throw new IllegalStateException("Runtime already has preparation work: " + runtime.runtimeId());
+        var borders = new TemplateBorderCursor(topology);
+        owned.templateBorders = borders;
+        var cleaned = new CompletableFuture<Void>();
+        prepareTemplateBorders(runtime, owned, borders, cleaned);
+        return cleaned.thenComposeAsync(ignored -> {
+            borders.check();
+            requireLease(runtime, WorldPurpose.PREVIEW);
+            return publish.get();
+        }, server).whenCompleteAsync((ignored, failure) -> {
+            owned.templateBorders = null;
+            prune(runtime.runtimeId(), owned);
+        }, server).copy();
+    }
+
+    private void prepareTemplateBorders(RuntimeMap runtime, State owned, TemplateBorderCursor borders,
+            CompletableFuture<Void> completion) {
+        try {
+            borders.check();
+            var planning = geometryTasks.submit(borders::read);
+            var resolved = planning.workerFinished().thenCompose(ignored -> planning.completion());
+            resolved.thenComposeAsync(batch -> {
+                borders.check();
+                requireLease(runtime, WorldPurpose.PREVIEW);
+                return batch.positions().isEmpty() ? CompletableFuture.completedFuture(batch.complete())
+                    : cleanTemplateBorderColumn(runtime, owned, borders, batch).thenApply(ignored -> batch.complete());
+            }, server).whenCompleteAsync((complete, failure) -> {
+                if (failure != null) completion.completeExceptionally(failure);
+                else if (complete) completion.complete(null);
+                else prepareTemplateBorders(runtime, owned, borders, completion);
+            }, server);
+        } catch (RuntimeException | Error failure) {
+            completion.completeExceptionally(failure);
+        }
+    }
+
+    private CompletableFuture<Void> cleanTemplateBorderColumn(RuntimeMap runtime, State owned,
+            TemplateBorderCursor borders, TemplateBorderCursor.Batch batch) {
+        var center = ChunkPos.containing(batch.positions().getFirst());
+        var neighbors = new java.util.HashSet<Long>();
+        ChunkPos.rangeClosed(center, 1).forEach(chunk -> neighbors.add(chunk.pack()));
+        var handle = preparation.prepareRequiredChunks(runtime.level(), neighbors);
+        var retired = preparation.awaitStorageRetirement(runtime.level(), handle, neighbors);
+        var cleaned = registerPreparation(runtime, WorldPurpose.PREVIEW, handle).thenComposeAsync(ignored -> {
+            borders.check();
             requirePreparation(runtime, WorldPurpose.PREVIEW, owned, handle);
-            var cleanup = new RoomBorderCleanupJob(runtime.level(), positions);
+            var cleanup = new RoomBorderCleanupJob(runtime.level(), batch.positions());
             owned.cleanup = cleanup;
             return cleanup.future();
-        }, server).thenComposeAsync(ignored -> {
-            requirePreparation(runtime, WorldPurpose.PREVIEW, owned, handle);
-            return publish.get();
         }, server);
+        return cleaned.handleAsync((ignored, failure) -> {
+            if (owned.preparation == handle) owned.preparation = null;
+            handle.cancel();
+            return retired.thenCompose(settled -> failure == null
+                ? CompletableFuture.<Void>completedFuture(null) : CompletableFuture.<Void>failedFuture(failure));
+        }, server).thenCompose(receipt -> receipt);
     }
 
     private void requirePreparation(RuntimeMap runtime, WorldPurpose purpose, State owned, ChunkPreparationHandle handle) {
@@ -393,6 +498,7 @@ final class RuntimePreparationCoordinator {
     void beginShutdown() {
         spatialRuntimes.values().forEach(runtime -> runtime.chunks().cancelBackground());
         for (var owned : java.util.List.copyOf(states.values())) {
+            if (owned.templateBorders != null) owned.templateBorders.cancel();
             if (owned.spatial != null) owned.spatial.handle().cancel();
             if (owned.preparation != null) owned.preparation.cancel();
             if (owned.acousticReady != null) {
@@ -422,16 +528,9 @@ final class RuntimePreparationCoordinator {
         return geometryDrain.isDone();
     }
 
-    void awaitRelease(java.util.function.BooleanSupplier released) {
-        while (!released.getAsBoolean()) {
-            drainChunkSlice();
-            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
-        }
-    }
-
     boolean chunksRetired(String runtime) {
         var owned = states.get(runtime);
-        return owned == null || owned.chunksRetired();
+        return owned == null || owned.templateBorders == null && owned.chunksRetired();
     }
 
     void finishShutdown() {

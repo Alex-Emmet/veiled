@@ -4,7 +4,6 @@
 #include "/lib/pipeline/features.glsl"
 
 uniform sampler2D colortex0;
-uniform sampler2D colortex6;
 #if defined(VEILED_FILTERED_BLOOM_ACTIVE) && VEILED_RENDER_DEBUG >= 13
 #if VEILED_RENDER_DEBUG == 14
 uniform sampler2D colortex19;
@@ -27,6 +26,7 @@ uniform sampler2D colortex18;
 #endif
 #endif
 #include "/lib/pipeline/depth.glsl"
+#include "/lib/pipeline/hand_depth.glsl"
 uniform float frameTimeCounter;
 uniform float blindness;
 uniform float darknessFactor;
@@ -41,7 +41,7 @@ float grain(vec2 pixel, float time) {
 }
 
 void main() {
-    vec2 texel = 1.0 / vec2(textureSize(colortex6, 0));
+    vec2 texel = 1.0 / vec2(textureSize(colortex0, 0));
     vec2 sceneUv = clamp(uv + taaCurrentJitterUv(), texel * 0.5, 1.0 - texel * 0.5);
 #ifdef BLOOM_DEBUG_BUFFER
     vec4 glare = textureLod(BLOOM_DEBUG_BUFFER, sceneUv, 0.0);
@@ -52,13 +52,16 @@ void main() {
     fragColor = vec4(clamp(textureLod(colortex0, sceneUv, 0.0).rgb, 0.0, 1.0), 1.0);
     return;
 #endif
-    vec3 response = textureLod(colortex6, sceneUv, 0.0).rgb;
+    vec4 perception = textureLod(colortex0, sceneUv, 0.0);
+    vec3 response = perception.rgb;
     if (blindness > 0.0 || darknessFactor > 0.0) {
         ivec2 extent = textureSize(depthtex0, 0);
         ivec2 pixel = clamp(ivec2(sceneUv * vec2(extent)), ivec2(0), extent - 1);
         float depth = texelFetch(depthtex0, pixel, 0).r;
         vec2 depthUv = (vec2(pixel) + 0.5) / vec2(extent);
-        float distanceToCamera = length(viewPointAtDepth(depthUv, min(depth, 0.999999)));
+        vec4 hand = handDepthGuide(pixel);
+        float distanceToCamera = isHandDepth(hand) ? length(hand.xyz)
+            : length(viewPointAtDepth(depthUv, min(depth, 0.999999)));
         response *= 1.0 - max(blindness * smoothstep(1.0, 5.0, distanceToCamera),
             darknessFactor * smoothstep(2.0, 15.0, distanceToCamera));
     }
@@ -68,8 +71,7 @@ void main() {
     float tick = frameTimeCounter * 28.0;
     vec2 pixel = floor(gl_FragCoord.xy);
     float noise = mix(grain(pixel, floor(tick)), grain(pixel, floor(tick) + 1.0), fract(tick));
-    float sceneLight = luminance(textureLod(colortex0, sceneUv, 0.0).rgb);
-    float amplitude = 0.013 * (1.0 - smoothstep(0.00015, 0.013, sceneLight));
+    float amplitude = 0.013 * (1.0 - smoothstep(0.00015, 0.013, perception.a));
     display += (noise - 0.5) * amplitude;
 #endif
     fragColor = vec4(clamp(display, 0.0, 1.0), 1.0);

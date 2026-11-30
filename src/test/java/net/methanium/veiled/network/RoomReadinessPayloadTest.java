@@ -37,6 +37,7 @@ import net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address;
 import net.methanium.veiled.spatial.portal.PortalProjectionHeader.Bounds;
 import net.methanium.veiled.spatial.portal.PortalProjectionKey;
 import net.methanium.veiled.game.session.state.MatchPhase;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.methanium.veiled.network.view.gameplay.*;
 import net.methanium.veiled.network.view.gameplay.publicview.*;
@@ -49,10 +50,34 @@ import net.methanium.veiled.network.view.reference.*;
 import net.methanium.veiled.network.view.recap.*;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.world.InteractionHand;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RoomReadinessPayloadTest {
+    @Test void lanternExposurePreservesContextAndSeparatesEligibilityFromProxyInstallation() {
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        var match = UUID.randomUUID();
+        var context = UUID.randomUUID();
+        var dimension = Identifier.parse("veiled:runtime/match");
+        var eligible = new LocalLanternProxyPayload.Exposure(UUID.randomUUID(), 3, InteractionHand.MAIN_HAND, null);
+        var proxied = new LocalLanternProxyPayload.Exposure(UUID.randomUUID(), 4, InteractionHand.OFF_HAND, new BlockPos(7, 70, 9));
+        try {
+            var payload = new LocalLanternProxyPayload(match, context, 12, dimension, 15, List.of(eligible, proxied));
+            LocalLanternProxyPayload.CODEC.encode(buffer, payload);
+            assertEquals(payload, LocalLanternProxyPayload.CODEC.decode(buffer));
+            assertFalse(buffer.isReadable());
+
+            var revoked = new LocalLanternProxyPayload(match, context, 12, dimension, 16, List.of());
+            LocalLanternProxyPayload.CODEC.encode(buffer, revoked);
+            assertEquals(revoked, LocalLanternProxyPayload.CODEC.decode(buffer));
+            assertThrows(IllegalArgumentException.class, () -> new LocalLanternProxyPayload(match, context, 12,
+                dimension, 15, List.of(eligible, eligible)));
+        } finally {
+            buffer.release();
+        }
+    }
+
     @Test void portalLoadingPreservesExactDependenciesAndBoundsRequiredCoverage() {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         UUID match = UUID.randomUUID(), context = UUID.randomUUID(), request = UUID.randomUUID();

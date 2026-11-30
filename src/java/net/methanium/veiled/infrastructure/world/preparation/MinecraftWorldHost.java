@@ -26,6 +26,7 @@ import net.methanium.veiled.infrastructure.world.WorldLocation;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.WorldState;
+import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
@@ -56,6 +57,8 @@ public final class MinecraftWorldHost implements WorldHost {
             : new WorldLocation(server.overworld(), net.methanium.veiled.server.hosting.ManagedHostBootstrap.ANCHOR);
     }
     private final RuntimeRetirements retirements;
+    private final RuntimeRetirements.WorkSettlements runtimeWork;
+    private final RuntimeCreator creator;
     private final WorldIoExecutor geometryTasks;
     private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
     private final MinecraftServer server;
@@ -150,6 +153,7 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override public CompletableFuture<PreparedSpatialRuntime> prepareCompiledPreview(RuntimeMap runtime,
             net.methanium.veiled.server.lobby.LobbyRelease release, net.methanium.veiled.spatial.SpatialContextId context,
             net.methanium.veiled.server.spatial.VoiceContributionSink sink) {
+        runtimeWork.requireAccepting(runtime.runtimeId());
         return previews.prepareCompiledPreview(runtime, release, context, sink);
     }
     public MinecraftWorldHost(MinecraftServer server, DynamicDimensionBackend backend, VeiledWorldConfig config) {
@@ -205,17 +209,21 @@ public final class MinecraftWorldHost implements WorldHost {
         // Navigation can reuse the acoustic classification slots during acoustic reconciliation.
         var partitions = new VeiledWorkerScheduler.PartitionWindow(acousticWorkers, preparationIo,
             Math.min(geometry.geometryWorkers(), geometry.geometryQueueCapacity()), geometry.geometryQueueCapacity());
+        runtimeWork = new RuntimeRetirements.WorkSettlements(server);
         acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode(),
-            artifacts.navigationArtifacts(), artifacts, preparationIo, geometry.geometryWorkers(), partitions, artifactResidency::retireCleanup);
+            artifacts.navigationArtifacts(), artifacts, preparationIo, geometry.geometryWorkers(), partitions, artifactResidency::retireCleanupTracked);
         inspections = new EditorAcousticInspections(server, preparation, acoustics, config.geometryCacheSections(),
-            runtime -> leases.require(runtime, WorldPurpose.EDIT));
-        editors = new EditorWorldOwner(server, leases, config, preparations, preparation, inspections, acquisition::acquire,
-            acousticArtifacts.worldRoot().resolve("editor-publication-staging"), artifactIo, artifactResidency);
-        previews = new PreviewWorldOwner(preparations, leases, acquisition::acquire, artifactIo, server,
-            acousticArtifacts.worldRoot().resolve("preview-publication-staging"), matchSources, artifactResidency);
-        retirements = new RuntimeRetirements(server, leases, this::cancelPreparation, preparations, artifactResidency, matches, editors, backend);
+            runtime -> leases.require(runtime, WorldPurpose.EDIT), runtimeWork, artifactResidency::retireCleanupTracked);
+        creator = new RuntimeCreator(server, acquisition, backend, artifactIo, artifactResidency, runtimeWork,
+            matchSources, this::retire);
+        editors = new EditorWorldOwner(leases, config, preparations, preparation, inspections, creator,
+            acousticArtifacts.worldRoot().resolve("editor-publication-staging"));
+        previews = new PreviewWorldOwner(preparations, leases, creator,
+            acousticArtifacts.worldRoot().resolve("preview-publication-staging"));
+        retirements = new RuntimeRetirements(server, leases, this::cancelPreparation, preparations, artifactResidency,
+            matchSources, editors, backend, runtimeWork);
         publication = new PublicationWorldOwner(server, backend, leases, config, preparations, artifactPins, artifacts,
-            artifactResidency, acquisition::acquire, this::retire, this::submitArtifact);
+            artifactResidency, acquisition, this::retire, this::submitArtifact);
     }
 
     @Override
@@ -226,6 +234,7 @@ public final class MinecraftWorldHost implements WorldHost {
         artifactResidency.tick();
         preparations.tick();
         retirements.tick();
+        creator.settled();
     }
 
     @Override
@@ -247,28 +256,17 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public DetachedStorageDrain detachPrimaryLobbyForShutdown(RuntimeMap runtime, AutoCloseable pin) {
-        if (!server.isSameThread()) throw new IllegalStateException("Primary lobby detachment requires the server thread");
-        var lease = leases.require(runtime, WorldPurpose.LOBBY);
-        if (lease.ownership() != WorldLifecycleOwnership.SERVER_PRIMARY)
-            throw new IllegalArgumentException("Detachment requires the primary lobby binding");
-
-        preparations.cancelPreparation(runtime);
-        preparations.releaseSpatialAcoustics(lease.id());
-        artifactResidency.releaseRuntime(lease.id());
-        var detached = preparations.detachPrimaryLobbyPreparation(runtime);
-        leases.remove(lease);
-
-        CompletableFuture<Void> cleanup = CompletableFuture.completedFuture(null);
-        if (detached != null) {
-            otherArtifactWorkers = detached.otherWorkers();
-            cleanup = detached.cleanup();
-        }
-        return DetachedStorageDrain.releaseAfter("primary lobby artifacts", cleanup, pin);
+        var detached = retirements.detachPrimaryLobby(runtime);
+        if (detached != null) otherArtifactWorkers = detached.otherWorkers();
+        return DetachedStorageDrain.releaseAfter("primary lobby artifacts",
+            detached == null ? CompletableFuture.completedFuture(null) : detached.cleanup(), pin);
     }
 
     @Override
     public void beginShutdown() {
         if (artifactDrain != null) return;
+        runtimeWork.beginShutdown();
+        creator.cancelAll();
         matches.cancelAll();
         for (String runtimeId : java.util.List.copyOf(lobbyCreations.values())) backend.cancelClone(runtimeId);
         preparations.beginShutdown();
@@ -290,14 +288,21 @@ public final class MinecraftWorldHost implements WorldHost {
         var remainingArtifacts = otherArtifactWorkers == null ? artifactDrain : otherArtifactWorkers.get();
         if (!deadline.await(server, () -> {
             tickRetirementDuringShutdown();
-            return retirements.queueSettled() && matches.creationsSettled();
+            return retirements.queueSettled() && matches.creationsSettled() && creator.settled();
         })) {
             return DrainOutcome.retained("world host", "Runtime retirements or match creation remain pending");
         }
-        if (!deadline.await(server, () -> preparations.advanceChunkShutdown(geometryDrain) && remainingArtifacts.isDone()
-                && acousticWorkers.isTerminated() && acousticRuntimeWorkers.isTerminated()
-                && preparations.shutdownSettled() && inspections.shutdownSettled())) {
-            return DrainOutcome.retained("world host", "Preparation, artifact, geometry, or acoustic workers still own runtime resources");
+        try {
+            if (!deadline.await(server, () -> {
+                artifactResidency.tick();
+                return preparations.advanceChunkShutdown(geometryDrain) && remainingArtifacts.isDone()
+                    && acousticWorkers.isTerminated() && acousticRuntimeWorkers.isTerminated()
+                    && preparations.shutdownSettled() && inspections.shutdownSettled() && runtimeWork.allSettled();
+            })) {
+                return DrainOutcome.retained("world host", "Preparation, artifact, geometry, or acoustic workers still own runtime resources");
+            }
+        } catch (RuntimeException failure) {
+            return DrainOutcome.failed("world host runtime work", failure);
         }
 
         var backendOutcome = backend.finishShutdown(deadline);
@@ -352,20 +357,10 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public WorldHostDiagnostics diagnostics() {
-        int match = 0;
-        int edit = 0;
-        int preview = 0;
-        int lobby = 0;
-        for (WorldLease lease : leases.values()) {
-            switch (lease.purpose()) {
-                case MATCH -> match++;
-                case EDIT -> edit++;
-                case PREVIEW -> preview++;
-                case LOBBY -> lobby++;
-            }
-        }
-        return new WorldHostDiagnostics(leases.size(), match, edit, preview, preparations.count(),
-            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount(), lobby,
+        var counts = leases.countByPurpose();
+        return new WorldHostDiagnostics(leases.size(), counts.getOrDefault(WorldPurpose.MATCH, 0),
+            counts.getOrDefault(WorldPurpose.EDIT, 0), counts.getOrDefault(WorldPurpose.PREVIEW, 0), preparations.count(),
+            backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount(), counts.getOrDefault(WorldPurpose.LOBBY, 0),
             artifactResidency.status(), artifactResidency.loadCount(), artifactResidency.navigationUsage());
     }
 
@@ -377,6 +372,10 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public WorldState templateState(MapDefinition map, WorldPurpose purpose) {
         return backend.templateState(map.worldTemplateId(), map.artifactRevision(), purpose == WorldPurpose.EDIT);
+    }
+
+    @Override public void invalidateTemplateAvailability() {
+        backend.invalidateTemplateAvailability();
     }
 
     @Override
@@ -418,18 +417,26 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) {
-        return editors.createEditorWorldAsync(map, editor);
+        return createEditorWorldAsync(map, editor, null);
     }
 
     @Override
     public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor, PublishedMatchSource source) {
-        return editors.createEditorWorldAsync(map, editor, source);
+        return creator.deliver(openEditorWorld(map, editor, source));
+    }
+
+    @Override public RuntimeCreation openEditorWorld(MapDefinition map, UUID editor, PublishedMatchSource source) {
+        return editors.openEditorWorld(map, editor, source);
     }
 
     @Override
     public CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition map, String newId, UUID editor,
             PublishedMatchSource source) {
-        return editors.createForkEditorWorldAsync(map, newId, editor, source);
+        return creator.deliver(openForkEditorWorld(map, newId, editor, source));
+    }
+
+    @Override public RuntimeCreation openForkEditorWorld(MapDefinition map, String newId, UUID editor, PublishedMatchSource source) {
+        return editors.openForkEditorWorld(map, newId, editor, source);
     }
 
     @Override
@@ -439,12 +446,16 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createPreviewWorldAsync(MapDefinition map, UUID viewer, PublishedMatchSource source) {
-        return previews.createPreviewWorldAsync(map, viewer, source);
+        return creator.deliver(openPreviewWorld(map, viewer, source));
     }
 
     @Override
     public CompletableFuture<RuntimeMap> createPreviewWorldAsync(MapDefinition map, UUID viewer) {
-        return previews.createPreviewWorldAsync(map, viewer);
+        return createPreviewWorldAsync(map, viewer, null);
+    }
+
+    @Override public RuntimeCreation openPreviewWorld(MapDefinition map, UUID viewer, PublishedMatchSource source) {
+        return previews.openPreviewWorld(map, viewer, source);
     }
 
     @Override
@@ -454,7 +465,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double initialRadius) {
-        return editors.createNewEditorWorldAsync(templateId, editor, initialRadius);
+        return createNewEditorWorldAsync(templateId, editor, initialRadius, null);
     }
 
     @Override
@@ -464,11 +475,17 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createNewEditorWorldAsync(String templateId, UUID editor, double initialRadius, WorldSource source) {
-        return editors.createNewEditorWorldAsync(templateId, editor, initialRadius, source);
+        return creator.deliver(openNewEditorWorld(templateId, editor, initialRadius, source));
+    }
+
+    @Override public RuntimeCreation openNewEditorWorld(String templateId, UUID editor, double initialRadius, WorldSource source) {
+        return source == null ? editors.openNewEditorWorld(templateId, editor, initialRadius)
+            : editors.openNewEditorWorld(templateId, editor, initialRadius, source);
     }
 
     @Override
     public CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime) {
+        runtimeWork.requireAccepting(runtime.runtimeId());
         return editors.prepareEditorWorld(runtime);
     }
 
@@ -544,6 +561,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<Void> preparePreviewWorld(RuntimeMap runtime) {
+        runtimeWork.requireAccepting(runtime.runtimeId());
         return previews.preparePreviewWorld(runtime);
     }
 
@@ -571,7 +589,7 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createForkEditorWorldAsync(MapDefinition source, String newId, UUID editor) {
-        return editors.createForkEditorWorldAsync(source, newId, editor);
+        return createForkEditorWorldAsync(source, newId, editor, null);
     }
 
     @Override
@@ -581,7 +599,11 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public CompletableFuture<RuntimeMap> createMigrationWorldAsync(MapDefinition legacyMap, UUID administrator) {
-        return editors.createMigrationWorldAsync(legacyMap, administrator);
+        return creator.deliver(openMigrationWorld(legacyMap, administrator));
+    }
+
+    @Override public RuntimeCreation openMigrationWorld(MapDefinition legacyMap, UUID administrator) {
+        return editors.openMigrationWorld(legacyMap, administrator);
     }
 
 
@@ -612,7 +634,9 @@ public final class MinecraftWorldHost implements WorldHost {
             net.methanium.veiled.map.publication.PublicationRepository repository,
             net.methanium.veiled.map.publication.PublicationRepository.Intent intent,
             net.methanium.veiled.map.publication.PublicationProgress progress) {
-        return publication.installPublishedWorldAsync(editor, definition, topology, repository, intent, progress);
+        var installing = publication.installPublishedWorldAsync(editor, definition, topology, repository, intent, progress);
+        installing.whenCompleteAsync((ignored, failure) -> invalidateTemplateAvailability(), server);
+        return installing;
     }
 
     @Override
@@ -622,7 +646,10 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void release(RuntimeMap runtimeMap) {
-        preparations.awaitRelease(() -> advanceRelease(runtimeMap));
+        var deadline = ShutdownDeadline.after(java.time.Duration.ofMillis(shutdownBudgetMillis()), System::nanoTime);
+        var completed = new boolean[1];
+        if (!deadline.await(server, () -> completed[0] || (completed[0] = advanceShutdownRelease(runtimeMap))))
+            throw new IllegalStateException("Runtime release remains pending: " + runtimeMap.runtimeId());
     }
 
     @Override
@@ -632,14 +659,12 @@ public final class MinecraftWorldHost implements WorldHost {
 
     @Override
     public void tickRetirementDuringShutdown() {
-        preparations.drainChunkSlice();
-        retirements.tick();
+        retirements.tickDuringShutdown();
     }
 
     @Override
     public boolean advanceShutdownRelease(RuntimeMap runtimeMap) {
-        preparations.drainChunkSlice();
-        return retirements.advance(runtimeMap);
+        return retirements.advanceDuringShutdown(runtimeMap);
     }
 
     @Override
@@ -658,7 +683,4 @@ public final class MinecraftWorldHost implements WorldHost {
         return ready.join();
     }
 
-    private static String safeId(String value) {
-        return value.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]", "_");
-    }
 }

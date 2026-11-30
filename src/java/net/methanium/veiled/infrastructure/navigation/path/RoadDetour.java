@@ -69,7 +69,7 @@ final class RoadDetour implements AutoCloseable {
         if (!work.available()) return new PathJourneyPlanner.Result.Incomplete();
 
         int budget = Math.min(remaining, work.remaining());
-        var slice = new PathWork(budget);
+        var slice = work.slice(budget);
         try {
             if (start == null) {
                 start = witness(blocked.from(), slice);
@@ -103,9 +103,7 @@ final class RoadDetour implements AutoCloseable {
                 default -> finish(null);
             };
         } finally {
-            int used = budget - slice.remaining();
-            remaining -= used;
-            work.spend(used);
+            remaining -= budget - slice.remaining();
         }
     }
 
@@ -120,7 +118,7 @@ final class RoadDetour implements AutoCloseable {
         var page = NavigationPageId.containing(position);
         while (work.available()) {
             var key = Key.nodes(page, shard);
-            switch (graph.acquire(key)) {
+            switch (graph.acquire(key, work.checkpoint())) {
                 case NavigationPageLookup.Missing ignored -> { waitingWitness = key; return null; }
                 case NavigationPageLookup.Absent ignored -> { witnessExhausted = true; return null; }
                 case NavigationPageLookup.Failed(var id, var failure) -> throw new IOException("Detour witness page " + id + " failed", failure);

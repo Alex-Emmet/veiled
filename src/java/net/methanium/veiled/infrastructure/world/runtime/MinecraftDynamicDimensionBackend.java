@@ -30,7 +30,6 @@ import net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess;
 public final class MinecraftDynamicDimensionBackend implements DynamicDimensionBackend {
 
     private final MinecraftServer server;
-    private final WorldTemplateStore templates;
     private final RuntimeLevelRegistry runtimes;
     private final TemplateRevisionPublisher publisher;
     private final WorldIoExecutor io;
@@ -38,6 +37,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final CompletableFuture<Void> recoveryReady;
     private boolean stopping;
     private final RuntimeDimensionCloner cloner;
+    private final RuntimeTemplateAvailability availability;
 
     public MinecraftDynamicDimensionBackend(MinecraftServer server) {
         this(server, new MinecraftServerLevelLifecycle(server), new WorldTemplateStore(FabricLoader.getInstance().getGameDir()
@@ -55,7 +55,6 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         this.server = server;
         this.runtimes = new RuntimeLevelRegistry(server, lifecycle, runtimeRoot, runtimeRoot.resolveSibling("trash"), releaseIo);
         Path trashRoot = runtimeRoot.resolveSibling("trash");
-        this.templates = templates;
         WorldTemplateStore matchTemplates = templates.matchVariants();
         publisher = new TemplateRevisionPublisher(server, runtimes, templates, matchTemplates, io);
         this.io = io;
@@ -71,6 +70,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             FileTreeOps.deleteTree(trashRoot);
         }));
         cloner = new RuntimeDimensionCloner(server, runtimes, templates, matchTemplates, io, recoveryReady, runtimeRoot);
+        availability = new RuntimeTemplateAvailability(templates, io, this::hasStem, recoveryReady, server, server::getTickCount);
         recoveryReady.whenComplete((ignored, failure) -> {
             if (failure != null) Veiled.LOGGER.error("Veiled runtime recovery failed; world allocation is blocked", failure);
         });
@@ -95,18 +95,26 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     @Override
     public CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
-        return cloner.cloneWorldAsync(source, targetId);
+        return cloneWorldOwned(source, targetId, ignored -> {}).result();
     }
 
     @Override
     public CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId,
             java.util.function.Consumer<IoProgress> progress) {
-        return cloner.cloneWorldAsync(source, targetId, progress);
+        return cloneWorldOwned(source, targetId, progress).result();
     }
 
     @Override
     public void cancelClone(String runtimeId) {
         cloner.cancelClone(runtimeId);
+    }
+
+    @Override
+    public CloneWork cloneWorldOwned(WorldSource source, String id, java.util.function.Consumer<IoProgress> progress) {
+        return cloner.cloneWorldOwned(source, id, progress, () -> {
+            if (source instanceof WorldSource.Template template && template.store() == null)
+                availability.invalidate(template.templateId());
+        });
     }
 
     @Override
@@ -136,6 +144,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     @Override
+    public CompletableFuture<Void> rollbackCloneTracked(String id, ServerLevel level) {
+        return cloner.retireClone(id, level);
+    }
+
+    @Override
     public void shutdown() {
         var outcome = finishShutdown(ShutdownDeadline.after(java.time.Duration.ofMillis(
             net.methanium.veiled.infrastructure.world.VeiledWorldConfig.DEFAULT_SHUTDOWN_MILLIS), System::nanoTime));
@@ -147,6 +160,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         RuntimeServerThread.require(server);
         if (stopping) return;
         stopping = true;
+        availability.stop();
         cloner.stop();
     }
 
@@ -156,9 +170,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         if (!deadline.await(server, () -> cloner.isSettled() && !runtimes.hasSourceSnapshots())) {
             return DrainOutcome.retained("dimension backend", "Runtime clones or source snapshots still own storage");
         }
-        deadline.await(server, () -> !cloner.retryCancelledReleases() || !cloner.hasCancelledReleases());
-        if (cloner.hasCancelledReleases()) {
+        if (!deadline.await(server, cloner::retryCancelledReleases)) {
             return DrainOutcome.retained("dimension backend", "Cancelled runtime cleanup remains pending");
+        }
+        if (!deadline.await(server, runtimes::retryAbandonedStorage)) {
+            return DrainOutcome.retained("dimension backend", "Abandoned runtime storage cleanup remains pending");
         }
         var drained = CompletableFuture.allOf(io.drain(), releaseIo.drain());
         if (!deadline.await(server, drained::isDone)) {
@@ -167,7 +183,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         return DrainOutcome.settled("dimension backend");
     }
 
-    @Override public void tick() { cloner.retryCancelledReleases(); }
+    @Override public void tick() {
+        cloner.retryCancelledReleases();
+        runtimes.retryAbandonedStorage();
+        availability.advance();
+    }
 
     @Override
     public DynamicWorldDiagnostics diagnostics() {
@@ -177,19 +197,24 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     @Override public void publishTemplateRevision(String id, long revision, String source) {
-        publisher.publishTemplateRevision(id, revision, source);
+        try { publisher.publishTemplateRevision(id, revision, source); }
+        finally { availability.invalidate(id); }
     }
-    @Override public void deleteTemplateRevision(String id, long revision) { publisher.deleteTemplateRevision(id, revision); }
+    @Override public void deleteTemplateRevision(String id, long revision) {
+        try { publisher.deleteTemplateRevision(id, revision); }
+        finally { server.execute(() -> availability.invalidate(id)); }
+    }
     @Override public boolean hasMatchTemplate(String id, long revision) { return publisher.hasMatchTemplate(id, revision); }
     @Override public CompletableFuture<Void> publishMatchTemplateAsync(String id, long revision, String source) {
         return publisher.publishMatchTemplateAsync(id, revision, source);
     }
     @Override public CompletableFuture<Void> publishTemplateRevisionAsync(String id, long revision, String source) {
-        return publisher.publishTemplateRevisionAsync(id, revision, source);
+        return publishTemplateRevisionAsync(id, revision, source, net.methanium.veiled.map.publication.PublicationProgress.NONE);
     }
     @Override public CompletableFuture<Void> publishTemplateRevisionAsync(String id, long revision, String source,
             net.methanium.veiled.map.publication.PublicationProgress progress) {
-        return publisher.publishTemplateRevisionAsync(id, revision, source, progress);
+        return publisher.publishTemplateRevisionAsync(id, revision, source, progress)
+            .whenCompleteAsync((ignored, failure) -> availability.invalidate(id), server).copy();
     }
     @Override public CompletableFuture<Void> stageTemplateRevisionAsync(String id, long revision, String source,
             WorldTemplateStore staging, net.methanium.veiled.map.publication.PublicationProgress progress) {
@@ -204,20 +229,19 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     @Override
     public WorldState templateState(String id, long revision, boolean allowLegacyEditor) {
-        try {
-            if (recoveryReady.isCompletedExceptionally() || stopping) return WorldState.FAILED;
-            if (!recoveryReady.isDone()) return WorldState.UNAVAILABLE;
-            if (templates.exists(id, revision) && (!allowLegacyEditor || templates.hasManifest(id, revision))
-                    && !templates.validate(id, revision).valid()) return WorldState.FAILED;
-            RuntimeTemplateSource template = RuntimeTemplateSource.find(templates, id, revision);
-            if (template == null) return WorldState.UNAVAILABLE;
-            return hasStem(template.stemSourceId()) ? WorldState.AVAILABLE : WorldState.UNAVAILABLE;
-        } catch (RuntimeException exception) {
-            Veiled.LOGGER.error("Failed to inspect template {}@{}", id, revision, exception);
-            return WorldState.FAILED;
-        }
+        RuntimeServerThread.require(server);
+        return availability.state(id, revision, allowLegacyEditor);
     }
 
+    @Override public CompletableFuture<WorldState> templateStateAsync(String id, long revision, boolean allowLegacyEditor) {
+        RuntimeServerThread.require(server);
+        return availability.ready(id, revision, allowLegacyEditor);
+    }
+
+    @Override public void invalidateTemplateAvailability() {
+        RuntimeServerThread.require(server);
+        availability.invalidate(null);
+    }
 
     private boolean hasStem(String id) {
         try {

@@ -13,16 +13,19 @@ def glare = veiledOption('LIGHT_GLARE')
 def capabilityLpv = veiledAll(host, veiledOption('VEILED_LPV'), veiledFeature('CUSTOM_IMAGES'),
     veiledFeature('COMPUTE_SHADERS'), veiledMinimum('MC_GLSL_VERSION', 430))
 def capabilityBlockShadows = veiledAll(capabilityLpv, veiledOption('VEILED_DIRECT_BLOCK_LIGHTS'))
+def reflections = veiledAll(capabilityBlockShadows, veiledOption('VEILED_REFLECTIONS'), veiledMinimum('REFLECTION_DEPTH', 1))
 def capabilityTaa = veiledAll(host, veiledOption('VEILED_TAA'), blending)
 def capabilityContact = veiledAll(veiledOption('VEILED_CONTACT_SHADOWS'), blending, directional)
 def filteredBloom = veiledAll(glare, veiledOption('VEILED_FILTERED_BLOOM'), veiledMinimum('MAX_COLOR_BUFFERS', 24))
-def layeredAtmosphere = veiledAll(host, veiledOption('VEILED_LAYERED_ATMOSPHERE'), veiledOption('VEILED_AUDITED_FORWARD_ROUTES'))
+def layeredAtmosphere = veiledAll(host, veiledOption('VEILED_LAYERED_ATMOSPHERE'), blending)
+def handGuide = veiledAny(capabilityContact, capabilityTaa, layeredAtmosphere)
 def bloomSizes = [18: '512 256', 19: '256 128', 20: '128 64', 21: '64 32', 22: '32 16', 23: '16 8']
 def clouds = veiledAny(visibleClouds, cloudShadows)
 def sizes = contract.volumeSizes
 def predicates = [
     VEILED_LPV_ACTIVE: ['VEILED_LPV', capabilityLpv],
     VEILED_BLOCK_SHADOWS_ACTIVE: ['VEILED_DIRECT_BLOCK_LIGHTS', capabilityBlockShadows],
+    VEILED_REFLECTIONS_ACTIVE: ['VEILED_REFLECTIONS', reflections],
     VEILED_TAA_ACTIVE: ['VEILED_TAA', capabilityTaa],
     VEILED_PRIMARY_CONTACTS: ['VEILED_CONTACT_SHADOWS', capabilityContact],
     VEILED_FILTERED_BLOOM_ACTIVE: ['VEILED_FILTERED_BLOOM', filteredBloom],
@@ -36,13 +39,27 @@ def hostBuild = contract.flavor == 'veiled' ? '#define VEILED_HOST_BUILD 1' : ''
 def propertyPredicate = { predicate ->
     predicate.expression.replace('defined(VEILED_HOST_BUILD)', contract.flavor == 'veiled' ? '1' : '0')
 }
+def opticalCodec = [
+    SCENE_TILE_SIZE: 16,
+    SCENE_CUBE_FACES: 6, SCENE_CUBE_CORNERS: 4, SCENE_CUBE_CAPACITY: 256,
+    SCENE_TERRAIN_HEADER: 24, SCENE_TERRAIN_WIDTH: 217, SCENE_TERRAIN_MAX_QUADS: 24,
+    SCENE_TERRAIN_QUAD_TEXELS: 8, SCENE_TERRAIN_CULL_SHIFT: 19, SCENE_TERRAIN_CUTOUT: 8,
+    SCENE_PRESENT: 1, SCENE_CUBE_SHIFT: 1, SCENE_CUBE_MASK: 511, SCENE_EMPTY: 1024,
+    SCENE_BLOCK_LIGHT_SHIFT: 11, SCENE_SKY_LIGHT_SHIFT: 15,
+    SCENE_WATER_HEIGHT_SHIFT: 25, SCENE_WATER_HEIGHT_MASK: 15,
+    SCENE_ID_MASK: 65535, SCENE_EMISSION_SHIFT: 16,
+    SCENE_ACTOR_LIMIT: 64, SCENE_ACTOR_TRIANGLES: 4096,
+    SCENE_ACTOR_ROW_WIDTH: 7, SCENE_ACTOR_ATLAS_SIZE: 2048
+]
 def blockShadowImages = { int size ->
     int bins = size.intdiv(8) + 1
+    int sceneSize = size + opticalCodec.SCENE_TILE_SIZE
     """image.veiledLightSources=veiledLightSourcesTex red_integer r32ui unsigned_int false false 9 ${bins * bins * bins}
 image.veiledCutouts=veiledCutoutsTex rgba_integer rgba32ui unsigned_int false false ${size} ${size} ${size}
-image.veiledOpticalBaseline=veiledOpticalBaselineTex red_integer r32ui unsigned_int true false ${size} ${size} ${size}
-image.veiledOpticalValidity=veiledOpticalValidityTex red_integer r8ui unsigned_byte true false ${size} ${size} ${size}
-image.veiledDirectStatus=veiledDirectStatusTex red_integer r32ui unsigned_int false false 12 1
+image.veiledOpticalBaseline=veiledOpticalBaselineTex red_integer r32ui unsigned_int false false ${sceneSize} ${sceneSize} ${sceneSize}
+image.veiledOpticalValidity=veiledOpticalValidityTex red_integer r32ui unsigned_int false false ${sceneSize} ${sceneSize} ${sceneSize}
+image.veiledSceneCubeFaces=veiledSceneCubeFacesTex rgba_integer rgba32ui unsigned_int false false ${opticalCodec.SCENE_TERRAIN_WIDTH} ${opticalCodec.SCENE_CUBE_CAPACITY}
+image.veiledDirectStatus=veiledDirectStatusTex red_integer r32ui unsigned_int false false 14 1
 image.veiledSecondarySeed=veiledSecondarySeedTex rgba rgba16f half_float false false ${size} ${size} ${size}
 image.veiledSecondaryA=veiledSecondaryATex rgba rgba16f half_float false false ${size} ${size} ${size}
 image.veiledSecondaryB=veiledSecondaryBTex rgba rgba16f half_float false false ${size} ${size} ${size}"""
@@ -65,7 +82,7 @@ def fragment = { name, body, enabled, reads, outputs ->
 }
 def volume = ['currentMaterial', 'previousMaterial', 'currentLight', 'previousLight', 'currentLpvState', 'previousLpvState']
 def forwardShaftPacking = fragment('composite1', 'post_translucent', veiledAny(fog, layeredAtmosphere),
-    [0, 1, 11, 14, 15, 'currentLight'], [[0], [0, 11]])
+    [0, 1, 9, 11, 14, 15, 'currentLight'], [[0], [0, 11]])
 forwardShaftPacking.bodies = ['program/fog_composite.glsl', 'program/shaft_pack.glsl']
 forwardShaftPacking.sceneAlpha = [layered: 'opacity to shaft luminance', legacy: 'opacity to shaft luminance in air']
 def passes = [
@@ -74,21 +91,22 @@ def passes = [
     directCompute('begin2', 'lpv_direct_clear', [], ['directStatus'], false),
     compute('shadowcomp', 'program/lpv_propagate.glsl', ['currentMaterial', 'previousMaterial', 'previousLight', 'previousLpvState'], ['currentLight']),
     compute('shadowcomp1', 'program/lpv_publish.glsl', [], ['currentLpvState'], false),
-    directCompute('shadowcomp2', 'lpv_sources', ['currentMaterial', 'opticalBaseline', 'opticalValidity', 'cutouts'], ['lightSources', 'directStatus']),
+    directCompute('shadowcomp2', 'lpv_sources', ['opticalBaseline', 'opticalValidity', 'cutouts', 'blockAtlas'], ['lightSources', 'directStatus']),
     directCompute('shadowcomp3', 'lpv_sort', ['lightSources'], ['lightSources', 'directStatus']),
-    directCompute('shadowcomp4', 'secondary_seed', ['currentMaterial', 'opticalBaseline', 'opticalValidity', 'cutouts', 'blockAtlas', 'lightSources', 'directStatus'],
+    directCompute('shadowcomp4', 'secondary_seed', ['opticalBaseline', 'opticalValidity', 'sceneCubeFaces', 'cutouts', 'blockAtlas', 'lightSources', 'directStatus'],
         ['secondarySeed', 'directStatus']),
-    directCompute('shadowcomp5', 'secondary_reproject', ['currentMaterial', 'previousMaterial', 'secondaryA', 'directStatus'], ['secondaryB']),
+    directCompute('shadowcomp5', 'secondary_reproject',
+        ['opticalValidity', 'secondaryA', 'directStatus'], ['secondaryB']),
     fragment('prepare', 'cloud_shape', clouds, [7, 10, 17], [[10]]),
     fragment('prepare1', 'cloud_transmission', cloudShadows, [10], [[8]]),
     fragment('prepare2', 'cloud_shape_state', clouds, [10], [[17]]),
     fragment('deferred', 'contact_composite', capabilityContact, [0, 1, 9], [[0]]),
-    fragment('deferred1', 'cloud_integrate', visibleClouds, [10], [[12, 13]]),
+    fragment('deferred1', 'cloud_integrate', visibleClouds, [9, 10], [[12, 13]]),
     fragment('deferred2', 'cloud_composite', veiledAll(visibleClouds, veiledNot(layeredAtmosphere)), [0, 10, 11, 12, 13], [[0], [0, 11]]),
-    fragment('deferred3', 'fog_integrate', layeredAtmosphere, ['depthtex1', 8, 'currentLight'], [[14, 15]]),
-    fragment('deferred4', 'atmosphere_composite', layeredAtmosphere, ['depthtex1', 0, 11, 12, 13, 14, 15],
+    fragment('deferred3', 'fog_integrate', layeredAtmosphere, ['depthtex1', 8, 9, 'currentLight'], [[14, 15]]),
+    fragment('deferred4', 'atmosphere_composite', layeredAtmosphere, ['depthtex1', 0, 9, 11, 12, 13, 14, 15],
         [[0, 1], [0, 1, 11]]) + [sceneAlpha: [layered: 'preserve opacity during blending']],
-    fragment('composite', 'fog_integrate', legacyFog, ['depthtex0', 8, 'currentLight'], [[14, 15]]),
+    fragment('composite', 'fog_integrate', legacyFog, ['depthtex0', 8, 9, 'currentLight'], [[14, 15]]),
     forwardShaftPacking,
     fragment('composite2', 'taa_resolve', capabilityTaa, [0, 2, 3, 9, 11, 16], [[0, 2, 3]]),
     fragment('composite3', 'taa_state', capabilityTaa, [0], [[16]]),
@@ -99,11 +117,11 @@ def passes = [
 def secondaryPasses = (6..8).collect { index ->
     String from = index % 2 == 0 ? 'B' : 'A'
     String to = index % 2 == 0 ? 'A' : 'B'
-    directCompute("shadowcomp${index}", 'secondary_step', ['currentMaterial', 'secondarySeed', "secondary${from}".toString()],
+    directCompute("shadowcomp${index}", 'secondary_step', ['opticalBaseline', 'opticalValidity', 'secondarySeed', "secondary${from}".toString()],
         ["secondary${to}".toString()]) + [bindings: [SECONDARY_INPUT: "veiledSecondary${from}Tex", SECONDARY_OUTPUT: "veiledSecondary${to}"]]
 }
 secondaryPasses.addAll([
-    directCompute('shadowcomp9', 'secondary_validate', ['currentMaterial', 'secondarySeed', 'secondaryA'], ['directStatus']),
+    directCompute('shadowcomp9', 'secondary_validate', ['opticalBaseline', 'opticalValidity', 'secondarySeed', 'secondaryA'], ['directStatus']),
     directCompute('shadowcomp10', 'secondary_publish', ['directStatus'], ['directStatus'], false)
 ])
 passes.addAll(passes.findIndexOf { it.name == 'prepare' }, secondaryPasses)
@@ -122,18 +140,20 @@ passes.addAll(passes.findIndexOf { it.name == 'prepare' }, secondaryPasses)
 }
 passes.addAll([
     fragment('composite16', 'frame_state', frameState, [0, 4], [[4]]),
-    fragment('composite17', 'perception', null, [0, 4, 5, 6, 18], [[6]])
+    fragment('composite17', 'perception', null, [0, 4, 5, 6, 9, 18], [[0], [0, 6]])
 ])
 
 def resourceReads = [
     begin1: [opticalBaseline: capabilityBlockShadows, opticalValidity: capabilityBlockShadows],
+    deferred1: [(9): handGuide],
     deferred2: [(11): capabilityTaa],
     deferred3: [(8): cloudShadows, currentLight: localLpvFog],
     deferred4: [(11): capabilityTaa, (12): visibleClouds, (13): visibleClouds],
-    composite: [(8): cloudShadows, currentLight: localLpvFog],
-    composite1: [(1): layeredAtmosphere, (11): veiledAll(legacyFog, capabilityTaa),
+    composite: [(8): cloudShadows, (9): handGuide, currentLight: localLpvFog],
+    composite1: [(1): layeredAtmosphere, (9): veiledAll(legacyFog, handGuide), (11): veiledAll(legacyFog, capabilityTaa),
         (14): legacyFog, (15): legacyFog, currentLight: veiledAll(legacyFog, localLpvFog)],
-    composite17: [(4): frameState, (5): legacyGlare, (6): veiledOption('VISUAL_PERSISTENCE'), (18): filteredBloom]
+    composite17: [(4): frameState, (5): legacyGlare, (6): veiledOption('VISUAL_PERSISTENCE'),
+        (9): handGuide, (18): filteredBloom]
 ]
 def resourceInputs = [
     'depthtex0': 'engine scene depth',
@@ -141,12 +161,12 @@ def resourceInputs = [
     (7): 'engine cloud texture',
     (0): 'begin background and geometry',
     (1): 'geometry contact metadata or deferred shaft',
-    (9): 'opaque geometry guide',
+    (9): 'opaque surface and hand depth guides',
     (11): 'geometry reactivity with zero clear each frame',
     (2): 'initialized temporal radiance history with descriptor validation',
     (3): 'initialized temporal guide history with descriptor validation',
-    (4): 'initialized perception descriptor with view and epoch validation',
-    (6): 'initialized persistence history with perception descriptor validation',
+    (4): 'initialized perception view, epoch, and jitter descriptor',
+    (6): 'initialized perceptual residual with depth correspondence',
     (10): 'initialized cloud shape with cloud cache descriptor validation',
     (16): 'initialized TAA frame descriptor with epoch and extent validation',
     (17): 'initialized cloud cache descriptor',
@@ -155,6 +175,7 @@ def resourceInputs = [
     opticalBaseline: 'external baseline with origin, schema and frame validation',
     opticalValidity: 'external baseline coverage',
     blockAtlas: 'engine block texture atlas',
+    sceneCubeFaces: 'Iris optical scene baked block atlas coordinates',
     secondaryA: 'prior secondary volume guarded by direct publication',
     previousMaterial: 'previous material volume guarded by direct publication'
 ]
@@ -188,6 +209,20 @@ def geometryPrograms = [
     'spidereyes', 'beaconbeam', 'lightning', 'entities_translucent', 'block_translucent',
     'entities_glowing', 'item'
 ]
+def forwardAlphaFallbacks = [
+    block_translucent: 'block', entities_translucent: 'entities',
+    particles_translucent: 'textured_lit', hand_water: 'hand', beaconbeam: 'textured'
+]
+def forwardAdditiveFallbacks = [lightning: 'basic', spidereyes: 'textured']
+def forwardAlphaPrograms = ['water', 'weather'] + forwardAlphaFallbacks.keySet()
+def shaftBlend = { program ->
+    String key = "blend.gbuffers_${program}.colortex1"
+    String off = "${key}=off"
+    String blend = forwardAlphaPrograms.contains(program) ? 'SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA'
+        : forwardAdditiveFallbacks.containsKey(program) ? 'ZERO ONE ZERO ONE' : null
+    if (blend == null) return off
+    "#if ${propertyPredicate(layeredAtmosphere)}\n${key}=${blend}\n#else\n${off}\n#endif".toString()
+}
 
 def generatedEntry = ~/shaders\/(?:setup|begin[1-9]\d*|shadowcomp\d*|prepare\d*|deferred\d*|composite\d*)\.(?:csh|vsh|fsh)/
 def packSource = file('shaderpacks/veiled-low-light')
@@ -205,10 +240,15 @@ def profileLines = contract.profiles.collect { name, options ->
 def generate = tasks.register('generateVeiledShaderEntries') {
     inputs.property('manifest', groovy.json.JsonOutput.toJson(passes.collect { it + [enabled: it.enabled?.expression] }))
     inputs.property('geometryPrograms', geometryPrograms)
-    inputs.files('gradle/shaderpack.gradle', 'gradle/shader-materials.gradle', 'gradle/shader-contract.gradle', contract.file)
+    inputs.files('gradle/shaderpack.gradle', 'gradle/shader-materials.gradle', 'gradle/shader-surfaces.gradle',
+        'gradle/shader-contract.gradle', 'src/asset-source/resources.tsv', contract.file)
+    inputs.dir('src/asset-source/veiled/surfaces')
     inputs.property('rendererFlavor', contract.flavor)
     inputs.dir(new File(packSource, 'materials'))
     inputs.file(new File(packSource, 'shaders/shaders.properties'))
+    inputs.files((forwardAlphaFallbacks + forwardAdditiveFallbacks).values().collectMany { program ->
+        ['vsh', 'fsh'].collect { extension -> new File(packSource, "shaders/gbuffers_${program}.${extension}") }
+    })
     outputs.dirs(generated, contractJava)
 
     doLast {
@@ -224,6 +264,7 @@ def generate = tasks.register('generateVeiledShaderEntries') {
 #ifndef VEILED_GENERATED_CONTRACT_GLSL
 #define VEILED_GENERATED_CONTRACT_GLSL
 #define VEILED_EXPECTED_RENDERER_ABI ${contract.abi}
+${opticalCodec.collect { name, value -> "#define VEILED_${name} ${value}u" }.join('\n')}
 ${hostBuild}
 #endif
 """, 'UTF-8')
@@ -241,6 +282,7 @@ ${hostBuild}
 import java.util.Set;
 
 public final class RendererContract {
+    ${opticalCodec.collect { name, value -> "public static final int ${name} = ${value};" }.join('\n    ')}
     public static final int SCHEMA = ${contract.schema};
     public static final int ABI = ${contract.abi};
     public static final Set<Integer> LPV_SIZES = Set.of(${sizes.join(', ')});
@@ -304,9 +346,20 @@ image.veiledLpvState${parity}=veiledLpvState${parity}Tex rgba_integer rgba32ui u
             }
         }
 
+        (forwardAlphaFallbacks + forwardAdditiveFallbacks).each { program, fallback ->
+            String mode = forwardAdditiveFallbacks.containsKey(program) ? 'ADDITIVE' : 'ALPHA'
+            ['vsh', 'fsh'].each { extension ->
+                String body = new File(packSource, "shaders/gbuffers_${fallback}.${extension}").getText('UTF-8')
+                int headerEnd = body.indexOf('\n') + 1
+                new File(shaders, "gbuffers_${program}.${extension}").setText(
+                    body.substring(0, headerEnd) + "#define VEILED_FORWARD_${mode}\n" + body.substring(headerEnd), 'UTF-8')
+            }
+            properties.add("#if !(${propertyPredicate(layeredAtmosphere)})\nprogram.gbuffers_${program}.enabled=false\n#endif".toString())
+        }
+
         properties.add('#ifdef IRIS_FEATURE_PER_BUFFER_BLENDING')
         geometryPrograms.each { program ->
-            properties.add("blend.gbuffers_${program}.colortex1=off".toString())
+            properties.add(shaftBlend(program))
             properties.add("blend.gbuffers_${program}.colortex9=off".toString())
             properties.add("blend.gbuffers_${program}.colortex11=ONE ONE ONE ONE".toString())
         }
@@ -326,6 +379,15 @@ def stage = tasks.register('stageVeiledShaderpack', Sync) {
     }
     from generated
     duplicatesStrategy = DuplicatesStrategy.FAIL
+}
+
+tasks.register('verifyVeiledShaderMath', Exec) {
+    group = 'verification'
+    dependsOn stage
+    def fixtures = fileTree('scripts') { include 'shader-*.test.mjs' }
+    inputs.files(fixtures)
+    inputs.dir(staged)
+    commandLine(['node', '--test'] + fixtures.files.sort()*.absolutePath)
 }
 
 def archiveTask = tasks.register('veiledShaderpack', Zip) {
@@ -370,7 +432,7 @@ def verify = tasks.register('verifyVeiledShaderpack') {
             (properties =~ /(?m)^size\.buffer\.colortex(\d+)=(.*)$/).each { match ->
                 targetSizes[match[1] as int] = match[2].trim()
             }
-            if (targetSizes[16] != '2 1' || targetSizes[17] != '1 1') {
+            if (targetSizes[4] != '3 1' || targetSizes[16] != '2 1' || targetSizes[17] != '1 1') {
                 throw new GradleException('Unexpected shader descriptor dimensions')
             }
 
@@ -408,7 +470,8 @@ def verify = tasks.register('verifyVeiledShaderpack') {
             [1, 9, 11].each { target ->
                 String blend = target == 11 ? 'ONE ONE ONE ONE' : 'off'
                 geometryPrograms.each { program ->
-                    if (!properties.contains("blend.gbuffers_${program}.colortex${target}=${blend}\n")) {
+                    String rule = target == 1 ? shaftBlend(program) : "blend.gbuffers_${program}.colortex${target}=${blend}".toString()
+                    if (!properties.contains(rule + '\n')) {
                         throw new GradleException("Missing metadata blend for ${program}/${target}")
                     }
                 }

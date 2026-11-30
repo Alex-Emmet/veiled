@@ -28,6 +28,14 @@ public interface DynamicDimensionBackend {
             java.util.function.Consumer<IoProgress> progress) {
         return cloneWorldAsync(source, targetId);
     }
+    record CloneWork(java.util.concurrent.CompletableFuture<ServerLevel> result,
+            java.util.concurrent.CompletableFuture<Void> quiesced,
+            java.util.concurrent.CompletableFuture<Void> settled) {}
+    default CloneWork cloneWorldOwned(WorldSource source, String id, java.util.function.Consumer<IoProgress> progress) {
+        var result = cloneWorldAsync(source, id, progress);
+        var settled = result.handle((level, failure) -> (Void) null);
+        return new CloneWork(result, settled, settled);
+    }
     boolean ownsRuntime(String id, ServerLevel level);
     void saveWorld(String id);
     void deleteWorld(String id);
@@ -36,6 +44,10 @@ public interface DynamicDimensionBackend {
         return true;
     }
     default void rollbackClone(String runtimeId, ServerLevel level) { deleteWorld(runtimeId); }
+    default java.util.concurrent.CompletableFuture<Void> rollbackCloneTracked(String runtimeId, ServerLevel level) {
+        rollbackClone(runtimeId, level);
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
+    }
     default boolean hasMatchTemplate(String templateId, long revision) { return false; }
     default java.util.concurrent.CompletableFuture<Void> publishMatchTemplateAsync(String templateId, long revision, String sourceRuntimeId) {
         return java.util.concurrent.CompletableFuture.failedFuture(new UnsupportedOperationException("Match variants are unavailable"));
@@ -58,4 +70,8 @@ public interface DynamicDimensionBackend {
     Set<Long> templateRevisions(String templateId);
     WorldState templateState(String id, long revision);
     default WorldState templateState(String id, long revision, boolean allowLegacyEditor) { return templateState(id, revision); }
+    default java.util.concurrent.CompletableFuture<WorldState> templateStateAsync(String id, long revision, boolean allowLegacyEditor) {
+        return java.util.concurrent.CompletableFuture.completedFuture(templateState(id, revision, allowLegacyEditor));
+    }
+    default void invalidateTemplateAvailability() {}
 }

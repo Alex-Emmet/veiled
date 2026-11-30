@@ -39,6 +39,7 @@ public final class MatchPortalStateController {
     private static final Map<ServerLevel, MatchPortalStateController> ACTIVE = new java.util.IdentityHashMap<>();
     private final ServerLevel level;
     private final Map<BlockPos, PortalDescriptor> entrances = new HashMap<>();
+    private final Set<BlockPos> entrancePositions;
     private final Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
     private final Map<BlockPos, BlockState> initialStates = new HashMap<>();
     private final Set<BlockPos> maintained = new java.util.HashSet<>();
@@ -119,6 +120,7 @@ public final class MatchPortalStateController {
                 }
             }
         }
+        entrancePositions = Set.copyOf(entrances.keySet());
         repairs = new PortalRepairQueue<>(units.keySet().stream().sorted(java.util.Comparator.comparingLong(BlockPos::asLong)).toList());
         preparation = preparing ? entrances.entrySet().iterator() : java.util.Collections.emptyIterator();
         if (ACTIVE.putIfAbsent(level, this) != null) throw new IllegalStateException("World already owns portal locks");
@@ -167,10 +169,7 @@ public final class MatchPortalStateController {
             wedges.forEach((base, wedge) -> {
                 if (!wedgeHoldsAt(base, phase)) wedge.display().discard();
             });
-            if (!breachedDoors.isEmpty()) {
-                breachedDoors.clear();
-                policyRevision = Math.incrementExact(policyRevision);
-            }
+            clearBreaches();
         }
         boolean night = phase == MatchPhase.STARTING || phase == MatchPhase.NIGHT_SELECTION || phase == MatchPhase.NIGHT_RESOLUTION;
         boolean entering = night && !locked;
@@ -412,7 +411,7 @@ public final class MatchPortalStateController {
 
     public static Set<BlockPos> lockedPositions(ServerLevel level) {
         var controller = ACTIVE.get(level);
-        return controller == null || !controller.locked ? Set.of() : java.util.Collections.unmodifiableSet(controller.entrances.keySet());
+        return controller == null || !controller.locked ? Set.of() : controller.entrancePositions;
     }
 
     public static void administrativeChange(ServerLevel level, BlockPos pos) {
@@ -608,12 +607,15 @@ public final class MatchPortalStateController {
         maintained.clear();
         wedges.values().forEach(wedge -> wedge.display().discard());
         wedges.clear();
-        if (!breachedDoors.isEmpty()) {
-            breachedDoors.clear();
-            policyRevision = Math.incrementExact(policyRevision);
-        }
+        clearBreaches();
         authorizedChanges = Map.of();
         temporaryBypassPlayer = null;
         temporaryBypassDoor = null;
+    }
+
+    private void clearBreaches() {
+        if (breachedDoors.isEmpty()) return;
+        breachedDoors.clear();
+        policyRevision = Math.incrementExact(policyRevision);
     }
 }

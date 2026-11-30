@@ -5,6 +5,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRuntime;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.RuntimeMap;
@@ -13,6 +14,8 @@ import net.methanium.veiled.server.spatial.VoiceContributionSink;
 import net.methanium.veiled.spatial.SpatialContextId;
 
 public interface PreviewWorlds extends TemplateWorlds, RuntimeReleaseWorlds {
+    RuntimeCreation openPreviewWorld(MapDefinition map, UUID viewer, PublishedMatchSource source);
+    void cancelPreparation(RuntimeMap runtime);
     SpatialArtifactPins artifactPins();
     <T> CompletableFuture<T> submitArtifact(PerformanceStage stage, Callable<T> operation);
     CompletableFuture<RuntimeMap> createPreviewWorldAsync(MapDefinition map, UUID viewer);

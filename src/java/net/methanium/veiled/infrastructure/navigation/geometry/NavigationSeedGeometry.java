@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.geometry;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
@@ -9,13 +10,20 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public record NavigationSeedGeometry(NavigationObstacles obstacles, Set<BlockPos> climbableCells,
-        Set<BlockPos> portalCells, Set<BlockPos> hazards, Set<Long> loadedChunks) implements WorldCollisionAdapter {
+        Set<BlockPos> portalCells, Set<BlockPos> hazards, Set<Long> loadedChunks, Map<Long, List<AABB>> observedShapes) implements WorldCollisionAdapter {
+    public NavigationSeedGeometry(NavigationObstacles obstacles, Set<BlockPos> climbableCells,
+            Set<BlockPos> portalCells, Set<BlockPos> hazards, Set<Long> loadedChunks) {
+        this(obstacles, climbableCells, portalCells, hazards, loadedChunks, Map.of());
+    }
+
     public NavigationSeedGeometry {
         Objects.requireNonNull(obstacles);
         climbableCells = Set.copyOf(climbableCells);
         portalCells = Set.copyOf(portalCells);
         hazards = Set.copyOf(hazards);
         loadedChunks = Set.copyOf(loadedChunks);
+        observedShapes = observedShapes.entrySet().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+            Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
     }
 
     @Override public boolean loaded(AABB bounds) {

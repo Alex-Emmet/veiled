@@ -1,6 +1,5 @@
 package net.methanium.veiled.map.persistence;
 
-import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.model.MapIds;
 
 import net.methanium.veiled.server.runtime.*;
@@ -8,7 +7,7 @@ import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
-import net.methanium.veiled.server.lobby.codec.LobbyMapV9Reader;
+import net.methanium.veiled.server.lobby.codec.LobbyMapReader;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.publication.MapValidationService;
 
@@ -79,7 +78,7 @@ public final class MapStore {
         if (schema >= MapDefinition.HISTORICAL_SCHEMA && json.has("kind")
                 && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
             try {
-                return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeLobbyPaths(json, schema);
+                return decodeLobby(json, schema);
             } catch (IOException invalid) {
                 throw new com.google.gson.JsonParseException("Invalid lobby metadata", invalid);
             }
@@ -443,7 +442,7 @@ public final class MapStore {
             throw new IOException("Unsupported installed map metadata");
         }
         if (json.has("kind") && MapKind.LOBBY.name().equals(json.get("kind").getAsString())) {
-            return schema == MapDefinition.HISTORICAL_SCHEMA ? LobbyMapV9Reader.editable(json) : decodeLobbyPaths(json, schema);
+            return decodeLobby(json, schema);
         }
         if (schema == MapDefinition.HISTORICAL_SCHEMA) {
             json = json.deepCopy();
@@ -463,16 +462,14 @@ public final class MapStore {
         json.add("paths", GSON.toJsonTree(historicalPaths(json.get("paths"))));
     }
 
-    private static MapDefinition decodeLobbyPaths(JsonObject json, long schema) throws IOException {
+    private static MapDefinition decodeLobby(JsonObject json, long schema) throws IOException {
+        if (schema == MapDefinition.HISTORICAL_SCHEMA) return LobbyMapReader.editable(json, PathNetworkDefinition.EMPTY);
+
         var common = json.deepCopy();
         var source = common.remove("paths");
         var paths = schema == MapDefinition.PATH_SOURCE_SCHEMA ? historicalPaths(source)
             : GSON.fromJson(requireCurrentPaths(source), PathNetworkDefinition.class);
-        common.addProperty("schemaVersion", MapDefinition.HISTORICAL_SCHEMA);
-        var base = LobbyMapV9Reader.editable(common);
-        var draft = MapDraft.from(base);
-        draft.setPaths(paths);
-        return draft.build(base.revision()).withArtifactRevision(base.artifactRevision());
+        return LobbyMapReader.editable(common, paths);
     }
 
     private static PathNetworkDefinition historicalPaths(com.google.gson.JsonElement source) {

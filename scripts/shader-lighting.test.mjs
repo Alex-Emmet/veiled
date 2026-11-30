@@ -40,7 +40,10 @@ test('optical catalogue preserves generated families and rejects unvalidated top
     assert.equal(select('minecraft:oak_door:facing=east:open=false').shape, 'boundaryPlane');
     assert.equal(select('minecraft:oak_trapdoor:open=false:half=top:waterlogged=false').supported, true);
     assert.equal(select('minecraft:oak_trapdoor:open=false:half=top:waterlogged=true').supported, false);
-    assert.equal(select('minecraft:oak_slab:type=double').supported, false);
+    assert.equal(select('minecraft:oak_slab:type=double:waterlogged=false').shape, 'opaqueCube');
+    assert.equal(select('minecraft:oak_slab:type=double:waterlogged=true').supported, false);
+    assert.equal(select('minecraft:water').supported, false);
+    assert.equal(unpack(select('minecraft:redstone_ore:lit=true').word, 'EmissionLevel'), 9);
     assert.equal(select('minecraft:oak_stairs').supported, false);
     assert.equal(select('minecraft:short_grass').shape, 'crossPlane');
     assert.equal(select('minecraft:tall_grass').supported, false);

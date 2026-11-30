@@ -10,9 +10,12 @@ float cloudShapeFromSource(
 ) {
     vec2 texel = fract(position / period) * vec2(textureExtent);
     ivec2 center = ivec2(texel);
+    if (texelFetch(colortex7, center, 0).a <= 0.04) return 0.0;
+
     vec2 local = fract(texel) - 0.5;
     float shape = -1.0;
     float joined = 0.0;
+    float support = 1.0;
 
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -20,7 +23,13 @@ float cloudShapeFromSource(
             ivec2 cell =
                 (center + offset + textureExtent) % textureExtent;
             float alpha = texelFetch(colortex7, cell, 0).a;
-            if (alpha <= 0.04) continue;
+            if (alpha <= 0.04) {
+                if (abs(x) + abs(y) == 1) {
+                    float edgeDistance = 0.5 - dot(local, vec2(offset));
+                    support = min(support, smoothstep(0.0, 0.24, edgeDistance));
+                }
+                continue;
+            }
 
             vec2 fromCenter = local - vec2(offset);
             vec2 weight = max(1.0 - abs(fromCenter), 0.0);
@@ -44,7 +53,7 @@ float cloudShapeFromSource(
         }
     }
 
-    return max(
+    return support * max(
         smoothstep(-0.04, 0.27, shape),
         smoothstep(0.78, 1.0, joined)
     );

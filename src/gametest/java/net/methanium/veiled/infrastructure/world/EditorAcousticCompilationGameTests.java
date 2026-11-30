@@ -37,7 +37,7 @@ public final class EditorAcousticCompilationGameTests {
                     var spawn = host.finishNewEditorWorld(runtime);
                     int y = BlockPos.containing(spawn.x(), spawn.y(), spawn.z()).getY();
                     var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
-                        new CircularPlayArea(spawn.x(), spawn.z(), 2), new VerticalPlayBounds(y - 1, y + 1), spawn,
+                        new CircularPlayArea(spawn.x(), spawn.z(), 36), new VerticalPlayBounds(y - 1, y + 1), spawn,
                         List.of(), List.of(), net.methanium.veiled.config.model.GameConfigs.standard(), 1, null);
                     var key = AcousticCompilationKey.editor(runtime.runtimeId(), 0, 0);
                     var first = host.inspectEditorAcoustics(runtime, map, key);

@@ -76,9 +76,9 @@ public final class GuidanceJourney {
                 }
                 if (display.full()) return finish(false);
                 if (!work.available()) return null;
-                try (var lease = passage.acquire(assets, chunk)) {
+                try (var lease = passage.acquire(assets, chunk, work.checkpoint())) {
                     if (lease == null) {
-                        awaiting = passages.requestedGeometry(assets, passageIndex, chunk);
+                        awaiting = passages.requestedGeometry(assets, passageIndex, chunk, work.checkpoint());
                         return null;
                     }
                     var pieces = lease.value();

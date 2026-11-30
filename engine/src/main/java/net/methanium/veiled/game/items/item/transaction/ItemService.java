@@ -300,9 +300,9 @@ public final class ItemService {
         }
     }
 
-    public Map<UUID, UUID> lanternHolders() {
+    public Set<UUID> groundedLanterns() {
         requireUsable();
-        return runtimeIndexes.lanternHolders();
+        return runtimeIndexes.groundedLanterns();
     }
 
     public UUID pollDirtyHolder() {

@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
@@ -42,7 +41,7 @@ public final class AStarPathfinder {
         var bounds = new AABB(origin.subtract(delta), origin.add(delta));
         var anchor = new Vec3(destination.x(), destination.y(), destination.z());
         return new Search(evaluator, start, bounds, destination, List.of(anchor), null, settings.maxVisitedNodes())
-            .advance(settings.maxVisitedNodes());
+            .advance(settings.maxVisitedNodes(), () -> {});
     }
 
     public static Rejoin rejoin(NavigationSeedGeometry geometry, CompiledMovementPlan boundary, Set<BlockPos> blocked,
@@ -99,8 +98,12 @@ public final class AStarPathfinder {
         }
 
         public NavigationRoute advance(int budget) {
+            return advance(budget, NavigationDeadline.countOnly().checkpoint());
+        }
+
+        public NavigationRoute advance(int budget, Runnable checkpoint) {
             if (budget <= 0) throw new IllegalArgumentException("Expected a positive work budget");
-            return search.advance(budget);
+            return search.advance(budget, checkpoint);
         }
 
         public long retainedUnits() {
@@ -136,9 +139,9 @@ public final class AStarPathfinder {
             }
         }
 
-        private NavigationRoute advance(int budget) {
+        private NavigationRoute advance(int budget, Runnable checkpoint) {
             while (result == null && !open.isEmpty() && remaining > 0 && budget > 0) {
-                if (destination == null && Thread.currentThread().isInterrupted()) throw new CancellationException();
+                if (destination == null) checkpoint.run();
                 remaining--;
                 budget--;
                 var current = open.remove();

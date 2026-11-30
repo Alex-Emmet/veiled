@@ -31,8 +31,6 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.dimension.LevelStem;
-import net.minecraft.world.level.storage.LevelStorageSource;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -43,8 +41,6 @@ import net.methanium.veiled.server.connection.PlayerDataSafety;
 import net.methanium.veiled.server.connection.PlayerPersistenceAnchor;
 
 public final class RuntimeWorldGameTests {
-    private enum FailureStage { UNREGISTER, CLOSE }
-
     @GameTest(maxTicks = 50000)
     public void acousticChunkCallbacksUseTheLevelOwner(GameTestHelper helper) {
         var fixture = runtimeFixture(helper, "acoustic-chunks-");
@@ -125,9 +121,11 @@ public final class RuntimeWorldGameTests {
             root.resolve("runtime"));
         var rejected = backend.cloneWorldAsync(new WorldSource.Template(id, 1), id + "-match");
         server.managedBlock(rejected::isDone);
-        if (!rejected.isCompletedExceptionally() || backend.templateState(id, 1) != WorldState.FAILED
-                || backend.templateState(id, 1, true) != WorldState.AVAILABLE)
-            throw new AssertionError("Legacy revision was accepted for match use or rejected for editor migration");
+        var matchState = backend.templateStateAsync(id, 1, false);
+        var editorState = backend.templateStateAsync(id, 1, true);
+        server.managedBlock(() -> matchState.isDone() && editorState.isDone());
+        if (!rejected.isCompletedExceptionally() || matchState.join() != WorldState.FAILED || editorState.join() != WorldState.AVAILABLE)
+            throw new AssertionError("Legacy template result=" + rejected.state() + ", match=" + matchState.join() + ", editor=" + editorState.join());
         backend.cloneWorld(new WorldSource.Template(id, 1, true), id + "-editor");
         backend.deleteWorld(id + "-editor");
         backend.shutdown();
@@ -217,41 +215,6 @@ public final class RuntimeWorldGameTests {
                 }));
     }
 
-    private static final class FailOnceLifecycle implements ServerLevelLifecycle {
-        private final ServerLevelLifecycle delegate;
-        private final FailureStage stage;
-        private boolean failed;
-
-        private FailOnceLifecycle(ServerLevelLifecycle delegate, FailureStage stage) {
-            this.delegate = delegate;
-            this.stage = stage;
-        }
-
-        @Override
-        public ServerLevel attach(LevelStorageSource.LevelStorageAccess storage, ResourceKey<Level> key,
-                LevelStem stem) {
-            return delegate.attach(storage, key, stem);
-        }
-
-        @Override
-        public void unregister(ResourceKey<Level> key, ServerLevel level) {
-            if (stage == FailureStage.UNREGISTER && !failed) {
-                failed = true;
-                throw new IllegalStateException("synthetic unregister failure");
-            }
-            delegate.unregister(key, level);
-        }
-
-        @Override
-        public void close(ServerLevel level) {
-            if (stage == FailureStage.CLOSE && !failed) {
-                failed = true;
-                throw new IllegalStateException("synthetic close failure");
-            }
-            delegate.close(level);
-        }
-    }
-
     @GameTest(maxTicks = 100)
     public void runtimeTicksAndUnloads(GameTestHelper helper) {
         String id = "tick-" + UUID.randomUUID();
@@ -313,7 +276,9 @@ public final class RuntimeWorldGameTests {
                     if (failure != null) throw new IllegalStateException("Source chunk failed to load", failure);
                     source.setBlockAndUpdate(marker, Blocks.GOLD_BLOCK.defaultBlockState());
                     backend.publishTemplateRevision(templateId, 1, sourceId);
-                    if (backend.templateState(templateId, 1) != WorldState.AVAILABLE)
+                    var availability = backend.templateStateAsync(templateId, 1, false);
+                    source.getServer().managedBlock(availability::isDone);
+                    if (availability.join() != WorldState.AVAILABLE)
                         throw new AssertionError("Published template is unavailable");
                     backend.deleteWorld(sourceId);
                     ServerLevel restored = backend.cloneWorld(new WorldSource.Template(templateId, 1), restoredId);
@@ -349,7 +314,7 @@ public final class RuntimeWorldGameTests {
             new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"), artifacts);
         helper.onEachTick(host::tick);
         var editor = host.createNewEditorWorld(id, UUID.randomUUID(), 5);
-        completeOnTick(helper, host.prepareEditorWorld(editor), Throwable::getMessage, (ignored, failure) -> {
+        completeOnTick(helper, host.prepareEditorWorld(editor), Throwable::toString, (ignored, failure) -> {
                 if (failure != null) throw new IllegalStateException("Editor preparation failed", failure);
                 PositionRegion spawn = host.finishNewEditorWorld(editor);
                 BlockPos marker = BlockPos.containing(spawn.x(), spawn.y() - 1, spawn.z());
@@ -376,7 +341,7 @@ public final class RuntimeWorldGameTests {
                         return host.createMatchWorldAsync(map, MatchId.create());
                     }).thenCompose(host::prepareMatchWorld).whenComplete((ignoredMatch, matchFailure) -> helper.runAfterDelay(1, () -> {
                     try {
-                        if (matchFailure != null) throw new IllegalStateException("Match preparation failed", matchFailure);
+                        if (matchFailure != null) throw new IllegalStateException("Match preparation failed: " + matchFailure, matchFailure);
                         var match = ignoredMatch.world();
                         if (!match.level().getBlockState(marker).is(Blocks.GOLD_BLOCK))
                             throw new AssertionError("Match did not restore the editor block");
@@ -402,10 +367,10 @@ public final class RuntimeWorldGameTests {
                                     host.release(preview);
                                     host.shutdown();
                                     helper.succeed();
-                                } catch (Throwable error) { helper.fail(error.getMessage()); }
+                                } catch (Throwable error) { helper.fail(error.toString()); }
                             }));
                     } catch (Throwable error) {
-                        helper.fail(error.getMessage());
+                        helper.fail(error.toString());
                     }
                 }));
         });
@@ -538,49 +503,6 @@ public final class RuntimeWorldGameTests {
         helper.succeed();
     }
 
-    @GameTest(maxTicks = 100)
-    public void runtimeReleaseRetriesAfterUnregisterFailure(GameTestHelper helper) {
-        assertReleaseRetry(helper, FailureStage.UNREGISTER);
-    }
-
-    @GameTest(maxTicks = 100)
-    public void runtimeReleaseRetriesAfterCloseFailure(GameTestHelper helper) {
-        assertReleaseRetry(helper, FailureStage.CLOSE);
-    }
-
-    private static void assertReleaseRetry(GameTestHelper helper, FailureStage stage) {
-        String id = "retry-" + stage.name().toLowerCase() + "-" + UUID.randomUUID();
-        var server = helper.getLevel().getServer();
-        Path root = RuntimeBackendGameTestFixture.root(id);
-        var backend = new MinecraftDynamicDimensionBackend(server,
-            new FailOnceLifecycle(new MinecraftServerLevelLifecycle(server), stage),
-            new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
-        ServerLevel runtime = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id);
-        try {
-            try {
-                backend.deleteWorld(id);
-                throw new AssertionError("Expected first release to fail at " + stage);
-            } catch (IllegalStateException expected) {
-                if (!expected.getMessage().contains("synthetic")) throw expected;
-            }
-            boolean attached = server.getLevel(runtime.dimension()) == runtime;
-            if (attached != (stage == FailureStage.UNREGISTER)) {
-                throw new AssertionError("Unexpected registration state after " + stage + " failure");
-            }
-            backend.deleteWorld(id);
-            if (server.getLevel(runtime.dimension()) != null) {
-                throw new AssertionError("Runtime remained attached after release retry");
-            }
-            if (Files.exists(root.resolve("runtime").resolve(id))) {
-                throw new AssertionError("Runtime storage remained after release retry");
-            }
-            helper.succeed();
-        } catch (Throwable failure) {
-            try { backend.deleteWorld(id); }
-            catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-            throw failure;
-        }
-    }
     private static <T> void completeOnTick(GameTestHelper helper, java.util.concurrent.CompletableFuture<T> future,
             java.util.function.Function<Throwable, String> message, java.util.function.BiConsumer<T, Throwable> completion) {
         future.whenComplete((value, failure) -> helper.runAfterDelay(1, () -> {

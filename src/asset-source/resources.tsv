@@ -311,3 +311,5 @@ veiled/textures/documents/seal.png	assets/veiled/textures/item/seal.png
 veiled/textures/documents/torn_page.png	assets/veiled/textures/item/torn_page.png
 veiled/items/tools/grimoire.json	assets/veiled/items/grimoire.json
 veiled/models/tools/grimoire.json	assets/veiled/models/item/grimoire.json
+veiled/surfaces/catalogue.json	assets/veiled/surface_materials/catalogue.json
+veiled/surfaces/controls/block/iron_ore.png	assets/veiled/textures/reflection_controls/block/iron_ore.png

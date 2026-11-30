@@ -1,5 +1,7 @@
 #include "/lib/color.glsl"
 #include "/lib/perception_options.glsl"
+#include "/lib/pipeline/host.glsl"
+#include "/lib/temporal/jitter.glsl"
 
 #ifdef DARK_ADAPTATION
 const bool colortex0MipmapEnabled = true;
@@ -11,6 +13,7 @@ layout(location = 0) out vec4 eye;
 uniform sampler2D colortex0;
 uniform sampler2D colortex4;
 uniform vec2 veiledRenderEpoch;
+uniform bool veiledInteractiveView;
 uniform float frameTime;
 uniform int frameCounter;
 
@@ -22,17 +25,24 @@ void main() {
         texelFetch(colortex4, ivec2(1, 0), 0);
     vec4 currentDescriptor = vec4(vec2(extent), veiledRenderEpoch);
 
-    bool stateValid =
-        frameCounter > 1
+    bool bridgeAvailable = veiledHostCompatible() && any(notEqual(veiledRenderEpoch, vec2(0.0)));
+    bool trackedView = !bridgeAvailable || veiledInteractiveView;
+    bool stateValid = trackedView
+        && previousState.b == float(frameCounter - 1)
+        && frameCounter > 1
         && previousState.a > 0.5
         && all(equal(previousDescriptor, currentDescriptor));
 
-    bool bridgeAvailable =
-        any(notEqual(veiledRenderEpoch, vec2(0.0)));
     bool perceptionHistoryValid = stateValid && bridgeAvailable;
 
-    if (int(gl_FragCoord.x) == 1) {
+    int column = int(gl_FragCoord.x);
+    if (column == 1) {
         eye = currentDescriptor;
+        return;
+    }
+    if (column == 2) {
+        vec2 jitter = taaCurrentJitterUv();
+        eye = vec4(jitter, perceptionHistoryValid ? texelFetch(colortex4, ivec2(2, 0), 0).xy : jitter);
         return;
     }
 
@@ -72,7 +82,7 @@ void main() {
     eye = vec4(
         sensitivity,
         perceptionHistoryValid ? 1.0 : 0.0,
-        0.0,
-        1.0
+        float(frameCounter),
+        trackedView ? 1.0 : 0.0
     );
 }

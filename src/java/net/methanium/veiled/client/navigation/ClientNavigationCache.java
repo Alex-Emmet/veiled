@@ -100,6 +100,15 @@ final class ClientNavigationCache implements AutoCloseable {
         }
     }
 
+    PagedNavigationFile reopenPaged(String hash, byte[] header, long length, IoCancellation cancellation) throws IOException {
+        cancellation.check();
+        try {
+            return openVerifiedPaged(path(hash), hash, header, length, cancellation);
+        } catch (NoSuchFileException missing) {
+            return null;
+        }
+    }
+
     Path createPagedStaging() throws IOException {
         Files.createDirectories(directory);
         return Files.createTempFile(directory, "navigation-", ".tmp");

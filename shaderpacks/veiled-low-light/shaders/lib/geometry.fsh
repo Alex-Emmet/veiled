@@ -3,9 +3,14 @@
 #include "/lib/skylight.glsl"
 #include "/lib/atmosphere/environment.glsl"
 
+#if defined(LIT) && !defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE)
+#include "/lib/atmosphere/immersion.glsl"
+#endif
+
 #if defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE) && (defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE))
 #define VEILED_FORWARD_ATMOSPHERE
 #include "/lib/atmosphere/layers.glsl"
+uniform int veiledForwardPass;
 #endif
 
 #if defined(HAS_SURFACE_NORMAL) || defined(VEILED_LPV_ACTIVE)
@@ -28,7 +33,9 @@ in vec3 blockCenterOffset;
 #include "/lib/lpv/sample.glsl"
 #endif
 #if defined(LIT) && defined(HAS_SURFACE_NORMAL) && defined(VEILED_SECONDARY_LIGHT_ACTIVE)
-#include "/lib/lpv/block_shadow.glsl"
+#if defined(VEILED_REFLECTIONS_ACTIVE) && !defined(VEILED_SURFACE_DEBUG)
+#define VEILED_ACTOR_BLOCKERS
+#endif
 #include "/lib/lpv/secondary_sample.glsl"
 #endif
 #ifdef VEILED_TAA_ACTIVE
@@ -39,6 +46,11 @@ uniform float viewHeight;
 #include "/lib/lighting/contact_metadata.glsl"
 #endif
 #include "/lib/pipeline/geometry_outputs.glsl"
+
+#if defined(VEILED_REFLECTIONS_ACTIVE) && defined(TERRAIN) && defined(LIT) && defined(TEXTURED) && defined(HAS_SURFACE_NORMAL) && !defined(VEILED_SURFACE_DEBUG)
+#define VEILED_REFLECTION_RECEIVER
+#include "/lib/reflection/trace.glsl"
+#endif
 
 in vec4 vertexColor;
 #ifdef TEXTURED
@@ -84,6 +96,10 @@ vec4 sampleGeometryTexture() {
 #endif
 
 void main() {
+#ifdef VEILED_REFLECTION_RECEIVER
+    vec2 atlasExtent = vec2(textureSize(gtexture, 0));
+    float reflectionFootprint = max(length(dFdx(uv) * atlasExtent), length(dFdy(uv) * atlasExtent));
+#endif
 #ifdef HAS_SURFACE_NORMAL
     vec3 playerPosition = playerPointFromView(viewPosition);
     vec3 positionDx = dFdx(playerPosition);
@@ -129,6 +145,8 @@ void main() {
     vec3 albedo = toLinear(surface.rgb);
     vec3 radiance = albedo;
     vec3 contactDirect = vec3(0.0);
+    bool reflectiveReceiver = false;
+    uint reflectionHistory = 0u;
 
 
 #ifdef SKY
@@ -160,7 +178,7 @@ void main() {
     if (hasSkylight && renderStage == MC_RENDER_STAGE_VOID) radiance = vec3(0.0);
 #elif defined LIT
     float skyAccess = lightLevels.y * lightLevels.y;
-    vec3 vanillaBlock = pow(lightLevels.x, 3.5) * 1.3 * blockLightColor;
+    vec3 vanillaBlock = vanillaBlockIrradiance(lightLevels.x);
     vec3 localDiffuse = vanillaBlock;
     vec4 volume = vec4(0.0);
 #ifdef VEILED_LPV_ACTIVE
@@ -168,18 +186,7 @@ void main() {
     volume = sampleLightVolume(lightReceiver);
     localDiffuse = colourOnlyBlockLight(vanillaBlock, volume);
 #if defined(HAS_SURFACE_NORMAL) && defined(VEILED_SECONDARY_LIGHT_ACTIVE)
-    if (hasNormal && currentDirectSolveIsComplete()) {
-        float coverage = smoothstep(1.0, 4.0, directCoverageMargin(lightReceiver));
-        if (coverage > 0.0) {
-            DirectResult direct = evaluateDirectIrradiance(lightReceiver, normalWorld);
-            SecondarySample secondary = sampleSecondaryRadiance(lightReceiver);
-            if (direct.complete && secondary.complete) {
-                float enable = float(readDirectStatus(directStreak) - directReadyFrames) / 4.0;
-                localDiffuse = mix(localDiffuse, direct.irradiance + 3.141592653589793 * secondary.radiance,
-                    coverage * enable);
-            }
-        }
-    }
+    if (hasNormal) localDiffuse = resolveSecondaryBlockLight(lightReceiver, normalWorld, localDiffuse);
 #endif
 #endif
     vec3 heldDirect = heldIrradiance(viewPosition);
@@ -244,6 +251,20 @@ void main() {
 #endif
 
     radiance *= skyLight * skyAccess + materialAo * (localDiffuse + vec3(ambientLight)) + heldDirect;
+#ifdef VEILED_REFLECTION_RECEIVER
+    if (hasNormal && isEyeInWater <= 1) {
+#ifdef COLOR_ONLY
+        const bool transparent = true;
+#else
+        const bool transparent = false;
+#endif
+        float retainedDiffuse;
+        reflectiveReceiver = veiledBlendReflection(material, uv, log2(max(reflectionFootprint, 1.0)),
+            playerPosition, normalWorld, worldDirectionFromView(viewPosition), transparent, radiance, surface.a,
+            reflectionHistory, retainedDiffuse);
+        contactDirect *= retainedDiffuse;
+    }
+#endif
 #ifdef EMISSIVE_BLOCKS
 #ifdef TERRAIN
     uint glow = materialGlow(materialRecord(material));
@@ -254,9 +275,11 @@ void main() {
 #endif
 #endif
 #ifndef VEILED_LAYERED_ATMOSPHERE_ACTIVE
-    if (isEyeInWater == 1) {
-        float transmission = exp(-0.065 * (UNDERWATER_FOG_STRENGTH / 100.0) * length(viewPosition));
-        radiance = mix(vec3(0.05, 0.17, 0.25) * (sky * skyAccess + localDiffuse + heldDirect), radiance, transmission);
+    if (isImmersed()) {
+        vec3 source = isEyeInWater == 1
+            ? vec3(0.05, 0.17, 0.25) * (sky * skyAccess + localDiffuse + heldDirect)
+            : toLinear(fogColor);
+        radiance = mix(source, radiance, immersionTransmittance(viewPosition));
     }
 #endif
 #if VEILED_RENDER_DEBUG == 1
@@ -290,6 +313,9 @@ void main() {
     vec4 metadata = vec4(0.0);
     vec4 direct = vec4(0.0);
     float reactive = 1.0;
+#if defined(VEILED_HAND) && defined(METADATA_OUTPUT)
+    metadata = vec4(viewPosition, -1.0);
+#endif
 #ifdef SKY
     reactive = 0.0;
 #endif
@@ -300,18 +326,23 @@ void main() {
         reactive = 0.0;
     }
 #endif
+    if (reflectiveReceiver) {
+        if (metadata.w == 1.0 && reflectionHistory != 0u) metadata.w = float(reflectionHistory);
+        else reactive = 1.0;
+    }
+#ifdef VEILED_ACTOR_BLOCKERS
+    if (veiledActorShadowReactive) reactive = 1.0;
+#endif
 #if defined(VEILED_FORWARD_ATMOSPHERE) && !defined(VEILED_SURFACE_DEBUG) && VEILED_RENDER_DEBUG != 10
-    AtmosphereEndpoint endpoint = forwardAtmosphereEndpoint(viewPosition, gl_FragCoord.xyz);
-    FogResult transfer = integrateMedium(endpoint);
-#ifdef VEILED_VISIBLE_CLOUDS
-    transfer = insertRepresentativeCloud(endpoint, transfer, integrateVisibleCloud(endpoint));
-#endif
+    if (veiledForwardPass != 0) {
+        FogResult transfer = forwardAtmosphere(viewPosition, gl_FragCoord.xy);
 #ifdef VEILED_FORWARD_ALPHA
-    radiance = applyAtmosphere(transfer, radiance);
-    direct = vec4(transfer.signedShaft, 0.0, 0.0, surface.a);
+        radiance = applyAtmosphere(transfer, radiance);
+        direct = vec4(transfer.signedShaft, 0.0, 0.0, surface.a);
 #else
-    radiance *= transfer.transmittance;
+        radiance *= transfer.transmittance;
 #endif
+    }
 #endif
     writeGeometryOutputs(vec4(radiance, surface.a), direct, metadata, reactive);
 }

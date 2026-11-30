@@ -135,9 +135,9 @@ public final class ClientNavigationService {
         var searchesSettled = searches.retire();
         var legacy = searchesSettled.handle((ignored, failure) -> null).thenRunAsync(ClientNavigationService::clearPlanner, worker);
         var pagedSettled = retiredPlanners();
-        ClientNavigationRetirement.drainAfter(pagedSettled);
         var planners = CompletableFuture.allOf(searchesSettled, legacy, pagedSettled);
         var artifacts = NavigationGraphReceiver.shutdown(planners);
+        ClientNavigationRetirement.drainAfter(CompletableFuture.allOf(planners, artifacts));
         var surfaces = NavigationSurfaceRenderer.shutdown();
         shutdown = CompletableFuture.allOf(planners, artifacts, surfaces);
         CompletableFuture.allOf(searchesSettled.handle((ignored, failure) -> null), legacy.handle((ignored, failure) -> null),
@@ -274,7 +274,7 @@ public final class ClientNavigationService {
         var requestStart = start;
         long requestEpoch = plannerEpoch.get();
         var workerLease = graphLease.retain();
-        searches.request(() -> {
+        searches.request(checkpoint -> {
             var state = plannerState;
             if (state == null || state.epoch() != requestEpoch || !requestDestination.equals(state.destination())) {
                 clearPlanner();
@@ -305,7 +305,7 @@ public final class ClientNavigationService {
                     net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES,
                     immutableObstacleChanges.size());
             try {
-                return state.planner().repairAndExtract(net.methanium.veiled.config.persistence.ConfigStore.loadNavigationSettings().maxVisitedNodes());
+                return state.planner().repairAndExtract(net.methanium.veiled.config.persistence.ConfigStore.loadNavigationSettings().maxVisitedNodes(), checkpoint);
             } finally {
                 state.scratch().resize(state.planner().retainedUnits());
             }

@@ -5,9 +5,9 @@
 #include "/lib/lpv/coordinates.glsl"
 
 uniform usampler3D veiledOpticalBaselineTex;
-uniform uvec4 veiledOpticalBaselineIdentity;
-uniform uvec4 veiledOpticalBaselineOrigin;
 uniform usampler3D veiledOpticalValidityTex;
+uniform bool veiledOpticalSceneReady;
+uniform vec2 veiledOpticalWorldHeight;
 
 const int directFlags = 0;
 const int directSeedMaximum = 1;
@@ -21,6 +21,8 @@ const int directOriginY = 8;
 const int directOriginZ = 9;
 const int directMaterialStamp = 10;
 const int directSourceFlags = 11;
+const int directIterateReusable = 12;
+const int directStorageDeltaMaximum = 13;
 
 const uint directMissingBaseline = 1u;
 const uint directUnsupportedTopology = 2u;
@@ -31,12 +33,48 @@ const uint directUnconverged = 32u;
 const uint directReadyFrames = 3u;
 
 bool opticalBaselineDescriptorMatches() {
-    return lpvMatches(veiledOpticalBaselineIdentity, veiledOpticalBaselineOrigin, frameCounter)
-        && all(equal(ivec3(veiledOpticalBaselineOrigin.xyz), cameraPositionInt));
+    return veiledHostCompatible() && veiledInteractiveView && veiledOpticalSceneReady;
+}
+
+ivec3 opticalTextureCell(ivec3 cell) {
+    const int size = LPV_SIZE + int(VEILED_SCENE_TILE_SIZE);
+    ivec3 world = cell + cameraPositionInt - lpvSize / 2;
+    ivec3 wrapped = world - (world / size) * size;
+    return wrapped + ivec3(lessThan(wrapped, ivec3(0))) * size;
+}
+
+int opticalOutsideBuildHeight(ivec3 cell) {
+    if (veiledOpticalWorldHeight.x >= veiledOpticalWorldHeight.y) return 0;
+    float height = float(cell.y + cameraPositionInt.y - LPV_SIZE / 2);
+    return int(height > veiledOpticalWorldHeight.y) - int(height < veiledOpticalWorldHeight.x);
+}
+
+uint opticalSceneCell(ivec3 cell) {
+    int outside = opticalOutsideBuildHeight(cell);
+    if (outside != 0) {
+        uint sky = outside > 0 ? 15u : 0u;
+        return VEILED_SCENE_PRESENT | VEILED_SCENE_EMPTY | (sky << VEILED_SCENE_SKY_LIGHT_SHIFT);
+    }
+    return texelFetch(veiledOpticalValidityTex, opticalTextureCell(cell), 0).r;
 }
 
 bool opticalCellKnown(ivec3 cell) {
-    return lpvInside(cell) && texelFetch(veiledOpticalValidityTex, cell, 0).r != 0u;
+    return lpvInside(cell) && (opticalSceneCell(cell) & VEILED_SCENE_PRESENT) != 0u;
+}
+
+uint opticalMaterialData(ivec3 cell) {
+    if (opticalOutsideBuildHeight(cell) != 0) return 0u;
+    return texelFetch(veiledOpticalBaselineTex, opticalTextureCell(cell), 0).r;
+}
+
+uint opticalMaterialId(ivec3 cell) {
+    return opticalMaterialData(cell) & VEILED_SCENE_ID_MASK;
+}
+
+uint opticalMaterial(ivec3 cell) {
+    uint data = opticalMaterialData(cell);
+    uint id = data & VEILED_SCENE_ID_MASK;
+    return id == 0u ? 0u : materialWithRuntimeEmission(materialRecord(int(id)), data >> VEILED_SCENE_EMISSION_SHIFT);
 }
 
 #ifdef DIRECT_STATUS_WRITE

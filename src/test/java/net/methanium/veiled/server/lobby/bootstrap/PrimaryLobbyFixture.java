@@ -1,10 +1,12 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
+import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
@@ -42,6 +44,10 @@ record PrimaryLobbyFixture(Path save, Path worlds, LobbyReleaseStore releases, S
         var acoustics = new AcousticArtifactStore(worlds.resolve("acoustics"));
         var pins = new SpatialArtifactPins();
         var releases = new LobbyReleaseStore(directory.resolve("releases"), worlds, templates, acoustics, pins);
+        JsonObject historicalDefaults;
+        try (var input = PrimaryLobbyFixture.class.getResourceAsStream("/lobby/releases/format1-map9-tagged-prices.json")) {
+            historicalDefaults = StrictJson.parse(input.readAllBytes()).getAsJsonObject("definition").getAsJsonObject("gameDefaults");
+        }
         for (int revision = 1; revision <= 2; revision++) {
             String release = revision == 1 ? "first" : "second";
             Path authoring = directory.resolve(release).resolve("authoring");
@@ -64,9 +70,10 @@ record PrimaryLobbyFixture(Path save, Path worlds, LobbyReleaseStore releases, S
             var snapshot = releases.previewSnapshot(release, map);
             var manifest = net.methanium.veiled.map.persistence.MapJson.create().toJsonTree(snapshot).getAsJsonObject();
             manifest.remove("inventory");
-            manifest.add("artifacts", net.methanium.veiled.hosting.catalogue.json.StrictJson.GSON.toJsonTree(snapshot.artifacts()));
+            manifest.add("artifacts", StrictJson.GSON.toJsonTree(snapshot.artifacts()));
             var legacyDefinition = manifest.getAsJsonObject("definition");
-            legacyDefinition.addProperty("schemaVersion", 9);
+            legacyDefinition.addProperty("schemaVersion", MapDefinition.HISTORICAL_SCHEMA);
+            legacyDefinition.add("gameDefaults", historicalDefaults);
             legacyDefinition.remove("paths");
             Path target = directory.resolve("releases").resolve(release + ".json");
             Files.createDirectories(target.getParent());

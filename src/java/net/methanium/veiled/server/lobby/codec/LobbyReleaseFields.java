@@ -13,7 +13,7 @@ import java.util.Set;
 record LobbyReleaseFields(String id, String movement, JsonObject definition, List<LobbyRelease.Artifact> artifacts) {
     private static final String HISTORICAL_MOVEMENT = "standing-player-0.6x1.8-v5";
 
-    record Historical(LobbyReleaseFields envelope, LobbyMapV9Reader.Decoded definition) {}
+    record Historical(LobbyReleaseFields envelope, LobbyMapReader.Decoded definition) {}
 
     static LobbyReleaseFields read(JsonObject object, String expectedId, Set<String> fields) throws IOException {
         if (!object.keySet().equals(fields)) throw new IOException("Invalid lobby release manifest fields");
@@ -31,7 +31,7 @@ record LobbyReleaseFields(String id, String movement, JsonObject definition, Lis
     static Historical readHistorical(JsonObject source, String expectedId, Set<String> fields) throws IOException {
         var envelope = read(source, expectedId, fields);
         if (!HISTORICAL_MOVEMENT.equals(envelope.movement())) throw new IOException("Unsupported historical lobby movement");
-        return new Historical(envelope, LobbyMapV9Reader.sealed(envelope.definition()));
+        return new Historical(envelope, LobbyMapReader.sealed(envelope.definition()));
     }
 
     static MapCompatibility compatibility(JsonObject object) throws IOException {

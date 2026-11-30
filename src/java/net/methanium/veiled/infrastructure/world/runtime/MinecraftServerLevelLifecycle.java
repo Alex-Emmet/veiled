@@ -33,25 +33,23 @@ public final class MinecraftServerLevelLifecycle implements ServerLevelLifecycle
         ServerLevel level = new ServerLevel(server, net.minecraft.util.Util.backgroundExecutor(), storage,
             new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData()), key, stem,
             server.getWorldData().isDebugWorld(), server.getWorldGenSettings().options().seed(), List.of(), false);
-        level.getWorldBorder();
         ((MinecraftServerWorldAccess) server).veiled$levels().put(key, level);
+        return level;
+    }
+
+    @Override
+    public void notifyLoaded(ServerLevel level) {
+        requireServerThread();
+        var key = level.dimension();
         net.methanium.veiled.Veiled.LOGGER.debug(
             "[WORLD] Attached runtime {}. server.getLevel={} levelKeys={} allLevels={}",
             key.identifier(), server.getLevel(key) == level, server.levelKeys().contains(key),
             java.util.stream.StreamSupport.stream(server.getAllLevels().spliterator(), false)
                 .anyMatch(candidate -> candidate == level));
-        try {
-            verifyAttached(key, level);
-            server.getPlayerList().addWorldborderListener(level);
-            ServerLevelEvents.LOAD.invoker().onLevelLoad(server, level);
-        } catch (RuntimeException | Error failure) {
-            ((MinecraftServerWorldAccess) server).veiled$levels().remove(key, level);
-            try { close(level); }
-            catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
-            throw failure;
-        }
+        verifyAttached(key, level);
+        server.getPlayerList().addWorldborderListener(level);
+        ServerLevelEvents.LOAD.invoker().onLevelLoad(server, level);
         net.methanium.veiled.Veiled.LOGGER.info("Attached Veiled runtime level {}", key.identifier());
-        return level;
     }
 
     @Override

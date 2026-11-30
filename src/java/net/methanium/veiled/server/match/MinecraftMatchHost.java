@@ -1,7 +1,6 @@
 package net.methanium.veiled.server.match;
 
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
-import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.server.item.inventory.*;
 import net.methanium.veiled.server.item.physical.*;
 
@@ -41,10 +40,6 @@ import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.Playe
 import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.SavePurpose;
 import net.methanium.veiled.server.connection.PlayerSafetyPolicy;
 import net.methanium.veiled.server.item.inventory.VeiledInventoryPolicy;
-import net.methanium.veiled.server.item.ItemStackAdapter;
-import net.methanium.veiled.game.items.item.model.ItemLocation;
-import net.methanium.veiled.game.items.item.model.MatchItem;
-import net.methanium.veiled.item.VeiledItems;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -82,34 +77,33 @@ public final class MinecraftMatchHost implements MatchHost {
     private MatchNavigation navigation;
     private MatchCartography cartography;
     private final HouseOccupancyTracker houseOccupancy = new HouseOccupancyTracker();
-    private final ItemStackAdapter itemStacks = new ItemStackAdapter();
-    private final net.methanium.veiled.server.item.physical.GroundItemMaterializer groundItems =
-        new net.methanium.veiled.server.item.physical.GroundItemMaterializer();
+    private final MatchItemDelivery delivery;
     private final net.methanium.veiled.server.item.physical.MatchItemCoordinator itemCoordinator =
         new net.methanium.veiled.server.item.physical.MatchItemCoordinator(this);
     private final net.methanium.veiled.server.item.physical.LanternLightManager lanternLights =
         new net.methanium.veiled.server.item.physical.LanternLightManager();
-    private final Map<PositionRegion, java.util.List<net.minecraft.core.BlockPos>> deliveryFloors = new java.util.HashMap<>();
     private final Map<UUID, PlayerSaveReceipt> participantCheckpoints = new java.util.HashMap<>();
-    private long nextPreparationAttempt;
 
     @Override
-    public void tickNavigation(GameSession session) {
+    public void tickMatchAdapters(GameSession session) {
         houseOccupancy.tick(session, this);
         if (navigation == null) navigation = new MatchNavigation(this, session, runtime.navigation());
         navigation.tick();
         if (cartography == null) cartography = new MatchCartography(this, session);
         cartography.tick();
-        lanternLights.tick(session, runtimeLevel(), this::player);
-        if (viewPublisher != null) viewPublisher.publishLanternProxies(lanternLights);
-        retryShopPreparation(session);
-        retryMaterializationAcknowledgements(session);
-        retryItemDeliveries(session);
+        delivery.tick(session, server.getTickCount());
+        var lanternHands = lanternLights.tick(session, runtimeLevel(), this::player);
+        if (viewPublisher != null) viewPublisher.publishLanternHands(lanternHands);
         drainShopEvents(session);
         shopViews.tick(session, server);
     }
 
     @Override public void publishShopEvents(GameSession session) {}
+
+    public void releaseLanternLights() {
+        requireOwnerThread();
+        lanternLights.clear(runtimeLevel());
+    }
 
     private void drainShopEvents(GameSession session) {
         if (session.paused() || session.itemSystems().closing()) return;
@@ -153,194 +147,6 @@ public final class MinecraftMatchHost implements MatchHost {
         return java.util.Set.copyOf(delivered);
     }
 
-    private void retryItemDeliveries(GameSession session) {
-        if (session.paused() || session.itemSystems().closing() || session.itemSystems().preparingMorning()) return;
-        long now = session.currentTick();
-        var budget = session.itemSystems().allowanceForTick(now);
-        for (int attempt = 0; attempt < 8 && budget.trySpend(); attempt++) {
-            var item = session.items().pollDelivery(now);
-            if (item == null) return;
-            try {
-                deliverMatchItem(session, item);
-            } finally {
-                session.items().retryDelivery(item, net.methanium.veiled.game.session.random.TickMath.deadline(now, 20));
-            }
-        }
-    }
-
-    private void retryMaterializationAcknowledgements(GameSession session) {
-        if (session.paused() || session.itemSystems().closing()) return;
-        var budget = session.itemSystems().allowanceForTick(session.currentTick());
-        var visited = new java.util.HashSet<UUID>();
-        for (int attempt = 0; attempt < 4 && budget.trySpend(); attempt++) {
-            UUID itemId = session.itemSystems().fulfillment().pollMaterialization();
-            if (itemId == null || !visited.add(itemId)) return;
-            MatchItem current = session.items().require(itemId);
-            if (!current.matchId().equals(session.matchId().value())) continue;
-            net.minecraft.world.item.ItemStack represented = null;
-            if (current.location() instanceof ItemLocation.Held held) {
-                ServerPlayer recipient = player(held.playerId());
-                if (recipient != null) represented = recipient.getInventory().getItem(held.slot());
-            } else if (current.location() instanceof ItemLocation.Ground ground) {
-                var entity = runtimeLevel().getEntity(ground.entityId());
-                if (entity instanceof net.minecraft.world.entity.item.ItemEntity dropped) represented = dropped.getItem();
-            }
-            if (represented != null
-                    && current.id().toString().equals(represented.get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE))
-                    && java.util.Objects.equals(current.revision(), represented.get(net.methanium.veiled.item.VeiledItems.ITEM_REVISION))) {
-                session.itemSystems().onItemMaterialized(current);
-            }
-        }
-    }
-
-    private void retryShopPreparation(GameSession session) {
-        if (session.paused() || session.itemSystems().closing()) return;
-        long now = server.getTickCount();
-        if (now < nextPreparationAttempt) return;
-        nextPreparationAttempt = now + 20;
-        try {
-            session.itemSystems().retryShopPreparation(session.currentTick());
-        } catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error("Shop order preparation retry failed for match {}",
-                session.matchId().value(), failure);
-        }
-    }
-
-    private void deliverMatchItem(GameSession session, MatchItem item) {
-        if (session.paused() || session.itemSystems().closing()) return;
-        if (!session.items().require(item.id()).equals(item)) return;
-        if (!(item.location() instanceof ItemLocation.Delivery delivery)) return;
-        ServerPlayer recipient = player(delivery.recipientId());
-        if (recipient != null) {
-            int representedSlot = findItemSlot(recipient, item.id());
-            if (representedSlot >= 0) {
-                deliverToSlot(session, item, recipient, representedSlot);
-                return;
-            }
-        }
-        int inventorySlot = recipient == null ? -1 : findDeliverySlot(recipient, delivery);
-        if (inventorySlot >= 0) {
-            deliverToSlot(session, item, recipient, inventorySlot);
-            return;
-        }
-        if (delivery.target() instanceof net.methanium.veiled.game.items.item.model.DeliveryTarget.AtPlayer) {
-            if (recipient != null) dropAt(session, item,
-                new net.minecraft.world.phys.Vec3(recipient.getX(), recipient.getY(), recipient.getZ()));
-            return;
-        }
-        var gamePlayer = session.findPlayer(delivery.recipientId());
-        if (gamePlayer == null) return;
-        var house = session.slot(gamePlayer).house();
-        var safe = findSafeHouseFloor(house);
-        if (safe == null) return;
-        dropAt(session, item, new net.minecraft.world.phys.Vec3(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5));
-    }
-
-    private void deliverToSlot(GameSession session, MatchItem item, ServerPlayer recipient, int slot) {
-        session.itemSystems().retainMaterialization(item);
-        MatchItem moved = session.items().moveFromSystem(item.id(),
-            new ItemLocation.Held(recipient.getUUID(), slot), session.currentTick());
-        recipient.getInventory().setItem(slot, itemStacks.create(moved));
-        recipient.getInventory().setChanged();
-        session.itemSystems().onItemMaterialized(moved);
-    }
-
-    private int findItemSlot(ServerPlayer player, UUID itemId) {
-        var inventory = player.getInventory();
-        for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
-            if (!net.methanium.veiled.server.item.inventory.VeiledInventoryPolicy.allowedSlot(slot)) continue;
-            var representedId = inventory.getItem(slot).get(net.methanium.veiled.item.VeiledItems.ITEM_INSTANCE);
-            if (itemId.toString().equals(representedId)) return slot;
-        }
-        return -1;
-    }
-
-    private int findDeliverySlot(ServerPlayer player, ItemLocation.Delivery delivery) {
-        if (delivery.target() instanceof net.methanium.veiled.game.items.item.model.DeliveryTarget.ReservedSlot reserved) {
-            var inventory = player.getInventory();
-            return inventory.getItem(reserved.slot()).isEmpty() ? reserved.slot() : -1;
-        }
-        return findHotbarOrOffhandSlot(player);
-    }
-
-    private void dropAt(GameSession session, MatchItem item, net.minecraft.world.phys.Vec3 position) {
-        session.itemSystems().retainMaterialization(item);
-        UUID entityId = deliveryEntityId(item.id());
-        var level = runtimeLevel();
-        var entity = level.getEntity(entityId);
-        if (!(entity instanceof net.minecraft.world.entity.item.ItemEntity)) {
-            entity = groundItems.create(level, entityId, position, itemStacks.create(item));
-            if (!groundItems.spawn(level, (net.minecraft.world.entity.item.ItemEntity) entity)) return;
-        }
-        MatchItem moved = session.items().moveFromSystem(item.id(), new ItemLocation.Ground(entityId), session.currentTick());
-        ((net.minecraft.world.entity.item.ItemEntity) entity).setItem(itemStacks.create(moved));
-        session.itemSystems().onItemMaterialized(moved);
-    }
-
-    private static UUID deliveryEntityId(UUID itemId) {
-        return UUID.nameUUIDFromBytes(("veiled:delivery:" + itemId)
-            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    }
-
-    private int insertHotbarOrOffhand(ServerPlayer player, ItemStack stack) {
-        var inventory = player.getInventory();
-        int slot = findHotbarOrOffhandSlot(player);
-        if (slot >= 0) {
-            inventory.setItem(slot, stack);
-            inventory.setChanged();
-        }
-        return slot;
-    }
-
-    private int findHotbarOrOffhandSlot(ServerPlayer player) {
-        var inventory = player.getInventory();
-        for (int slot = 0; slot < 9; slot++) {
-            if (!inventory.getItem(slot).isEmpty()) continue;
-            return slot;
-        }
-        int offhand = net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND;
-        if (inventory.getItem(offhand).isEmpty()) {
-            return offhand;
-        }
-        return -1;
-    }
-
-    private net.minecraft.core.BlockPos findSafeHouseFloor(PositionRegion house) {
-        var level = runtimeLevel();
-        for (var floor : deliveryFloors.computeIfAbsent(house, MinecraftMatchHost::deliveryFloorCandidates)) {
-            if (!level.hasChunk(floor.getX() >> 4, floor.getZ() >> 4)) continue;
-            var above = floor.above();
-            var second = above.above();
-            if (level.getBlockState(floor).isFaceSturdy(level, floor, net.minecraft.core.Direction.UP)
-                    && level.getBlockState(above).getCollisionShape(level, above).isEmpty()
-                    && level.getBlockState(second).getCollisionShape(level, second).isEmpty()) {
-                return above;
-            }
-        }
-        return null;
-    }
-
-    private static java.util.List<net.minecraft.core.BlockPos> deliveryFloorCandidates(PositionRegion house) {
-        var anchor = house.anchor();
-        int centerX = net.minecraft.util.Mth.floor(anchor.x());
-        int centerY = net.minecraft.util.Mth.floor(anchor.y());
-        int centerZ = net.minecraft.util.Mth.floor(anchor.z());
-        var region = house.horizontalRegion();
-        var candidates = new java.util.ArrayList<net.minecraft.core.BlockPos>();
-        for (int radius = 0; radius <= Math.min(6, Math.ceil(house.radius())); radius++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-                for (int dz = -radius; dz <= radius; dz++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius
-                            || !region.contains(centerX + dx + 0.5, centerZ + dz + 0.5)) continue;
-                    for (int dy = 0; dy >= -3; dy--) {
-                        candidates.add(new net.minecraft.core.BlockPos(centerX + dx, centerY + dy, centerZ + dz));
-                    }
-                }
-            }
-        }
-        return java.util.List.copyOf(candidates);
-    }
-
     public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
         if (navigation != null) navigation.request(player, context, sequence, hash, page);
     }
@@ -366,6 +172,7 @@ public final class MinecraftMatchHost implements MatchHost {
         this.server = server;
         this.informationCandidates = ServerRuntime.informationCandidates(server);
         this.runtime = runtime;
+        delivery = new MatchItemDelivery(runtimeLevel(), this::player);
         movement = new MinecraftMovementPort(this, correction -> MovementCorrectionWindows.record(runtime.acoustics().contextId().value(), correction));
         this.lobbyEntry = lobbyEntry;
         this.participantNames = Map.copyOf(participantNames);

@@ -28,7 +28,7 @@ public final class HitmanReferenceLifecycleGameTests {
         ServerPlayer player = helper.makeMockServerPlayerInLevel();
         String id = "hitman_ref_" + UUID.randomUUID().toString().replace("-", "");
         var origin = new PositionRegion(0, 80, 0, 0, 0, 1);
-        EditorWorldTestFixture.prepare(manager, id, player.getUUID(), 3)
+        MapWorldTestFixture.prepare(manager, id, player.getUUID(), 3)
             .whenComplete((editor, failure) -> helper.runAfterDelay(1, () -> {
                 try {
                     if (failure != null) throw new IllegalStateException("Editor preparation failed", failure);

@@ -3,6 +3,7 @@ package net.methanium.veiled.client.atmosphere.temporal;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.core.BlockPos;
 
 public final class ClientLightingChanges {
     private final int capacity;
@@ -28,7 +29,8 @@ public final class ClientLightingChanges {
         pending.add(new LightingChange(worldEpoch, position, previousEmission, nextEmission, kind));
     }
 
-    synchronized LightingInvalidationPlan freeze(Object activeWorld, Object activeConnection, boolean transportPending) {
+    synchronized LightingInvalidationPlan freeze(Object activeWorld, Object activeConnection, boolean transportPending,
+            boolean localEmissionSupported) {
         boolean replaced = activeWorld != world.get() || activeConnection != connection.get();
         if (replaced) {
             world = new WeakReference<>(activeWorld);
@@ -39,13 +41,36 @@ public final class ClientLightingChanges {
             previousTransportPending = false;
         }
 
-        // The renderer cannot yet prove finite influence or settled transport.
-        boolean reset = replaced || overflow || !pending.isEmpty() || transportPending || previousTransportPending;
-        var plan = new LightingInvalidationPlan(reset, pending, List.of());
+        boolean reset = replaced || overflow || transportPending || previousTransportPending
+            || (!pending.isEmpty() && (!localEmissionSupported
+                || pending.stream().anyMatch(change -> change.kind() != ChangeKind.EMISSION)));
+        var region = reset ? null : emissionBounds();
+        var plan = new LightingInvalidationPlan(reset, pending, region);
         previousTransportPending = transportPending;
         pending.clear();
         overflow = false;
         return plan;
+    }
+
+    private ReactiveRegion emissionBounds() {
+        double minX = Double.POSITIVE_INFINITY;
+        double minY = Double.POSITIVE_INFINITY;
+        double minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY;
+        double maxY = Double.NEGATIVE_INFINITY;
+        double maxZ = Double.NEGATIVE_INFINITY;
+        for (var change : pending) {
+            var pos = BlockPos.of(change.position());
+            // Vanilla block light attenuates by at least one per block; allow adjacent samples and interpolation.
+            int radius = Math.max(change.previousEmission(), change.nextEmission()) + 2;
+            minX = Math.min(minX, pos.getX() - radius);
+            minY = Math.min(minY, pos.getY() - radius);
+            minZ = Math.min(minZ, pos.getZ() - radius);
+            maxX = Math.max(maxX, pos.getX() + 1 + radius);
+            maxY = Math.max(maxY, pos.getY() + 1 + radius);
+            maxZ = Math.max(maxZ, pos.getZ() + 1 + radius);
+        }
+        return pending.isEmpty() ? null : new ReactiveRegion(minX, minY, minZ, maxX, maxY, maxZ);
     }
 
     public enum ChangeKind { EMISSION, OPTICAL_TOPOLOGY, SKY_TRANSPORT, UNKNOWN }
@@ -54,10 +79,9 @@ public final class ClientLightingChanges {
 
     public record ReactiveRegion(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {}
 
-    public record LightingInvalidationPlan(boolean globalReset, List<LightingChange> changes, List<ReactiveRegion> regions) {
+    public record LightingInvalidationPlan(boolean globalReset, List<LightingChange> changes, ReactiveRegion region) {
         public LightingInvalidationPlan {
             changes = List.copyOf(changes);
-            regions = List.copyOf(regions);
         }
     }
 }

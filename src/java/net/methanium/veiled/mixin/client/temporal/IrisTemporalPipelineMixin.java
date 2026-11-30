@@ -34,6 +34,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
     @Shadow @Final private RenderTargets renderTargets;
     @Shadow @Final private PackShadowDirectives shadowDirectives;
     @Unique private Boolean veiled$requestsTaa;
+    @Unique private boolean veiled$usesLpv;
     @Unique private boolean veiled$reportedTaaTargetFailure;
     @Unique private GlFramebuffer veiled$mask;
     @Unique private GpuTexture veiled$maskDepth;
@@ -49,6 +50,8 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
                 && VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST
                 && pack.hasFeature(FeatureFlags.PER_BUFFER_BLENDING) && FeatureFlags.PER_BUFFER_BLENDING.isUsable()
                 && options.getOptionValues().getBooleanValueOrDefault("VEILED_TAA");
+            veiled$usesLpv = options.getOptionSet().isBooleanOption("VEILED_LPV")
+                && options.getOptionValues().getBooleanValueOrDefault("VEILED_LPV");
         }
 
         var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
@@ -57,7 +60,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
             veiled$reportedTaaTargetFailure = true;
             LogUtils.getLogger().warn("Veiled TAA disabled because the allocated Iris targets do not match the pack contract");
         }
-        ClientTemporalFrame.freeze(this, contract, SystemTimeUniforms.COUNTER.getAsInt(),
+        ClientTemporalFrame.freeze(this, contract, contract && !veiled$usesLpv, SystemTimeUniforms.COUNTER.getAsInt(),
             target.width, target.height, veiled$shadowCoverage());
         var frame = ClientTemporalFrame.current();
         if (frame.active()) GuidanceTemporalUniform.prepare(frame);

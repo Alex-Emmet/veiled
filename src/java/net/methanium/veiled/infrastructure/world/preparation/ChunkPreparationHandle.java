@@ -41,6 +41,7 @@ public final class ChunkPreparationHandle {
     public long examinedCandidates() { return examinedCandidates.getAsLong(); }
 
     public CompletableFuture<Void> releaseCompletion() { return lease.releaseCompletion(); }
+    void retireChunk(long packed, Runnable acknowledged) { lease.retireChunk(packed, acknowledged); }
     public CompletableFuture<Void> settlement() {
         return CompletableFuture.allOf(workSettled, lease.releaseCompletion());
     }

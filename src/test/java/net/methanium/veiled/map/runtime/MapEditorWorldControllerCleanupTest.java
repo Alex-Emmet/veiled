@@ -58,6 +58,15 @@ class MapEditorWorldControllerCleanupTest {
 
     private static net.methanium.veiled.infrastructure.world.api.EditorWorlds failingReleaseWorlds() {
         return new net.methanium.veiled.infrastructure.world.api.EditorWorlds() {
+            @Override public net.methanium.veiled.infrastructure.world.api.RuntimeCreation openEditorWorld(MapDefinition map, UUID editor,
+                    net.methanium.veiled.infrastructure.world.PublishedMatchSource source) { throw new UnsupportedOperationException(); }
+            @Override public net.methanium.veiled.infrastructure.world.api.RuntimeCreation openNewEditorWorld(String id, UUID editor,
+                    double radius, WorldSource source) { throw new UnsupportedOperationException(); }
+            @Override public net.methanium.veiled.infrastructure.world.api.RuntimeCreation openForkEditorWorld(MapDefinition map,
+                    String id, UUID editor, net.methanium.veiled.infrastructure.world.PublishedMatchSource source) { throw new UnsupportedOperationException(); }
+            @Override public net.methanium.veiled.infrastructure.world.api.RuntimeCreation openMigrationWorld(MapDefinition map, UUID editor) {
+                throw new UnsupportedOperationException();
+            }
             @Override public WorldState templateState(MapDefinition map) { throw new UnsupportedOperationException(); }
             @Override public WorldState templateState(MapDefinition map, WorldPurpose purpose) { throw new UnsupportedOperationException(); }
             @Override public CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor) { throw new UnsupportedOperationException(); }

@@ -2,6 +2,7 @@
 #define VEILED_ATMOSPHERE_ENDPOINT_GLSL
 
 #include "/lib/pipeline/depth.glsl"
+#include "/lib/pipeline/hand_depth.glsl"
 #include "/lib/atmosphere/environment.glsl"
 #include "/lib/atmosphere/sampling.glsl"
 
@@ -18,7 +19,7 @@ uniform float far;
 struct AtmosphereEndpoint {
     ivec2 pixel;
     vec2 fullUv;
-    float rawDepth;
+    bool sky;
     vec3 pointView;
     vec3 directionView;
     float distanceAlongRay;
@@ -32,9 +33,10 @@ AtmosphereEndpoint atmosphereEndpoint(sampler2D depthBuffer, ivec2 pixel) {
     AtmosphereEndpoint endpoint;
     endpoint.pixel = pixel;
     endpoint.fullUv = (vec2(pixel) + 0.5) / vec2(fullExtent);
-    endpoint.rawDepth = texelFetch(depthBuffer, pixel, 0).r;
-
-    bool sky = endpoint.rawDepth >= 1.0;
+    float rawDepth = texelFetch(depthBuffer, pixel, 0).r;
+    vec4 hand = handDepthGuide(pixel);
+    bool hasHand = isHandDepth(hand);
+    endpoint.sky = rawDepth >= 1.0 && !hasHand;
     // A finite intermediate depth supplies a perspective ray
     // even if a future projection has an infinite far plane.
     endpoint.directionView = normalize(
@@ -46,14 +48,15 @@ AtmosphereEndpoint atmosphereEndpoint(sampler2D depthBuffer, ivec2 pixel) {
 #else
     float skyDistance = far;
 #endif
-    endpoint.pointView = sky
+    endpoint.pointView = hasHand ? hand.xyz : endpoint.sky
         ? endpoint.directionView * skyDistance
-        : viewPointAtDepth(endpoint.fullUv, endpoint.rawDepth);
-    endpoint.distanceAlongRay = sky ? skyDistance : length(endpoint.pointView);
+        : viewPointAtDepth(endpoint.fullUv, rawDepth);
+    if (hasHand) endpoint.directionView = normalize(endpoint.pointView);
+    endpoint.distanceAlongRay = endpoint.sky ? skyDistance : length(endpoint.pointView);
 
     endpoint.guide = vec2(
-        sky ? 0.0 : log2(1.0 + max(-endpoint.pointView.z, 0.0)),
-        sky ? 1.0 : 0.0
+        endpoint.sky ? 0.0 : log2(1.0 + max(-endpoint.pointView.z, 0.0)),
+        endpoint.sky ? 1.0 : 0.0
     );
 
     return endpoint;
@@ -69,11 +72,11 @@ bool selectedFullPixel(vec2 lowFragment, ivec2 lowExtent, out ivec2 fullPixel) {
 }
 
 #ifdef VEILED_LAYERED_ATMOSPHERE_ACTIVE
-AtmosphereEndpoint forwardAtmosphereEndpoint(vec3 pointView, vec3 fragment) {
+AtmosphereEndpoint forwardAtmosphereEndpoint(vec3 pointView, vec2 fragment) {
     AtmosphereEndpoint endpoint;
-    endpoint.pixel = ivec2(fragment.xy);
-    endpoint.fullUv = fragment.xy / vec2(textureSize(depthtex1, 0));
-    endpoint.rawDepth = fragment.z;
+    endpoint.pixel = ivec2(fragment);
+    endpoint.fullUv = fragment / vec2(textureSize(depthtex1, 0));
+    endpoint.sky = false;
     endpoint.pointView = pointView;
     endpoint.distanceAlongRay = length(pointView);
     endpoint.directionView = endpoint.distanceAlongRay > 0.0

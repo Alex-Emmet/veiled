@@ -7,7 +7,6 @@ import net.methanium.veiled.infrastructure.world.storage.IoProgress;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.infrastructure.world.WorldSource;
-import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
@@ -15,6 +14,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import net.fabricmc.loader.api.FabricLoader;
@@ -39,7 +40,8 @@ final class RuntimeDimensionCloner {
     private final CompletableFuture<Void> recoveryReady;
     private final LevelStorageSource runtimeStorage;
     private boolean stopping;
-    private final java.util.LinkedHashMap<String, ServerLevel> cancelledReleases = new java.util.LinkedHashMap<>();
+    private record CancelledRelease(ServerLevel level, CompletableFuture<Void> settled) {}
+    private final java.util.LinkedHashMap<String, CancelledRelease> cancelledReleases = new java.util.LinkedHashMap<>();
     private final DimensionSnapshotCopier dimensionCopier = new DimensionSnapshotCopier();
     private final java.util.Set<String> preparing = new java.util.HashSet<>();
     private final java.util.Map<String, java.util.concurrent.atomic.AtomicBoolean> cloneCancellations = new java.util.HashMap<>();
@@ -57,14 +59,12 @@ final class RuntimeDimensionCloner {
         runtimeStorage = LevelStorageSource.createDefault(runtimeRoot);
     }
 
-    CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId) {
-        return cloneWorldAsync(source, targetId, ignored -> {});
-    }
-
-    CompletableFuture<ServerLevel> cloneWorldAsync(WorldSource source, String targetId,
-            java.util.function.Consumer<IoProgress> progress) {
+    DynamicDimensionBackend.CloneWork cloneWorldOwned(WorldSource source, String targetId,
+            java.util.function.Consumer<IoProgress> progress, Runnable cloneFailed) {
         RuntimeServerThread.require(server);
-        if (stopping) return CompletableFuture.failedFuture(new IllegalStateException("World backend is stopping"));
+        if (stopping) return new DynamicDimensionBackend.CloneWork(
+            CompletableFuture.failedFuture(new IllegalStateException("World backend is stopping")),
+            CompletableFuture.completedFuture(null), CompletableFuture.completedFuture(null));
         if (runtimes.contains(targetId) || preparing.contains(targetId) || waitingClones.containsKey(targetId)) {
             throw new IllegalStateException("Runtime dimension already exists: " + targetId);
         }
@@ -76,26 +76,53 @@ final class RuntimeDimensionCloner {
         creationProgress.put(targetId, progress);
         var result = new CompletableFuture<ServerLevel>();
         result.whenComplete((ignored, failure) -> { if (result.isCancelled()) cancelled.set(true); });
-        var settled = recoveryReady.thenComposeAsync(ignored -> {
+        var quiesced = new CompletableFuture<Void>();
+        var settled = new CompletableFuture<Void>();
+        List<CompletableFuture<Void>> cleanupReceipts = new ArrayList<>();
+        var attached = recoveryReady.thenComposeAsync(ignored -> {
             if (cancelled.get()) return CompletableFuture.<ServerLevel>failedFuture(
                 new java.util.concurrent.CancellationException("Runtime creation cancelled before recovery"));
-            return beginClone(source, targetId, cancelled, progress);
+            if (!(source instanceof WorldSource.Template template))
+                return beginClone(source, null, targetId, cancelled, progress, cleanupReceipts);
+
+            var descriptor = io.submit(() -> RuntimeTemplateSource.find(sourceTemplates(template), template.templateId(), template.revision()));
+            return descriptor.workerFinished().thenCompose(nothing -> descriptor.completion()).thenComposeAsync(resolved -> {
+                if (cancelled.get()) return CompletableFuture.failedFuture(
+                    new java.util.concurrent.CancellationException("Runtime creation cancelled before template attachment"));
+                if (resolved == null) return CompletableFuture.failedFuture(
+                    new IllegalStateException("Missing map template revision: " + template.templateId()));
+                return beginClone(source, resolved, targetId, cancelled, progress, cleanupReceipts);
+            }, server);
         }, server);
-        settled.whenCompleteAsync((level, failure) -> {
-            if (failure != null) result.completeExceptionally(failure);
-            else if (cancelled.get() || !result.complete(level)) {
-                result.completeExceptionally(new java.util.concurrent.CancellationException("Runtime creation cancelled"));
-                retireClone(targetId, level);
-            }
+        attached.whenCompleteAsync((level, failure) -> {
             waitingClones.remove(targetId, cancelled);
             creationProgress.remove(targetId, progress);
+            try {
+                if (failure != null) {
+                    var cause = net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure);
+                    if (!(cause instanceof java.util.concurrent.CancellationException)) cloneFailed.run();
+                    result.completeExceptionally(failure);
+                } else if (cancelled.get() || !result.complete(level)) {
+                    cleanupReceipts.add(retireClone(targetId, level));
+                    result.completeExceptionally(new java.util.concurrent.CancellationException("Runtime creation cancelled"));
+                }
+                quiesced.complete(null);
+                CompletableFuture.allOf(cleanupReceipts.toArray(CompletableFuture[]::new)).whenComplete((ignored, cleanupFailure) -> {
+                    if (cleanupFailure == null) settled.complete(null);
+                    else settled.completeExceptionally(cleanupFailure);
+                });
+            } catch (RuntimeException | Error handoffFailure) {
+                result.completeExceptionally(handoffFailure);
+                quiesced.completeExceptionally(handoffFailure);
+                settled.completeExceptionally(handoffFailure);
+            }
         }, server);
-        return result;
+        return new DynamicDimensionBackend.CloneWork(result, quiesced, settled);
     }
 
-    private CompletableFuture<ServerLevel> beginClone(WorldSource source, String targetId,
+    private CompletableFuture<ServerLevel> beginClone(WorldSource source, RuntimeTemplateSource template, String targetId,
             java.util.concurrent.atomic.AtomicBoolean cancelled,
-            java.util.function.Consumer<IoProgress> progress) {
+            java.util.function.Consumer<IoProgress> progress, List<CompletableFuture<Void>> cleanupReceipts) {
         RuntimeServerThread.require(server);
         if (stopping) return CompletableFuture.failedFuture(new IllegalStateException("World backend is stopping"));
         if (runtimes.contains(targetId) || !preparing.add(targetId)) {
@@ -104,11 +131,7 @@ final class RuntimeDimensionCloner {
         cloneCancellations.put(targetId, cancelled);
         try {
             Veiled.LOGGER.info("Creating runtime {} from {}", targetId, describe(source));
-            RuntimeTemplateSource template = source instanceof WorldSource.Template managed
-                ? RuntimeTemplateSource.find(sourceTemplates(managed), managed.templateId(), managed.revision()) : null;
-            if (source instanceof WorldSource.Template managed && template == null)
-                throw new IllegalStateException("Missing map template revision: " + managed.templateId());
-            String stemSourceId = stemSourceId(source);
+            String stemSourceId = stemSourceId(source, template);
             ResourceKey<Level> sourceKey = levelKey(stemSourceId);
             Identifier targetIdentifier = RuntimeDimensionIds.create(targetId);
             ResourceKey<Level> targetKey = ResourceKey.create(Registries.DIMENSION, targetIdentifier);
@@ -140,72 +163,63 @@ final class RuntimeDimensionCloner {
                     value -> progress.accept(new IoProgress(
                         "runtime " + value.operation(), value.unit(), value.completed(), value.total(), value.state())));
                 cancellation.report("copy", IoProgress.State.QUEUED);
+                var enteredStorage = new java.util.concurrent.atomic.AtomicBoolean();
                 var copiedStorage = new java.util.concurrent.atomic.AtomicReference<LevelStorageSource.LevelStorageAccess>();
                 var copy = io.submitTimed(net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_COPY, () -> {
                     cancellation.report("copy", IoProgress.State.RUNNING);
-                    LevelStorageSource.LevelStorageAccess storage = null;
-                    try {
-                        if (source instanceof WorldSource.Template managed) {
-                            var sourceTemplates = sourceTemplates(managed);
-                            if (managed.allowLegacyEditor() && !sourceTemplates.hasManifest(managed.templateId(), managed.revision())) {
-                                Veiled.LOGGER.warn("Opening legacy template {}@{} for editing without an integrity manifest; save a new revision before playing",
-                                    managed.templateId(), managed.revision());
-                            } else {
-                                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                                        net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_VERIFY)) {
-                                    var validation = sourceTemplates.validate(managed.templateId(), managed.revision(), true, cancellation);
-                                    if (!validation.valid()) throw new IOException(validation.reason());
-                                }
+                    if (source instanceof WorldSource.Template managed) {
+                        var sourceTemplates = sourceTemplates(managed);
+                        if (managed.allowLegacyEditor() && !sourceTemplates.hasManifest(managed.templateId(), managed.revision())) {
+                            Veiled.LOGGER.warn("Opening legacy template {}@{} for editing without an integrity manifest; save a new revision before playing",
+                                managed.templateId(), managed.revision());
+                        } else {
+                            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                                    net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_VERIFY)) {
+                                var validation = sourceTemplates.validate(managed.templateId(), managed.revision(), true, cancellation);
+                                if (!validation.valid()) throw new IOException(validation.reason());
                             }
                         }
-                        Files.createDirectories(root);
-                        storage = runtimeStorage.createAccess(targetId);
-                        if (cancelled.get()) throw new java.util.concurrent.CancellationException("Runtime creation cancelled");
-                        if (sourceDimension != null) dimensionCopier.copyDimension(
-                            sourceDimension, storage.getDimensionPath(targetKey), cancellation);
-                        if (cancelled.get()) throw new java.util.concurrent.CancellationException("Runtime creation cancelled");
-                        copiedStorage.set(storage);
-                        return storage;
-                    } catch (Throwable failure) {
-                        if (storage != null) {
-                            try { storage.safeClose(); }
-                            catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-                        }
-                        cancellation.report("copy", IoProgress.State.CLEANING);
-                        try { FileTreeOps.deleteTree(root); }
-                        catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-                        throw new java.util.concurrent.CompletionException(failure);
                     }
+                    cancellation.check();
+                    enteredStorage.set(true);
+                    Files.createDirectories(root);
+                    var storage = runtimeStorage.createAccess(targetId);
+                    copiedStorage.set(storage);
+                    cancellation.check();
+                    if (sourceDimension != null) dimensionCopier.copyDimension(
+                        sourceDimension, storage.getDimensionPath(targetKey), cancellation);
+                    cancellation.check();
+                    return storage;
                 });
-                copy.completion().whenComplete((ignored, failure) -> { if (failure != null) cancelled.set(true); });
-                ready = copy.workerFinished().thenCompose(ignored -> {
-                    if (copy.completion().isCompletedExceptionally()) {
-                        var abandoned = copiedStorage.get();
-                        if (abandoned != null) {
-                            try { abandoned.safeClose(); }
-                            catch (Throwable failure) { Veiled.LOGGER.warn("Could not close failed runtime storage {}", root, failure); }
+                copy.completion().whenComplete((ignored, failure) -> {
+                    if (failure != null) cancelled.set(true);
+                });
+                ready = copy.workerFinished().thenCompose(ignored -> copy.completion()).handleAsync((storage, failure) -> {
+                    if (failure != null || cancelled.get()) {
+                        if (enteredStorage.get()) {
+                            cleanupReceipts.add(runtimes.retireFailedStorage(targetId, copiedStorage.get(), root));
                             cancellation.report("copy", IoProgress.State.CLEANING);
-                        try { FileTreeOps.deleteTree(root); }
-                            catch (Throwable failure) { Veiled.LOGGER.warn("Could not clean failed runtime directory {}", root, failure); }
                         }
+                        if (failure != null) throw new java.util.concurrent.CompletionException(failure);
+                        throw new java.util.concurrent.CancellationException("Runtime creation cancelled");
                     }
-                    return copy.completion();
-                }).thenApplyAsync(storage -> {
-                    if (cancelled.get()) {
-                        var failure = new java.util.concurrent.CancellationException("Runtime creation cancelled");
-                        runtimes.closeFailedStorage(storage, root, failure);
-                        throw failure;
-                    }
-                    return runtimes.attachRuntime(targetId, storage, targetKey, stem, root, stemSourceId);
+                    return runtimes.attachRuntime(targetId, storage, targetKey, stem, root, stemSourceId,
+                        cleanupReceipts::add, level -> retireClone(targetId, level));
                 }, server);
             } catch (Throwable failure) {
-                if (snapshotSource != null) runtimes.releaseSourceSnapshot(snapshotSource);
-                throw failure;
+                ready = CompletableFuture.failedFuture(failure);
             }
             return ready.whenCompleteAsync((level, failure) -> {
                 preparing.remove(targetId);
                 cloneCancellations.remove(targetId, cancelled);
-                if (snapshotSource != null) runtimes.releaseSourceSnapshot(snapshotSource);
+                if (snapshotSource != null) {
+                    try { runtimes.releaseSourceSnapshot(snapshotSource); }
+                    catch (RuntimeException cleanup) {
+                        cleanupReceipts.add(CompletableFuture.failedFuture(cleanup));
+                        if (level != null) cleanupReceipts.add(retireClone(targetId, level));
+                        throw cleanup;
+                    }
+                }
             }, server);
         } catch (Throwable failure) {
             preparing.remove(targetId);
@@ -237,39 +251,39 @@ final class RuntimeDimensionCloner {
         return waitingClones.isEmpty() && preparing.isEmpty();
     }
 
-    void retireClone(String id, ServerLevel level) {
+    CompletableFuture<Void> retireClone(String id, ServerLevel level) {
         RuntimeServerThread.require(server);
-        var pending = cancelledReleases.putIfAbsent(id, level);
-        if (pending != null && pending != level) throw new IllegalStateException("Runtime clone identity changed: " + id);
+        var pending = cancelledReleases.computeIfAbsent(id, ignored -> new CancelledRelease(level, new CompletableFuture<>()));
+        if (pending.level() != level) throw new IllegalStateException("Runtime clone identity changed: " + id);
+        return pending.settled().copy();
     }
 
     boolean retryCancelledReleases() {
         RuntimeServerThread.require(server);
-        boolean advanced = true;
         int allowance = Math.min(8, cancelledReleases.size());
         for (int i = 0; i < allowance; i++) {
             var entry = cancelledReleases.pollFirstEntry();
             try {
-                if (!runtimes.contains(entry.getKey(), entry.getValue()) || runtimes.advanceDeleteWorld(entry.getKey())) continue;
+                if (!runtimes.contains(entry.getKey(), entry.getValue().level()) || runtimes.advanceDeleteWorld(entry.getKey())) {
+                    entry.getValue().settled().complete(null);
+                    continue;
+                }
             } catch (RuntimeException failure) {
-                advanced = false;
                 Veiled.LOGGER.warn("Cancelled runtime {} cleanup will retry", entry.getKey(), failure);
             }
             cancelledReleases.put(entry.getKey(), entry.getValue());
         }
-        return advanced;
+        return cancelledReleases.isEmpty();
     }
-
-    boolean hasCancelledReleases() { return !cancelledReleases.isEmpty(); }
 
     int preparingCount() {
         return preparing.size();
     }
 
 
-    private String stemSourceId(WorldSource source) {
+    private String stemSourceId(WorldSource source, RuntimeTemplateSource template) {
         return switch (source) {
-            case WorldSource.Template template -> sourceTemplates(template).require(template.templateId(), template.revision()).stemSourceId();
+            case WorldSource.Template ignored -> template.stemSourceId();
             case WorldSource.ExistingLevel existing -> existing.levelId();
             case WorldSource.Directory directory -> directory.stemSourceId();
             case WorldSource.Generated generated -> generated.stemSourceId();

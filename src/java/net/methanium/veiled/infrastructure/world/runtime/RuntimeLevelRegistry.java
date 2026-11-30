@@ -1,12 +1,15 @@
 package net.methanium.veiled.infrastructure.world.runtime;
 
-import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess;
@@ -57,12 +60,15 @@ final class RuntimeLevelRegistry {
         final long generation;
         final java.lang.ref.WeakReference<ServerLevel> previousLevel;
         final RuntimeStorageRelease storage;
+        final boolean abandoned;
+        final CompletableFuture<Void> settled = new CompletableFuture<>();
         WorldIoExecutor.Submission<Void> cleanup;
 
         ReleasingRuntime(long generation, ServerLevel previousLevel, RuntimeStorageRelease storage) {
             this.generation = generation;
             this.previousLevel = new java.lang.ref.WeakReference<>(previousLevel);
             this.storage = storage;
+            abandoned = previousLevel == null;
         }
     }
 
@@ -72,7 +78,7 @@ final class RuntimeLevelRegistry {
     private final Path trashRoot;
     private final WorldIoExecutor io;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
-    private final Map<String, ReleasingRuntime> releasing = new java.util.HashMap<>();
+    private final LinkedHashMap<String, ReleasingRuntime> releasing = new LinkedHashMap<>();
     private long releaseGeneration;
     private final Map<ServerLevel, SourceSnapshot> sourceSnapshots = new java.util.IdentityHashMap<>();
 
@@ -111,10 +117,9 @@ final class RuntimeLevelRegistry {
     boolean hasSourceSnapshots() { return !sourceSnapshots.isEmpty(); }
 
     ServerLevel attachRuntime(String targetId, LevelStorageSource.LevelStorageAccess storage,
-            ResourceKey<Level> targetKey, LevelStem stem, Path root, String stemSourceId) {
-        RuntimeServerThread.require(server);
-        if (storage == ((MinecraftServerWorldAccess) server).veiled$storageAccess())
-            throw new IllegalArgumentException("Primary storage belongs to server lifecycle");
+            ResourceKey<Level> targetKey, LevelStem stem, Path root, String stemSourceId,
+            Consumer<CompletableFuture<Void>> cleanupReceipts, Function<ServerLevel, CompletableFuture<Void>> retireAttached) {
+        requireDisposableStorage(storage);
         if (contains(targetId)) throw new IllegalStateException("Runtime is already registered or releasing: " + targetId);
         ServerLevel attached = null;
         RuntimeLevel owned = null;
@@ -123,31 +128,44 @@ final class RuntimeLevelRegistry {
                     || !runtimeDirectory(targetId).toAbsolutePath().normalize().equals(root.toAbsolutePath().normalize())
                     || Files.isSymbolicLink(root))
                 throw new IllegalArgumentException("Dynamic level must use its dedicated runtime directory");
-            ServerLevel level;
             try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                     net.methanium.veiled.debug.performance.PerformanceStage.DIMENSION_ATTACH)) {
-                level = lifecycle.attach(storage, targetKey, stem);
+                ServerLevel level = lifecycle.attach(storage, targetKey, stem);
+                if (!targetKey.equals(level.dimension()) || level == server.overworld())
+                    throw new IllegalStateException("Lifecycle returned a foreign level");
+                attached = level;
+                owned = new RuntimeLevel(level, storage, targetKey, root, stemSourceId);
+                if (active.putIfAbsent(targetId, owned) != null)
+                    throw new IllegalStateException("Runtime is already registered: " + targetId);
+                lifecycle.notifyLoaded(level);
             }
-            if (!targetKey.equals(level.dimension()) || level == server.overworld())
-                throw new IllegalStateException("Lifecycle returned a foreign level");
-            attached = level;
-            owned = new RuntimeLevel(level, storage, targetKey, root, stemSourceId);
-            if (active.putIfAbsent(targetId, owned) != null)
-                throw new IllegalStateException("Runtime is already registered: " + targetId);
             storage.saveDataTag(server.getWorldData());
-            return level;
+            return attached;
         } catch (Throwable failure) {
-            if (owned != null) active.remove(targetId, owned);
-            if (attached != null) {
-                try { lifecycle.unregister(targetKey, attached); }
-                catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-                try { lifecycle.close(attached); }
-                catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            if (owned != null && active.get(targetId) == owned) {
+                cleanupReceipts.accept(retireAttached.apply(attached));
+            } else if (attached != null) {
+                var failedLevel = attached;
+                boolean unregistered = rollbackLevel(() -> lifecycle.unregister(targetKey, failedLevel), failure, cleanupReceipts);
+                boolean closed = rollbackLevel(() -> lifecycle.close(failedLevel), failure, cleanupReceipts);
+                if (unregistered && closed) cleanupReceipts.accept(retireFailedStorage(targetId, storage, root));
+            } else {
+                cleanupReceipts.accept(retireFailedStorage(targetId, storage, root));
             }
-            closeFailedStorage(storage, root, failure);
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
             if (failure instanceof Error error) throw error;
             throw new IllegalStateException(failure);
+        }
+    }
+
+    private static boolean rollbackLevel(Runnable rollback, Throwable failure, Consumer<CompletableFuture<Void>> cleanupReceipts) {
+        try {
+            rollback.run();
+            return true;
+        } catch (Throwable cleanup) {
+            cleanupReceipts.accept(CompletableFuture.failedFuture(cleanup));
+            if (cleanup != failure) failure.addSuppressed(cleanup);
+            return false;
         }
     }
 
@@ -270,7 +288,9 @@ final class RuntimeLevelRegistry {
             throw new IllegalStateException("Runtime storage cleanup failed for " + id
                 + " at release generation " + detached.generation, failure.getCause());
         }
-        return releasing.remove(id, detached);
+        if (!releasing.remove(id, detached)) return false;
+        detached.settled.complete(null);
+        return true;
     }
 
     private void reapReleasedLevels() {
@@ -305,20 +325,38 @@ final class RuntimeLevelRegistry {
         return runtime;
     }
 
-    void closeFailedStorage(LevelStorageSource.LevelStorageAccess storage, Path root, Throwable failure) {
-        if (storage == ((MinecraftServerWorldAccess) server).veiled$storageAccess()) return;
-        try { storage.safeClose(); }
-        catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-        if (runtimeRoot.toAbsolutePath().normalize().equals(root.toAbsolutePath().normalize().getParent())) {
-            scheduleDirectoryDeletion(root, failure);
-        }
+    CompletableFuture<Void> retireFailedStorage(String id, LevelStorageSource.LevelStorageAccess storage, Path root) {
+        requireDisposableStorage(storage);
+        Path expected = runtimeDirectory(id).toAbsolutePath().normalize();
+        if (!expected.equals(root.toAbsolutePath().normalize()) || active.containsKey(id))
+            throw new IllegalStateException("Failed clone does not own runtime storage: " + id);
+
+        var detached = new ReleasingRuntime(++releaseGeneration, null,
+            storage == null ? new RuntimeStorageRelease(expected, trashRoot, () -> {})
+                : new RuntimeStorageRelease(expected, trashRoot, storage::close));
+        if (releasing.putIfAbsent(id, detached) != null)
+            throw new IllegalStateException("Runtime storage cleanup is already owned: " + id);
+        return detached.settled.copy();
     }
 
-    private void scheduleDirectoryDeletion(Path root, Throwable originalFailure) {
-        io.run(() -> FileTreeOps.deleteTree(root)).exceptionally(failure -> {
-            originalFailure.addSuppressed(failure);
-            Veiled.LOGGER.warn("Could not clean failed runtime directory {}", root, failure);
-            return null;
-        });
+    private void requireDisposableStorage(LevelStorageSource.LevelStorageAccess storage) {
+        RuntimeServerThread.require(server);
+        if (storage == ((MinecraftServerWorldAccess) server).veiled$storageAccess())
+            throw new IllegalArgumentException("Primary storage belongs to server lifecycle");
+    }
+
+    boolean retryAbandonedStorage() {
+        var pending = releasing.entrySet().stream().filter(entry -> entry.getValue().abandoned).limit(8).toList();
+        for (var entry : pending) {
+            String id = entry.getKey();
+            var detached = entry.getValue();
+            try {
+                if (advanceStorageRelease(id, detached)) continue;
+            } catch (RuntimeException failure) {
+                Veiled.LOGGER.warn("Abandoned runtime {} storage cleanup will retry", id, failure);
+            }
+            releasing.putLast(id, detached);
+        }
+        return releasing.values().stream().noneMatch(detached -> detached.abandoned);
     }
 }

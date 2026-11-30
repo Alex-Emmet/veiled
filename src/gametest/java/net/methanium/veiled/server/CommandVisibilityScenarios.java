@@ -50,6 +50,7 @@ public final class CommandVisibilityScenarios {
         var originalPending = manager.matchRuntime.pending();
         var originalActive = manager.matchRuntime.active();
         MapEditorWorkspace workspace = null;
+        Runnable releasePreviewFixture = () -> {};
         try {
             helper.assertFalse(CommandAccess.canOpenEditor(player.createCommandSourceStack()),
                 "Specialized predicates must deny non-administrators");
@@ -165,11 +166,11 @@ public final class CommandVisibilityScenarios {
             absent(playing, "match", "pause");
             manager.matchRuntime.replaceForFixture(originalActive);
 
-            manager.previews.deferredPreviewCleanup.put(id, runtime);
+            releasePreviewFixture = manager.previews.retainDeferredFixture(player, runtime);
             synchronizer.synchronize(player);
             absent(tree(packets.getLast(), server), "map", "reload");
             present(tree(packets.getLast(), server), "maintenance", "cleanup", "retry");
-            manager.previews.deferredPreviewCleanup.remove(id);
+            releasePreviewFixture.run();
             synchronizer.synchronize(player);
             var cleaned = tree(packets.getLast(), server);
             present(cleaned, "map", "reload");
@@ -181,8 +182,8 @@ public final class CommandVisibilityScenarios {
             manager.matchRuntime.replaceForFixture(originalActive);
             if (workspace != null) {
                 if (workspace.state() == MapEditorWorkspace.State.SAVING) workspace.endSave();
-                manager.previews.deferredPreviewCleanup.remove(workspace.mapId());
             }
+            releasePreviewFixture.run();
             manager.mapAdmin.cancel(player);
             manager.editorRuntimes.remove(player.getUUID());
             server.getPlayerList().deop(identity);

@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -66,7 +65,7 @@ import net.methanium.veiled.map.spatial.NamedLocation;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
-import net.methanium.veiled.server.MapPreviewCoordinator;
+import net.methanium.veiled.server.MapWorldTestFixture;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.lobby.LobbyRelease;
@@ -87,7 +86,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
     static final Runnable CHECKPOINT = () -> {};
 
     record Fixture(Vec3 start, Vec3 crossing, Vec3 goal, Path root) {}
-    record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence) {}
+    record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence, Runnable detach) {}
 
     @Override public void runTest(ClientGameTestContext test) {
         if (System.getenv("VEILED_BENCHMARK_PHYSICAL_NAVIGATION") != null) {
@@ -469,7 +468,6 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
     static Mounted mount(MinecraftServer server, UUID id, Fixture fixture,
             PathNetworkDefinition paths, NavigationTransferData transfer) {
         var manager = ServerRuntime.get(server);
-        var previews = compiledPreviews(manager.previews());
         var player = server.getPlayerList().getPlayer(id);
         var level = player.level();
         var spawn = region(fixture.start());
@@ -486,17 +484,18 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         var world = new RuntimeMap(definition, MAP, level, WorldPurpose.PREVIEW);
         var prepared = new PreparedSpatialRuntime(world, acoustics, transfer, spatial);
         var runtime = new PublicLobbyRuntime(prepared, release, SpatialContextKind.PREVIEW);
+        Runnable detach = () -> {};
         try {
-            if (previews.putIfAbsent(MAP, runtime) != null) throw new AssertionError("Navigation preview already installed");
             MinecraftPlayerAdapter.teleport(player, level, spawn);
             runtime.admit(player);
+            detach = MapWorldTestFixture.retainPreview(player, runtime);
             runtime.tick();
             runtime.selectLocation(player, "paged-goal");
             var contexts = manager.spatialContexts();
             contexts.publish(server);
-            return new Mounted(runtime, acoustics.contextId(), contexts.current(player).contextSequence());
+            return new Mounted(runtime, acoustics.contextId(), contexts.current(player).contextSequence(), detach);
         } catch (RuntimeException | Error failure) {
-            previews.remove(MAP, runtime);
+            detach.run();
             runtime.forget(player);
             acoustics.release();
             throw failure;
@@ -516,7 +515,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
 
     static void unmount(MinecraftServer server, UUID id, Mounted mounted) {
         var manager = ServerRuntime.get(server);
-        compiledPreviews(manager.previews()).remove(MAP, mounted.runtime());
+        mounted.detach().run();
         var player = server.getPlayerList().getPlayer(id);
         if (player != null) {
             mounted.runtime().forget(player);
@@ -527,17 +526,6 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
 
     static PositionRegion region(Vec3 point) {
         return new PositionRegion(new PositionTarget(new PositionAnchor(point.x, point.y, point.z, 0, 0), .2, .2));
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, PublicLobbyRuntime> compiledPreviews(MapPreviewCoordinator previews) {
-        try {
-            var field = MapPreviewCoordinator.class.getDeclaredField("compiledPreviews");
-            field.setAccessible(true);
-            return (Map<String, PublicLobbyRuntime>) field.get(previews);
-        } catch (ReflectiveOperationException failure) {
-            throw new AssertionError(failure);
-        }
     }
 
     static GuidanceRoute renderedGuidance() {
@@ -557,13 +545,17 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
             var paged = owner.get(null);
             if (paged == null) return false;
             if (continuation) {
-                var producerField = paged.getClass().getDeclaredField("acceptedProducer");
+                var acceptedField = paged.getClass().getDeclaredField("accepted");
+                acceptedField.setAccessible(true);
+                var accepted = acceptedField.get(paged);
+                if (accepted == null) return false;
+                var producerField = accepted.getClass().getDeclaredField("producer");
                 producerField.setAccessible(true);
-                var producer = producerField.get(paged);
+                var producer = producerField.get(accepted);
                 if (producer == null) return false;
-                var roads = producer.getClass().getDeclaredMethod("roads");
-                roads.setAccessible(true);
-                return roads.invoke(producer) != null;
+                var physical = producer.getClass().getDeclaredMethod("physical");
+                physical.setAccessible(true);
+                return !(boolean) physical.invoke(producer);
             }
 
             var playbackField = paged.getClass().getDeclaredField("playback");

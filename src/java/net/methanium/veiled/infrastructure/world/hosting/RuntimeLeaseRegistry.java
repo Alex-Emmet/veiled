@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.world.hosting;
 
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 import net.methanium.veiled.infrastructure.world.WorldLease;
@@ -27,6 +28,13 @@ public final class RuntimeLeaseRegistry {
     }
     public Collection<WorldLease> values() { return java.util.List.copyOf(leases.values()); }
     public int size() { return leases.size(); }
+
+    public Map<WorldPurpose, Integer> countByPurpose() {
+        var counts = new EnumMap<WorldPurpose, Integer>(WorldPurpose.class);
+        for (var lease : leases.values()) counts.merge(lease.purpose(), 1, Integer::sum);
+        return counts;
+    }
+
     public boolean contains(String id) { return leases.containsKey(id); }
     public WorldLease get(String id) { return leases.get(id); }
 

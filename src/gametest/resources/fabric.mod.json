@@ -42,6 +42,7 @@
 			"net.methanium.veiled.infrastructure.acoustic.geometry.NightMovementGameTests",
 			"net.methanium.veiled.server.BoundaryMovementGameTests",
 			"net.methanium.veiled.infrastructure.world.runtime.RuntimeWorldGameTests",
+			"net.methanium.veiled.infrastructure.world.runtime.RuntimeReleaseGameTests",
 			"net.methanium.veiled.infrastructure.world.runtime.RuntimeSnapshotCancellationGameTests",
 			"net.methanium.veiled.infrastructure.world.EditorAcousticCompilationGameTests",
 			"net.methanium.veiled.infrastructure.world.preparation.ChunkPreparationGameTests",

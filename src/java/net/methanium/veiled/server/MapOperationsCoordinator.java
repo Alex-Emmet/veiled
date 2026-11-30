@@ -30,8 +30,7 @@ public final class MapOperationsCoordinator {
         return !ports.context().hosted() && map != null
             && !net.methanium.veiled.map.persistence.MapDefinitionMigration.isLegacyWorldReference(map)
             && (net.methanium.veiled.infrastructure.world.SelectedMapSource.publication(ports.storage().maps(), map).isPresent()
-                || ports.storage().worlds().templateState(map, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT)
-                    == net.methanium.veiled.infrastructure.world.WorldState.AVAILABLE);
+                || ports.storage().worlds().templateState(map, net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT).canPrepare());
     }
 
     boolean hasDeferredMapCleanup() {
@@ -109,8 +108,7 @@ public final class MapOperationsCoordinator {
         ports.context().requireEditable();
         ports.context().requireWaiting();
         if (ports.editing().maps().hasActiveSessions() || ports.editing().worlds().hasPendingPreparation()
-                || ports.editing().worlds().hasRegisteredRuntimes() || !ports.editing().previews().mapPreviews.isEmpty() || !ports.editing().previews().pendingPreviews.isEmpty()
-                || !ports.editing().previews().deferredPreviewCleanup.isEmpty()) {
+                || ports.editing().worlds().hasRegisteredRuntimes() || ports.editing().previews().hasAnyRuntimeOrCleanup()) {
             throw VeiledOperationException.translated("error.veiled.map.close_editors_before_migration");
         }
     }
@@ -241,8 +239,7 @@ public final class MapOperationsCoordinator {
     public boolean canReloadMaps() {
         return !ports.storage().operations().busy() && ports.context().waiting() && !ports.editing().maps().hasActiveSessions()
             && !ports.editing().worlds().hasPendingPreparation() && !ports.editing().worlds().hasRegisteredRuntimes()
-            && ports.editing().previews().mapPreviews.isEmpty() && ports.editing().previews().pendingPreviews.isEmpty()
-            && ports.editing().previews().deferredPreviewCleanup.isEmpty() && !ports.context().cleanupPending();
+            && !ports.editing().previews().hasAnyRuntimeOrCleanup() && !ports.context().cleanupPending();
     }
 
     public boolean canDeleteMapNow() {
@@ -260,7 +257,7 @@ public final class MapOperationsCoordinator {
     private boolean deletionIdle() {
         return !ports.storage().operations().busy() && ports.context().waiting() && !ports.editing().maps().hasActiveSessions() && !ports.editing().worlds().hasPendingPreparation()
             && !ports.editing().worlds().hasRegisteredRuntimes() && !ports.editing().worlds().hasDeferredCleanup()
-            && ports.editing().previews().mapPreviews.isEmpty() && ports.editing().previews().pendingPreviews.isEmpty() && ports.editing().previews().deferredPreviewCleanup.isEmpty()
+            && !ports.editing().previews().hasAnyRuntimeOrCleanup()
             && !ports.context().cleanupPending();
     }
 
@@ -314,7 +311,10 @@ public final class MapOperationsCoordinator {
                 if (recoveryFailure != null) failure.addSuppressed(recoveryFailure);
                 throw new java.util.concurrent.CompletionException(failure);
             });
-        }, ports.context().server()).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> reservation.close(), ports.context().server()).copy();
+        }, ports.context().server()).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> {
+            try { ports.storage().worlds().invalidateTemplateAvailability(); }
+            finally { reservation.close(); }
+        }, ports.context().server()).copy();
     }
 
     private java.util.concurrent.CompletableFuture<Void> retireMap(String id) {
@@ -337,7 +337,7 @@ public final class MapOperationsCoordinator {
             && !ports.editing().maps().hasActiveSessions()
             && !ports.editing().worlds().hasPendingPreparation()
             && !ports.editing().worlds().hasRegisteredRuntimes()
-            && ports.editing().previews().mapPreviews.isEmpty() && ports.editing().previews().pendingPreviews.isEmpty() && ports.editing().previews().deferredPreviewCleanup.isEmpty();
+            && !ports.editing().previews().hasAnyRuntimeOrCleanup();
     }
 }
 

@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-record LobbyGameDefaultsV9(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
+record LobbyMapGameDefaults(long morningTicks, long freeDayTicks, long meetingPositioningTicks, long meetingTicks,
         long postNominationMinimumTicks, long nominationReturnToSeatsTicks, long returnHomeTicks, long nightMinimumTicks,
         long positionCorrectionGraceTicks, long gameEndTicks, long nominationDelayTicks, long executionPositioningTicks,
         long executionIntervalTicks, long triggeredPromptTimeoutTicks, long eventSplashTicks, long votingPopupTicks,
@@ -19,7 +19,7 @@ record LobbyGameDefaultsV9(long morningTicks, long freeDayTicks, long meetingPos
         EndAudio matchEndAudio) {
     private enum LocatorBar { OFF, DOTS, HEADS }
 
-    private enum ItemKind {
+    private enum HistoricalItemKind {
         NOTEBOOK, TORN_PAGE, SEAL, LETTER, CONTRACT, LAST_WILL, DOCUMENT_FOLDER, CAMERA, FILM_BW, FILM_COLOR,
         LENS, FLASHBULB, CASSETTE, PHOTOGRAPH, CROWBAR, LOCKPICK, FINGERPRINT_POWDER, LANTERN, CAMERA_CASE, GRIMOIRE
     }
@@ -86,7 +86,7 @@ record LobbyGameDefaultsV9(long morningTicks, long freeDayTicks, long meetingPos
         }
     }
 
-    private record Product(String id, String definitionId, ItemKind kind, Price pricePolicy, Stock stockPolicy,
+    private record Product(String id, String definitionId, String kind, Price pricePolicy, Stock stockPolicy,
             String offerGroup, boolean alwaysOffered, int variantWeight, int maxPerBuyerPerDay) {
         Product {
             if (id == null || id.isBlank() || definitionId == null || definitionId.isBlank() || kind == null
@@ -120,15 +120,19 @@ record LobbyGameDefaultsV9(long morningTicks, long freeDayTicks, long meetingPos
     private static final Set<String> FIXED = Set.of("amount");
     private static final Set<String> RANGE = Set.of("base", "minimumOffset", "maximumOffset", "step");
 
-    static JsonObject normalizePrices(JsonObject definition) throws IOException {
+    static JsonObject normalize(JsonObject definition, boolean historical) throws IOException {
         var copy = definition.deepCopy();
         var defaults = copy.getAsJsonObject("gameDefaults");
         if (!defaults.keySet().equals(FIELDS) || FIELDS.stream().anyMatch(key -> defaults.get(key).isJsonNull())) {
-            throw new IOException("Invalid schema-9 match configuration fields");
+            throw new IOException("Invalid lobby match configuration fields");
         }
         var products = defaults.getAsJsonObject("economy").getAsJsonObject("products");
         for (var product : products.entrySet()) {
-            var policy = product.getValue().getAsJsonObject().getAsJsonObject("pricePolicy");
+            var fields = product.getValue().getAsJsonObject();
+            String kind = LobbyReleaseFields.string(fields, "kind");
+            if (!supportedKind(kind, historical)) throw new IOException("Unsupported lobby shop item kind: " + kind);
+
+            var policy = fields.getAsJsonObject("pricePolicy");
             if (policy.keySet().equals(FIXED)) policy.addProperty("type", "fixed");
             if (policy.keySet().equals(RANGE)) policy.addProperty("type", "daily_range");
             var type = policy.get("type");
@@ -146,6 +150,12 @@ record LobbyGameDefaultsV9(long morningTicks, long freeDayTicks, long meetingPos
             }
         }
         return copy;
+    }
+
+    private static boolean supportedKind(String kind, boolean historical) {
+        if (java.util.Arrays.stream(HistoricalItemKind.values()).anyMatch(item -> item.name().equals(kind))) return true;
+        return !historical && java.util.Arrays.stream(net.methanium.veiled.game.items.item.model.ItemKind.values())
+            .anyMatch(item -> item.name().equals(kind));
     }
 
     private static void validateRange(JsonObject policy) throws IOException {

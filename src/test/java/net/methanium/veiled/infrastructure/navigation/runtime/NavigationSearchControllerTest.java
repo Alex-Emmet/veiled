@@ -8,9 +8,19 @@ import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.Executor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NavigationSearchControllerTest {
@@ -88,6 +98,50 @@ class NavigationSearchControllerTest {
         assertTrue(searches.retire().isDone());
         worker.runNext();
         assertEquals(1, finished.get());
+    }
+
+    @Test void cancellationLeavesTheSharedFileReadable(@TempDir Path directory) throws Exception {
+        var path = Files.write(directory.resolve("navigation.bin"), new byte[] {42});
+        var beforeRead = new CountDownLatch(1);
+        var proceed = new CountDownLatch(1);
+        var observed = new AtomicInteger(-1);
+        var finished = new AtomicInteger();
+        var outcome = new AtomicReference<Throwable>();
+        var owner = new ManualExecutor();
+
+        try (var file = FileChannel.open(path); var worker = Executors.newSingleThreadExecutor()) {
+            var searches = new NavigationSearchController(worker, owner);
+            searches.request(checkpoint -> {
+                checkpoint.run();
+                beforeRead.countDown();
+                boolean interrupted = false;
+                while (proceed.getCount() > 0) {
+                    try { proceed.await(); }
+                    catch (InterruptedException caught) { interrupted = true; }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+                var bytes = ByteBuffer.allocate(1);
+                observed.set(file.read(bytes, 0));
+                checkpoint.run();
+                return NavigationRoute.EMPTY;
+            }, route -> outcome.set(new AssertionError("Cancelled search published")), outcome::set, finished::incrementAndGet);
+
+            try {
+                assertTrue(beforeRead.await(5, TimeUnit.SECONDS));
+                var retired = searches.retire();
+                assertFalse(retired.isDone());
+                proceed.countDown();
+                retired.get(5, TimeUnit.SECONDS);
+            } finally {
+                proceed.countDown();
+            }
+            owner.runNext();
+            assertNull(outcome.get());
+            assertEquals(1, observed.get());
+            assertEquals(1, finished.get());
+            assertTrue(file.isOpen());
+            assertEquals(1, file.read(ByteBuffer.allocate(1), 0));
+        }
     }
 
     @Test void runningCancellationWaitsForWorkerExitAndQueuedRemovalClosesImmediately() throws Exception {

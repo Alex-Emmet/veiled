@@ -12,7 +12,7 @@ CloudResult integrateVisibleCloud(AtmosphereEndpoint endpoint) {
     vec3 lightView = skyLightDirection(lunar);
     float distanceLimit = endpoint.distanceAlongRay;
 #ifndef VEILED_LAYERED_ATMOSPHERE_ACTIVE
-    if (endpoint.rawDepth >= 1.0) distanceLimit = cloudTraceLimit;
+    if (endpoint.sky) distanceLimit = cloudTraceLimit;
 #endif
 
     return visibleCloud(

@@ -27,4 +27,15 @@ FogResult insertRepresentativeCloud(
 }
 #endif
 
+#if defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE)
+FogResult forwardAtmosphere(vec3 viewPosition, vec2 fragment) {
+    AtmosphereEndpoint endpoint = forwardAtmosphereEndpoint(viewPosition, fragment);
+    FogResult transfer = integrateMedium(endpoint);
+#ifdef VEILED_VISIBLE_CLOUDS
+    transfer = insertRepresentativeCloud(endpoint, transfer, integrateVisibleCloud(endpoint));
+#endif
+    return transfer;
+}
+#endif
+
 #endif

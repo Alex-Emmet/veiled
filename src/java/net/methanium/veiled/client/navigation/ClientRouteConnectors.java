@@ -18,8 +18,8 @@ import net.minecraft.world.phys.Vec3;
 final class ClientRouteConnectors {
     private ClientRouteConnectors() {}
 
-    static int firstBlockedSegment(Minecraft client, ClientRoutePlayback playback) {
-        var obstacles = ClientNavigationObstacleTracker.localObstacles(client.level, client.player.blockPosition());
+    static int firstBlockedSegment(ClientRoutePlayback playback, NavigationSeedGeometry geometry) {
+        var obstacles = geometry.obstacles();
         var from = playback.progress.pointOn(playback.route);
         int segment = playback.progress.segmentIndex();
         for (var to : localWaypoints(playback.route, playback.progress)) {
@@ -37,9 +37,8 @@ final class ClientRouteConnectors {
     }
 
     static boolean clear(Minecraft client, NavigationRoute candidate, NavigationRouteProgress projection, Vec3 position,
-            String dimension, Set<BlockPos> blocked) {
+            String dimension, Set<BlockPos> blocked, NavigationSeedGeometry seed) {
         var join = projection.pointOn(candidate);
-        var seed = ClientNavigationObstacleTracker.seedGeometry(client.level, client.player.blockPosition());
         var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), dimension);
         var local = localWaypoints(candidate, projection);
         var validator = connectorValidator(client, position, seed, movement, blocked);
@@ -50,7 +49,8 @@ final class ClientRouteConnectors {
             && validator.allowsPassage(join, local);
     }
 
-    static void update(Minecraft client, ClientRoutePlayback playback, Vec3 position, String dimension, Set<BlockPos> blocked) {
+    static void update(Minecraft client, ClientRoutePlayback playback, Vec3 position, String dimension, Set<BlockPos> blocked,
+            java.util.function.Supplier<NavigationSeedGeometry> geometry) {
         var points = playback.route.waypoints();
         int segment = playback.progress.segmentIndex();
         double fraction = playback.progress.fraction();
@@ -60,9 +60,8 @@ final class ClientRouteConnectors {
         if (!playback.route.segments().isEmpty() && playback.route.segments().get(segment) == TraversalType.JUMP) return;
         if (position.distanceToSqr(join) < 1e-8) return;
 
-        var seed = ClientNavigationObstacleTracker.seedGeometry(client.level, client.player.blockPosition());
         var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), dimension);
-        var validator = connectorValidator(client, position, seed, movement, blocked);
+        var validator = connectorValidator(client, position, geometry.get(), movement, blocked);
         var direct = validator.to(node);
         if (direct != null) {
             NavigationPathRenderer.connector(new NavigationPathRenderer.Connector(position, direct.passage(), 1));

@@ -45,10 +45,27 @@ final class SessionShutdown {
         return attemptShutdown(() -> true);
     }
 
+    private boolean terminalHistoryRequired() {
+        return presentationStarted || session.outcome() != null;
+    }
+
+    boolean prepareRelease(long serverTick, BooleanSupplier shutdownAllowance) {
+        session.host().requireOwnerThread();
+        if (!terminalHistoryRequired()) return true;
+        session.matchEnd().admitTermination();
+        if (session.historySealed()) return true;
+        if (shutdownAllowance != null && !shutdownAllowance.getAsBoolean()) return false;
+
+        lifecycle.beginGameEnd(serverTick);
+        if (shutdownAllowance == null) lifecycle.advanceTerminalPreparation(serverTick);
+        else lifecycle.prepareTerminalForShutdown(shutdownAllowance);
+        return session.historySealed();
+    }
+
     ShutdownProgress attemptShutdown(BooleanSupplier mayStartParticipant) {
         if (closed) return new ShutdownProgress(true, true, null, null);
         RuntimeException worldFailure = null;
-        if ((presentationStarted || session.outcome() != null) && !session.historySealed()) {
+        if (terminalHistoryRequired() && !session.historySealed()) {
             session.beginGameEnd();
             if (!session.historySealed()) return new ShutdownProgress(false, false, null, null);
         }

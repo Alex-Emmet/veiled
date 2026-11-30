@@ -3,7 +3,6 @@
 #define DIRECT_STATUS_WRITE
 #define DIRECT_SOURCE_VALIDATION
 #include "/lib/lpv/direct_status.glsl"
-#include "/lib/lpv/current_material.glsl"
 #include "/lib/lpv/light_sources.glsl"
 #include "/lib/lpv/cutout_shadow.glsl"
 
@@ -17,12 +16,9 @@ void main() {
         return;
     }
 
-    uint material = sampledMaterial(cell);
-    uint baseline = texelFetch(veiledOpticalBaselineTex, cell, 0).r;
-    if (materialDescriptorIndex(material) != materialDescriptorIndex(baseline)
-            || materialFaces(material) != materialFaces(baseline)
-            || !materialSupportsDirect(material) ||
-            (materialShape(material) == OPTICAL_CROSS_PLANE && !blockCutoutRecordUsable(cell))) {
+    uint material = opticalMaterial(cell);
+    if (!materialSupportsDirect(material)
+            || (materialShape(material) == OPTICAL_CROSS_PLANE && !blockCutoutRecordUsable(cell))) {
         flagDirectSourceStatus(directUnsupportedTopology);
         return;
     }

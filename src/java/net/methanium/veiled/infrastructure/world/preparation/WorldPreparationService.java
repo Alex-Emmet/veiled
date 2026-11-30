@@ -2,14 +2,18 @@ package net.methanium.veiled.infrastructure.world.preparation;
 
 import java.util.ArrayDeque;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
+import java.util.function.LongConsumer;
 import java.util.function.LongPredicate;
 import net.methanium.veiled.debug.performance.PerformanceGauge;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSnapshotCapture;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import net.methanium.veiled.infrastructure.world.runtime.FrozenChunkRetirement;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -31,12 +35,14 @@ public final class WorldPreparationService {
     private PreparationLimits limits;
     private net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor workers;
     private final ArrayDeque<ChunkLoadQueue> queues = new ArrayDeque<>();
+    private final ArrayDeque<StorageRetirement> storageRetirements = new ArrayDeque<>();
     private final java.util.Set<PreparedChunkLease> retiring = new java.util.LinkedHashSet<>();
     private final java.util.Set<PreparedChunkLease> leases = new java.util.HashSet<>();
     private final CompletableFuture<Void> closed = new CompletableFuture<>();
     private final String metricOwner = java.util.UUID.randomUUID().toString();
     private ChunkLoadQueue.TickBudget chunkBudget;
     private int residentTickets;
+    private int captureColumns;
     private boolean closing;
 
     public void configure(PreparationLimits limits,
@@ -64,17 +70,71 @@ public final class WorldPreparationService {
             if (!lease.retiring()) releases.remove();
             if (lease.released()) leases.remove(lease);
         }
+        advanceStorageRetirement(remaining);
         PerformanceRegistry.shared.gauge(PerformanceGauge.WORLD_PREPARATION_OUTSTANDING_LOADS, metricOwner, outstanding);
         PerformanceRegistry.shared.gauge(PerformanceGauge.WORLD_PREPARATION_RESIDENT_TICKETS, metricOwner, residentTickets);
-        if (closing && queues.isEmpty() && leases.isEmpty()) closed.complete(null);
+        completeClose();
     }
 
     public CompletableFuture<Void> close() {
         closing = true;
         for (var queue : java.util.List.copyOf(queues)) queue.cancel();
         for (var lease : java.util.List.copyOf(leases)) lease.release();
-        if (queues.isEmpty() && leases.isEmpty()) closed.complete(null);
+        completeClose();
         return closed.copy();
+    }
+
+    private void completeClose() {
+        if (closing && queues.isEmpty() && leases.isEmpty() && storageRetirements.isEmpty()) closed.complete(null);
+    }
+
+    private void advanceStorageRetirement(int allowance) {
+        if (storageRetirements.isEmpty() || allowance <= 0) return;
+        var retirement = storageRetirements.removeFirst();
+        try {
+            retirement.advance(new FrozenChunkRetirement.Budget(limits.chunkNanosPerTick(), allowance));
+        } finally {
+            retirement.queued = false;
+            retirement.enqueue();
+        }
+        // Settlement callbacks can start another retirement slice.
+        if (retirement.columns.isEmpty()) retirement.onEmpty.run();
+    }
+
+    private final class StorageRetirement {
+        private final ServerLevel level;
+        private final LongConsumer onRetired;
+        private final Runnable onEmpty;
+        private final Set<Long> columns = new LinkedHashSet<>();
+        private boolean queued;
+
+        private StorageRetirement(ServerLevel level, LongConsumer onRetired, Runnable onEmpty) {
+            this.level = level;
+            this.onRetired = onRetired;
+            this.onEmpty = onEmpty;
+        }
+
+        private void enqueue() {
+            if (!queued && !columns.isEmpty()) {
+                queued = true;
+                storageRetirements.addLast(this);
+            }
+        }
+
+        private void advance(FrozenChunkRetirement.Budget budget) {
+            if (level.noSave()) return;
+            var storage = (FrozenChunkRetirement) level.getChunkSource().chunkMap;
+            if (!storage.veiled$advanceStorage(budget) || level.noSave()) return;
+            var entities = ((FrozenChunkRetirement.EntityOwner) level).veiled$entityStorage();
+            entities.veiled$advanceLoads(budget);
+            var pending = columns.iterator();
+            while (pending.hasNext() && !level.noSave()) {
+                long chunk = pending.next();
+                if (!storage.veiled$columnSettled(chunk) || !entities.veiled$entityColumnSettled(chunk, budget)) continue;
+                pending.remove();
+                onRetired.accept(chunk);
+            }
+        }
     }
 
     public WorldPreparationService() { this(8); }
@@ -223,6 +283,99 @@ public final class WorldPreparationService {
             pos -> level.getChunkSource().addTicketAndLoadWithRadius(preparationTicket, pos, PREPARATION_TICKET_RADIUS),
             ignored -> {}, ignored -> {}, ignored -> {}, ignored -> false);
     }
+
+    AcousticCaptureChunkWindow prepareAcousticCapture(ServerLevel level, MapDefinition map) {
+        if (workers == null || closing) throw new IllegalStateException("Chunk planning worker is not available");
+        if (level.noSave()) throw new IllegalStateException("Acoustic capture requires a writable source level");
+        var identity = new ChunkPlanIdentity(java.util.UUID.randomUUID().toString(), 0);
+        var reader = new GeometryChunkPlanReader(identity, Set.of(), Set.of(), List.of(), map.playArea());
+        var window = new AcousticCaptureChunkWindow(level, identity, reader);
+        window.loading = loadChunks(level, window, () -> window.exhausted() ? window.planned : 0,
+            pos -> level.getChunkSource().addTicketAndLoadWithRadius(preparationTicket, pos, PREPARATION_TICKET_RADIUS),
+            window.ready::add, ignored -> {}, ignored -> false);
+        window.loading.settlement().thenRun(() -> {
+            window.storage.columns.addAll(window.admitted);
+            window.storage.enqueue();
+            window.ready.clear();
+            window.loadsSettled = true;
+            if (window.admitted.isEmpty()) {
+                var server = level.getServer();
+                server.schedule(new net.minecraft.server.TickTask(server.getTickCount(), window::completeRetirement));
+            }
+        });
+        return window;
+    }
+
+    final class AcousticCaptureChunkWindow implements ChunkLoadQueue.Source, AcousticSnapshotCapture.Columns {
+        private final ServerLevel level;
+        private final PagedChunkSource source;
+        private final Set<Long> ready = new HashSet<>();
+        private final Set<Long> admitted = new LinkedHashSet<>();
+        private final StorageRetirement storage;
+        private final CompletableFuture<Void> retirement = new CompletableFuture<>();
+        private ChunkPreparationHandle loading;
+        private long planned;
+        private boolean loadsSettled;
+
+        private AcousticCaptureChunkWindow(ServerLevel level, ChunkPlanIdentity identity, ChunkPlanReader reader) {
+            this.level = level;
+            storage = new StorageRetirement(level, chunk -> {
+                admitted.remove(chunk);
+                captureColumns--;
+            }, this::completeRetirement);
+            source = new PagedChunkSource(identity, reader, workers, limits.chunkCandidateBudget(), limits.chunkPageSize(),
+                limits.chunkAdmittedPages(), page -> planned = Math.addExact(planned, page.entries().size()));
+        }
+
+        ChunkPreparationHandle handle() { return loading; }
+        CompletableFuture<Void> retirement() { return retirement.copy(); }
+
+        @Override public Long poll() {
+            if (level.noSave() || admitted.size() >= limits.outstandingChunks()
+                    || captureColumns >= Math.max(limits.chunkPageSize(), limits.outstandingChunks())) return null;
+            Long chunk = source.poll();
+            if (chunk != null) {
+                if (!admitted.add(chunk)) throw new IllegalStateException("Duplicate capture column: " + chunk);
+                captureColumns++;
+            }
+            return chunk;
+        }
+
+        @Override public boolean exhausted() { return source.exhausted(); }
+        @Override public void tick() { source.tick(); }
+        @Override public void cancel() { source.cancel(); }
+        @Override public boolean settled() { return source.settled(); }
+        @Override public long examinedCandidates() { return source.examinedCandidates(); }
+
+        @Override public boolean ready(long chunk) {
+            if (loading.future().isCompletedExceptionally()) loading.future().join();
+            return ready.contains(chunk);
+        }
+
+        @Override public void copied(long chunk) {
+            if (!ready.remove(chunk)) throw new IllegalStateException("Capture column was not ready: " + chunk);
+            loading.retireChunk(chunk, () -> {
+                storage.columns.add(chunk);
+                storage.enqueue();
+            });
+        }
+
+        private void completeRetirement() {
+            if (loadsSettled && admitted.isEmpty()) retirement.complete(null);
+        }
+    }
+
+    CompletableFuture<Void> awaitStorageRetirement(ServerLevel level, ChunkPreparationHandle handle, Set<Long> columns) {
+        if (columns.isEmpty()) return handle.settlement();
+        var completion = new CompletableFuture<Void>();
+        var storage = new StorageRetirement(level, ignored -> {}, () -> completion.complete(null));
+        return handle.settlement().thenCompose(ignored -> {
+            storage.columns.addAll(columns);
+            storage.enqueue();
+            return completion;
+        });
+    }
+
     public ChunkPreparationHandle prepareRequiredChunks(ServerLevel level, Set<Long> chunks) { return loadChunks(level, chunks); }
 
     LobbyChunkPlan planLobbyChunks(MapDefinition map, AcousticTopology topology) {

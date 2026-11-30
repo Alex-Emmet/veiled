@@ -11,6 +11,10 @@ import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.minecraft.server.level.ServerPlayer;
 
 public interface EditorWorlds extends TemplateWorlds, EditorInspectionWorlds, RuntimeReleaseWorlds {
+    RuntimeCreation openEditorWorld(MapDefinition map, UUID editor, PublishedMatchSource source);
+    RuntimeCreation openNewEditorWorld(String templateId, UUID editor, double radius, WorldSource source);
+    RuntimeCreation openForkEditorWorld(MapDefinition map, String newId, UUID editor, PublishedMatchSource source);
+    RuntimeCreation openMigrationWorld(MapDefinition map, UUID administrator);
     CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor);
     default CompletableFuture<RuntimeMap> createEditorWorldAsync(MapDefinition map, UUID editor, PublishedMatchSource source) {
         return CompletableFuture.failedFuture(new IllegalStateException("Immutable editor templates are unavailable"));

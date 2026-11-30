@@ -24,6 +24,7 @@ final class MatchShutdownPorts {
         boolean evacuate(MatchId match);
         void restoreLocator(RuntimeMap runtime);
         boolean advanceRelease(RuntimeMap runtime);
+        boolean advanceShutdownRelease(RuntimeMap runtime);
         PreparationLimits preparationLimits();
         boolean cleanupPending();
         int retryEditors();
@@ -70,8 +71,9 @@ final class MatchShutdownPorts {
             public boolean evacuate(MatchId match) { return observers.evacuateMatch(match); }
             public void restoreLocator(RuntimeMap runtime) { locator.restore(runtime.level()); }
             public boolean advanceRelease(RuntimeMap runtime) { return worlds.advanceRelease(runtime); }
+            public boolean advanceShutdownRelease(RuntimeMap runtime) { return worlds.advanceShutdownRelease(runtime); }
             public PreparationLimits preparationLimits() { return worlds.preparationLimits(); }
-            public boolean cleanupPending() { return editor.hasDeferredCleanup() || !previews.deferredPreviewCleanup.isEmpty(); }
+            public boolean cleanupPending() { return editor.hasDeferredCleanup() || previews.hasDeferredCleanup(); }
             public int retryEditors() { return editor.retryDeferredCleanup(); }
             public int retryPreviews() { return previews.retryDeferredPreviews(); }
             public boolean shutdownEditors(ShutdownDeadline deadline) { return editor.shutdown(deadline); }

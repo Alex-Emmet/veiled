@@ -1,0 +1,32 @@
+{
+  "schema": "veiled:surface-materials/v1",
+  "materials": [
+    {
+      "id": "veiled:iron_block_surface",
+      "blocks": ["minecraft:iron_block"],
+      "reflection": {"mode": "whole_block", "strength": 0.46, "blur": 0.12}
+    },
+    {
+      "id": "veiled:iron_ore_surface",
+      "blocks": ["minecraft:iron_ore"],
+      "reflection": {
+        "mode": "control_sprite",
+        "format": "veiled:reflection-strength-blur/v1",
+        "sprites": [
+          {
+            "base": "minecraft:block/iron_ore",
+            "control": "veiled:reflection_controls/block/iron_ore",
+            "width": 16,
+            "height": 16,
+            "baseSha256": "6f102aae138f789f3ea951e543cc3e9e641b39dd2c1790427b6913aa2b126555"
+          }
+        ]
+      }
+    },
+    {
+      "id": "veiled:water_surface",
+      "blocks": ["minecraft:water"],
+      "reflection": {"mode": "whole_block", "strength": 0.22, "blur": 0.17}
+    }
+  ]
+}

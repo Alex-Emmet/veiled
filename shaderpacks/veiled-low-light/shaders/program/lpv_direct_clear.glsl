@@ -11,5 +11,6 @@ void main() {
     writeDirectStatus(directSourceFlags, 0u);
     writeDirectStatus(directSeedMaximum, 0u);
     writeDirectStatus(directResidualMaximum, 0u);
+    writeDirectStatus(directStorageDeltaMaximum, 0u);
 }
 #endif

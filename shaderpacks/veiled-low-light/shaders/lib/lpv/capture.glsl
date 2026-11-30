@@ -6,12 +6,12 @@ layout(r32ui) uniform uimage3D veiledMaterialB;
 
 uniform mat4 shadowModelViewInverse;
 uniform int renderStage;
-uniform int frameCounter;
 in vec4 mc_Entity;
 in vec4 at_midBlock;
 
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
 #include "/lib/lpv/cutout_data.glsl"
+#include "/lib/lpv/direct_status.glsl"
 
 layout(rgba32ui) uniform writeonly uimage3D veiledCutouts;
 in vec4 mc_midTexCoord;
@@ -30,6 +30,8 @@ void captureCutout(ivec3 cell, vec3 corner) {
     imageStore(veiledCutouts, cell, uvec4(packCutoutPair(center), packCutoutPair(uv),
         packCutoutPair(upperUv), floatBitsToUint(clamp(bottom, -0.2, 0.0)) + 1u));
 }
+#else
+uniform int frameCounter;
 #endif
 
 void captureBlockMaterial() {
@@ -48,7 +50,14 @@ void captureBlockMaterial() {
     if (!lpvInside(cell)) return;
 
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
-    if (materialShape(word) == OPTICAL_CROSS_PLANE) captureCutout(cell, lpvPosition(position) - vec3(cell));
+    if (opticalBaselineDescriptorMatches() && opticalCellKnown(cell)) {
+        uint baseline = opticalMaterial(cell);
+        if (materialShape(baseline) == OPTICAL_CROSS_PLANE
+                && materialDescriptorIndex(baseline) == materialDescriptorIndex(word)) {
+            captureCutout(cell, lpvPosition(position) - vec3(cell));
+        }
+        return;
+    }
 #endif
 
 #ifdef IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE

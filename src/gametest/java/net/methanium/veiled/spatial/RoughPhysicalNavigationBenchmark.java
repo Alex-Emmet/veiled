@@ -192,12 +192,12 @@ final class RoughPhysicalNavigationBenchmark {
             var preloadField = pages.getClass().getDeclaredField("preload");
             preloadField.setAccessible(true);
             var preload = preloadField.get(pages);
-            var file = preload.getClass().getDeclaredField("file");
-            file.setAccessible(true);
-            if (file.get(preload) != null) throw new AssertionError("Cold physical benchmark hit a whole-map cache");
-            var stopped = preload.getClass().getDeclaredField("stopped");
-            stopped.setAccessible(true);
-            stopped.setBoolean(preload, true);
+            var preloaded = preload.getClass().getDeclaredMethod("preloaded");
+            preloaded.setAccessible(true);
+            if ((boolean) preloaded.invoke(preload)) throw new AssertionError("Cold physical benchmark hit a whole-map cache");
+            var retire = preload.getClass().getDeclaredMethod("retire");
+            retire.setAccessible(true);
+            retire.invoke(preload);
             return true;
         } catch (ReflectiveOperationException failure) {
             throw new AssertionError(failure);

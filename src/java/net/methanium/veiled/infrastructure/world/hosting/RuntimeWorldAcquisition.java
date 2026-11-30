@@ -28,12 +28,22 @@ public final class RuntimeWorldAcquisition {
 
     public CompletableFuture<RuntimeMap> acquire(String id, WorldPurpose purpose, UUID owner, MapDefinition map,
             WorldSource source, java.util.function.Consumer<IoProgress> progress) {
+        return acquireOwned(id, purpose, owner, map, source, progress).result();
+    }
+
+    public record Acquisition(CompletableFuture<RuntimeMap> result, CompletableFuture<Void> quiesced,
+            CompletableFuture<Void> settled) {}
+
+    public Acquisition acquireOwned(String id, WorldPurpose purpose, UUID owner, MapDefinition map,
+            WorldSource source, java.util.function.Consumer<IoProgress> progress) {
         // Lease maps are server-thread confined, regardless of the backend's completion thread.
         if (!server.isSameThread()) {
             throw new IllegalStateException("World host mutation outside server thread");
         }
         if (leases.contains(id)) throw new IllegalStateException("World already leased: " + id);
-        return backend.cloneWorldAsync(source, id, progress).thenApplyAsync(level -> {
+        var clone = backend.cloneWorldOwned(source, id, progress);
+        var rollback = new CompletableFuture<Void>();
+        var result = clone.result().thenApplyAsync(level -> {
             WorldLease lease = new WorldLease(id, purpose, owner, map.worldTemplateId(), level);
             boolean leaseInstalled = false;
             try {
@@ -50,11 +60,24 @@ public final class RuntimeWorldAcquisition {
                     try { leases.remove(lease); }
                     catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
                 }
-                try { backend.rollbackClone(id, level); }
-                catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
+                try {
+                    backend.rollbackCloneTracked(id, level).whenComplete((ignored, cleanup) -> {
+                        if (cleanup == null) rollback.complete(null);
+                        else rollback.completeExceptionally(cleanup);
+                    });
+                } catch (RuntimeException cleanup) {
+                    rollback.completeExceptionally(cleanup);
+                    failure.addSuppressed(cleanup);
+                }
                 throw failure;
             }
         }, server);
+        var quiesced = result.handle((runtime, failure) -> {
+            if (runtime != null || clone.result().isCompletedExceptionally()) rollback.complete(null);
+            return (Void) null;
+        });
+        return new Acquisition(result, CompletableFuture.allOf(clone.quiesced(), quiesced),
+            CompletableFuture.allOf(clone.settled(), rollback));
     }
 
 }

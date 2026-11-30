@@ -11,12 +11,20 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 
 /** Copies whole palettes on the server thread rather than classifying live cells. */
 public final class AcousticSnapshotCapture {
+    public interface Columns {
+        boolean ready(long chunk);
+        void copied(long chunk);
+    }
+
     private final ServerLevel level;
     private final AcousticSectionPlan.Cursor cursor;
     private final AcousticCaptureSpool spool;
+    private final ArrayList<Long> encodedColumns = new ArrayList<>();
+    private Columns columns;
     private CaptureCredits credits = new CaptureCredits(1, AcousticCaptureSpool.BATCH_BYTES);
     private CaptureWait waiting = CaptureWait.NONE;
     private long captureOperations;
@@ -44,6 +52,10 @@ public final class AcousticSnapshotCapture {
         credits = value;
     }
 
+    void useColumns(Columns value) {
+        columns = value;
+    }
+
     public boolean step(AcousticCompilationBudget budget) {
         if (!level.getServer().isSameThread()) throw new IllegalStateException("Section capture requires server thread");
         requireCurrentRevision();
@@ -52,6 +64,8 @@ public final class AcousticSnapshotCapture {
             waiting = CaptureWait.CAPTURE_WRITER;
             return false;
         }
+        for (long chunk : encodedColumns) columns.copied(chunk);
+        encodedColumns.clear();
         if (cursor.complete()) return true;
         var reservation = credits.tryReserve();
         if (reservation == null) {
@@ -65,8 +79,15 @@ public final class AcousticSnapshotCapture {
                 net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_SECTION_CAPTURE)) {
             while (!cursor.complete() && batch.size() < AcousticCaptureSpool.BATCH_SECTIONS
                     && allowed-- > 0 && System.nanoTime() - start < budget.scanNanosPerTick()) {
+                var key = cursor.peek();
+                long chunkKey = key == null ? 0 : ChunkPos.pack(key.x(), key.z());
+                if (key != null && columns != null && !columns.ready(chunkKey)) {
+                    waiting = CaptureWait.CHUNK_LOAD;
+                    break;
+                }
+                boolean last = cursor.lastInColumn();
                 captureOperations++;
-                var key = cursor.advance();
+                cursor.advance(key);
                 if (key == null) continue;
                 int x = key.x(), y = key.y(), z = key.z();
                 long packed = SectionPos.asLong(x, y, z);
@@ -81,6 +102,7 @@ public final class AcousticSnapshotCapture {
                     reused++;
                 }
                 batch.add(new AcousticCaptureSpool.Section(packed, snapshot));
+                if (last && columns != null) encodedColumns.add(chunkKey);
                 if (cacheCapture != null) cacheCapture.retain(packed, snapshot);
             }
             spool.submit(batch, reservation);
@@ -88,7 +110,7 @@ public final class AcousticSnapshotCapture {
             reservation.close();
             throw failure;
         }
-        return cursor.complete() && spool.ready();
+        return cursor.complete() && encodedColumns.isEmpty() && spool.ready();
     }
 
     public CapturedAcousticSections finish() {

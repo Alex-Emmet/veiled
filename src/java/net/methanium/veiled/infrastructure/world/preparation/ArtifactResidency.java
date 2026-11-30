@@ -3,6 +3,7 @@ package net.methanium.veiled.infrastructure.world.preparation;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 public final class ArtifactResidency<K, V> {
     public record Weight(long encodedBytes, long estimatedAcousticBytes, long estimatedNavigationBytes, long navigationUnits) {
@@ -129,12 +130,17 @@ public final class ArtifactResidency<K, V> {
     }
 
     public void discardOwned(K key, V value, Weight weight, Runnable dispose) {
+        discardOwnedTracked(key, value, weight, dispose);
+    }
+
+    public CompletableFuture<Void> discardOwnedTracked(K key, V value, Weight weight, Runnable dispose) {
         var candidate = new Owner(key, value, weight, dispose);
         candidate.retained = false;
         synchronized (this) {
             take(candidate);
         }
         retryDisposals(16);
+        return candidate.settled.copy();
     }
 
     private void take(Owner candidate) {

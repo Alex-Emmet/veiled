@@ -63,7 +63,7 @@ final class SpatialRoadPages {
                     var requests = new LinkedHashSet<>(waiting.assets());
                     for (var next : pages.stream().filter(next -> !next.id().equals(page.id())
                             && next.distanceSquared() <= markerDistance).sorted(NEAREST).limit(RoadPages.REQUEST_BATCH_SIZE - 1).toList()) {
-                        RoadPages.requestIfMissing(assets, requests, new RoadAssetKey.Spatial(next.id(), 0));
+                        RoadPages.requestIfMissing(assets, requests, new RoadAssetKey.Spatial(next.id(), 0), work.checkpoint());
                     }
                     return new PathJourneyPlanner.Result.AwaitingPaths(Collections.unmodifiableSet(requests));
                 }
@@ -81,10 +81,10 @@ final class SpatialRoadPages {
     PathJourneyPlanner.Result scan(NavigationPageId coordinate, PathWork work, MarkerReader reader) throws IOException {
         while (work.available()) {
             var key = new RoadAssetKey.Spatial(coordinate, ordinal);
-            try (var lease = RoadPages.acquire(assets, key)) {
+            try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
                 if (lease == null) return new PathJourneyPlanner.Result.AwaitingPaths(Set.of(key));
                 if (lease.value() instanceof RoadIndex.Absent(var successor) && ordinal == 0) {
-                    work.take();
+                    work.spend(1);
                     if (successor != null && successor.compareTo(coordinate) <= 0)
                         throw new IOException("Invalid road spatial successor: " + key);
                     pages.removeIf(page -> page.id().compareTo(coordinate) > 0
@@ -98,7 +98,7 @@ final class SpatialRoadPages {
                 while (offset < points.size() && work.available()) {
                     var result = reader.read(points.get(offset));
                     if (result != null) return result;
-                    work.take();
+                    work.spend(1);
                     offset++;
                 }
                 if (offset < points.size()) return new PathJourneyPlanner.Result.Incomplete();

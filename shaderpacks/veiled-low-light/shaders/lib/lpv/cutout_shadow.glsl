@@ -2,9 +2,9 @@
 #define VEILED_LPV_CUTOUT_SHADOW_GLSL
 
 #include "/lib/lpv/cutout_data.glsl"
+#include "/lib/scene/block_atlas.glsl"
 
 uniform usampler3D veiledCutoutsTex;
-uniform sampler2D veiledBlockAtlas;
 
 float blockCutoutOpacity(vec3 hit, bool mirror, ivec2 texelMin, ivec2 texelMax) {
     if (abs(hit.x) > cutoutHalfWidth || hit.y < 0.0 || hit.y > 1.0) return 0.0;

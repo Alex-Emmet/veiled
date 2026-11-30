@@ -1,6 +1,7 @@
 #ifndef VEILED_LPV_SECONDARY_SAMPLE_GLSL
 #define VEILED_LPV_SECONDARY_SAMPLE_GLSL
 
+#include "/lib/lpv/block_shadow.glsl"
 #include "/lib/lpv/secondary_domain.glsl"
 
 uniform sampler3D veiledSecondaryATex;
@@ -22,7 +23,7 @@ SecondarySample sampleSecondaryRadiance(vec3 receiver) {
     for (int i = 0; i < 8; ++i) {
         ivec3 cell = first + lpvCornerOffset(i);
         if (!secondaryCellInSolveDomain(cell) || !opticalCellKnown(cell)) return incomplete;
-        words[i] = sampledMaterial(cell);
+        words[i] = opticalMaterial(cell);
     }
     if (materialFaces(words[origin]) == 63u) return incomplete;
 
@@ -42,6 +43,19 @@ SecondarySample sampleSecondaryRadiance(vec3 receiver) {
     }
     if (weights <= 0.0 || any(isnan(sum)) || any(isinf(sum))) return incomplete;
     return SecondarySample(sum / weights, true);
+}
+
+vec3 resolveSecondaryBlockLight(vec3 receiver, vec3 normal, vec3 fallback) {
+    if (!currentDirectSolveIsComplete()) return fallback;
+    float coverage = smoothstep(1.0, 4.0, directCoverageMargin(receiver));
+    if (coverage <= 0.0) return fallback;
+
+    DirectResult direct = evaluateDirectIrradiance(receiver, normal);
+    SecondarySample secondary = sampleSecondaryRadiance(receiver);
+    if (!direct.complete || !secondary.complete) return fallback;
+
+    float enable = float(readDirectStatus(directStreak) - directReadyFrames) / 4.0;
+    return mix(fallback, direct.irradiance + 3.141592653589793 * secondary.radiance, coverage * enable);
 }
 
 #endif

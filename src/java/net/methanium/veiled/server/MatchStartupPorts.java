@@ -78,9 +78,9 @@ final class MatchStartupPorts {
             public ContentCatalog content() { return content; }
             public RoleSynergyValidator synergy() { return synergy; }
         }, new Workspaces() {
-            public boolean previewPending() { return !previews.pendingPreviews.isEmpty(); }
-            public boolean previewActive() { return !previews.mapPreviews.isEmpty(); }
-            public boolean previewCleanup() { return !previews.deferredPreviewCleanup.isEmpty(); }
+            public boolean previewPending() { return previews.hasAnyPendingPreview(); }
+            public boolean previewActive() { return previews.hasAnyActivePreview(); }
+            public boolean previewCleanup() { return previews.hasDeferredCleanup(); }
             public boolean editorActive() { return mapAdmin.hasActiveSessions(); }
             public boolean editorRegistered() { return editorWorlds.hasRegisteredRuntimes(); }
             public boolean editorCleanup() { return editorWorlds.hasDeferredCleanup(); }

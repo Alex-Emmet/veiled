@@ -3,6 +3,7 @@ package net.methanium.veiled.server.match;
 import net.methanium.veiled.game.session.contract.*;
 import net.methanium.veiled.game.session.state.*;
 
+import java.util.List;
 import java.util.UUID;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -39,7 +40,8 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     private final java.util.Map<UUID, Long> deliveredPublic = new java.util.HashMap<>();
     private final java.util.Set<UUID> deliveredLocator = new java.util.HashSet<>();
     private final java.util.Map<UUID, net.methanium.veiled.network.view.gameplay.publicview.MatchClockView> deliveredClocks = new java.util.HashMap<>();
-    private record LanternDelivery(ServerPlayer recipient, LocalLanternProxyPayload.Proxy proxy) {}
+    private record LanternDelivery(ServerPlayer recipient, long contextSequence,
+            List<LocalLanternProxyPayload.Exposure> exposures) {}
     private final java.util.Map<UUID, LanternDelivery> deliveredLanterns = new java.util.HashMap<>();
     private long lanternRevision;
 
@@ -91,11 +93,16 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
         for (GamePlayer player : session.players()) publish(player.id());
     }
 
-    void publishLanternProxies(LanternLightManager lanterns) {
+    void publishLanternHands(java.util.Map<UUID, List<LanternLightManager.HandExposure>> hands) {
         var level = minecraft.runtimeLevel();
-        var holders = session.items().lanternHolders();
+        var contextId = minecraft.spatialContext().id();
+        var contexts = ServerRuntime.get(level.getServer()).spatialContexts();
         for (var participant : session.players()) {
             UUID playerId = participant.id();
+            var previous = deliveredLanterns.get(playerId);
+            var exposed = hands.getOrDefault(playerId, List.of());
+            if (exposed.isEmpty() && previous == null) continue;
+
             ServerPlayer player = minecraft.player(playerId);
             if (player == null || player.level() != level
                     || !ServerPlayNetworking.canSend(player, LocalLanternProxyPayload.TYPE)) {
@@ -103,19 +110,24 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
                 continue;
             }
 
-            var previous = deliveredLanterns.get(playerId);
-            var active = player.isSpectator() ? null : lanterns.installedFor(playerId, level);
-            var proxy = active != null && active.lanternItemId().equals(holders.get(playerId))
-                ? new LocalLanternProxyPayload.Proxy(active.lanternItemId(), active.lightPosition()) : null;
-            if (proxy == null && previous == null
-                    || previous != null && previous.recipient() == player && java.util.Objects.equals(previous.proxy(), proxy)) {
+            long contextSequence = contexts.current(player).contextSequence();
+            if (!contexts.canPublishDependents(player, contextId, contextSequence)) {
+                deliveredLanterns.remove(playerId);
                 continue;
             }
 
-            ServerPlayNetworking.send(player, new LocalLanternProxyPayload(session.matchId().value(),
-                level.dimension().identifier(), ++lanternRevision, proxy));
-            if (proxy == null) deliveredLanterns.remove(playerId);
-            else deliveredLanterns.put(playerId, new LanternDelivery(player, proxy));
+            var exposures = exposed.stream()
+                .map(hand -> new LocalLanternProxyPayload.Exposure(
+                    hand.itemId(), hand.itemRevision(), hand.hand(), hand.proxyPosition())).toList();
+            if (previous != null && previous.recipient() == player && previous.contextSequence() == contextSequence
+                    && previous.exposures().equals(exposures)) {
+                continue;
+            }
+
+            ServerPlayNetworking.send(player, new LocalLanternProxyPayload(session.matchId().value(), contextId.value(),
+                contextSequence, level.dimension().identifier(), ++lanternRevision, exposures));
+            if (exposures.isEmpty()) deliveredLanterns.remove(playerId);
+            else deliveredLanterns.put(playerId, new LanternDelivery(player, contextSequence, exposures));
         }
     }
 

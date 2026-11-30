@@ -1,0 +1,111 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import javax.imageio.ImageIO
+
+ext.readVeiledSurfaces = { File assets ->
+    File catalogue = new File(assets, 'veiled/surfaces/catalogue.json')
+    byte[] bytes = catalogue.bytes
+    def input = new JsonSlurper().parse(bytes, 'UTF-8')
+    if (input.schema != 'veiled:surface-materials/v1' || !(input.materials instanceof List)) {
+        throw new GradleException('Unsupported Veiled surface catalogue')
+    }
+
+    def names = [] as Set
+    Map authors = [:]
+    Map bindings = [:]
+    Map slotsByBase = [:]
+    int slots = 0
+    def assetSources = new File(assets, 'resources.tsv').readLines('UTF-8').findAll { it && !it.startsWith('#') }
+        .collectEntries { row -> def columns = row.split('\t'); [(columns[1]): new File(assets, columns[0])] }
+    def identifier = { value -> value instanceof String && value.matches('[a-z0-9_.-]+:[a-z0-9_./-]+') && !value.contains('..') }
+    def powerOfTwo = { value -> value instanceof Integer && value >= 1 && value <= 128 && (value & (value - 1)) == 0 }
+    def channel = { value -> value instanceof Number && Double.isFinite(value.doubleValue()) && value >= 0 && value <= 1 }
+
+    input.materials.each { item ->
+        if (!identifier(item.id) || !names.add(item.id) || !(item.blocks instanceof List) || !item.blocks
+                || !item.blocks.every { selector -> selector instanceof String && !bindings.containsKey(selector) }) {
+            throw new GradleException("Invalid or conflicting authored surface selector for ${item.id}")
+        }
+        def reflection = item.reflection
+        switch (reflection?.mode) {
+            case 'whole_block':
+                if (!channel(reflection.strength) || !channel(reflection.blur)) {
+                    throw new GradleException("Invalid reflection controls for ${item.id}")
+                }
+                authors[item.id] = [strength: reflection.strength, blur: reflection.blur]
+                break
+            case 'control_sprite':
+                if (reflection.format != 'veiled:reflection-strength-blur/v1' || !(reflection.sprites instanceof List)
+                        || !reflection.sprites || reflection.sprites.size() > 8 || slots + reflection.sprites.size() > 32) {
+                    throw new GradleException("Invalid reflection control sprites for ${item.id}")
+                }
+                authors[item.id] = [first: slots, count: reflection.sprites.size()]
+                reflection.sprites.each { sprite ->
+                    if (!identifier(sprite.base) || !identifier(sprite.control) || !sprite.control.startsWith('veiled:')
+                            || !powerOfTwo(sprite.width) || !powerOfTwo(sprite.height)
+                            || !(sprite.baseSha256 ==~ /[0-9a-f]{64}/)
+                            || (slotsByBase.containsKey(sprite.base) && slotsByBase[sprite.base] != sprite)) {
+                        throw new GradleException("Invalid or conflicting reflection sprite ${sprite.base} in ${item.id}")
+                    }
+                    slotsByBase[sprite.base] = sprite
+                    String target = 'assets/veiled/textures/' + sprite.control.substring('veiled:'.length()) + '.png'
+                    File control = assetSources[target]
+                    def pixels = control?.isFile() ? ImageIO.read(control) : null
+                    if (pixels == null || pixels.width != sprite.width || pixels.height != sprite.height) {
+                        throw new GradleException("Missing or incompatible authored reflection control ${target}")
+                    }
+                }
+                slots += reflection.sprites.size()
+                break
+            default:
+                throw new GradleException("Unsupported reflection mode for ${item.id}")
+        }
+        item.blocks.each { selector -> bindings[selector] = item.id }
+        if (item.blocks.toSet().size() != item.blocks.size()) throw new GradleException("Duplicate surface selector in ${item.id}")
+    }
+    String fingerprint = MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+    [authors: authors, bindings: bindings, fingerprint: fingerprint]
+}
+
+ext.writeVeiledSurfaceLookup = { File shaders, Map surfaces, Map materials ->
+    def constants = []
+    def sprites = []
+    materials.each { key, surface ->
+        if (surface == null) return
+        int id = 11000 + key
+        if (surface.containsKey('first')) {
+            sprites.add("        case ${id}: return ivec2(${surface.first}, ${surface.count});")
+        } else {
+            double strength = surface.strength
+            double blur = surface.blur
+            def moments = blur == 0.0 ? [strength, 0.0, 0.0] : [0.0, strength, strength * blur * blur]
+            constants.add("        case ${id}: return vec3(${moments.join(', ')});")
+        }
+    }
+    def tag = (0..<4).collect { index ->
+        Integer.parseInt(surfaces.fingerprint.substring(index * 4, index * 4 + 4), 16)
+    }.join(', ')
+    File target = new File(shaders, 'lib/reflection/surface_catalogue.glsl')
+    target.parentFile.mkdirs()
+    target.setText("""#ifndef VEILED_SURFACE_CATALOGUE_GLSL
+#define VEILED_SURFACE_CATALOGUE_GLSL
+
+const vec4 veiledSurfaceCatalogueStamp = vec4(${tag});
+
+vec3 veiledConstantReflection(int materialId) {
+    switch (materialId) {
+${constants.join('\n')}
+        default: return vec3(0.0);
+    }
+}
+
+ivec2 veiledReflectionSprites(int materialId) {
+    switch (materialId) {
+${sprites.join('\n')}
+        default: return ivec2(0);
+    }
+}
+
+#endif
+""", 'UTF-8')
+}

@@ -66,5 +66,5 @@ public interface MatchHost {
     }
     MatchPresentation presentation(GameSession session);
     MatchViews views(GameSession session);
-    default void tickNavigation(GameSession session) {}
+    default void tickMatchAdapters(GameSession session) {}
 }

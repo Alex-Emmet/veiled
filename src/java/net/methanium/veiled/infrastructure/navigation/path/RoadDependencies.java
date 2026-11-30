@@ -28,12 +28,12 @@ final class RoadDependencies {
 
     RoadAssetKey awaiting() { return awaiting; }
 
-    Set<PathAssetKey> requestedPages() {
+    Set<PathAssetKey> requestedPages(Runnable checkpoint) {
         var requests = new LinkedHashSet<PathAssetKey>();
         requests.add(awaiting);
         long pages = Math.ceilDiv(descriptor.dependencies(), RoadIndex.PORTALS_PER_PAGE);
         for (long next = dependencyPage + 1; next < Math.min(pages, dependencyPage + RoadPages.REQUEST_BATCH_SIZE); next++) {
-            RoadPages.requestIfMissing(assets, requests, new RoadAssetKey.Dependencies(descriptor.id(), next));
+            RoadPages.requestIfMissing(assets, requests, new RoadAssetKey.Dependencies(descriptor.id(), next), checkpoint);
         }
         return Collections.unmodifiableSet(requests);
     }
@@ -51,7 +51,7 @@ final class RoadDependencies {
         while (dependencies < road.dependencies()) {
             if (!work.available()) return PathPassage.Availability.INCOMPLETE;
             var key = new RoadAssetKey.Dependencies(road.id(), dependencyPage);
-            try (var lease = RoadPages.acquire(assets, key)) {
+            try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
                 if (lease == null) {
                     awaiting = key;
                     return PathPassage.Availability.MISSING;

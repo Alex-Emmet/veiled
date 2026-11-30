@@ -1,14 +1,19 @@
 package net.methanium.veiled.mixin.client.atmosphere;
 
 import com.mojang.logging.LogUtils;
+import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.gl.state.FogMode;
+import net.irisshaders.iris.gl.uniform.DynamicUniformHolder;
 import net.irisshaders.iris.gl.uniform.UniformHolder;
 import net.irisshaders.iris.gl.uniform.UniformUpdateFrequency;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.properties.PackDirectives;
 import net.irisshaders.iris.uniforms.FrameUpdateNotifier;
 import net.methanium.veiled.client.atmosphere.ClientLanternProxy;
 import net.methanium.veiled.client.atmosphere.ClientShaderAtmosphere;
 import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
 import net.methanium.veiled.client.atmosphere.RendererContract;
+import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -23,6 +28,13 @@ abstract class IrisAtmosphereUniformMixin {
     @Unique
     private static boolean veiled$loggedRegistration;
 
+    @Inject(method = "addDynamicUniforms", at = @At("TAIL"))
+    private static void veiled$registerForwardStage(DynamicUniformHolder uniforms, FogMode fog, CallbackInfo callback) {
+        uniforms.uniform1i("veiledForwardPass", () ->
+            Iris.getPipelineManager().getPipelineNullable() instanceof IrisRenderingPipeline pipeline
+                && !pipeline.isBeforeTranslucent ? 1 : 0, listener -> {});
+    }
+
     @Inject(method = "generalCommonUniforms(Lnet/irisshaders/iris/gl/uniform/UniformHolder;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;)V",
         at = @At("TAIL"), require = 0)
     private static void veiled$registerAtmosphere(UniformHolder uniforms, FrameUpdateNotifier notifier,
@@ -31,12 +43,19 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "veiledCloudScale", ClientShaderAtmosphere::cloudScale);
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledRenderEpoch", ClientShaderHistory::uniform);
         uniforms.uniform1i(UniformUpdateFrequency.ONCE, "veiledRendererAbi", () -> RendererContract.ABI);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledOpticalSceneReady", IrisOpticalScene::ready);
+        uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledOpticalWorldHeight", IrisOpticalScene::worldHeightRange);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTraceSceneReady", IrisOpticalScene::traceable);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledOpticalHistoryGeneration", IrisOpticalScene::historyGeneration);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledHeldLanternProxyHands", ClientLanternProxy::proxyHands);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledHeldLanternFillHands", ClientLanternProxy::fillHands);
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledCloudShapeEpoch", ClientShaderHistory::cloudShapeEpoch);
         uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledTaaJitterUv", () -> ClientTemporalFrame.current().jitter());
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledTaaEpoch", () -> ClientTemporalFrame.current().epoch());
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTaaView", () -> ClientTemporalFrame.current().active());
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTaaConsecutive", () -> ClientTemporalFrame.current().consecutive());
+        uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledTaaLocalLightMin", () -> ClientTemporalFrame.current().localLightMin());
+        uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledTaaLocalLightMax", () -> ClientTemporalFrame.current().localLightMax());
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledInteractiveView",
             () -> ClientTemporalFrame.current().interactive());
         uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "veiledCasterDistance",

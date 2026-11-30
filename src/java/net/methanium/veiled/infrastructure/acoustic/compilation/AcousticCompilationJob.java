@@ -51,9 +51,15 @@ public final class AcousticCompilationJob {
     private PartitionWindow partitions;
     private java.util.concurrent.Executor artifactIo;
     private java.util.function.Consumer<AutoCloseable> cleanupAdmission;
+    private java.util.function.Consumer<AutoCloseable> ownedCleanupAdmission;
+    private final java.util.List<CompletableFuture<Void>> cleanupReceipts = new java.util.ArrayList<>();
+    private CompletableFuture<Void> cancelledDelivery = CompletableFuture.completedFuture(null);
+    private final CompletableFuture<Void> deliveryFinished = new CompletableFuture<>();
 
-    AcousticCompilationJob cleanupAdmission(java.util.function.Consumer<AutoCloseable> admission) {
-        cleanupAdmission = admission;
+    AcousticCompilationJob cleanupAdmission(java.util.function.Function<AutoCloseable, CompletableFuture<Void>> admission) {
+        if (admission == null) return this;
+        cleanupAdmission = resource -> admission.apply(resource);
+        ownedCleanupAdmission = resource -> retainCleanup(admission.apply(resource));
         return this;
     }
 
@@ -84,6 +90,11 @@ public final class AcousticCompilationJob {
         artifactIo = captureWriter;
         this.navigationMode = navigationMode;
         cells = null;
+    }
+
+    AcousticCompilationJob captureColumns(AcousticSnapshotCapture.Columns columns) {
+        capture.useColumns(columns);
+        return this;
     }
 
     AcousticCompilationJob(MapDefinition map, java.util.function.Function<BlockPos, BlockState> blockState,
@@ -143,6 +154,16 @@ public final class AcousticCompilationJob {
 
     public CompletableFuture<MapCompilationResult> future() { return future; }
     public CompletableFuture<Void> workerFinished() { return workerFinished.copy(); }
+
+    CompletableFuture<Void> ownershipSettled() {
+        return CompletableFuture.allOf(workerFinished, deliveryFinished)
+            .thenCompose(ignored -> cancelledDelivery)
+            .thenCompose(ignored -> {
+                synchronized (cleanupReceipts) {
+                    return CompletableFuture.allOf(cleanupReceipts.toArray(CompletableFuture[]::new));
+                }
+            });
+    }
     public Phase phase() { return phase; }
     public AcousticCompilationProgress progress() { return capture == null
         ? new AcousticCompilationProgress(phase, scanIndex, denseCellCount)
@@ -163,6 +184,17 @@ public final class AcousticCompilationJob {
         if (phase == Phase.BUILDING_ROOMS) step(new AcousticCompilationBudget(1, 1));
     }
 
+    void finishDelivery(Throwable failure) {
+        if (failure == null) deliveryFinished.complete(null);
+        else deliveryFinished.completeExceptionally(failure);
+    }
+
+    private void retainCleanup(CompletableFuture<Void> receipt) {
+        synchronized (cleanupReceipts) {
+            cleanupReceipts.add(receipt);
+        }
+    }
+
     public void step(AcousticCompilationBudget budget) {
         if (future.isDone()) return;
         try {
@@ -170,14 +202,13 @@ public final class AcousticCompilationJob {
                 case SCANNING -> scan(budget);
                 case BUILDING_ROOMS -> {
                     if (workerFinished.isDone() && roomFuture.isDone()) {
-                        workerFinished.join();
                         var compiled = roomFuture.join();
-                        if (capture != null) {
-                            try { capture.requireCurrentRevision(); }
-                            catch (RuntimeException stale) {
-                                discardOnWorker(compiled.result());
-                                throw stale;
-                            }
+                        try {
+                            workerFinished.join();
+                            if (capture != null) capture.requireCurrentRevision();
+                        } catch (RuntimeException failure) {
+                            discardOnWorker(compiled.result());
+                            throw failure;
                         }
                         net.methanium.veiled.debug.performance.PerformanceRegistry.shared.retainPublication(compiled.report());
                         compiled.result().optionalNavigationFailure().ifPresent(failure ->
@@ -187,7 +218,7 @@ public final class AcousticCompilationJob {
                             phase = Phase.COMPLETE;
                             span.complete(1, 0);
                         }
-                        future.complete(compiled.result());
+                        future.complete(compiled.result().cleanupAdmission(cleanupAdmission));
                     }
                 }
                 default -> {}
@@ -232,7 +263,7 @@ public final class AcousticCompilationJob {
         var staging = navigationStaging;
         var source = navigationSource;
         var acoustics = acousticStaging;
-        var cleanupAdmission = this.cleanupAdmission;
+        var cleanupAdmission = ownedCleanupAdmission;
         boolean validatePublication = validateForPublication;
         boolean authoredPaths = source == null ? definition.paths().hasAuthoredIntent() : source.hasAuthoredIntent();
         long captureWall = System.nanoTime() - captureStarted;
@@ -357,8 +388,17 @@ public final class AcousticCompilationJob {
         if (future.isDone()) return;
         phase = Phase.CANCELLED;
         var compiled = roomFuture;
-        if (compiled != null && !compiled.cancel(false) && !compiled.isCompletedExceptionally())
-            workerFinished.whenComplete((ignored, failure) -> discardOnWorker(compiled.join().result()));
+        if (compiled != null && !compiled.cancel(false) && !compiled.isCompletedExceptionally()) {
+            cancelledDelivery = new CompletableFuture<>();
+            workerFinished.whenComplete((ignored, failure) -> {
+                try {
+                    discardOnWorker(compiled.join().result());
+                    cancelledDelivery.complete(null);
+                } catch (RuntimeException cleanupFailure) {
+                    cancelledDelivery.completeExceptionally(cleanupFailure);
+                }
+            });
+        }
         if (parallel != null) parallel.cancel();
         else {
             if (roomTask != null) roomTask.cancel(true);
@@ -384,16 +424,23 @@ public final class AcousticCompilationJob {
     }
 
     void discardOnWorker(MapCompilationResult result) {
-        if (artifactIo == null) {
-            result.discard(cleanupAdmission);
+        if (ownedCleanupAdmission != null) {
+            result.discard(ownedCleanupAdmission);
             return;
         }
-        try {
-            artifactIo.execute(() -> result.discard(cleanupAdmission));
-        } catch (java.util.concurrent.RejectedExecutionException rejected) {
-            if (cleanupAdmission != null) cleanupAdmission.accept(result);
-            else result.discard(null);
-        }
+        var cleanup = new CompletableFuture<Void>();
+        retainCleanup(cleanup);
+        Runnable close = () -> {
+            try {
+                result.close();
+                cleanup.complete(null);
+            } catch (Exception failure) {
+                cleanup.completeExceptionally(failure);
+            }
+        };
+        if (artifactIo == null) close.run();
+        else try { artifactIo.execute(close); }
+        catch (java.util.concurrent.RejectedExecutionException rejected) { close.run(); }
     }
 
     private static void discard(AcousticTopology topology, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {

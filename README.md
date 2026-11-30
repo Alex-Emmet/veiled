@@ -32,11 +32,15 @@ Celestial and cloud shadows are on by default. The celestial map distributes mor
 
 Scene temporal antialiasing requires the Veiled client, Iris per-buffer blending and classic transparency. It accumulates static terrain before dark adaptation and visual persistence. Moving objects, clouds and guidance reduce or reject history where they contribute. Photograph and panorama views use zero jitter. LPV and TAA default to off.
 
+**Layered atmosphere** applies fog and clouds at the depth of transparent surfaces. It requires the Veiled client and Iris per-buffer blending. **Traced local lights** requires LPV and uses loaded terrain to estimate lighting and soft shadows. Unsupported or unloaded geometry can fall back to Minecraft lighting.
+
+**Authored reflections** requires traced local lights. It traces supported baked terrain and posed actors inside the loaded trace window, with configurable continuation and traversal limits. Rays account for air and supported water intervals. The reflection-enabled configuration also checks posed actors and equipment for local shadows. Unloaded geometry and unsupported render layers can omit a reflection. Solid surfaces are matte by default. Map authors can specify per-block strength and blur or supply a texture-aligned control sprite with strength in red and blur in blue. [Surface catalogue](src/asset-source/veiled/surfaces/catalogue.json)
+
 **Filtered bloom** is opt-in and uses a separate highlight pyramid on Iris configurations with at least 24 color buffers. Its threshold, transition width and strength are independent of atmosphere resolution. Use the render diagnostics to inspect bright extraction, pyramid levels, reconstructed bloom and shaft glare.
 
-Run `./gradlew verifyVeiledShaderpack` to check the packaged stages and targets. With `glslangValidator` on PATH, `./gradlew verifyVeiledShaderGlsl` also compiles and links the packaged defaults, profiles and explicit feature variants offline. The resolved schedules are in `build/reports/shaderpass-profiles-veiled.json`. Run `node --test scripts/shader-*.test.mjs` for the shadow, volume and history math fixtures.
+Run `./gradlew verifyVeiledShaderpack` to check the packaged stages and targets. With `glslangValidator` on PATH, `./gradlew verifyVeiledShaderGlsl` also compiles and links the packaged defaults, profiles and explicit feature variants offline. The resolved schedules are in `build/reports/shaderpass-profiles-veiled.json`. With Node on PATH, `./gradlew verifyVeiledShaderMath` stages the pack and runs the shadow, volume and history math fixtures.
 
-Clouds follow Minecraft's drifting cloud texture. **Volumetric clouds** gives the same texture a vertical layer, using the server scale and fixed sample positions. **Round sun** and **Round moon** change the shape of the celestial discs. These options are off by default.
+Clouds follow the openings and drift of Minecraft's cloud texture. **Volumetric clouds** gives the same pattern a vertical layer using the server scale. **Round sun** and **Round moon** change the shape of the celestial discs. The **Veiled map** profile enables both discs. Volumetric clouds remain opt-in.
 
 Servers can set any of these values in `config/veiled/shader-atmosphere.properties`.
 

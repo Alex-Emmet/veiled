@@ -45,9 +45,11 @@ abstract class IrisLpvOptionMixin {
         };
         String lpvFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"))
             ? veiled$lpvFailure(parsed) : null;
-        boolean blending = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_TAA"))
+        boolean blending = bridgeFailure == null
             && FeatureFlags.PER_BUFFER_BLENDING.isUsable();
-        var decision = RendererOptionPolicy.resolve(requested, bridgeFailure, lpvFailure, blending);
+        String directFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS"))
+            ? veiled$directFailure() : null;
+        var decision = RendererOptionPolicy.resolve(requested, bridgeFailure, lpvFailure, blending, directFailure);
         LogUtils.getLogger().info("Veiled shader pack {}: disabled requested options {}", identity, decision.disabled());
         if (!decision.disabled().isEmpty()) arguments.set(1, decision.apply(overrides));
     }
@@ -72,6 +74,18 @@ abstract class IrisLpvOptionMixin {
             return "insufficient OpenGL limits for LPV_SIZE " + size;
         }
 
+        return null;
+    }
+
+    @Unique
+    private static String veiled$directFailure() {
+        if (!GL.getCapabilities().OpenGL45) return "optical texture upload requires OpenGL 4.5";
+        if (GL43C.glGetInteger(GL43C.GL_MAX_TEXTURE_IMAGE_UNITS) < 24
+                || GL43C.glGetInteger(GL43C.GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS) < 16
+                || GL43C.glGetInteger(GL43C.GL_MAX_COMBINED_IMAGE_UNIFORMS) < 8
+                || GL43C.glGetInteger(GL43C.GL_MAX_IMAGE_UNITS) < 8) {
+            return "insufficient OpenGL limits for direct lighting";
+        }
         return null;
     }
 }

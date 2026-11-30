@@ -485,7 +485,7 @@ public final class GameSession {
         itemSystems.settleExposures(this, matchTick);
         views.mutate(() -> {
             lifecycle.tick(matchTick);
-            host.tickNavigation(this);
+            host.tickMatchAdapters(this);
             resolution().publishProgress();
         });
         photography().advanceDevelopment(matchTick, itemSystems.allowanceForTick(matchTick));
@@ -495,7 +495,9 @@ public final class GameSession {
 
     public void advanceGameEndClock(long currentTick) { lifecycle.advanceGameEndClock(clock, currentTick, participants.awaitingActivation()); }
     public void advanceTerminalPreparation(long tick) { lifecycle.advanceTerminalPreparation(tick); }
-    public void prepareTerminalForShutdown(java.util.function.BooleanSupplier mayStart) { lifecycle.prepareTerminalForShutdown(mayStart); }
+    public boolean prepareRelease(long serverTick, java.util.function.BooleanSupplier shutdownAllowance) {
+        return shutdown.prepareRelease(serverTick, shutdownAllowance);
+    }
     public long sampledServerTick() { return sampledServerTick; }
 
     public MeetingController meeting() {

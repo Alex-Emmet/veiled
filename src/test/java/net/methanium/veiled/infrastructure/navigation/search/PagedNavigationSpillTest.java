@@ -166,16 +166,16 @@ final class PagedNavigationSpillTest {
                 int end = Math.min(segments, first + 3);
                 var points = java.util.stream.IntStream.rangeClosed(first + 1, end)
                     .mapToObj(PagedNavigationSpillTest::point).toList();
-                witness.append(ref(first), ref(end), TraversalType.WALK, points, List.of());
+                witness.append(ref(first), ref(end), TraversalType.WALK, points, List.of(), NavigationDeadline.countOnly().checkpoint());
             }
-            assertThrows(IllegalStateException.class, () -> witness.advance(null, 10));
+            assertThrows(IllegalStateException.class, () -> witness.advance(null, 10, NavigationDeadline.countOnly()));
             witness.seal();
             var collected = new java.util.ArrayList<Vec3>();
             RouteWindow previous = null;
             long expectedSegment = 0;
             do {
                 RouteWindow next = null;
-                while (next == null) next = witness.advance(previous, 1);
+                while (next == null) next = witness.advance(previous, 1, NavigationDeadline.countOnly());
                 assertEquals(expectedSegment, next.startSegment());
                 int overlap = previous == null ? 0 : 4;
                 collected.addAll(next.route().waypoints().subList(previous == null ? 0 : overlap + 1,

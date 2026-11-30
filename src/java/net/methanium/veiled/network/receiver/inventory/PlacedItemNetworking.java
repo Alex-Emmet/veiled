@@ -115,10 +115,7 @@ public final class PlacedItemNetworking {
             var item = itemId == null ? null : session.items().require(itemId);
             if (item == null || item.kind() != ItemKind.LANTERN) return InteractionResult.FAIL;
 
-            int slot = freeSlot(player, session);
-            if (slot < 0) return InteractionResult.FAIL;
-
-            return move(player, session, item, new ItemLocation.Held(player.getUUID(), slot),
+            return moveToInventory(player, session, item,
                 blockChange(level, clicked, clickedState, Blocks.AIR.defaultBlockState()));
         }
 
@@ -157,11 +154,7 @@ public final class PlacedItemNetworking {
         }
         if (item.kind() == ItemKind.PRIVATE_BUG && !mount.owner().equals(player.getUUID())) return InteractionResult.FAIL;
 
-        int slot = freeSlot(player, session);
-        if (slot < 0) return InteractionResult.FAIL;
-
-        var result = move(player, session, item, new ItemLocation.Held(player.getUUID(), slot),
-            () -> devices.mounts().remove(mount));
+        var result = moveToInventory(player, session, item, () -> devices.mounts().remove(mount));
         if (result == InteractionResult.SUCCESS) devices.remove(item.id());
         return result;
     }
@@ -175,11 +168,7 @@ public final class PlacedItemNetworking {
         if (item.kind() != ItemKind.DOOR_WEDGE || !(item.location() instanceof ItemLocation.Placed location)
                 || !pickup.item().equals(session.items().occupant(location))) return InteractionResult.FAIL;
 
-        int slot = freeSlot(player, session);
-        if (slot < 0) return InteractionResult.FAIL;
-
-        var result = move(player, session, item, new ItemLocation.Held(player.getUUID(), slot),
-            () -> portals.removeWedge(pickup.door(), item.id()));
+        var result = moveToInventory(player, session, item, () -> portals.removeWedge(pickup.door(), item.id()));
         if (result == InteractionResult.SUCCESS) MatchAudioDevices.feedback(player, "message.veiled.device.wedge_removed");
         return result;
     }
@@ -217,6 +206,13 @@ public final class PlacedItemNetworking {
                 else AUTHORIZED_BLOCK_WRITE.set(previous);
             }
         });
+    }
+
+    private static InteractionResult moveToInventory(ServerPlayer player, GameSession session, MatchItem item,
+            PreparedItemWorldChange worldChange) {
+        int slot = freeSlot(player, session);
+        if (slot < 0) return InteractionResult.FAIL;
+        return move(player, session, item, new ItemLocation.Held(player.getUUID(), slot), worldChange);
     }
 
     private static InteractionResult move(ServerPlayer player, GameSession session, MatchItem item,

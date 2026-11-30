@@ -92,7 +92,7 @@ class TerminalProgressionTest {
         var calls = new AtomicInteger();
         var host = (MatchHost) java.lang.reflect.Proxy.newProxyInstance(MatchHost.class.getClassLoader(),
             new Class<?>[] {MatchHost.class}, (proxy, method, arguments) -> {
-                if (List.of("deliverExposureCompletions", "tickNavigation", "synchronizeTransformedItems").contains(method.getName())) {
+                if (List.of("deliverExposureCompletions", "tickMatchAdapters", "synchronizeTransformedItems").contains(method.getName())) {
                     calls.incrementAndGet();
                     throw new IllegalStateException("Injected adapter failure");
                 }

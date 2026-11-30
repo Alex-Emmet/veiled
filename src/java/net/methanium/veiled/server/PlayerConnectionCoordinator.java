@@ -507,7 +507,7 @@ public final class PlayerConnectionCoordinator {
         HandState previous = hands.get(playerId);
         hands.clear(playerId);
         if (previous != HandState.DOWN) pendingHandDownBroadcasts.add(playerId);
-        departure.deferPreview(playerId);
+        departure.deferPreview(player);
         departure.deferEditor(playerId);
         if (active == null && match.pending() == null) {
             JoinState state = roster.state(playerId);
@@ -576,7 +576,7 @@ final class PlayerConnectionPorts {
     interface Departure {
         void roomDisconnected(UUID player);
         void setupDisconnected(UUID player);
-        void deferPreview(UUID player);
+        void deferPreview(ServerPlayer player);
         void deferEditor(UUID player);
     }
     record Inputs(Match match, Roster roster, Presentation presentation, Placement placement, Departure departure) {
@@ -648,7 +648,7 @@ final class PlayerConnectionPorts {
         }, new Departure() {
             public void roomDisconnected(UUID player) { room.disconnected(player); }
             public void setupDisconnected(UUID player) { setupApplications.disconnected(player); configuration.disconnected(player); }
-            public void deferPreview(UUID player) { previews.deferDisconnectedPreview(player); }
+            public void deferPreview(ServerPlayer player) { previews.forget(player); }
             public void deferEditor(UUID player) { editor.deferDisconnected(player); }
         });
     }

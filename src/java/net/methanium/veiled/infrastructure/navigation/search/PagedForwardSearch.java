@@ -81,12 +81,12 @@ final class PagedForwardSearch {
     }
 
     // Null leaves an over-budget search to the spillable planner.
-    PagedRouteResult advance(int budget, RouteWindow previous) throws IOException {
-        resumeParked();
+    PagedRouteResult advance(int budget, RouteWindow previous, NavigationDeadline deadline) throws IOException {
+        resumeParked(deadline);
         int newlyParked = 0;
-        for (int work = 0; work < budget; work++) {
-            PagedNavigationPlanner.checkpoint();
-            if (traced) return advanceWindow(previous, budget - work);
+        for (int work = 0; work < budget && deadline.canStartStep(); work++) {
+            deadline.recordWork(1);
+            if (traced) return advanceWindow(previous, budget - work, deadline);
             if (tracing != null) {
                 trace();
                 continue;
@@ -114,8 +114,8 @@ final class PagedForwardSearch {
             frontier.remove();
             if (!parked.isEmpty()) lookaheadWork++;
             try {
-                if (next.node() == null) startExpansion(next.label());
-                else if (!expand(next)) return null;
+                if (next.node() == null) startExpansion(next.label(), deadline.checkpoint());
+                else if (!expand(next, deadline.checkpoint())) return null;
             } catch (NavigationPagePending pending) {
                 parked.add(new Parked(next, pending.key()));
                 if (++newlyParked == PAGE_BATCH_SIZE && budget - work > 1)
@@ -129,11 +129,11 @@ final class PagedForwardSearch {
 
     private boolean canImprove(Expansion entry) { return goal == null || entry.label().estimate() < goal.cost(); }
 
-    private void resumeParked() {
-        for (var iterator = parked.iterator(); iterator.hasNext();) {
+    private void resumeParked(NavigationDeadline deadline) {
+        for (var iterator = parked.iterator(); iterator.hasNext() && deadline.canStartStep();) {
             var entry = iterator.next();
             if (current(entry.work()) && canImprove(entry.work())) {
-                var lookup = graph.acquire(entry.page());
+                var lookup = graph.acquire(entry.page(), deadline.checkpoint());
                 if (lookup instanceof NavigationPageLookup.Missing) continue;
                 NavigationPageCache.close(lookup);
                 frontier.add(entry.work());
@@ -143,8 +143,8 @@ final class PagedForwardSearch {
         }
     }
 
-    private void startExpansion(Label next) throws IOException {
-        var loaded = graph.requireNode(next.ref());
+    private void startExpansion(Label next, Runnable checkpoint) throws IOException {
+        var loaded = graph.requireNode(next.ref(), checkpoint);
         if (!loaded.geometry().position().equals(next.point())) throw new IOException("Physical route endpoint mismatch");
         if (next.arc() != null) next.arc().validateEndpoints(next.source(), loaded.geometry());
 
@@ -155,16 +155,17 @@ final class PagedForwardSearch {
         }
     }
 
-    private boolean expand(Expansion expansion) throws IOException {
+    private boolean expand(Expansion expansion, Runnable checkpoint) throws IOException {
         var expanding = expansion.label();
         var node = expansion.node();
         long ordinal = expansion.ordinal();
         var key = Key.adjacency(expanding.ref(), ShardedNavigationPage.Kind.OUTGOING, ordinal);
-        try (var lease = graph.require(key)) {
+        try (var lease = graph.require(key, checkpoint)) {
             var edges = lease.outgoing(expanding.ref(), ordinal);
             if (edges.size() != Math.min(node.outgoing() - ordinal, ShardedNavigationPage.ADJACENCY_PER_PAGE))
                 throw new IOException("Route references an incomplete navigation continuation");
             for (var arc : edges) {
+                checkpoint.run();
                 double cost = expanding.cost() + arc.cost();
                 var old = labels.get(arc.target());
                 if (old != null && old.cost() <= cost || !allowed(expanding.point(), arc)) continue;
@@ -225,11 +226,11 @@ final class PagedForwardSearch {
         pathUnits += passage.retainedUnits();
     }
 
-    private PagedRouteResult advanceWindow(RouteWindow previous, int budget) {
+    private PagedRouteResult advanceWindow(RouteWindow previous, int budget, NavigationDeadline deadline) {
         if (previous != preceding) throw new IllegalArgumentException("Stale physical route window");
         if (window == null) window = new RouteWindowBuilder(origin, previous);
-        for (int work = 0; work < budget; work++) {
-            PagedNavigationPlanner.checkpoint();
+        for (int work = 0; work < budget && deadline.canStartStep(); work++) {
+            deadline.recordWork(1);
             var passage = path.peekFirst();
             if (passage == null || window.full()) {
                 preceding = window.finish(passage == null);

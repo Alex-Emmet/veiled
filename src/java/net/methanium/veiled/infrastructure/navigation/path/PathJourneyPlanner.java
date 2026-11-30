@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.io.IOException;
+import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -15,12 +16,11 @@ import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.infrastructure.navigation.search.NavigationPlanWork;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindowBuilder;
@@ -31,7 +31,7 @@ import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
-public final class PathJourneyPlanner {
+public final class PathJourneyPlanner implements NavigationPlanWork {
     public enum FallbackReason { EMPTY_NETWORK, UNMATCHED_DESTINATION, NO_ALLOWED_TAIL, NO_LOCAL_CONNECTOR }
     public enum Stage { ARTIFACT, ATTACHMENT, ROAD_QUERY, PASSAGE, WINDOW }
 
@@ -67,6 +67,7 @@ public final class PathJourneyPlanner {
     private PathCatalogue catalogue;
     private RoadIndex.Destination destinationIndex;
     private boolean pagedAnchorChecked, anchorSeedChecked;
+    private final PathExactAnchors exactAnchors;
     private List<LocalConnectorSearch.Attachment> pagedAnchors;
     private Set<BlockPos> anchorPortals;
     private List<ForwardRoadQuery.InteriorEntry> interiorEntries = new ArrayList<>();
@@ -121,6 +122,7 @@ public final class PathJourneyPlanner {
         this.assets = assets;
         this.graph = graph;
         context = new PathSearchContext(origin, climbing, blocked, seed, boundary);
+        exactAnchors = new PathExactAnchors(graph, context, ROAD_LABEL_LIMIT);
         this.destination = java.util.Objects.requireNonNull(destination);
         this.target = target;
         gate = new PathPassage.Gate(assets, context);
@@ -132,12 +134,16 @@ public final class PathJourneyPlanner {
     }
 
     public Result advance(int budget, RouteWindow previous) throws IOException {
+        return advance(budget, previous, NavigationDeadline.countOnly());
+    }
+
+    public Result advance(int budget, RouteWindow previous, NavigationDeadline deadline) throws IOException {
         int slice = Math.min(budget, SLICE_LIMIT);
-        if (journey != null) return advanceWindow(previous, new PathWork(slice));
+        if (journey != null) return advanceWindow(previous, new PathWork(slice, deadline));
         slice = Math.min(slice, MAX_JOURNEY_SEARCH_WORK - totalWork);
         if (slice <= 0) return new Result.ResourceUnavailable();
 
-        var work = new PathWork(slice);
+        var work = new PathWork(slice, deadline);
         int previousMarkers = examinedMarkers;
         try {
             var planning = advanceSearch(work);
@@ -151,6 +157,7 @@ public final class PathJourneyPlanner {
     }
 
     private Result advanceSearch(PathWork work) throws IOException {
+        if (!work.available()) return new Result.Incomplete();
         if (detour.active()) {
             var pending = detour.advance(work);
             if (pending != null) return pending;
@@ -163,7 +170,7 @@ public final class PathJourneyPlanner {
         if (assets.pagedRoads()) {
             if (destinationIndex == null) {
                 var key = new RoadAssetKey.Destination(destination);
-                try (var lease = RoadPages.acquire(assets, key)) {
+                try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
                     if (lease == null) return await(key);
                     if (lease.value() instanceof RoadIndex.Absent) return fallback(FallbackReason.UNMATCHED_DESTINATION);
                     if (!(lease.value() instanceof RoadIndex.Destination index)) throw new IOException("Invalid destination page");
@@ -171,7 +178,7 @@ public final class PathJourneyPlanner {
                 }
             }
         } else if (catalogue == null) {
-            switch (assets.catalogue()) {
+            switch (assets.catalogue(work.checkpoint())) {
                 case PathGraphAccess.Asset.Missing ignored -> { return await(new PathAssetKey.Catalogue()); }
                 case PathGraphAccess.Asset.Failed(var failure) -> throw new IOException("Path catalogue failed", failure);
                 case PathGraphAccess.Asset.Available<PathCatalogue> loaded -> {
@@ -215,7 +222,7 @@ public final class PathJourneyPlanner {
             }
             switch (step) {
                 case INCOMPLETE -> { return new Result.Incomplete(); }
-                case MISSING -> { return new Result.AwaitingPaths(query.requestedPages()); }
+                case MISSING -> { return new Result.AwaitingPaths(query.requestedPages(work.checkpoint())); }
                 case UNREACHABLE -> {
                     if (detour.begin()) return new Result.Incomplete();
                     if (anchor != null) return fallback(FallbackReason.NO_ALLOWED_TAIL);
@@ -277,8 +284,14 @@ public final class PathJourneyPlanner {
                 if (result != null || entries != null) return result;
             } else {
                 if (nearby == null) {
-                    var exact = exactAnchor();
-                    if (exact != null || entries != null) return exact;
+                    var exact = exactAnchors.advance(catalogue, work);
+                    if (exact != null) return exact;
+                    var found = exactAnchors.take();
+                    if (found != null) {
+                        entries = found.entries();
+                        anchor = found.connector();
+                        return null;
+                    }
                     var origin = context.origin();
                     nearby = catalogue.nearby(origin, policy.horizontal(), policy.vertical());
                 }
@@ -391,13 +404,12 @@ public final class PathJourneyPlanner {
         int remaining = policy.cumulativeWork() - connectorWork;
         if (remaining <= 0) return new LocalConnectorSearch.Step.LimitReached();
         int budget = Math.min(remaining, work.remaining());
-        var localWork = new PathWork(budget);
+        var localWork = work.slice(budget);
         try {
             return local.advance(batch, localWork, first, Double.POSITIVE_INFINITY);
         } finally {
             int used = budget - localWork.remaining();
             connectorWork += used;
-            work.spend(used);
             if (used != 0) PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_ROAD_CONNECTOR_WORK, used);
         }
     }
@@ -442,7 +454,7 @@ public final class PathJourneyPlanner {
                     anchorPortals = Set.copyOf(seed.portals());
                 }
             }
-            var result = spatial.scan(center, work, this::readCenterMarker);
+            var result = spatial.scan(center, work, point -> readCenterMarker(point, work.checkpoint()));
             if (result != null) return result;
             if (pagedAnchors != null && !pagedAnchors.isEmpty()) {
                 entries = pagedAnchors;
@@ -479,10 +491,10 @@ public final class PathJourneyPlanner {
         return null;
     }
 
-    private Result readCenterMarker(CompiledPathNetwork.Point point) throws IOException {
+    private Result readCenterMarker(CompiledPathNetwork.Point point, Runnable checkpoint) throws IOException {
         if (pagedAnchors != null && point.position().equals(context.origin()) && hasDestinationTail(point.id())) {
             if (pagedAnchors.size() >= ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
-            var pending = loadAnchor(point, pagedAnchors);
+            var pending = exactAnchors.load(point, pagedAnchors, checkpoint);
             if (pending != null) return pending;
         }
         if (addNearby(point)) return null;
@@ -491,57 +503,18 @@ public final class PathJourneyPlanner {
         return null;
     }
 
-    private Result exactAnchor() throws IOException {
-        var origin = context.origin();
-        var points = catalogue.exact(origin);
-        if (points.isEmpty() || context.climbing()) return null;
-        var seed = new NavigationSeedValidator(origin, false, context.seedGeometry(), context.boundary(), context.blocked()).to(origin);
-        if (seed == null) return null;
-        if (points.size() > ROAD_LABEL_LIMIT) return new Result.ResourceUnavailable();
-
-        var anchored = new ArrayList<LocalConnectorSearch.Attachment>(points.size());
-        for (var point : points) {
-            var result = loadAnchor(point, anchored);
-            if (result != null) return result;
-        }
-        entries = anchored;
-        anchor = new LocalConnectorSearch.Step.Found(new NavigationRoute(List.of(origin), List.of()), Set.copyOf(seed.portals()));
-        return null;
-    }
-
-    private Result loadAnchor(CompiledPathNetwork.Point point, List<LocalConnectorSearch.Attachment> anchored)
-            throws IOException {
-        var binding = point.binding();
-        var key = Key.nodes(binding.page(), binding.shard());
-        switch (graph.acquire(key)) {
-            case NavigationPageLookup.Missing ignored -> { return new Result.AwaitingPhysical(Set.of(key)); }
-            case NavigationPageLookup.Absent ignored -> throw new IOException("Missing exact path marker page");
-            case NavigationPageLookup.Failed(var id, var failure) -> throw new IOException("Exact path marker page failed: " + id, failure);
-            case NavigationPageLookup.Available(var lease) -> {
-                try (lease) {
-                    int id = binding.localId();
-                    if (id >= lease.nodeCount() || lease.node(id).geometry().kind() != NavigationNodeKind.GROUND
-                            || !lease.node(id).geometry().position().equals(context.origin()))
-                        throw new IOException("Exact path marker binding mismatch");
-                    anchored.add(new LocalConnectorSearch.Attachment(point, 0));
-                }
-            }
-        }
-        return null;
-    }
-
     private Result validatePassages(PathWork work, long requiredSegments) throws IOException {
         while (validatedSegments < requiredSegments && validationOffset < passages.size() && work.available()) {
             var passage = passages.get(validationOffset);
             var replacement = detour.replacement();
             if (replacement != null && replacement.replaces(passage)) {
-                work.take();
+                work.spend(1);
                 validatedSegments = Math.addExact(validatedSegments, replacement.route().segments().size());
                 validationOffset++;
                 continue;
             }
             if (passage.firstPiece() != 0) {
-                work.take();
+                work.spend(1);
                 validationOffset++;
                 continue;
             }
@@ -549,9 +522,9 @@ public final class PathJourneyPlanner {
             long remaining = requiredSegments - validatedSegments;
             var availability = gate.check(passage, work, remaining);
             if (availability == PathPassage.Availability.INCOMPLETE && gate.segments() >= remaining) return null;
-            if (work.remaining() == before) work.take();
+            if (work.remaining() == before) work.spend(1);
             switch (availability) {
-                case MISSING -> { return new Result.AwaitingPaths(passages.requestedGeometry(assets, validationOffset, gate.chunk())); }
+                case MISSING -> { return new Result.AwaitingPaths(passages.requestedGeometry(assets, validationOffset, gate.chunk(), work.checkpoint())); }
                 case INCOMPLETE -> { return new Result.Incomplete(); }
                 case ALLOWED -> {
                     validatedSegments = Math.addExact(validatedSegments, gate.segments());
@@ -618,6 +591,7 @@ public final class PathJourneyPlanner {
         if (batch != null) units += batch.size();
         if (entries != null) units += entries.size();
         if (pagedAnchors != null) units += pagedAnchors.size();
+        units += exactAnchors.retainedUnits();
         if (destinationIndex != null) units += destinationIndex.retainedUnits();
         if (query != null) units += query.retainedUnits();
         if (passages != null) units++;

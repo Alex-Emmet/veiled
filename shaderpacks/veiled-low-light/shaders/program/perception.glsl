@@ -5,7 +5,12 @@
 const bool colortex5MipmapEnabled = true;
 #endif
 
-/* RENDERTARGETS: 6 */
+#ifdef VISUAL_PERSISTENCE
+/* RENDERTARGETS: 0,6 */
+layout(location = 1) out vec4 persistenceHistory;
+#else
+/* RENDERTARGETS: 0 */
+#endif
 layout(location = 0) out vec4 perception;
 
 uniform sampler2D colortex0;
@@ -21,6 +26,7 @@ uniform sampler2D colortex5;
 uniform sampler2D colortex6;
 #endif
 #include "/lib/pipeline/depth.glsl"
+#include "/lib/pipeline/hand_depth.glsl"
 
 #ifdef VISUAL_PERSISTENCE
 uniform mat4 gbufferPreviousProjection;
@@ -39,7 +45,11 @@ const vec2 detailOffsets[8] = vec2[8](
 );
 
 float logDepth(vec2 coord) {
-    float clipDepth = textureLod(depthtex0, coord, 0.0).r * 2.0 - 1.0;
+    ivec2 pixel = ivec2(coord * vec2(textureSize(depthtex0, 0)));
+    vec4 hand = handDepthGuide(pixel);
+    if (isHandDepth(hand)) return -log2(1.0 + max(abs(hand.z), 1.0e-6));
+
+    float clipDepth = texelFetch(depthtex0, pixel, 0).r * 2.0 - 1.0;
     // The view-space depth of a perspective projection depends only on clip-space Z and W.
     vec2 viewZW = gbufferProjectionInverse[2].zw * clipDepth + gbufferProjectionInverse[3].zw;
     return log2(1.0 + abs(viewZW.x) / max(abs(viewZW.y), 1e-6));
@@ -74,6 +84,14 @@ float adaptationGain(float light, float gain) {
 void main() {
     vec3 scene = max(textureLod(colortex0, uv, 0.0).rgb, vec3(0.0));
     float light = luminance(scene);
+#if VEILED_RENDER_DEBUG > 0 && VEILED_RENDER_DEBUG < 13
+    perception = vec4(scene, light);
+#ifdef VISUAL_PERSISTENCE
+    persistenceHistory = vec4(0.0);
+#endif
+    return;
+#endif
+
     float rods = (1.0 - smoothstep(0.003, 0.10, light)) * (1.0 - nightVision);
 #if defined(LOW_LIGHT_SOFTENING) || defined(VISUAL_PERSISTENCE)
     float depth = logDepth(uv);
@@ -111,6 +129,10 @@ void main() {
 #endif
     response *= mix(1.0, 3.5, nightVision);
 
+#ifdef VISUAL_PERSISTENCE
+    float persistenceSignal = clamp(luminance(response), 0.0, 0.08);
+#endif
+
 #ifdef VEILED_FILTERED_BLOOM_ACTIVE
     vec4 glare = textureLod(colortex18, uv, 0.0);
     vec3 bloom = max(glare.rgb, vec3(0.0))
@@ -137,9 +159,8 @@ void main() {
     float cameraMotion = length(cameraPosition - previousCameraPosition)
         + length(gbufferModelView[2].xyz - gbufferPreviousModelView[2].xyz)
         + length(gbufferModelView[1].xyz - gbufferPreviousModelView[1].xyz);
-    vec4 frameState = texelFetch(colortex4, ivec2(0, 0), 0);
-    bool historyValid = frameState.g > 0.5;
-    bool sky = texelFetch(
+    bool historyValid = texelFetch(colortex4, ivec2(0, 0), 0).g > 0.5;
+    bool noWorldSurface = depth < 0.0 || texelFetch(
         depthtex0, ivec2(gl_FragCoord.xy), 0
     ).r >= 1.0;
     bool projectionStable =
@@ -148,31 +169,22 @@ void main() {
         && all(equal(gbufferProjection[2], gbufferPreviousProjection[2]))
         && all(equal(gbufferProjection[3], gbufferPreviousProjection[3]));
 
-    vec2 previousUv = uv;
-#ifdef VEILED_TAA_ACTIVE
-    if (taaActiveView()) {
-        historyValid = historyValid && veiledTaaConsecutive;
-        previousUv += veiledTaaJitterUv.zw - veiledTaaJitterUv.xy;
-    }
-#endif
-    if (historyValid
+    vec4 jitter = texelFetch(colortex4, ivec2(2, 0), 0);
+    vec2 previousUv = uv + jitter.zw - jitter.xy;
+    float retained = noWorldSurface ? 0.0 : persistenceSignal;
+    if (historyValid && !noWorldSurface
             && all(greaterThan(previousUv, vec2(0.0)))
             && all(lessThan(previousUv, vec2(1.0)))
             && projectionStable
-            && !sky
-            && rods > 0.01
-            && cameraMotion < 0.001
-            && light > 0.0) {
-        vec4 previous = textureLod(colortex6, previousUv, 0.0);
-        float difference = length(previous.rgb - response)
-            / max(length(response), 0.001);
-        float agreement =
-            (1.0 - smoothstep(0.10, 0.55, difference))
-            * (1.0 - smoothstep(0.003, 0.015, abs(previous.a - depth)));
-        float persistence = rods * agreement * exp(-frameTime / 0.085);
-        response = mix(response, previous.rgb, persistence);
+            && cameraMotion < 0.001) {
+        vec2 previous = textureLod(colortex6, previousUv, 0.0).rg;
+        float agreement = 1.0 - smoothstep(0.003, 0.015, abs(previous.y - depth));
+        float decayed = previous.x * agreement * exp(-max(frameTime, 0.0) / 0.085);
+        retained = max(retained, decayed);
+        response += vec3(max(0.0, retained - persistenceSignal) * rods * 0.065);
     }
+    persistenceHistory = vec4(retained >= 0.00001 ? retained : 0.0, depth, 0.0, 0.0);
 #endif
 
-    perception = vec4(max(response, vec3(0.0)), depth);
+    perception = vec4(max(response, vec3(0.0)), light);
 }

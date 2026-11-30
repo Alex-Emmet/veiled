@@ -5,7 +5,10 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.HexFormat;
 import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
@@ -17,6 +20,8 @@ import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.minecraft.world.phys.Vec3;
@@ -76,15 +81,59 @@ class ClientNavigationCacheTest {
                 var absence = ShardedNavigationPage.Key.nodes(NavigationPageId.at(-1, 0, 0), 0);
                 assertEquals(key, warm.sharded().lookup(absence, checkpoint).successor());
             }
+            verifyClosedReaderRecovery(storage, accounting, hash, header, data.length, key, page);
             var cached = storage.resolve(hash + ".bin");
             data[data.length / 2] ^= 1;
             Files.write(cached, data);
             try (var cache = new ClientNavigationCache(storage, accounting)) {
+                assertThrows(InvalidNavigationArtifactException.class, () -> cache.reopenPaged(hash, header, data.length, cancellation));
+                assertTrue(Files.exists(cached));
                 assertNull(cache.loadPaged(hash, header, data.length, cancellation));
                 assertFalse(Files.exists(cached));
             }
         }
         assertEquals(new NavigationAccounting.Usage(0, 0, 0), accounting.usage());
+    }
+
+    private static void verifyClosedReaderRecovery(Path storage, NavigationAccounting accounting, String hash,
+            byte[] header, int length, ShardedNavigationPage.Key key, ShardedNavigationPage page) throws Exception {
+        var manifest = new NavigationManifestPayload(UUID.randomUUID(), 1, "minecraft:overworld", 13,
+            hash, length, 0, HexFormat.of().formatHex(header));
+        try (var worker = new WorldIoExecutor(); var cache = new ClientNavigationCache(storage, accounting)) {
+            var preload = new ClientPagedPreload(manifest, cache, accounting, worker, header);
+            try {
+                worker.submit(() -> null).workerFinished().get(5, TimeUnit.SECONDS);
+                assertTrue(preload.tick(0));
+                ClientNavigationReader initial;
+                try (var read = preload.retainReader()) {
+                    initial = read.owner();
+                    read.file().close();
+                    preload.readerFailed(read, new java.nio.channels.ClosedChannelException());
+                    assertTrue(preload.tick(1));
+                    assertFalse(preload.preloaded());
+                    assertFalse(preload.tick(2));
+                }
+
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                int tick = 3;
+                while (!preload.preloaded() && System.nanoTime() - deadline < 0) {
+                    preload.tick(tick++);
+                    Thread.sleep(5);
+                }
+                assertTrue(preload.preloaded());
+                try (var read = preload.retainReader()) {
+                    assertNotSame(initial, read.owner());
+                    assertEquals(page, read.file().sharded().lookup(key, () -> {}).page());
+                    read.file().close();
+                    preload.readerFailed(read, new java.nio.channels.ClosedChannelException());
+                    assertTrue(preload.tick(tick++));
+                    assertFalse(preload.preloaded());
+                }
+                assertFalse(preload.tick(tick));
+            } finally {
+                preload.retire().get(5, TimeUnit.SECONDS);
+            }
+        }
     }
 
     @Test void warmLoadsReuseThePreparedGraphAndItsIndex(@TempDir Path directory) throws Exception {

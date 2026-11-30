@@ -19,53 +19,56 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 
-public final class LobbyMapV9Reader {
-    private static final int SCHEMA = 9;
+public final class LobbyMapReader {
     private static final Set<String> REQUIRED_FIELDS = Set.of("schemaVersion", "id", "displayName", "worldTemplateId",
         "playArea", "verticalBounds", "playerSlots", "executionPositions", "gameDefaults", "revision", "kind", "spatial");
 
     private record Wire(int schemaVersion, String id, String displayName, String worldTemplateId,
             PlayArea playArea, VerticalPlayBounds verticalBounds, PositionRegion daySpawn, List<PlayerSlot> playerSlots,
-            List<PositionRegion> executionPositions, LobbyGameDefaultsV9 gameDefaults, long revision,
+            List<PositionRegion> executionPositions, LobbyMapGameDefaults gameDefaults, long revision,
             PositionRegion meetingArea, CartographyDefinition cartography, long artifactRevision, String kind,
             SpatialMetadata spatial, MapPanoramaRef panorama) {
-        MapDefinition runtimeProjection() {
+        MapDefinition runtimeProjection(PathNetworkDefinition paths) {
             return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, displayName, worldTemplateId, playArea,
                 verticalBounds, daySpawn, playerSlots, executionPositions, GameConfigs.standard(), revision, meetingArea,
-                cartography, artifactRevision, MapKind.LOBBY, spatial, panorama, PathNetworkDefinition.EMPTY);
+                cartography, artifactRevision, MapKind.LOBBY, spatial, panorama, paths);
         }
     }
 
     record Decoded(MapDefinition map, String semantic) {}
 
-    private LobbyMapV9Reader() {}
+    private LobbyMapReader() {}
 
-    public static MapDefinition editable(JsonObject source) throws IOException {
-        return decode(source, false).map();
+    public static MapDefinition editable(JsonObject source, PathNetworkDefinition paths) throws IOException {
+        return decode(source, paths, false).map();
     }
 
     static Decoded sealed(JsonObject source) throws IOException {
-        return decode(source, true);
+        return decode(source, PathNetworkDefinition.EMPTY, true);
     }
 
-    private static Decoded decode(JsonObject source, boolean sealed) throws IOException {
-        if (StrictJson.integer(source, "schemaVersion") != SCHEMA) {
+    private static Decoded decode(JsonObject source, PathNetworkDefinition paths, boolean sealed) throws IOException {
+        long schema = StrictJson.integer(source, "schemaVersion");
+        boolean historical = schema == MapDefinition.HISTORICAL_SCHEMA;
+        if (sealed && !historical) {
             throw new LobbyReleaseCodec.RepublishingRequired("Unsupported sealed lobby map schema");
         }
+        if (!historical && schema != MapDefinition.PATH_SOURCE_SCHEMA && schema != MapDefinition.CURRENT_SCHEMA)
+            throw new IOException("Unsupported editable lobby map schema");
         if (!source.keySet().containsAll(REQUIRED_FIELDS)
                 || REQUIRED_FIELDS.stream().anyMatch(key -> source.get(key).isJsonNull())) {
-            throw new IOException("Invalid schema-9 lobby map fields");
+            throw new IOException("Invalid lobby map fields");
         }
-        var input = LobbyGameDefaultsV9.normalizePrices(source);
+        var input = LobbyMapGameDefaults.normalize(source, historical);
         long revision = StrictJson.integer(input, "revision");
         if (!sealed && !input.has("artifactRevision")) input.addProperty("artifactRevision", revision);
         long artifact = StrictJson.integer(input, "artifactRevision");
         if (artifact > revision || artifact < 0
                 || sealed && (revision <= 0 || artifact <= 0 || !input.has("daySpawn"))) {
-            throw new IOException("Invalid schema-9 lobby revisions or spawn");
+            throw new IOException("Invalid lobby revisions or spawn");
         }
         var wire = LobbyDefinitionJson.decode(input, Wire.class);
-        if (!"LOBBY".equals(wire.kind())) throw new IOException("Invalid schema-9 lobby kind");
-        return new Decoded(wire.runtimeProjection(), LobbyDefinitionJson.semantic(input));
+        if (!"LOBBY".equals(wire.kind())) throw new IOException("Invalid lobby kind");
+        return new Decoded(wire.runtimeProjection(paths), LobbyDefinitionJson.semantic(input));
     }
 }

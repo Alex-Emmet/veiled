@@ -14,6 +14,8 @@ import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.fixtures.OperatorElevation;
+import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 
 import java.lang.reflect.Proxy;
 import java.util.UUID;
@@ -69,6 +71,8 @@ public final class WorkspacePreparationGameTests {
         var first = helper.makeMockServerPlayerInLevel();
         var second = helper.makeMockServerPlayerInLevel();
         var server = helper.getLevel().getServer();
+        var operator = new OperatorElevation();
+        operator.grant(server, second);
         String id = "waiting_" + UUID.randomUUID().toString().replace("-", "");
         var repository = new MapRepository(new MapStore(FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id)), new MapValidationService());
         var point = helper.absolutePos(BlockPos.ZERO);
@@ -80,13 +84,27 @@ public final class WorkspacePreparationGameTests {
         var runtimes = new EditorRuntimeRegistry();
         var maps = new MapAdministrationService(new MapEditorService(repository, runtimes), () -> true);
         var created = new CompletableFuture<RuntimeMap>();
+        var creationSettled = created.handle((runtime, failure) -> (Void) null);
+        RuntimeCreation creation = new RuntimeCreation() {
+            @Override public String runtimeId() { return id; }
+            @Override public CompletableFuture<RuntimeMap> result() { return created.copy(); }
+            @Override public RuntimeMap take() { return created.join(); }
+            @Override public void cancel() { created.cancel(false); }
+            @Override public CompletableFuture<Void> workersFinished() { return creationSettled.copy(); }
+            @Override public CompletableFuture<Void> quiesced() { return creationSettled.copy(); }
+            @Override public CompletableFuture<Void> settled() { return creationSettled.copy(); }
+        };
         var leases = new AtomicInteger();
         var releases = new AtomicInteger();
         var leaseOwner = new AtomicReference<UUID>();
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
                 case "templateState" -> WorldState.AVAILABLE;
-                case "createEditorWorldAsync" -> { leases.incrementAndGet(); leaseOwner.set((UUID) arguments[1]); yield created; }
+                case "openEditorWorld" -> {
+                    leases.incrementAndGet();
+                    leaseOwner.set((UUID) arguments[1]);
+                    yield creation;
+                }
                 case "prepareEditorWorld" -> CompletableFuture.completedFuture(null);
                 case "releasePreparation" -> null;
                 case "lobby", "recoveryLocation" -> new WorldLocation(helper.getLevel(), spawn);
@@ -117,6 +135,7 @@ public final class WorkspacePreparationGameTests {
                 helper.assertTrue(releases.get() == 1, "Final departure must release exactly once");
                 helper.succeed();
             } finally {
+                operator.restore(server);
                 maps.abandonStaleSession(first.getUUID());
                 maps.abandonStaleSession(second.getUUID());
                 first.discard(); second.discard();

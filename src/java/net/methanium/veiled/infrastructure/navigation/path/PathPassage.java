@@ -51,10 +51,10 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
             : new PathAssetKey.ConnectionChunk(Math.toIntExact(index), Math.toIntExact(chunk));
     }
 
-    PathGraphAccess.Asset.Available<List<CompiledPathPiece>> acquire(PathGraphAccess assets, long chunk) throws IOException {
+    PathGraphAccess.Asset.Available<List<CompiledPathPiece>> acquire(PathGraphAccess assets, long chunk, Runnable checkpoint) throws IOException {
         var key = key(chunk);
         if (key instanceof RoadAssetKey roadKey) {
-            var lease = RoadPages.acquire(assets, roadKey);
+            var lease = RoadPages.acquire(assets, roadKey, checkpoint);
             if (lease == null) return null;
             if (lease.value() instanceof RoadIndex.Geometry(var geometry)
                     && geometry.size() == Math.min(RoadIndex.PIECES_PER_PAGE, pieces - chunk * RoadIndex.PIECES_PER_PAGE))
@@ -62,7 +62,7 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
             lease.close();
             throw new IOException("Invalid road geometry: " + key);
         }
-        return switch (assets.chunk(key)) {
+        return switch (assets.chunk(key, checkpoint)) {
             case PathGraphAccess.Asset.Available<List<CompiledPathPiece>> lease -> {
                 if (!lease.value().isEmpty()) yield lease;
                 lease.close();
@@ -111,7 +111,7 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
             }
             while (chunk < request.chunks()) {
                 if (segments >= requiredSegments || !work.available()) return Availability.INCOMPLETE;
-                try (var lease = request.acquire(assets, chunk)) {
+                try (var lease = request.acquire(assets, chunk, work.checkpoint())) {
                     if (lease == null) {
                         awaiting = request.key(chunk);
                         return Availability.MISSING;

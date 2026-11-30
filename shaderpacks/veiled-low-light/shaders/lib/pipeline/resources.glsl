@@ -3,6 +3,7 @@
 
 const int RGBA16F = 0x881A;
 const int RGBA32F = 0x8814;
+const int RG16F = 0x822F;
 const int R16F = 0x822D;
 
 const int colortex0Format = RGBA16F;
@@ -21,8 +22,8 @@ const int colortex22Format = RGBA16F;
 const int colortex23Format = RGBA16F;
 #endif
 #endif
-const int colortex6Format = RGBA16F;
 #ifdef VISUAL_PERSISTENCE
+const int colortex6Format = RG16F;
 const bool colortex6Clear = false;
 #endif
 
@@ -44,7 +45,7 @@ const int colortex14Format = RGBA16F;
 const int colortex15Format = RGBA32F;
 #endif
 
-#ifdef VEILED_SURFACE_GUIDE
+#if defined(VEILED_SURFACE_GUIDE) || defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE)
 const int colortex9Format = RGBA32F;
 const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif

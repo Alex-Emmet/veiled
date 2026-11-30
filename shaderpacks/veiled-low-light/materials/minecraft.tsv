@@ -1,14 +1,14 @@
-# key	faces	transmission	palette	emission	fullCube	rank	glow	blocks	optional light origin
-0	63	0	0	0	1	4	0	minecraft:stone minecraft:deepslate minecraft:cobblestone minecraft:stone_bricks minecraft:bricks minecraft:dirt minecraft:grass_block minecraft:sand minecraft:gravel minecraft:bedrock minecraft:obsidian minecraft:oak_planks minecraft:spruce_planks minecraft:dark_oak_planks minecraft:iron_block minecraft:gold_block
+# key	faces	transmission	palette	emission	fullCube	rank	glow	blocks	optional shape, light origin, or linear diffuse RGB
+0	63	0	0	0	1	4	0	minecraft:stone minecraft:cobblestone minecraft:stone_bricks minecraft:gravel	0.25,0.25,0.25
 1	0	0	1	14	0	5	1	minecraft:wall_torch
-2	0	0	1	15	0	5	1	minecraft:lantern minecraft:fire
-3	0	0	2	10	0	5	1	minecraft:soul_wall_torch minecraft:soul_lantern minecraft:soul_fire
+2	0	0	1	15	0	5	1	minecraft:lantern:waterlogged=true minecraft:fire
+3	0	0	2	10	0	5	1	minecraft:soul_wall_torch minecraft:soul_lantern:waterlogged=true minecraft:soul_fire
 4	63	0	1	15	1	6	2	minecraft:glowstone minecraft:shroomlight minecraft:redstone_lamp:lit=true minecraft:ochre_froglight
 5	63	0	2	15	1	6	2	minecraft:sea_lantern minecraft:verdant_froglight
 6	63	0	3	15	1	6	2	minecraft:pearlescent_froglight
 7	0	0	1	15	0	5	2	minecraft:lava
 8	0	0	0	0	0	3	0	minecraft:glass minecraft:glass_pane minecraft:white_stained_glass minecraft:white_stained_glass_pane
-9	0	2	0	0	0	3	0	minecraft:blue_stained_glass minecraft:cyan_stained_glass minecraft:light_blue_stained_glass minecraft:blue_stained_glass_pane minecraft:cyan_stained_glass_pane minecraft:light_blue_stained_glass_pane minecraft:water
+9	0	2	0	0	0	3	0	minecraft:blue_stained_glass minecraft:cyan_stained_glass minecraft:light_blue_stained_glass minecraft:blue_stained_glass_pane minecraft:cyan_stained_glass_pane minecraft:light_blue_stained_glass_pane
 10	0	3	0	0	0	3	0	minecraft:red_stained_glass minecraft:red_stained_glass_pane
 11	0	1	0	0	0	3	0	minecraft:oak_leaves minecraft:spruce_leaves minecraft:birch_leaves minecraft:oak_fence minecraft:spruce_fence minecraft:iron_bars
 12	63	0	0	0	0	4	0	minecraft:tinted_glass minecraft:redstone_lamp:lit=false
@@ -18,3 +18,43 @@
 16	0	0	0	0	0	3	0	minecraft:short_grass minecraft:tall_grass minecraft:fern minecraft:large_fern minecraft:dandelion minecraft:poppy minecraft:dead_bush
 17	0	0	1	14	0	5	1	minecraft:torch	floorTorch
 18	0	0	2	10	0	5	1	minecraft:soul_torch	floorTorch
+23	63	0	0	0	1	4	0	minecraft:deepslate minecraft:bedrock minecraft:obsidian	0.08,0.076,0.086
+24	63	0	0	0	1	4	0	minecraft:bricks	0.32,0.16,0.12
+25	63	0	0	0	1	4	0	minecraft:dirt minecraft:grass_block	0.25,0.17,0.09
+26	63	0	0	0	1	4	0	minecraft:sand	0.65,0.54,0.36
+27	63	0	0	0	1	4	0	minecraft:oak_planks	0.49,0.34,0.18
+28	63	0	0	0	1	4	0	minecraft:spruce_planks minecraft:dark_oak_planks	0.22,0.13,0.064
+29	63	0	0	0	1	4	0	minecraft:iron_block	0.63,0.64,0.66
+30	63	0	0	0	1	4	0	minecraft:gold_block	0.7,0.46,0.12
+# Linear RGB means of the pinned Minecraft 26.3 opaque base sprites.
+31	63	0	0	0	1	4	0	minecraft:copper_ore	0.222,0.214,0.196
+32	63	0	0	0	1	4	0	minecraft:iron_ore	0.262,0.227,0.203
+33	63	0	0	0	1	4	0	minecraft:andesite	0.251,0.252,0.253
+34	63	0	0	0	1	4	0	minecraft:tuff	0.158,0.160,0.142
+35	63	0	0	0	1	4	0	minecraft:deepslate_iron_ore	0.180,0.145,0.124
+36	63	0	0	0	1	4	0	minecraft:granite	0.313,0.143,0.099
+37	63	0	0	0	1	4	0	minecraft:diorite	0.532,0.531,0.534
+38	63	0	0	0	1	4	0	minecraft:coal_ore	0.158,0.158,0.157
+39	63	0	0	0	1	4	0	minecraft:deepslate_redstone_ore:lit=false	0.191,0.081,0.084
+40	63	0	0	0	1	4	0	minecraft:deepslate_diamond_ore	0.104,0.189,0.185
+41	63	0	0	0	1	4	0	minecraft:deepslate_gold_ore	0.236,0.170,0.094
+42	63	0	0	0	1	4	0	minecraft:deepslate_lapis_ore	0.095,0.114,0.215
+43	63	0	0	0	1	4	0	minecraft:gold_ore	0.321,0.258,0.176
+44	63	0	0	0	1	4	0	minecraft:lapis_ore	0.174,0.193,0.292
+45	63	0	0	0	1	4	0	minecraft:terracotta	0.315,0.112,0.057
+46	63	0	0	0	1	4	0	minecraft:orange_terracotta	0.359,0.088,0.019
+47	63	0	0	0	1	4	0	minecraft:deepslate_copper_ore	0.132,0.124,0.109
+48	63	0	0	0	1	4	0	minecraft:light_gray_terracotta	0.243,0.147,0.121
+49	63	0	0	0	1	4	0	minecraft:white_terracotta	0.642,0.446,0.358
+50	63	0	0	0	1	4	0	minecraft:brown_terracotta	0.075,0.033,0.017
+51	63	0	0	0	1	4	0	minecraft:red_terracotta	0.275,0.047,0.028
+52	63	0	0	0	1	4	0	minecraft:sculk	0.004,0.021,0.026
+53	63	0	0	0	1	4	0	minecraft:redstone_ore:lit=false	0.293,0.178,0.178
+54	63	0	0	0	1	4	0	minecraft:yellow_terracotta	0.493,0.235,0.017
+55	63	0	1	9	1	5	0	minecraft:deepslate_redstone_ore:lit=true	0.191,0.081,0.084
+56	63	0	1	9	1	5	0	minecraft:redstone_ore:lit=true	0.293,0.178,0.178
+57	0	2	0	0	0	3	0	minecraft:water
+160	0	0	1	15	0	5	1	minecraft:lantern:hanging=false:waterlogged=false	standingLanternApproximation
+161	0	0	1	15	0	5	1	minecraft:lantern:hanging=true:waterlogged=false	hangingLanternApproximation
+162	0	0	2	10	0	5	1	minecraft:soul_lantern:hanging=false:waterlogged=false	standingLanternApproximation
+163	0	0	2	10	0	5	1	minecraft:soul_lantern:hanging=true:waterlogged=false	hangingLanternApproximation

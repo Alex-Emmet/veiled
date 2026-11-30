@@ -61,6 +61,7 @@ public final class RuntimeSnapshotCancellationGameTests {
                 }
                 return level;
             }
+            @Override public void notifyLoaded(net.minecraft.server.level.ServerLevel level) { delegate.notifyLoaded(level); }
             @Override public void unregister(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> key,
                     net.minecraft.server.level.ServerLevel level) {
                 if (failOnce.getAndSet(false)) throw new IllegalStateException("synthetic unregister failure");
@@ -71,8 +72,10 @@ public final class RuntimeSnapshotCancellationGameTests {
         var backend = new MinecraftDynamicDimensionBackend(server, lifecycle,
             new WorldTemplateStore(root.resolve("templates")), root.resolve("runtime"));
         try {
-            result.set(backend.cloneWorldAsync(new WorldSource.Generated("minecraft:overworld"), id));
-            server.managedBlock(() -> result.get().isDone());
+            var clone = backend.cloneWorldOwned(new WorldSource.Generated("minecraft:overworld"), id, ignored -> {});
+            result.set(clone.result());
+            server.managedBlock(clone.quiesced()::isDone);
+            clone.quiesced().join();
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
             server.managedBlock(() -> {
                 if (failOnce.get()) backend.tick();
@@ -81,6 +84,7 @@ public final class RuntimeSnapshotCancellationGameTests {
             if (failOnce.get()) throw new AssertionError("Cancelled runtime cleanup was not attempted");
             if (!result.get().isCancelled() || backend.diagnostics().activeRuntimes() != 1)
                 throw new AssertionError("Failed cleanup did not retain the cancelled runtime for retry");
+            if (clone.settled().isDone()) throw new AssertionError("Clone settled before attached runtime cleanup");
             if (replace) {
                 backend.deleteWorld(id);
                 var replacement = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id);
@@ -96,6 +100,7 @@ public final class RuntimeSnapshotCancellationGameTests {
                 if (backend.diagnostics().activeRuntimes() != 0)
                     throw new AssertionError("Retry left the cancelled attached runtime behind");
             }
+            clone.settled().join();
         } finally {
             backend.tick();
             backend.shutdown();
@@ -113,14 +118,23 @@ public final class RuntimeSnapshotCancellationGameTests {
         server.managedBlock(() -> backend.diagnostics().recoveryState().equals("READY"));
         try {
             gate.armed.set(true);
-            var clone = backend.cloneWorldAsync(new WorldSource.ExistingLevel(helper.getLevel().dimension().identifier().toString()), id);
+            var clone = backend.cloneWorldOwned(new WorldSource.ExistingLevel(helper.getLevel().dimension().identifier().toString()),
+                id, ignored -> {});
             server.managedBlock(() -> gate.started.getCount() == 0);
             if (backend.diagnostics().sourceSnapshots() != 1) throw new AssertionError("Clone did not pin its source");
-            if (terminate) io.terminate(); else clone.cancel(false);
+            if (terminate) io.terminate(); else clone.result().cancel(false);
             if (backend.diagnostics().sourceSnapshots() != 1 || backend.diagnostics().preparingRuntimes() != 1)
                 throw new AssertionError("Clone released its source before the worker exited");
+            if (clone.quiesced().isDone() || clone.settled().isDone())
+                throw new AssertionError("Clone reported cleanup while the worker still owned its source");
             gate.release.countDown();
-            server.managedBlock(() -> backend.diagnostics().sourceSnapshots() == 0 && backend.diagnostics().preparingRuntimes() == 0);
+            server.managedBlock(() -> {
+                backend.tick();
+                return clone.settled().isDone();
+            });
+            clone.settled().join();
+            if (backend.diagnostics().sourceSnapshots() != 0 || backend.diagnostics().preparingRuntimes() != 0)
+                throw new AssertionError("Clone settled with retained source work");
             if (backend.diagnostics().activeRuntimes() != 0) throw new AssertionError("Cancelled clone attached a runtime");
         } finally {
             gate.release.countDown();

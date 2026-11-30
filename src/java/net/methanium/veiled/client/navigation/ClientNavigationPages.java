@@ -1,6 +1,9 @@
 package net.methanium.veiled.client.navigation;
 
 import java.io.IOException;
+import java.nio.channels.ClosedChannelException;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -14,6 +17,7 @@ import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
@@ -41,7 +45,12 @@ import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestP
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
-final class ClientNavigationPages implements NavigationGraphAccess.Sharded, AutoCloseable {
+final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
+    sealed interface Dependencies permits Ready, PhysicalPages, PathPages {}
+    enum Ready implements Dependencies { INSTANCE }
+    record PhysicalPages(Set<ShardedNavigationPage.Key> keys) implements Dependencies {}
+    record PathPages(Set<PathAssetKey> keys) implements Dependencies {}
+
     private static final int MAX_OUTSTANDING = 8;
     private final NavigationArtifactIdentity identity;
     private final byte[] header;
@@ -96,32 +105,58 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
     @Override public ToDoubleFunction<Vec3> remainingCost(PositionTarget target) {
         return hierarchy.to(target);
     }
-    boolean preloaded() { return preload.file() != null; }
+    boolean preloaded() { return preload.preloaded(); }
 
-    @Override public synchronized NavigationPageLookup acquire(ShardedNavigationPage.Key key) {
-        if (closed) return new NavigationPageLookup.Failed(key.coordinate(), new java.util.concurrent.CancellationException("Navigation pages retired"));
+    @Override public NavigationPageLookup acquire(ShardedNavigationPage.Key key) {
+        return acquire(key, () -> {});
+    }
+
+    @Override public NavigationPageLookup acquire(ShardedNavigationPage.Key key, Runnable checkpoint) {
+        checkpoint.run();
         var transfer = transferKey(key);
-        var cached = cache.acquire(transfer);
-        if (cached instanceof NavigationPageLookup.Available || cached instanceof NavigationPageLookup.Absent) return cached;
-        var local = preload.file();
-        if (local == null) return cached;
+        ClientNavigationReader.Read read;
+        synchronized (this) {
+            if (closed) return retiredLookup(key);
+            var cached = cache.acquire(transfer);
+            if (cached instanceof NavigationPageLookup.Available || cached instanceof NavigationPageLookup.Absent) return cached;
+            read = preload.retainReader();
+            if (read == null) return cached;
+        }
 
-        try {
-            Runnable checkpoint = new net.methanium.veiled.infrastructure.world.storage.IoCancellation()::check;
-            NavigationPageLookup lookup;
+        NavigationPageLookup decoded = null;
+        try (read; var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_LOCAL_PHYSICAL_READ)) {
+            var local = read.file();
             if (sharded) {
-                lookup = local.sharded().lookup(transfer, checkpoint).lookup(accounting);
+                decoded = local.sharded().lookup(transfer, checkpoint).lookup(accounting);
             } else {
                 var page = transfer.coordinate();
-                var decoded = PagedNavigationFile.receive(header, page, local.transfer(page, checkpoint), checkpoint);
-                lookup = decoded.page() == null ? new NavigationPageLookup.Absent(decoded.successor())
-                    : new NavigationPageLookup.Available(new NavigationPageLease(decoded.page(), accounting));
+                var data = PagedNavigationFile.receive(header, page, local.transfer(page, checkpoint), checkpoint);
+                decoded = data.page() == null ? new NavigationPageLookup.Absent(data.successor())
+                    : new NavigationPageLookup.Available(new NavigationPageLease(data.page(), accounting));
             }
-            cache.put(transfer, lookup);
-            return cache.acquire(transfer);
+            checkpoint.run();
+
+            synchronized (this) {
+                if (closed || !preload.owns(read)) return retiredLookup(key);
+                var winner = cache.acquire(transfer);
+                if (winner instanceof NavigationPageLookup.Available || winner instanceof NavigationPageLookup.Absent) return winner;
+                cache.put(transfer, decoded);
+                decoded = null;
+                return cache.acquire(transfer);
+            }
         } catch (IOException failure) {
+            synchronized (this) {
+                if (closed || !preload.owns(read)) return retiredLookup(key);
+                if (failure instanceof ClosedChannelException) failure = preload.readerFailed(read, failure);
+            }
             return new NavigationPageLookup.Failed(key.coordinate(), failure);
+        } finally {
+            NavigationPageCache.close(decoded);
         }
+    }
+
+    private static NavigationPageLookup retiredLookup(ShardedNavigationPage.Key key) {
+        return new NavigationPageLookup.Failed(key.coordinate(), new CancellationException("Navigation pages retired"));
     }
 
     synchronized void request(Set<ShardedNavigationPage.Key> pages, int tick) {
@@ -178,22 +213,41 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
         return sharded ? key : ShardedNavigationPage.Key.nodes(key.coordinate(), 0);
     }
 
+    boolean ready(Dependencies needed) {
+        return switch (needed) {
+            case Ready ignored -> true;
+            case PhysicalPages(var keys) -> ready(keys);
+            case PathPages(var keys) -> pathsReady(keys);
+        };
+    }
+
+    void request(Dependencies needed) {
+        switch (needed) {
+            case Ready ignored -> {}
+            case PhysicalPages(var keys) -> request(keys, tick);
+            case PathPages(var keys) -> requestPaths(keys);
+        }
+    }
+
     PathGraphAccess pathAccess() { return paths; }
     void requestPaths(Set<PathAssetKey> keys) { paths.request(keys, tick); }
     boolean pathsReady(Set<PathAssetKey> keys) { return paths.ready(keys); }
 
     int currentTick() { return tick; }
 
-    synchronized void tick(int tick) {
+    synchronized boolean tick(int tick) {
+        if (closed) return false;
         this.tick = tick;
         retryAt.values().removeIf(deadline -> tick - deadline >= 0);
         paths.tick(tick);
         downloads.tick(tick, this::install, this::failBatch);
-        if (preload.tick(tick)) cancelRequests();
+        boolean readinessChanged = preload.tick(tick);
+        if (readinessChanged && preloaded()) cancelRequests();
         if (!landingPages.isEmpty()) {
             landingPages.removeIf(key -> cache.contains(transferKey(key)));
             request(landingPages, tick);
         }
+        return readinessChanged;
     }
 
     private void decoded() {
@@ -253,12 +307,15 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded, Auto
         downloads.cancelRequests();
     }
 
-    @Override public synchronized void close() {
-        closed = true;
-        paths.close();
-        downloads.close();
-        preload.close();
-        retryAt.clear();
-        cache.close();
+    synchronized CompletableFuture<Void> retire() {
+        if (!closed) {
+            closed = true;
+            paths.close();
+            downloads.close();
+            retryAt.clear();
+            cache.close();
+        }
+        return preload.retire();
     }
+
 }

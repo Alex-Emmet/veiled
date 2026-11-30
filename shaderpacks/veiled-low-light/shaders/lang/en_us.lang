@@ -48,6 +48,8 @@ option.VEILED_CLOUD_SHADOWS=Cloud shadows
 option.VEILED_CLOUD_SHADOWS.comment=Cloud transmission dims direct sun and moon light, even with visible clouds or fog off.
 option.VEILED_VISIBLE_CLOUDS=Visible clouds
 option.VEILED_FOG=Distance fog
+option.VEILED_LAYERED_ATMOSPHERE=Layered atmosphere
+option.VEILED_LAYERED_ATMOSPHERE.comment=Apply fog to clouds and transparent surfaces at their own distances.
 option.VEILED_CONTACT_SHADOWS=Celestial contact shadows
 option.VEILED_CONTACT_SHADOWS.comment=Screen-space correction for nearby opaque surfaces.
 option.VEILED_LOCAL_FOG=Local lights in fog
@@ -106,3 +108,8 @@ value.VEILED_RENDER_DEBUG.19=Reconstructed shaft glare
 value.VEILED_RENDER_DEBUG.20=Bright extraction
 option.VEILED_FULL_SIZE_GLARE=Full-size legacy glare
 option.VEILED_FULL_SIZE_GLARE.comment=Keeps the legacy glare texture allocatable on tiny framebuffers. Independent of atmosphere resolution.
+
+option.VEILED_DIRECT_BLOCK_LIGHTS=Traced local lights
+option.VEILED_REFLECTIONS=Authored reflections
+option.REFLECTION_DEPTH=Reflection continuations
+option.REFLECTION_WORK=Reflection traversal work

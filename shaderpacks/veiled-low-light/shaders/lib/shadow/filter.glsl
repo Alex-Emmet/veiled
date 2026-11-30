@@ -88,13 +88,13 @@ float filterShadow(vec3 anchor, vec2 gradient, bool gradientValid, float facing,
     return mix(1.0, visibility, coverage);
 }
 
-float fogShadowVisibility(vec3 rawNdc, vec3 playerPosition) {
+float fogShadowVisibility(vec3 rawNdc, vec3 playerPosition, float fallback) {
     vec3 anchor = shadowUvDepthFromRawNdc(rawNdc);
     vec2 extent = vec2(textureSize(shadowtex0, 0));
     float coverage = shadowMapCoverage(anchor, extent, 0.0) * shadowCasterCoverage(playerPosition);
-    if (coverage <= 0.0) return 1.0;
+    if (coverage <= 0.0) return fallback;
 
-    return mix(1.0, shadowLobe(anchor.xy, extent, anchor, vec2(0.0), 0.00035), coverage);
+    return mix(fallback, shadowLobe(anchor.xy, extent, anchor, vec2(0.0), 0.00035), coverage);
 }
 
 #endif
