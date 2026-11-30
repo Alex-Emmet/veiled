@@ -29,6 +29,10 @@ public final class VeiledBlocks {
     public static final Block BUG = Registry.register(BuiltInRegistries.BLOCK, BUG_ID.block(),
         new BugBlock(BlockBehaviour.Properties.of().noCollision().noOcclusion().setId(BUG_ID.block())));
 
+    private static final ResourceKey<Block> DOOR_WEDGE_ID = ResourceKey.create(Registries.BLOCK, Veiled.id("door_wedge"));
+    public static final Block DOOR_WEDGE = Registry.register(BuiltInRegistries.BLOCK, DOOR_WEDGE_ID,
+        new Block(BlockBehaviour.Properties.of().noCollision().noOcclusion().setId(DOOR_WEDGE_ID)));
+
     private static final ResourceKey<EntityType<?>> MOUNTED_DEVICE_ID = ResourceKey.create(
         Registries.ENTITY_TYPE, Veiled.id("mounted_device"));
     public static final EntityType<MountedDeviceEntity> MOUNTED_DEVICE = Registry.register(

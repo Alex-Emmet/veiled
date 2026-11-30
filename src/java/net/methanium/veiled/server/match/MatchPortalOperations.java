@@ -49,6 +49,8 @@ public final class MatchPortalOperations {
             return net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.ACCESS_DENIED;
         if (active.portalStates() != null && active.portalStates().isNightLocked(pos))
             return net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.NIGHT_LOCKED;
+        if (active.portalStates() != null && active.portalStates().holdsWedge(pos))
+            return net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.ACCESS_DENIED;
         if (active.session().phase() != net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY
                 && active.session().phase() != net.methanium.veiled.game.session.state.MatchPhase.RETURN_HOME)
             return net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.UNRESTRICTED;

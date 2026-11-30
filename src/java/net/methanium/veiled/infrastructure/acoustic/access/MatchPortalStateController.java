@@ -7,6 +7,7 @@ import net.methanium.veiled.server.observer.*;
 import java.util.HashMap;
 import java.util.Set;
 import java.util.UUID;
+import net.methanium.veiled.block.MountedDeviceEntity;
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
 import java.util.Map;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
@@ -31,6 +32,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** Owns only the disposable match world's physical entrance states. */
 public final class MatchPortalStateController {
@@ -40,7 +42,9 @@ public final class MatchPortalStateController {
     private final Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
     private final Map<BlockPos, BlockState> initialStates = new HashMap<>();
     private final Set<BlockPos> maintained = new java.util.HashSet<>();
-    private record Wedge(UUID item, BlockState lower, BlockState upper) {}
+    public record WedgePickup(BlockPos door, UUID item) {}
+
+    private record Wedge(UUID item, BlockState lower, BlockState upper, MountedDeviceEntity display) {}
 
     private final Map<BlockPos, Wedge> wedges = new HashMap<>();
     private long policyRevision;
@@ -159,9 +163,14 @@ public final class MatchPortalStateController {
 
     public void synchronize(MatchPhase phase) {
         if (released) return;
-        if (this.phase == MatchPhase.FREE_DAY && phase != MatchPhase.FREE_DAY && !breachedDoors.isEmpty()) {
-            breachedDoors.clear();
-            policyRevision = Math.incrementExact(policyRevision);
+        if (this.phase == MatchPhase.FREE_DAY && phase != MatchPhase.FREE_DAY) {
+            wedges.forEach((base, wedge) -> {
+                if (!wedgeHoldsAt(base, phase)) wedge.display().discard();
+            });
+            if (!breachedDoors.isEmpty()) {
+                breachedDoors.clear();
+                policyRevision = Math.incrementExact(policyRevision);
+            }
         }
         boolean night = phase == MatchPhase.STARTING || phase == MatchPhase.NIGHT_SELECTION || phase == MatchPhase.NIGHT_RESOLUTION;
         boolean entering = night && !locked;
@@ -223,11 +232,19 @@ public final class MatchPortalStateController {
     }
 
     public boolean isWedged(BlockPos cell) {
-        return wedges.containsKey(unitByCell.get(cell));
+        return !wedges.isEmpty() && (wedges.containsKey(cell) || wedges.containsKey(cell.below()));
     }
 
     public boolean holdsWedge(BlockPos cell) {
-        return phase == MatchPhase.FREE_DAY && isWedged(cell);
+        if (wedges.isEmpty()) return false;
+        if (wedges.containsKey(cell)) return wedgeHoldsAt(cell, phase);
+
+        var base = cell.below();
+        return wedges.containsKey(base) && wedgeHoldsAt(base, phase);
+    }
+
+    private boolean wedgeHoldsAt(BlockPos base, MatchPhase phase) {
+        return phase == MatchPhase.FREE_DAY || doorDescriptor(base) == null;
     }
 
     public Direction wedgeFace(ServerPlayer player, BlockHitResult hit) {
@@ -235,38 +252,92 @@ public final class MatchPortalStateController {
                 || player.isSpectator()) return null;
 
         var base = hit.getBlockPos();
-        var descriptor = entrances.get(base);
-        if (descriptor == null || descriptor.doorHalf() != DoubleBlockHalf.LOWER || doorDescriptor(base) == null
-                || !available(base) || !available(base.above())) return null;
+        if (!available(base) || !available(base.above())) return null;
         var lower = level.getBlockState(base);
         var upper = level.getBlockState(base.above());
         if (!(lower.getBlock() instanceof DoorBlock) || lower.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER
-                || upper != lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)
-                || !DoorGeometry.closesBoundaryAxis(lower, descriptor.referenceFace())
-                || DoorGeometry.closedPanelFace(lower) != descriptor.closedPanelFace()) return null;
+                || upper != lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER)) return null;
 
-        Direction inside = descriptor.referenceFace().getOpposite();
-        Direction panel = DoorGeometry.currentPanelFace(lower);
-        if (hit.getDirection().getAxis() != panel.getAxis()
-                || !lower.getValue(DoorBlock.OPEN) && hit.getDirection() != inside) return null;
+        var panel = DoorGeometry.panelGeometry(lower, false);
+        var inside = panel.face().getOpposite();
+        if (hit.getDirection() != inside) return null;
 
-        return DoorSpaceResolver.classify(player.getBoundingBox(), base, descriptor.referenceFace(),
-            DoorGeometry.panelGeometry(lower, true).bounds()) == DoorSide.INTERIOR ? inside : null;
+        return DoorSpaceResolver.classify(player.getBoundingBox(), base, panel.face(), panel.bounds()) == DoorSide.INTERIOR
+            ? inside : null;
     }
 
     public boolean installWedge(ServerPlayer player, BlockHitResult hit, UUID item) {
         var base = hit.getBlockPos().immutable();
-        if (wedgeFace(player, hit) == null || breachedDoors.contains(base) || wedges.containsKey(base)) return false;
+        var face = wedgeFace(player, hit);
+        if (face == null || breachedDoors.contains(base) || wedges.containsKey(base)) return false;
+
+        var lower = level.getBlockState(base);
+        var upper = level.getBlockState(base.above());
+        var bounds = DoorGeometry.panelGeometry(lower, false).bounds().move(base);
+        var center = bounds.getCenter();
+        var point = new Vec3(switch (face) {
+            case WEST -> bounds.minX;
+            case EAST -> bounds.maxX;
+            default -> center.x;
+        }, base.getY(), switch (face) {
+            case NORTH -> bounds.minZ;
+            case SOUTH -> bounds.maxZ;
+            default -> center.z;
+        });
+
         long revision = Math.incrementExact(policyRevision);
-        wedges.put(base, new Wedge(item, level.getBlockState(base), level.getBlockState(base.above())));
+        var display = spawnWedge(point, face);
+        if (display == null) return false;
+
+        wedges.put(base, new Wedge(item, lower, upper, display));
         policyRevision = revision;
         return true;
+    }
+
+    private MountedDeviceEntity spawnWedge(Vec3 point, Direction face) {
+        if (!available(BlockPos.containing(point))) return null;
+
+        var display = MountedDeviceEntity.createWedge(level, point, face);
+        var bounds = display.getBoundingBox();
+        boolean added = false;
+        try {
+            if (!level.getWorldBorder().isWithinBounds(bounds)) return null;
+
+            var min = BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ);
+            var max = BlockPos.containing(bounds.maxX, bounds.maxY, bounds.maxZ);
+            for (var cell : BlockPos.betweenClosed(min, max)) {
+                if (!level.isInWorldBounds(cell) || !available(cell)) return null;
+            }
+
+            var boxes = display.modelBoxes();
+            if (boxes.stream().anyMatch(box -> level.getBlockCollisions(null, box).iterator().hasNext())
+                    || !level.getEntitiesOfClass(MountedDeviceEntity.class, bounds,
+                        entity -> entity.modelBoxes().stream().anyMatch(part -> boxes.stream().anyMatch(part::intersects))).isEmpty()) {
+                return null;
+            }
+
+            added = level.addFreshEntity(display);
+            return added ? display : null;
+        } finally {
+            if (!added) display.discard();
+        }
+    }
+
+    public WedgePickup targetWedge(ServerPlayer player, MountedDeviceEntity entity, Vec3 clicked) {
+        if (released || locked || phase != MatchPhase.FREE_DAY || !entity.isTargetedBy(player, clicked)) return null;
+
+        for (var entry : wedges.entrySet()) {
+            var wedge = entry.getValue();
+            if (wedge.display() == entity) return new WedgePickup(entry.getKey(), wedge.item());
+        }
+        return null;
     }
 
     public boolean removeWedge(BlockPos base, UUID item) {
         var wedge = wedges.get(base);
         if (released || locked || phase != MatchPhase.FREE_DAY || wedge == null || !wedge.item().equals(item)) return false;
         long revision = Math.incrementExact(policyRevision);
+        wedge.display().discard();
         wedges.remove(base);
         policyRevision = revision;
         return true;
@@ -400,10 +471,11 @@ public final class MatchPortalStateController {
     /** Reject external writes before redstone or neighbor updates can briefly open a locked boundary. */
     public static boolean permitsChange(ServerLevel level, BlockPos pos, BlockState state) {
         var controller = ACTIVE.get(level);
-        if (controller == null || !controller.entrances.containsKey(pos)) return true;
+        if (controller == null) return true;
+        if (controller.isWedged(pos) && !state.equals(level.getBlockState(pos)) && !state.equals(controller.authorizedChanges.get(pos))) return false;
+        if (!controller.entrances.containsKey(pos)) return true;
         if (controller.preparing && !state.equals(level.getBlockState(pos))
                 && !state.equals(controller.authorizedChanges.get(pos))) return false;
-        if (controller.isWedged(pos) && !state.equals(level.getBlockState(pos)) && !state.equals(controller.authorizedChanges.get(pos))) return false;
         if (net.methanium.veiled.server.observer.ObserverMaintenancePolicy.authorizedActor(level) != null) {
             controller.captureInitial(pos);
             return true;
@@ -435,16 +507,19 @@ public final class MatchPortalStateController {
 
     public void reconcilePhysicalStates() {
         if (released) return;
-        if (locked) {
-            repairs.advance(32, 4, this::repairUnit);
-        } else if (phase == MatchPhase.FREE_DAY) {
-            wedges.forEach((base, wedge) -> {
-                if (available(base) && (level.getBlockState(base) != wedge.lower()
-                        || level.getBlockState(base.above()) != wedge.upper())) {
-                    writeStates(Map.of(base, wedge.lower(), base.above(), wedge.upper()));
-                }
-            });
-        }
+        if (locked) repairs.advance(32, 4, this::repairUnit);
+
+        wedges.replaceAll((base, wedge) -> {
+            if (!wedgeHoldsAt(base, phase) || !available(base) || !available(base.above())) return wedge;
+
+            if (level.getBlockState(base) != wedge.lower() || level.getBlockState(base.above()) != wedge.upper()) {
+                writeStates(Map.of(base, wedge.lower(), base.above(), wedge.upper()));
+            }
+            if (!wedge.display().isRemoved()) return wedge;
+
+            var replacement = spawnWedge(wedge.display().position(), wedge.display().face());
+            return replacement == null ? wedge : new Wedge(wedge.item(), wedge.lower(), wedge.upper(), replacement);
+        });
     }
 
     public boolean physicallySettled(BlockPos cell) {
@@ -531,6 +606,7 @@ public final class MatchPortalStateController {
         boundaryStates.clear();
         initialStates.clear();
         maintained.clear();
+        wedges.values().forEach(wedge -> wedge.display().discard());
         wedges.clear();
         if (!breachedDoors.isEmpty()) {
             breachedDoors.clear();

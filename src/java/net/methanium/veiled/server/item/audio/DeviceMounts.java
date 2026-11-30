@@ -1,10 +1,8 @@
 package net.methanium.veiled.server.item.audio;
 
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import net.methanium.veiled.block.MountedDeviceEntity;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
@@ -12,13 +10,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 public final class DeviceMounts {
@@ -87,7 +82,8 @@ public final class DeviceMounts {
             if (display.mount().boxes().stream().anyMatch(other -> boxes.stream().anyMatch(other::intersects))) return false;
         }
 
-        return true;
+        return level.getEntitiesOfClass(MountedDeviceEntity.class, bounds, MountedDeviceEntity::isWedge).stream()
+            .noneMatch(wedge -> wedge.modelBoxes().stream().anyMatch(part -> boxes.stream().anyMatch(part::intersects)));
     }
 
     private boolean overlaps(BlockPos cell, BlockState state, List<AABB> boxes) {
@@ -130,29 +126,10 @@ public final class DeviceMounts {
         return true;
     }
 
-    public Mount target(ServerPlayer player, Entity entity, Vec3 clicked) {
-        if (entity.level() != level || entity.isRemoved()) return null;
-
-        var mount = displays.values().stream().filter(display -> display.entity() == entity)
+    public Mount target(ServerPlayer player, MountedDeviceEntity entity, Vec3 clicked) {
+        if (!entity.isTargetedBy(player, clicked)) return null;
+        return displays.values().stream().filter(display -> display.entity() == entity)
             .map(Display::mount).findFirst().orElse(null);
-        if (mount == null) return null;
-
-        var eye = player.getEyePosition();
-        double reach = player.entityInteractionRange();
-        Vec3 direction = player.getViewVector(1);
-        if (clicked != null) {
-            var delta = clicked.subtract(eye);
-            if (!(delta.lengthSqr() <= reach * reach)) return null;
-            direction = delta.normalize();
-        }
-        var limit = eye.add(direction.scale(reach));
-        var closest = mount.boxes().stream().map(box -> box.clip(eye, limit)).flatMap(Optional::stream)
-            .min(Comparator.comparingDouble(eye::distanceToSqr)).orElse(null);
-        if (closest == null) return null;
-
-        var block = level.clip(new ClipContext(eye, closest, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
-        return block.getType() == HitResult.Type.MISS || block.getLocation().distanceToSqr(eye) >= closest.distanceToSqr(eye)
-            ? mount : null;
     }
 
     Mount available(UUID item) {

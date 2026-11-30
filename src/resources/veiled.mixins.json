@@ -87,6 +87,7 @@
     "client.presentation.SlotPositionMixin",
     "client.photography.SpyglassScrollMixin",
     "client.presentation.WavewatcherScrollMixin",
+    "client.presentation.WedgePickingMixin",
       "client.photography.SpyglassCameraMixin",
     "client.photography.CameraFlashKeyMixin",
     "client.photography.CameraCaptureMixin",

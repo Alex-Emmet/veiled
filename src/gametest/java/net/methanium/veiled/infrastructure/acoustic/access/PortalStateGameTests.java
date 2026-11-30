@@ -189,22 +189,22 @@ public final class PortalStateGameTests {
                 var open = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing)
                     .setValue(DoorBlock.OPEN, true);
                 var fixture = doorFixture(level, pos, open, "wedged-door", "Wedged door");
-                var descriptor = fixture.topology().portalAt(pos);
-                var inside = descriptor.referenceFace().getOpposite();
+                var inside = DoorGeometry.closedPanelFace(open).getOpposite();
                 var interior = Vec3.atBottomCenterOf(pos.relative(inside));
-                var exterior = Vec3.atBottomCenterOf(pos.relative(descriptor.referenceFace()));
-                var panel = DoorGeometry.currentPanelFace(open);
-                var hit = new BlockHitResult(Vec3.atCenterOf(pos), panel, pos, false);
-                var upper = new BlockHitResult(Vec3.atCenterOf(pos.above()), panel, pos.above(), false);
+                var exterior = Vec3.atBottomCenterOf(pos.relative(inside.getOpposite()));
+                var blocked = DoorGeometry.currentPanelFace(open);
+                var free = Vec3.atBottomCenterOf(pos.relative(blocked.getOpposite()));
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos), blocked.getOpposite(), pos, false);
+                var upper = new BlockHitResult(Vec3.atCenterOf(pos.above()), blocked.getOpposite(), pos.above(), false);
                 var top = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
                 var ownership = new RoomOwnership(Map.of(fixture.houseRoom(), player.getUUID()));
                 var controller = new MatchPortalStateController(level, fixture.topology(), ownership);
                 try {
                     controller.synchronize(MatchPhase.FREE_DAY);
                     UUID wedge = UUID.randomUUID();
-                    player.setPos(exterior.x, exterior.y, exterior.z);
+                    player.setPos(Vec3.atBottomCenterOf(pos.relative(blocked)));
                     helper.assertFalse(controller.installWedge(player, hit, wedge), "Exterior placement must fail");
-                    player.setPos(interior.x, interior.y, interior.z);
+                    player.setPos(free);
                     helper.assertFalse(controller.installWedge(player, upper, wedge), "The upper door half has no mount");
                     helper.assertFalse(controller.installWedge(player, top, wedge), "The top face has no mount");
                     helper.assertTrue(controller.installWedge(player, hit, wedge), "The inside lower panel accepts one wedge");
@@ -232,6 +232,7 @@ public final class PortalStateGameTests {
 
                     controller.synchronize(MatchPhase.NIGHT_SELECTION);
                     controller.synchronize(MatchPhase.FREE_DAY);
+                    player.setPos(interior);
                     var closedHit = new BlockHitResult(Vec3.atCenterOf(pos), inside, pos, false);
                     helper.assertTrue(controller.installWedge(player, closedHit, wedge), "The wedge also holds a closed door");
                     var panelCenter = DoorGeometry.panelGeometry(level.getBlockState(pos), true).bounds().move(pos).getCenter();

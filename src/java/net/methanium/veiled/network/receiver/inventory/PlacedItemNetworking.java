@@ -75,30 +75,17 @@ public final class PlacedItemNetworking {
         var stack = player.getItemInHand(hand);
         var kind = VeiledItems.kind(stack.getItem());
         var portals = MatchPortalStateController.in(level);
-        boolean wedgeRemoval = portals != null && portals.isWedged(clicked)
-            && stack.isEmpty() && player.isShiftKeyDown();
-        if (kind == ItemKind.DOOR_WEDGE || wedgeRemoval) {
+        if (kind == ItemKind.DOOR_WEDGE) {
+            var actual = verifiedHit(player, hit);
             if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || portals == null
-                    || verifiedHit(player, hit) == null) return InteractionResult.FAIL;
+                    || actual == null) return InteractionResult.FAIL;
 
-            Direction face = portals.wedgeFace(player, hit);
+            Direction face = portals.wedgeFace(player, actual);
             if (face == null) return InteractionResult.FAIL;
             var location = placed(level, clicked, face);
-            if (wedgeRemoval) {
-                UUID itemId = session.items().occupant(location);
-                int slot = freeSlot(player, session);
-                if (itemId == null || slot < 0) return InteractionResult.FAIL;
-                var item = session.items().require(itemId);
-                if (item.kind() != ItemKind.DOOR_WEDGE) return InteractionResult.FAIL;
-                var result = move(player, session, item, new ItemLocation.Held(player.getUUID(), slot),
-                    () -> portals.removeWedge(clicked, itemId));
-                if (result == InteractionResult.SUCCESS) MatchAudioDevices.feedback(player, "message.veiled.device.wedge_removed");
-                return result;
-            }
-
             var item = MatchAudioDevices.held(player, hand, session, kind);
             if (item == null) return InteractionResult.FAIL;
-            var result = move(player, session, item, location, () -> portals.installWedge(player, hit, item.id()));
+            var result = move(player, session, item, location, () -> portals.installWedge(player, actual, item.id()));
             if (result == InteractionResult.SUCCESS) MatchAudioDevices.feedback(player, "message.veiled.device.wedge_placed");
             return result;
         }
@@ -155,9 +142,11 @@ public final class PlacedItemNetworking {
             Vec3 clicked, boolean playback) {
         var manager = ServerRuntime.get(player.level().getServer());
         var session = manager.session();
+        if (!MatchPhysicalAccess.duringFreeDay(manager, session, player)) return InteractionResult.FAIL;
+        if (entity.isWedge()) return playback ? InteractionResult.FAIL : pickupWedge(player, session, entity, clicked);
+
         var devices = manager.audioDevices();
-        if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || devices == null
-                || !player.getItemInHand(hand).isEmpty()) return InteractionResult.FAIL;
+        if (devices == null || !player.getItemInHand(hand).isEmpty()) return InteractionResult.FAIL;
 
         var mount = devices.mounts().target(player, entity, clicked);
         if (mount == null || !mount.item().equals(session.items().occupant(mount.location()))) return InteractionResult.FAIL;
@@ -166,6 +155,7 @@ public final class PlacedItemNetworking {
         if (playback || !player.isShiftKeyDown()) {
             return devices.useMounted(player, item, mount, playback) ? InteractionResult.SUCCESS : InteractionResult.FAIL;
         }
+        if (item.kind() == ItemKind.PRIVATE_BUG && !mount.owner().equals(player.getUUID())) return InteractionResult.FAIL;
 
         int slot = freeSlot(player, session);
         if (slot < 0) return InteractionResult.FAIL;
@@ -176,6 +166,24 @@ public final class PlacedItemNetworking {
         return result;
     }
 
+    private static InteractionResult pickupWedge(ServerPlayer player, GameSession session, MountedDeviceEntity entity, Vec3 clicked) {
+        var portals = MatchPortalStateController.in(player.level());
+        var pickup = portals == null ? null : portals.targetWedge(player, entity, clicked);
+        if (pickup == null) return InteractionResult.FAIL;
+
+        var item = session.items().require(pickup.item());
+        if (item.kind() != ItemKind.DOOR_WEDGE || !(item.location() instanceof ItemLocation.Placed location)
+                || !pickup.item().equals(session.items().occupant(location))) return InteractionResult.FAIL;
+
+        int slot = freeSlot(player, session);
+        if (slot < 0) return InteractionResult.FAIL;
+
+        var result = move(player, session, item, new ItemLocation.Held(player.getUUID(), slot),
+            () -> portals.removeWedge(pickup.door(), item.id()));
+        if (result == InteractionResult.SUCCESS) MatchAudioDevices.feedback(player, "message.veiled.device.wedge_removed");
+        return result;
+    }
+
     public static boolean permitsBlockChange(ServerLevel level, BlockPos pos, BlockState before, BlockState after) {
         if (before == after || !isPlacedBlock(before) && !isPlacedBlock(after)) return true;
         var write = AUTHORIZED_BLOCK_WRITE.get();
@@ -183,7 +191,7 @@ public final class PlacedItemNetworking {
     }
 
     public static boolean isPlacedBlock(BlockState state) {
-        return state.is(VeiledBlocks.LANTERN) || state.is(VeiledBlocks.BUG);
+        return state.is(VeiledBlocks.LANTERN) || state.is(VeiledBlocks.BUG) || state.is(VeiledBlocks.DOOR_WEDGE);
     }
 
     private static BlockHitResult verifiedHit(ServerPlayer player, BlockHitResult hit) {

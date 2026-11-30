@@ -2,6 +2,7 @@ package net.methanium.veiled.block;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
+import com.mojang.math.Axis;
 import com.mojang.math.Transformation;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -18,20 +19,24 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Vector3f;
 
 final class MountedDeviceModel {
-    private static final String RESOURCE = "/assets/veiled/models/block/bug.json";
-    private static final Map<Direction, Geometry> FACES = geometry(readElements());
+    private static final Map<Direction, Geometry> BUG = geometry(readElements("bug"), false);
+    private static final Map<Direction, Geometry> WEDGE = geometry(readElements("door_wedge"), true);
 
     record Geometry(List<AABB> boxes, AABB bounds, VoxelShape blockShape, Transformation transformation) {}
 
     private MountedDeviceModel() {}
 
     static Geometry forFace(Direction face) {
-        return FACES.get(face);
+        return BUG.get(face);
     }
 
-    private static List<AABB> readElements() {
-        try (var stream = MountedDeviceModel.class.getResourceAsStream(RESOURCE)) {
-            if (stream == null) throw new IllegalStateException("Missing mounted device model " + RESOURCE);
+    static Geometry wedge(Direction face) {
+        return WEDGE.get(face);
+    }
+
+    private static List<AABB> readElements(String name) {
+        try (var stream = MountedDeviceModel.class.getResourceAsStream("/assets/veiled/models/block/" + name + ".json")) {
+            if (stream == null) throw new IllegalStateException("Missing mounted device model " + name);
             var model = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
             var elements = model.getAsJsonArray("elements");
             if (elements == null || elements.isEmpty())
@@ -66,10 +71,11 @@ final class MountedDeviceModel {
         return new Vec3(x / 16 - 0.5, y / 16, z / 16 - 0.5);
     }
 
-    private static Map<Direction, Geometry> geometry(List<AABB> elements) {
+    private static Map<Direction, Geometry> geometry(List<AABB> elements, boolean onFloor) {
         var faces = new EnumMap<Direction, Geometry>(Direction.class);
         for (var face : Direction.values()) {
-            var rotation = face.getRotation();
+            if (onFloor && !face.getAxis().isHorizontal()) continue;
+            var rotation = onFloor ? Axis.YP.rotationDegrees(-face.toYRot()) : face.getRotation();
             var x = axis(rotation.transform(new Vector3f(1, 0, 0)));
             var y = axis(rotation.transform(new Vector3f(0, 1, 0)));
             var z = axis(rotation.transform(new Vector3f(0, 0, 1)));
