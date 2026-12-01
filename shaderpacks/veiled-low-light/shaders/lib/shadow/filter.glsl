@@ -3,6 +3,7 @@
 
 #include "/lib/shadow/projection.glsl"
 #include "/lib/shadow/coverage.glsl"
+#include "/lib/shadow/celestial_layers.glsl"
 
 uniform sampler2D shadowtex0;
 
@@ -35,25 +36,67 @@ float shadowMapCoverage(vec3 anchor, vec2 extent, float radius) {
         * smoothstep(0.0, 0.025, min(anchor.z, 1.0 - anchor.z));
 }
 
-float compareShadowTexel(ivec2 pixel, vec2 extent, vec3 anchor, vec2 gradient, float allowance) {
+float shadowReceiverDepth(ivec2 pixel, vec2 extent, vec3 anchor, vec2 gradient) {
     vec2 center = (vec2(pixel) + 0.5) / extent;
-    float depth = anchor.z + dot(gradient, center - anchor.xy);
-    return step(depth - allowance, texelFetch(shadowtex0, pixel, 0).r);
+    return anchor.z + dot(gradient, center - anchor.xy);
 }
 
-float shadowLobe(vec2 sampleUv, vec2 extent, vec3 anchor, vec2 gradient, float allowance) {
+vec4 compareShadowTexel(ivec2 pixel, vec2 extent, vec3 anchor, vec2 gradient,
+        float allowance, bool celestial, inout bool complete) {
+    float depth = shadowReceiverDepth(pixel, extent, anchor, gradient) - allowance;
+    if (depth > texelFetch(shadowtex0, pixel, 0).r) return vec4(0.0);
+#ifdef VEILED_COLORED_CELESTIAL_SHADOWS_ACTIVE
+    if (celestial) {
+        bool supported;
+        vec3 transmission = celestialLayerTransmission(pixel, depth, supported);
+        complete = complete && supported;
+        return vec4(transmission, 1.0);
+    }
+#endif
+    return vec4(1.0);
+}
+
+vec4 shadowLobe(vec2 sampleUv, vec2 extent, vec3 anchor, vec2 gradient,
+        float allowance, bool celestial, inout bool complete) {
     vec2 texel = sampleUv * extent - 0.5;
     ivec2 first = ivec2(floor(texel));
     vec2 fraction = fract(texel);
 
-    float lo = mix(compareShadowTexel(first, extent, anchor, gradient, allowance),
-        compareShadowTexel(first + ivec2(1, 0), extent, anchor, gradient, allowance), fraction.x);
-    float hi = mix(compareShadowTexel(first + ivec2(0, 1), extent, anchor, gradient, allowance),
-        compareShadowTexel(first + ivec2(1, 1), extent, anchor, gradient, allowance), fraction.x);
-    return mix(lo, hi, fraction.y);
+    vec4 a = compareShadowTexel(first, extent, anchor, gradient, allowance, celestial, complete);
+    vec4 b = compareShadowTexel(first + ivec2(1, 0), extent, anchor, gradient, allowance, celestial, complete);
+    vec4 c = compareShadowTexel(first + ivec2(0, 1), extent, anchor, gradient, allowance, celestial, complete);
+    vec4 d = compareShadowTexel(first + ivec2(1, 1), extent, anchor, gradient, allowance, celestial, complete);
+    return mix(mix(a, b, fraction.x), mix(c, d, fraction.x), fraction.y);
 }
 
-float filterShadow(vec3 anchor, vec2 gradient, bool gradientValid, float facing, float phase) {
+#ifdef VEILED_VARIABLE_PENUMBRA_ACTIVE
+float shadowPenumbraRadius(vec3 anchor, vec2 extent, vec2 gradient, float worldTexel,
+        float phase, float allowance, float fallbackRadius) {
+    const int blockerSamples = 8;
+    const float searchRadius = 5.0;
+    if (shadowMapCoverage(anchor, extent, searchRadius) < 1.0) return fallbackRadius;
+
+    float separation = 0.0;
+    int blockers = 0;
+    for (int i = 0; i < blockerSamples; ++i) {
+        float angle = phase + 2.39996323 * float(i);
+        float radius = searchRadius * sqrt(float(i) / float(blockerSamples - 1));
+        ivec2 pixel = ivec2(floor(anchor.xy * extent + radius * vec2(cos(angle), sin(angle))));
+        float delta = shadowReceiverDepth(pixel, extent, anchor, gradient) - texelFetch(shadowtex0, pixel, 0).r;
+        if (delta <= allowance) continue;
+        separation += delta;
+        ++blockers;
+    }
+    if (blockers == 0) return fallbackRadius;
+
+    float depthScale = abs(shadowProjection[2][2]);
+    float lightDistance = 2.0 * separation / (float(blockers) * depthScale);
+    float radius = lightDistance * tan(radians(3.0)) / worldTexel;
+    return clamp(radius, 0.5, 6.0);
+}
+#endif
+
+vec3 filterShadow(vec3 anchor, vec2 gradient, bool gradientValid, float facing, float phase, float worldTexel) {
     vec2 extent = vec2(textureSize(shadowtex0, 0));
     const float allowance = 2.0 / 65535.0;
 #if SHADOW_FILTER_QUALITY == 0
@@ -62,14 +105,20 @@ float filterShadow(vec3 anchor, vec2 gradient, bool gradientValid, float facing,
     const int pairs = SHADOW_FILTER_QUALITY * 2;
 #endif
     float radius = pairs > 0 && gradientValid ? 1.75 : 0.0;
+#ifdef VEILED_VARIABLE_PENUMBRA_ACTIVE
+    if (radius > 0.0 && worldTexel > 0.0 && abs(shadowProjection[2][2]) > 1e-8) {
+        radius = shadowPenumbraRadius(anchor, extent, gradient, worldTexel, phase, allowance, radius);
+    }
+#endif
     float coverage = shadowMapCoverage(anchor, extent, radius);
-    if (coverage <= 0.0) return 1.0;
+    if (coverage <= 0.0) return vec3(1.0);
 
-    float visibility = 0.0;
+    bool complete = true;
+    vec4 visibility = vec4(0.0);
     if (!gradientValid) {
-        visibility = compareShadowTexel(ivec2(anchor.xy * extent), extent, anchor, vec2(0.0), allowance);
+        visibility = compareShadowTexel(ivec2(anchor.xy * extent), extent, anchor, vec2(0.0), allowance, true, complete);
     } else if (pairs == 0) {
-        visibility = shadowLobe(anchor.xy, extent, anchor, gradient, allowance);
+        visibility = shadowLobe(anchor.xy, extent, anchor, gradient, allowance, true, complete);
     } else {
         vec2 texelGradient = gradient / extent;
         float gradientLength = length(texelGradient);
@@ -80,12 +129,12 @@ float filterShadow(vec3 anchor, vec2 gradient, bool gradientValid, float facing,
                 * sqrt((float(i) + 0.5) / float(max(pairs, 1)));
             offset -= depthAxis * dot(offset, depthAxis) * (1.0 - facing);
             offset /= extent;
-            visibility += shadowLobe(anchor.xy + offset, extent, anchor, gradient, allowance);
-            visibility += shadowLobe(anchor.xy - offset, extent, anchor, gradient, allowance);
+            visibility += shadowLobe(anchor.xy + offset, extent, anchor, gradient, allowance, true, complete);
+            visibility += shadowLobe(anchor.xy - offset, extent, anchor, gradient, allowance, true, complete);
         }
         visibility /= float(max(2 * pairs, 1));
     }
-    return mix(1.0, visibility, coverage);
+    return mix(vec3(1.0), complete ? visibility.rgb : vec3(visibility.a), coverage);
 }
 
 float fogShadowVisibility(vec3 rawNdc, vec3 playerPosition, float fallback) {
@@ -94,7 +143,8 @@ float fogShadowVisibility(vec3 rawNdc, vec3 playerPosition, float fallback) {
     float coverage = shadowMapCoverage(anchor, extent, 0.0) * shadowCasterCoverage(playerPosition);
     if (coverage <= 0.0) return fallback;
 
-    return mix(fallback, shadowLobe(anchor.xy, extent, anchor, vec2(0.0), 0.00035), coverage);
+    bool complete = true;
+    return mix(fallback, shadowLobe(anchor.xy, extent, anchor, vec2(0.0), 0.00035, false, complete).a, coverage);
 }
 
 #endif

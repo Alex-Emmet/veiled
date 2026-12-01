@@ -16,8 +16,9 @@ abstract class IrisShadowCaptureMixin {
     private void veiled$publishShadowWrites(CallbackInfo callback) {
         var pack = net.irisshaders.iris.Iris.getCurrentPack().orElse(null);
         if (pack != null && pack.hasFeature(net.irisshaders.iris.features.FeatureFlags.CUSTOM_IMAGES)
-                && pack.getIrisCustomImages().stream().anyMatch(image -> image.name().equals("veiledMaterialA"))) {
-            IrisRenderSystem.memoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+                && pack.getIrisCustomImages().stream().anyMatch(image ->
+                    image.name().equals("veiledMaterialA") || image.name().equals("veiledCelestialLayers"))) {
+            IrisRenderSystem.memoryBarrier(GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL42C.GL_TEXTURE_FETCH_BARRIER_BIT);
         }
     }
 }

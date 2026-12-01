@@ -8,6 +8,14 @@
 const float directRadius = 6.0;
 const float directGuard = ceil(directRadius + cutoutOverhang + lightReceiverOffset);
 const float secondaryRetention = 0.85;
+const float secondaryContractionUpper = 0.851;
+const float secondaryResidualLimit = 0.00000948;
+const float secondaryMinNormal = 1.1754943508222875e-38;
+
+// The threshold rounds down from budget * (1 - contractionUpper) / pi.
+vec3 secondaryStoredValue(vec3 value) {
+    return mix(value, vec3(0.0), lessThan(abs(value), vec3(secondaryMinNormal)));
+}
 
 float directCoverageMargin(vec3 receiver) {
     vec3 position = lpvPosition(receiver);
@@ -17,9 +25,24 @@ float directCoverageMargin(vec3 receiver) {
     return min(cellMargin, terrainMargin) - directGuard;
 }
 
+ivec4 secondaryDomainBounds() {
+    vec2 center = cameraPositionFract.xz + float(LPV_SIZE / 2) - 0.5;
+    float radius = shadowCasterDistance() - directGuard - 0.5;
+    ivec2 first = ivec2(clamp(ceil(center - radius), 0.0, float(LPV_SIZE)));
+    ivec2 last = ivec2(clamp(floor(center + radius), -1.0, float(LPV_SIZE - 1)));
+    return ivec4(first, last);
+}
+
+uint secondaryDomainStamp() {
+    uvec4 bounds = uvec4(secondaryDomainBounds() + 1);
+    return bounds.x | (bounds.y << 8u) | (bounds.z << 16u) | (bounds.w << 24u);
+}
+
 bool secondaryCellInSolveDomain(ivec3 cell) {
-    // The seed point can lie on any face of this cell.
-    return directCoverageMargin(playerFromLpv(vec3(cell) + 0.5)) >= 0.5;
+    int guard = int(directGuard);
+    if (any(lessThan(cell, ivec3(guard))) || any(greaterThanEqual(cell, lpvSize - guard))) return false;
+    ivec4 bounds = secondaryDomainBounds();
+    return all(greaterThanEqual(cell.xz, bounds.xy)) && all(lessThanEqual(cell.xz, bounds.zw));
 }
 
 #endif

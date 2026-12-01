@@ -18,7 +18,7 @@ import org.joml.Vector4f;
 
 public final class ClientTemporalFrame {
     private static final Frame INACTIVE = new Frame(false, false, false, new Vector4f(), new Vector2f(), 0, 0, 0.0f,
-        new LightingInvalidationPlan(false, List.of(), null), new Vector4f(), new Vector4f());
+        new LightingInvalidationPlan(false, List.of(), null), new Vector4f(), new Vector4f(), new Vector4f());
     private static final ClientLightingChanges LIGHTING_CHANGES = new ClientLightingChanges(256);
     private static final ArrayDeque<View> VIEWS = new ArrayDeque<>();
     private static Frame primaryFrame = INACTIVE;
@@ -58,17 +58,22 @@ public final class ClientTemporalFrame {
         boolean active = compatible && interactive && view.classic()
             && width > 0 && height > 0 && camera.projectionMatrix.isFinite()
             && Math.abs(camera.projectionMatrix.determinant()) > 1e-8f;
-        boolean consecutive = active && primaryFrame.active() && currentPipeline == pipeline.get()
-            && width == primaryFrame.width() && height == primaryFrame.height()
+        Vec3 displacement = camera.pos.subtract(previousCamera);
+        boolean cameraContinuous = interactive && primaryFrame.interactive() && currentPipeline == pipeline.get()
             && frameIndex == previousFrame + 1 && renderEpoch.equals(previousRenderEpoch)
+            && displacement.lengthSqr() <= 64.0;
+        boolean consecutive = active && primaryFrame.active() && cameraContinuous
+            && width == primaryFrame.width() && height == primaryFrame.height()
             && !lighting.globalReset() && previousLightingRevision == lightingRevision
             && shadowCoverage == primaryFrame.shadowCoverage()
             && previousProjection.equals(camera.projectionMatrix, 1e-5f)
-            && camera.pos.distanceToSqr(previousCamera) <= 64.0
             && Math.abs(camera.xRot - previousPitch) < 65.0f
             && Math.abs(Mth.wrapDegrees(camera.yRot - previousYaw)) < 65.0f;
 
-        if (!consecutive && ++epoch == 0) epoch = 1;
+        if (!consecutive) {
+            if (++epoch == 0) epoch = 1;
+            HandTemporalFrame.reset();
+        }
 
         Vector4f jitter = new Vector4f();
         if (active) {
@@ -76,10 +81,15 @@ public final class ClientTemporalFrame {
             jitter.set((halton(sample, 2) - 0.5f) / width, (halton(sample, 3) - 0.5f) / height,
                 consecutive ? primaryFrame.jitter().x : 0.0f, consecutive ? primaryFrame.jitter().y : 0.0f);
             previousProjection.set(camera.projectionMatrix);
-            previousCamera = camera.pos;
             previousPitch = camera.xRot;
             previousYaw = camera.yRot;
         }
+
+        var cameraDelta = new Vector4f();
+        if (cameraContinuous) {
+            cameraDelta.set((float) displacement.x, (float) displacement.y, (float) displacement.z, 1.0f);
+        }
+        if (interactive) previousCamera = camera.pos;
 
         pipeline = new WeakReference<>(currentPipeline);
         previousFrame = frameIndex;
@@ -95,7 +105,7 @@ public final class ClientTemporalFrame {
                 (float) (region.maxZ() - camera.pos.z), 1.0f);
         }
         primaryFrame = new Frame(active, consecutive, interactive, jitter, new Vector2f(epoch & 0xffff, epoch >>> 16),
-            width, height, shadowCoverage, lighting, min, max);
+            width, height, shadowCoverage, lighting, min, max, cameraDelta);
     }
 
     public static Frame current() {
@@ -129,7 +139,7 @@ public final class ClientTemporalFrame {
 
     public record Frame(boolean active, boolean consecutive, boolean interactive, Vector4f jitter, Vector2f epoch,
                         int width, int height, float shadowCoverage, LightingInvalidationPlan lighting,
-                        Vector4f localLightMin, Vector4f localLightMax) {}
+                        Vector4f localLightMin, Vector4f localLightMax, Vector4f cameraDelta) {}
 
     private record View(CameraRenderState camera, boolean alternate, boolean classic) {}
 }

@@ -55,6 +55,8 @@
     "client.reflection.ReflectionTextureAtlasMixin",
     "client.reflection.IrisReflectionSamplerMixin",
     "client.temporal.LevelTemporalFrameMixin",
+    "client.temporal.IrisHandTemporalMixin",
+    "client.temporal.BareHandPoseMixin",
     "client.temporal.ClientLightingRevisionMixin",
     "client.temporal.IrisTemporalPipelineMixin",
     "client.temporal.GuidanceRenderPassAccess",

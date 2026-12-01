@@ -15,10 +15,8 @@ uniform ivec2 eyeBrightness;
 #ifdef VEILED_FOG_SHADOWS
 #include "/lib/shadow/filter.glsl"
 #endif
-#ifdef VEILED_LOCAL_FOG
-#ifdef VEILED_LPV_ACTIVE
+#if defined(VEILED_LOCAL_FOG) && defined(VEILED_LPV_ACTIVE)
 #include "/lib/lpv/sample.glsl"
-#endif
 #endif
 
 #ifndef VEILED_FOG_SHADOWS
@@ -68,16 +66,20 @@ float endpointFogTransmittance(
     ));
 }
 
-FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
+JointFog integrateFog(AtmosphereEndpoint endpoint, float extinction, float cloudDistance) {
     FogResult result = clearFog();
-    if (extinction <= 0.0 || isEyeInWater != 0) return result;
+    FogResult prefix = clearFog();
+    if (extinction <= 0.0 || isEyeInWater != 0) return JointFog(prefix, result);
 
     vec3 direction = endpoint.directionView;
     float distanceToSurface = endpoint.distanceAlongRay;
     vec3 camera = cloudFramePointFromView(vec3(0.0));
     vec3 worldDirection = worldDirectionFromView(direction);
 
-    result.transmittance = endpointFogTransmittance(endpoint, extinction);
+    float endTau = extinction * fogPathLength(distanceToSurface, camera.y, worldDirection.y);
+    float cloudTau = extinction * fogPathLength(cloudDistance, camera.y, worldDirection.y);
+    result.transmittance = exp(-endTau);
+    prefix.transmittance = exp(-cloudTau);
 
     float leastDensity = fogDensityAtHeight(max(
         camera.y, camera.y + worldDirection.y * distanceToSurface
@@ -113,8 +115,12 @@ FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
 #endif
 
     float remaining = 1.0;
-    vec3 scattering = vec3(0.0);
+    float endAbsorption = absorbedFraction(endTau);
+    float cloudAbsorption = absorbedFraction(cloudTau);
+    vec3 scattering = ambient * endAbsorption;
+    vec3 prefixScattering = ambient * cloudAbsorption;
     vec3 shafts = vec3(0.0);
+    vec3 prefixShafts = vec3(0.0);
 #ifdef VEILED_FOG_SHADOWS
     if (hasDirectLight) {
         mat4 viewToShadow = shadowProjection * shadowModelView * gbufferModelViewInverse;
@@ -137,17 +143,34 @@ FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
 #endif
             vec3 playerPosition = playerPointFromView(vec3(0.0)) + worldPath * at;
             float visibility = fogShadowVisibility(shadowOrigin + shadowPath * at, playerPosition, skyAccess);
-            shafts += (transmission - nextTransmission) * directional * visibility * lightTransmission;
+            vec3 source = directional * (visibility * lightTransmission);
+            shafts += (transmission - nextTransmission) * source;
+            prefixShafts += max(transmission - max(nextTransmission, prefix.transmittance), 0.0) * source;
             transmission = nextTransmission;
         }
     }
+#elif !defined(VEILED_CLOUD_SHADOWS)
+    if (hasDirectLight) {
+        shafts = directional * endAbsorption;
+        prefixShafts = directional * cloudAbsorption;
+    }
+#endif
+#if defined(VEILED_LOCAL_FOG) && defined(VEILED_LPV_ACTIVE)
+    bool march = true;
+#else
+    bool march = firstPersonCamera && !isSpectator
+        && ((heldItemId == 10001 || heldBlockLightValue > 0) && allowsHeldLight(heldItemId, 1)
+            || (heldItemId2 == 10001 || heldBlockLightValue2 > 0) && allowsHeldLight(heldItemId2, 2));
+#if !defined(VEILED_FOG_SHADOWS) && defined(VEILED_CLOUD_SHADOWS)
+    march = march || hasDirectLight;
+#endif
 #endif
 #ifdef VEILED_FOG_SHADOWS
     const int samples = 8;
 #else
     const int samples = 12;
 #endif
-    for (int i = 0; i < samples; ++i) {
+    for (int i = 0; march && i < samples; ++i) {
         vec2 interval = vec2(i, i + 1) / float(samples);
         interval *= interval;
         float at = mix(interval.x, interval.y, 0.5);
@@ -155,31 +178,34 @@ FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
         float pathLength = fogPathLength(travelLimit * interval.y, camera.y, worldDirection.y);
         float transmission = exp(-extinction * pathLength);
         float scatteredFraction = remaining - transmission;
-        vec3 light = ambient;
-#ifndef VEILED_FOG_SHADOWS
+        float prefixFraction = max(remaining - max(transmission, prefix.transmittance), 0.0);
+#if !defined(VEILED_FOG_SHADOWS) && defined(VEILED_CLOUD_SHADOWS)
         if (hasDirectLight) {
-#ifdef VEILED_CLOUD_SHADOWS
-            float lightTransmission = activeCloudTransmission(clouds, camera + worldPath * at, worldLight);
-#else
-            const float lightTransmission = 1.0;
-#endif
-            shafts += scatteredFraction * directional * lightTransmission;
+            vec3 source = directional * activeCloudTransmission(clouds, camera + worldPath * at, worldLight);
+            shafts += scatteredFraction * source;
+            prefixShafts += prefixFraction * source;
         }
 #endif
-        light += heldIrradiance(point) * exp(-localExtinction * length(point)) * 0.38;
-#ifdef VEILED_LOCAL_FOG
-#ifdef VEILED_LPV_ACTIVE
+        vec3 light = heldIrradiance(point) * exp(-localExtinction * length(point)) * 0.38;
+#if defined(VEILED_LOCAL_FOG) && defined(VEILED_LPV_ACTIVE)
         vec4 volume = sampleLightVolume(playerPointFromView(point));
         light += volume.rgb * volume.a * 0.45;
 #endif
-#endif
         scattering += scatteredFraction * light;
+        prefixScattering += prefixFraction * light;
         remaining = transmission;
     }
 
     result.radiance = scattering + shafts;
-    result.signedShaft = luminance(shafts) * (lunar ? -1.0 : 1.0);
-    return result;
+    float shaftSign = lunar ? -1.0 : 1.0;
+    result.signedShaft = luminance(shafts) * shaftSign;
+    prefix.radiance = prefixScattering + prefixShafts;
+    prefix.signedShaft = luminance(prefixShafts) * shaftSign;
+    return JointFog(prefix, result);
+}
+
+FogResult integrateFog(AtmosphereEndpoint endpoint, float extinction) {
+    return integrateFog(endpoint, extinction, 0.0).toEnd;
 }
 
 #endif

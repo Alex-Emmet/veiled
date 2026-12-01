@@ -2,17 +2,27 @@ package net.methanium.veiled.client.atmosphere.scene;
 
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_CAPACITY;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_CORNERS;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_GENERATION_MASK;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_CUTOUT;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_HEADER;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_MAX_QUADS;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_TINTED;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_QUAD_TEXELS;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_WIDTH;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.block.dispatch.SingleVariant;
@@ -25,19 +35,30 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import org.joml.Vector3f;
+import org.lwjgl.opengl.GL45C;
 
-final class BakedCubeFaces {
+final class BakedCubeFaces implements AutoCloseable {
     private static final int COMPONENTS = 4;
+    private static final int MAX_PENDING = 32;
     private static final int CACHE_CAPACITY = 4 * SCENE_CUBE_CAPACITY;
     private static final Direction[] DIRECTIONS = Direction.values();
+    private static final int ROW_SIZE = SCENE_TERRAIN_WIDTH * COMPONENTS;
 
     private final Map<BlockStateModel, Integer> singleModels = new IdentityHashMap<>();
     private final Map<List<BlockStateModelPart>, Integer> combinations = new HashMap<>();
     private final List<BlockStateModelPart> parts = new ArrayList<>();
     private final RandomSource random = RandomSource.create(0);
-    private final int[] data = new int[SCENE_CUBE_CAPACITY * SCENE_TERRAIN_WIDTH * COMPONENTS];
-    private int count;
-    private boolean changed;
+
+    private final ThreadPoolExecutor compiler = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(MAX_PENDING), Thread.ofPlatform().daemon().name("veiled-terrain-mesh").factory());
+    private final Map<List<BlockStateModelPart>, Future<Compiled>> pending = new LinkedHashMap<>();
+    private final int[] data = new int[SCENE_CUBE_CAPACITY * ROW_SIZE];
+    private final int[] leases = new int[SCENE_CUBE_CAPACITY];
+    private final long[] lastUsed = new long[SCENE_CUBE_CAPACITY];
+    private final BitSet animated = new BitSet(SCENE_CUBE_CAPACITY);
+    private final BitSet dirty = new BitSet(SCENE_CUBE_CAPACITY);
+    private long useCounter;
+    private int count, revision;
 
     int index(BlockStateModel model, long seed) {
         Class<?> type = model.getClass();
@@ -45,18 +66,63 @@ final class BakedCubeFaces {
         if (!single && type != WeightedVariants.class && type != MultiPartModel.class) return 0;
         if (single) {
             var cached = singleModels.get(model);
-            if (cached != null) return cached;
+            if (cached != null) return touch(cached);
         }
 
         random.setSeed(seed);
         parts.clear();
         model.collectParts(random, parts);
         var cached = combinations.get(parts);
-        int index = cached == null ? add() : cached;
-        if (cached == null && combinations.size() < CACHE_CAPACITY)
-            combinations.put(List.copyOf(parts), index);
-        if (single && singleModels.size() < CACHE_CAPACITY)
-            singleModels.put(model, index);
+        int index = cached == null ? request() : cached;
+        if (index >= 0 && single && singleModels.size() < CACHE_CAPACITY) singleModels.put(model, index);
+        return touch(index);
+    }
+
+    private int request() {
+        if (pending.containsKey(parts) || pending.size() >= MAX_PENDING) return -1;
+
+        var key = List.copyOf(parts);
+        var captured = capture();
+        if (captured == null) {
+            if (combinations.size() < CACHE_CAPACITY) combinations.put(key, 0);
+            return 0;
+        }
+        pending.put(key, compiler.submit(() -> compile(captured)));
+        return -1;
+    }
+
+    int publishCompleted() {
+        for (var it = pending.entrySet().iterator(); it.hasNext();) {
+            var entry = it.next();
+            if (!entry.getValue().isDone()) continue;
+            int row = freeRow();
+            if (row < 0) break;
+
+            Compiled compiled;
+            try {
+                compiled = entry.getValue().get();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while collecting completed terrain geometry", interrupted);
+            } catch (ExecutionException failed) {
+                throw new IllegalStateException("Unable to compile terrain geometry", failed.getCause());
+            }
+            int header = offset(0, SCENE_TERRAIN_HEADER);
+            compiled.row()[header + 2] = (generation(row + 1) + 1) & SCENE_CUBE_GENERATION_MASK;
+            System.arraycopy(compiled.row(), 0, data, row * ROW_SIZE, ROW_SIZE);
+            animated.set(row, compiled.animated());
+            dirty.set(row);
+            lastUsed[row] = ++useCounter;
+            if (combinations.size() == CACHE_CAPACITY) combinations.values().removeIf(value -> value == 0);
+            combinations.put(entry.getKey(), row + 1);
+            it.remove();
+            revision++;
+        }
+        return revision;
+    }
+
+    private int touch(int index) {
+        if (index > 0) lastUsed[index - 1] = ++useCounter;
         return index;
     }
 
@@ -64,48 +130,121 @@ final class BakedCubeFaces {
         return index == 0 ? 0 : data[offset(index - 1, SCENE_TERRAIN_HEADER) + 1];
     }
 
-    boolean changed() { return changed; }
-    int[] data() { return data; }
-    void uploaded() { changed = false; }
+    int tintIndex(int index) {
+        return index == 0 ? -1 : data[offset(index - 1, SCENE_TERRAIN_HEADER) + 3];
+    }
+
+    int generation(int index) {
+        return index == 0 ? 0 : data[offset(index - 1, SCENE_TERRAIN_HEADER) + 2];
+    }
+
+    boolean hasAnimatedSprite(int index) {
+        return index > 0 && animated.get(index - 1);
+    }
+
+    void pin(int index) { ++leases[index - 1]; }
+    void release(int index) { --leases[index - 1]; }
+
+    void upload(int texture) {
+        for (int first = dirty.nextSetBit(0); first >= 0;) {
+            int end = dirty.nextClearBit(first);
+            GL45C.glTextureSubImage2D(texture, 0, 0, first, SCENE_TERRAIN_WIDTH, end - first,
+                GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT,
+                Arrays.copyOfRange(data, first * ROW_SIZE, end * ROW_SIZE));
+            first = dirty.nextSetBit(end);
+        }
+        dirty.clear();
+    }
 
     void reset() {
+        pending.values().forEach(job -> job.cancel(true));
+        pending.clear();
+        compiler.purge();
         singleModels.clear();
         combinations.clear();
         parts.clear();
+        Arrays.fill(leases, 0);
+        animated.clear();
+        dirty.clear();
+        useCounter = 0;
         count = 0;
     }
 
-    private int add() {
-        if (parts.isEmpty() || parts.size() > SCENE_TERRAIN_MAX_QUADS || count == SCENE_CUBE_CAPACITY) return 0;
-        int quads = 0;
-        int cull = 0;
-        for (var part : parts) {
-            if (part.getClass() != SimpleModelWrapper.class) return 0;
-            for (var face : DIRECTIONS) {
-                var baked = part.getQuads(face);
-                if (!baked.isEmpty()) cull |= 1 << face.get3DDataValue();
-                for (var quad : baked) {
-                    if (!writeQuad(quad, face.get3DDataValue(), quads++)) return 0;
-                }
-            }
-            for (var quad : part.getQuads(null)) {
-                if (!writeQuad(quad, DIRECTIONS.length, quads++)) return 0;
-            }
-        }
-        if (quads == 0) return 0;
-        int header = offset(count, SCENE_TERRAIN_HEADER);
-        data[header] = isExactCube(quads) ? 0 : quads;
-        data[header + 1] = cull;
-        changed = true;
-        return ++count;
+    @Override
+    public void close() {
+        reset();
+        compiler.shutdownNow();
     }
 
-    private boolean writeQuad(BakedQuad quad, int cullFace, int index) {
-        var material = quad.materialInfo();
-        if (index >= SCENE_TERRAIN_MAX_QUADS || material.isTinted() || material.layer().translucent()
-                || !material.sprite().atlasLocation().equals(TextureAtlas.LOCATION_BLOCKS)) return false;
+    private record Captured(int[] row, int quads, int cull, int tintIndex, boolean cubeCandidate, boolean animated) {}
+    private record Compiled(int[] row, boolean animated) {}
 
-        int base = offset(count, SCENE_TERRAIN_HEADER + 1 + index * SCENE_TERRAIN_QUAD_TEXELS);
+    private Captured capture() {
+        if (parts.isEmpty() || parts.size() > SCENE_TERRAIN_MAX_QUADS) return null;
+        int[] row = new int[ROW_SIZE];
+        int quads = 0;
+        int cull = 0;
+        int tintIndex = -1;
+        boolean cubeCandidate = parts.size() == 1;
+        boolean usesAnimatedSprite = false;
+        for (var part : parts) {
+            if (part.getClass() != SimpleModelWrapper.class) return null;
+            for (int face = 0; face <= DIRECTIONS.length; face++) {
+                Direction direction = face < DIRECTIONS.length ? DIRECTIONS[face] : null;
+                var baked = part.getQuads(direction);
+                if (baked.isEmpty()) continue;
+                int cullFace = direction == null ? DIRECTIONS.length : direction.get3DDataValue();
+                if (direction != null) cull |= 1 << cullFace;
+                cubeCandidate &= direction != null && baked.size() == 1;
+                for (var quad : baked) {
+                    var material = quad.materialInfo();
+                    if (quads == SCENE_TERRAIN_MAX_QUADS || material.layer().translucent()
+                            || !material.sprite().atlasLocation().equals(TextureAtlas.LOCATION_BLOCKS)) return null;
+
+                    usesAnimatedSprite |= material.sprite().contents().isAnimated();
+                    int flags = cullFace;
+                    if (material.layer() == ChunkSectionLayer.CUTOUT) flags |= SCENE_TERRAIN_CUTOUT;
+                    if (material.isTinted()) {
+                        if (tintIndex >= 0 && tintIndex != material.tintIndex()) return null;
+                        tintIndex = material.tintIndex();
+                        flags |= SCENE_TERRAIN_TINTED;
+                    }
+                    cubeCandidate &= quad.direction() == direction && material.layer() == ChunkSectionLayer.SOLID;
+                    if (!writeQuad(row, quad, flags, quads++)) return null;
+                }
+            }
+        }
+        return quads == 0 ? null : new Captured(row, quads, cull, tintIndex, cubeCandidate, usesAnimatedSprite);
+    }
+
+    private static Compiled compile(Captured captured) {
+        int[] row = captured.row();
+        int header = offset(0, SCENE_TERRAIN_HEADER);
+        boolean cube = captured.cubeCandidate() && captured.quads() == DIRECTIONS.length
+            && captured.tintIndex() < 0 && isExactCube(row);
+        row[header] = cube ? 0 : captured.quads();
+        row[header + 1] = captured.cull();
+        row[header + 3] = captured.tintIndex();
+        return new Compiled(row, captured.animated());
+    }
+
+    private int freeRow() {
+        if (count < SCENE_CUBE_CAPACITY) return count++;
+        int oldest = -1;
+        for (int row = 0; row < count; ++row) {
+            if (leases[row] == 0 && (oldest < 0 || lastUsed[row] < lastUsed[oldest])) oldest = row;
+        }
+        if (oldest >= 0) {
+            // GPU uploads and draws are ordered on the render context, and only retired rows may wrap.
+            int index = oldest + 1;
+            singleModels.values().removeIf(value -> value == index);
+            combinations.values().removeIf(value -> value == index);
+        }
+        return oldest;
+    }
+
+    private static boolean writeQuad(int[] row, BakedQuad quad, int flags, int index) {
+        int base = offset(0, SCENE_TERRAIN_HEADER + 1 + index * SCENE_TERRAIN_QUAD_TEXELS);
         for (int i = 0; i < SCENE_CUBE_CORNERS; i++) {
             var point = quad.position(i);
             long uv = quad.packedUV(i);
@@ -113,35 +252,28 @@ final class BakedCubeFaces {
                     || !Float.isFinite(Float.intBitsToFloat((int) (uv >>> 32)))
                     || !Float.isFinite(Float.intBitsToFloat((int) uv))) return false;
             int vertex = base + i * 2 * COMPONENTS;
-            data[vertex] = Float.floatToRawIntBits(point.x());
-            data[vertex + 1] = Float.floatToRawIntBits(point.y());
-            data[vertex + 2] = Float.floatToRawIntBits(point.z());
-            data[vertex + COMPONENTS] = (int) (uv >>> 32);
-            data[vertex + COMPONENTS + 1] = (int) uv;
+            row[vertex] = Float.floatToRawIntBits(point.x());
+            row[vertex + 1] = Float.floatToRawIntBits(point.y());
+            row[vertex + 2] = Float.floatToRawIntBits(point.z());
+            row[vertex + COMPONENTS] = (int) (uv >>> 32);
+            row[vertex + COMPONENTS + 1] = (int) uv;
         }
-        data[base + 3] = cullFace | (material.layer() == ChunkSectionLayer.CUTOUT ? SCENE_TERRAIN_CUTOUT : 0);
+        row[base + 3] = flags;
         return true;
     }
 
-    private boolean isExactCube(int quads) {
-        if (quads != DIRECTIONS.length || parts.size() != 1) return false;
-        var part = parts.getFirst();
-        if (!part.getQuads(null).isEmpty()) return false;
+    private static boolean isExactCube(int[] row) {
         for (var face : DIRECTIONS) {
-            var faces = part.getQuads(face);
-            if (faces.size() != 1) return false;
-            var quad = faces.getFirst();
-            if (quad.direction() != face || quad.materialInfo().layer() != ChunkSectionLayer.SOLID) return false;
-
+            int quad = offset(0, SCENE_TERRAIN_HEADER + 1 + face.get3DDataValue() * SCENE_TERRAIN_QUAD_TEXELS);
             int plane = face.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
-            var normal = new Vector3f(quad.position(1)).sub(quad.position(0))
-                .cross(new Vector3f(quad.position(2)).sub(quad.position(0)));
+            var first = point(row, quad, 0);
+            var normal = point(row, quad, 1).sub(first).cross(point(row, quad, 2).sub(first));
             if (normal.dot(face.getStepX(), face.getStepY(), face.getStepZ()) <= 0.0f) return false;
 
             int seen = 0;
             int previous = -1;
             for (int i = 0; i < SCENE_CUBE_CORNERS; i++) {
-                var point = quad.position(i);
+                var point = point(row, quad, i);
                 int x = corner(point.x()), y = corner(point.y()), z = corner(point.z());
                 if ((x | y | z) < 0 || face.getAxis().choose(x, y, z) != plane) return false;
                 int a = face.getAxis() == Direction.Axis.X ? y : x;
@@ -151,27 +283,33 @@ final class BakedCubeFaces {
                     return false;
                 seen |= 1 << corner;
                 previous = corner;
-                int offset = offset(count, face.get3DDataValue() * SCENE_CUBE_CORNERS + corner);
-                long uv = quad.packedUV(i);
-                data[offset] = (int) (uv >>> 32);
-                data[offset + 1] = (int) uv;
+                int offset = offset(0, face.get3DDataValue() * SCENE_CUBE_CORNERS + corner);
+                int uv = quad + i * 2 * COMPONENTS + COMPONENTS;
+                row[offset] = row[uv];
+                row[offset + 1] = row[uv + 1];
             }
-            int base = offset(count, face.get3DDataValue() * SCENE_CUBE_CORNERS);
+            int base = offset(0, face.get3DDataValue() * SCENE_CUBE_CORNERS);
             for (int channel = 0; channel < 2; channel++) {
-                float difference = uv(base, 0, channel) + uv(base, 3, channel)
-                    - uv(base, 1, channel) - uv(base, 2, channel);
+                float difference = uv(row, base, 0, channel) + uv(row, base, 3, channel)
+                    - uv(row, base, 1, channel) - uv(row, base, 2, channel);
                 if (!Float.isFinite(difference) || Math.abs(difference) > 1e-5f) return false;
             }
         }
         return true;
     }
 
+    private static Vector3f point(int[] row, int quad, int vertex) {
+        int offset = quad + vertex * 2 * COMPONENTS;
+        return new Vector3f(Float.intBitsToFloat(row[offset]), Float.intBitsToFloat(row[offset + 1]),
+            Float.intBitsToFloat(row[offset + 2]));
+    }
+
     private static int offset(int row, int texel) {
         return (row * SCENE_TERRAIN_WIDTH + texel) * COMPONENTS;
     }
 
-    private float uv(int base, int corner, int channel) {
-        return Float.intBitsToFloat(data[base + corner * COMPONENTS + channel]);
+    private static float uv(int[] row, int base, int corner, int channel) {
+        return Float.intBitsToFloat(row[base + corner * COMPONENTS + channel]);
     }
 
     private static boolean unit(float value) {

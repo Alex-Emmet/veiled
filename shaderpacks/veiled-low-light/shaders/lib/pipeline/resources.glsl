@@ -7,7 +7,7 @@ const int RG16F = 0x822F;
 const int R16F = 0x822D;
 
 const int colortex0Format = RGBA16F;
-#if defined(DARK_ADAPTATION) || defined(VISUAL_PERSISTENCE)
+#if defined(DARK_ADAPTATION) || defined(VEILED_PERSISTENCE_ACTIVE)
 const int colortex4Format = RGBA32F;
 const bool colortex4Clear = false;
 #endif
@@ -22,7 +22,7 @@ const int colortex22Format = RGBA16F;
 const int colortex23Format = RGBA16F;
 #endif
 #endif
-#ifdef VISUAL_PERSISTENCE
+#ifdef VEILED_PERSISTENCE_ACTIVE
 const int colortex6Format = RG16F;
 const bool colortex6Clear = false;
 #endif
@@ -39,6 +39,10 @@ const int colortex8Format = R16F;
 #ifdef VEILED_VISIBLE_CLOUDS
 const int colortex12Format = RGBA16F;
 const int colortex13Format = RGBA32F;
+#ifdef VEILED_TAA_ACTIVE
+const bool colortex12Clear = false;
+const bool colortex13Clear = false;
+#endif
 #endif
 #if defined(VEILED_FOG) || defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE)
 const int colortex14Format = RGBA16F;

@@ -75,8 +75,9 @@ function directIrradiance(rays, overflow = false) {
 }
 
 function compose(fallback, direct, secondary, converged, weight, ambient) {
-    if (!direct.complete || !converged) return fallback + ambient;
-    return fallback * (1 - weight) + (direct.irradiance + Math.PI * secondary) * weight + ambient;
+    if (!direct.complete) return fallback + ambient;
+    const indirectIrradiance = converged ? Math.PI * secondary : 0;
+    return fallback * (1 - weight) + (direct.irradiance + indirectIrradiance) * weight + ambient;
 }
 
 const openRay = { complete: true, energy: 4, transmission: 0.5 };
@@ -94,12 +95,12 @@ test('transition endpoints select exactly one local-light solution', () => {
     assert.equal(compose(16, direct, 1, true, 1, 3), 2 + Math.PI + 3);
 });
 
-test('an incomplete ray, overflow or unconverged field selects immediate fallback', () => {
+test('incomplete queries fall back and uncertified secondary leaves direct lighting intact', () => {
     const incomplete = directIrradiance([openRay, { complete: false }]);
     assert.equal(incomplete.irradiance, 0);
     assert.equal(compose(5, incomplete, 10, true, 1, 2), 7);
     assert.equal(compose(5, directIrradiance([openRay], true), 10, true, 1, 2), 7);
-    assert.equal(compose(5, directIrradiance([openRay]), 10, false, 1, 2), 7);
+    assert.equal(compose(5, directIrradiance([openRay]), 10, false, 1, 2), 4);
 });
 
 function injection(descriptor, irradiance) {
@@ -114,16 +115,77 @@ test('only illuminated nonemissive reflecting faces seed the secondary field', (
     assert.ok(injection(select('minecraft:stone'), 3).every(channel => channel > 0));
 });
 
-function register(cells) {
-    const count = cells.length;
-    return { count, slots: count <= 8 ? [...cells].sort((a, b) => a - b) : [] };
+test('packed source bins retain every source across a negative world origin', () => {
+    const contract = read('lib/pipeline/generated_contract.glsl');
+    const size = Number(contract.match(/#define VEILED_LPV_LIGHT_BIN_SIZE (\d+)u/)[1]);
+    const wordCount = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_WORDS (\d+)u/)[1]);
+
+    const offset = [-9, -17, -33].map(coordinate => coordinate & (size - 1));
+    const bin = [2, 1, 3];
+    const toCell = index => [
+        index % size,
+        Math.floor(index / size) % size,
+        Math.floor(index / (size * size))
+    ].map((axis, i) => bin[i] * size + axis - offset[i]);
+
+    const words = new Uint32Array(wordCount);
+    for (let index = 0; index < size ** 3; index++) {
+        const [x, y, z] = toCell(index).map((axis, i) => (axis + offset[i]) & (size - 1));
+        const bit = x + size * (y + size * z);
+        assert.equal(bit, index);
+        words[bit >>> 5] |= 1 << (bit & 31);
+    }
+
+    assert.equal(words.length * 32, size ** 3);
+    assert.ok(words.every(word => word === 0xffffffff));
+    const decoded = new Set();
+    for (let index = 0; index < words.length * 32; index++) {
+        if (words[index >>> 5] & (1 << (index & 31))) decoded.add(toCell(index).join(','));
+    }
+    assert.equal(decoded.size, size ** 3);
+});
+
+function halfPositive(value) {
+    if (value === 0) return 0;
+    const step = 2 ** Math.max(-24, Math.floor(Math.log2(value)) - 10);
+    const scaled = value / step;
+    const integral = Math.floor(scaled);
+    const fraction = scaled - integral;
+    return (integral + Number(fraction > 0.5 || (fraction === 0.5 && (integral & 1)))) * step;
 }
 
-test('source registration keeps the full count and sorts complete bins independent of iteration count', () => {
-    const source = register([6, 2, 8]);
-    assert.deepEqual(source, register([8, 6, 2]));
-    for (let step = 0; step < 5; step++) assert.deepEqual(source, { count: 3, slots: [2, 6, 8] });
-    assert.deepEqual(register([1, 2, 3, 4, 5, 6, 7, 8, 9]), { count: 9, slots: [] });
+test('FP32 storage meets the irradiance bound where the FP16 fixed point stalls', () => {
+    const f32 = Math.fround;
+    const seed = halfPositive(0.0307);
+    const q = f32(0.85);
+    const k = f32(q / 6);
+    const budget = 0.0002;
+    const iterate = field => [f32(seed + f32(k * field[1])), f32(k * field[0])];
+
+    function fixedPoint(store) {
+        let field = [0, 0];
+        for (let step = 0; step < 100; step++) {
+            const next = iterate(field).map(store);
+            if (next.every((value, i) => value === field[i])) return next;
+            field = next;
+        }
+        assert.fail('Failed to reach a storage fixed point');
+    }
+
+    const maxDelta = (a, b) => Math.max(...a.map((value, i) => Math.abs(value - b[i])));
+    const half = fixedPoint(halfPositive);
+    assert.equal(maxDelta(iterate(half).map(halfPositive), half), 0);
+    assert.ok(Math.PI * maxDelta(iterate(half), half) / (1 - q) > budget);
+
+    const full = fixedPoint(f32);
+    const residual = maxDelta([seed + k * full[1], k * full[0]], full);
+    const errorBound = residual / (1 - q);
+    const exact = [seed / (1 - k * k), k * seed / (1 - k * k)];
+    assert.ok(maxDelta(exact, full) <= errorBound);
+    assert.ok(Math.PI * errorBound <= budget);
+    for (const name of ['Seed', 'A', 'B']) {
+        assert.match(read('shaders.properties'), new RegExp(`image.veiledSecondary${name}=\\S+ rgba rgba32f float `));
+    }
 });
 
 test('the connected secondary operator obeys its residual bound and closed boundary', () => {

@@ -47,11 +47,28 @@ abstract class IrisLpvOptionMixin {
             ? veiled$lpvFailure(parsed) : null;
         boolean blending = bridgeFailure == null
             && FeatureFlags.PER_BUFFER_BLENDING.isUsable();
-        String directFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS"))
-            ? veiled$directFailure() : null;
-        var decision = RendererOptionPolicy.resolve(requested, bridgeFailure, lpvFailure, blending, directFailure);
-        LogUtils.getLogger().info("Veiled shader pack {}: disabled requested options {}", identity, decision.disabled());
+        String directFailure = bridgeFailure == null && lpvFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"))
+                && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS"))
+            ? veiled$directFailure(parsed) : null;
+        boolean actorsRequested = Boolean.TRUE.equals(requested.get("VEILED_ACTOR_SHADOWS"))
+            || Boolean.TRUE.equals(requested.get("VEILED_REFLECTIONS"));
+        String actorFailure = bridgeFailure == null && actorsRequested ? veiled$actorFailure() : null;
+        String reflectionFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_REFLECTIONS"))
+                && "0".equals(parsed.getOptionValues().getStringValueOrDefault("REFLECTION_DEPTH"))
+            ? "reflection depth is zero" : actorFailure;
+        String coloredCelestialFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_COLORED_CELESTIAL_SHADOWS"))
+            ? veiled$coloredCelestialFailure(requested) : null;
+
+        var decision = RendererOptionPolicy.resolve(requested, bridgeFailure, lpvFailure, blending, directFailure,
+            actorFailure, reflectionFailure, coloredCelestialFailure);
+        LogUtils.getLogger().info("Veiled shader pack {}: requested {}, effective {}, disabled {}", identity,
+            veiled$enabledOptions(decision.requested()), veiled$enabledOptions(decision.effective()), decision.disabled());
         if (!decision.disabled().isEmpty()) arguments.set(1, decision.apply(overrides));
+    }
+
+    @Unique
+    private static java.util.List<String> veiled$enabledOptions(Map<String, Boolean> options) {
+        return options.entrySet().stream().filter(Map.Entry::getValue).map(Map.Entry::getKey).sorted().toList();
     }
 
     @Unique
@@ -78,10 +95,35 @@ abstract class IrisLpvOptionMixin {
     }
 
     @Unique
-    private static String veiled$directFailure() {
+    private static String veiled$actorFailure() {
+        int meshHeight = 1 + RendererContract.SCENE_ACTOR_BOUNDS + RendererContract.SCENE_ACTOR_TRIANGLES;
+        int maximum = GL43C.glGetInteger(GL43C.GL_MAX_TEXTURE_SIZE);
+        return maximum < Math.max(meshHeight, RendererContract.SCENE_ACTOR_ATLAS_SIZE)
+            ? "insufficient OpenGL texture size for the actor scene" : null;
+    }
+
+    @Unique
+    private static String veiled$coloredCelestialFailure(Map<String, Boolean> requested) {
+        if (!Boolean.TRUE.equals(requested.get("DIRECTIONAL_LIGHTING"))
+                || !Boolean.TRUE.equals(requested.get("VEILED_CELESTIAL_SHADOWS"))) {
+            return "colored transmission requires celestial shadows";
+        }
+        if (!GL.getCapabilities().OpenGL42 || !FeatureFlags.CUSTOM_IMAGES.isUsable()
+                || GL43C.glGetInteger(GL43C.GL_MAX_FRAGMENT_IMAGE_UNIFORMS) < 1
+                || GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < RendererContract.CELESTIAL_SHADOW_RESOLUTION) {
+            return "insufficient OpenGL image support for colored celestial shadows";
+        }
+        return null;
+    }
+
+    @Unique
+    private static String veiled$directFailure(ShaderPackOptions parsed) {
         if (!GL.getCapabilities().OpenGL45) return "optical texture upload requires OpenGL 4.5";
-        if (GL43C.glGetInteger(GL43C.GL_MAX_TEXTURE_IMAGE_UNITS) < 24
+        int size = Integer.parseInt(parsed.getOptionValues().getStringValueOrDefault("LPV_SIZE"));
+        if (GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < size + RendererContract.SCENE_TILE_SIZE
+                || GL43C.glGetInteger(GL43C.GL_MAX_TEXTURE_IMAGE_UNITS) < 24
                 || GL43C.glGetInteger(GL43C.GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS) < 16
+                || GL43C.glGetInteger(GL43C.GL_MAX_COMPUTE_IMAGE_UNIFORMS) < 7
                 || GL43C.glGetInteger(GL43C.GL_MAX_COMBINED_IMAGE_UNIFORMS) < 8
                 || GL43C.glGetInteger(GL43C.GL_MAX_IMAGE_UNITS) < 8) {
             return "insufficient OpenGL limits for direct lighting";

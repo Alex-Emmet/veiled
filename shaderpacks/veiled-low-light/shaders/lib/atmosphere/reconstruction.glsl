@@ -1,6 +1,8 @@
 #include "/lib/atmosphere/sampling.glsl"
 
-#define ATMOSPHERE_DEPTH_TOLERANCE 0.015
+const float atmosphereDepthTolerance = 0.015;
+const float minimumAtmosphereSupport = 0.55;
+const float minimumAtmosphereConfidence = 0.70;
 
 bool finiteAtmosphereValue(vec4 value) {
     return !any(isnan(value)) && !any(isinf(value));
@@ -9,21 +11,30 @@ bool finiteAtmosphereValue(vec4 value) {
 bool reconstructAtmosphere(
     sampler2D contributionBuffer,
     sampler2D guideBuffer,
-    ivec2 fullPixel,
-    vec2 expectedGuide,
+    AtmosphereEndpoint endpoint,
     out vec4 contribution,
-    out float auxiliary
+    out float auxiliary,
+    out float support
 ) {
     ivec2 fullExtent = textureSize(ATMOSPHERE_DEPTH, 0);
     ivec2 lowExtent = textureSize(contributionBuffer, 0);
+    ivec2 fullPixel = endpoint.pixel;
+    vec2 expectedGuide = endpoint.guide;
     contribution = vec4(0.0);
     auxiliary = 0.0;
+    support = 0.0;
 
     if (any(isnan(expectedGuide)) || any(isinf(expectedGuide))
             || any(lessThan(fullPixel, ivec2(0)))
             || any(greaterThanEqual(fullPixel, fullExtent))
             || !atmosphereSamplingFits(fullExtent, lowExtent)
             || any(notEqual(textureSize(guideBuffer, 0), lowExtent))) return false;
+
+#ifdef VEILED_GATHER_LAYERED_CLOUD
+    if (any(notEqual(textureSize(colortex13, 0), lowExtent))) return false;
+    vec2 cloudDepthRange = vec2(1e30, 0.0);
+    bool clearTap = false;
+#endif
 
     AtmosphereAxis ax = atmosphereAxis(fullPixel.x, fullExtent.x, lowExtent.x);
     AtmosphereAxis ay = atmosphereAxis(fullPixel.y, fullExtent.y, lowExtent.y);
@@ -42,21 +53,43 @@ bool reconstructAtmosphere(
             );
             vec4 guide = texelFetch(guideBuffer, samplePixel, 0);
             if (!finiteAtmosphereValue(guide) || guide.w < 0.5
-                    || abs(guide.y - expectedGuide.y) > 0.5) return false;
+                    || abs(guide.y - expectedGuide.y) > 0.5) continue;
 
-            if (expectedGuide.y < 0.5
-                    && abs(guide.x - expectedGuide.x)
-                        > ATMOSPHERE_DEPTH_TOLERANCE) return false;
+            float depthError = expectedGuide.y < 0.5 ? abs(guide.x - expectedGuide.x) : 0.0;
+            if (depthError > atmosphereDepthTolerance) continue;
 
             vec4 tap = texelFetch(contributionBuffer, samplePixel, 0);
-            if (!finiteAtmosphereValue(tap)) return false;
+            if (!finiteAtmosphereValue(tap)) continue;
+
+#ifdef VEILED_GATHER_LAYERED_CLOUD
+            vec4 cloudGuide = texelFetch(colortex13, samplePixel, 0);
+            if (!finiteAtmosphereValue(cloudGuide) || cloudGuide.w < 0.5
+                    || any(notEqual(cloudGuide.xy, guide.xy))
+                    || tap.a < 0.0 || tap.a > 1.0) continue;
+
+            if (tap.a > 0.0) {
+                if (cloudGuide.z < 0.0 || cloudGuide.z > endpoint.distanceAlongRay) continue;
+                float logCloudDepth = log2(1.0 + cloudGuide.z);
+                cloudDepthRange.x = min(cloudDepthRange.x, logCloudDepth);
+                cloudDepthRange.y = max(cloudDepthRange.y, logCloudDepth);
+            } else {
+                clearTap = true;
+            }
+#endif
+
+            support += weight;
+            weight *= 1.0 - 0.5 * (depthError / atmosphereDepthTolerance);
             contribution += weight * tap;
             auxiliary += weight * guide.z;
             totalWeight += weight;
         }
     }
 
-    if (totalWeight <= 0.0) return false;
+    if (support < minimumAtmosphereSupport || totalWeight < minimumAtmosphereConfidence * support) return false;
+#ifdef VEILED_GATHER_LAYERED_CLOUD
+    bool cloudyTap = cloudDepthRange.y >= cloudDepthRange.x;
+    if (cloudyTap && (clearTap || cloudDepthRange.y - cloudDepthRange.x > 0.16)) return false;
+#endif
     contribution /= totalWeight;
     auxiliary /= totalWeight;
     return true;

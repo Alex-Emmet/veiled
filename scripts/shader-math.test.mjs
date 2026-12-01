@@ -224,10 +224,114 @@ test('cloud composition matches independent near and far medium segments', () =>
             nearRadiance + nearTransmission * (opacity * cloudRadiance
                 + through * (farRadiance + farTransmission * background)));
     }
+});
 
-    // Empty neighboring samples contribute neither opacity nor distance moment.
-    const cloudWeight = 0.3;
-    const cloudOpacity = 0.5;
-    const cloudDistance = 120;
-    near((cloudWeight * cloudOpacity * cloudDistance) / (cloudWeight * cloudOpacity), cloudDistance);
+test('joint atmosphere splits extinction-weighted scattering and retains signed shafts', () => {
+    const extinction = 0.2;
+    const intervals = [[0, 3, 0.7, -0.02], [3, 8, 0.4, -0.09]];
+    const transmission = distance => Math.exp(-extinction * distance);
+    for (const prefix of [0, 1, 3, 5, 8]) {
+        let radiance = 0;
+        let signedShaft = 0;
+        let fullShaft = 0;
+        let referenceRadiance = 0;
+        for (const [start, end, source, shaft] of intervals) {
+            const remaining = transmission(start);
+            const next = transmission(end);
+            const fraction = Math.max(remaining - Math.max(next, transmission(prefix)), 0);
+            radiance += fraction * source;
+            signedShaft += fraction * shaft;
+            fullShaft += (remaining - next) * shaft;
+
+            const prefixLength = Math.max(Math.min(prefix, end) - start, 0);
+            referenceRadiance += remaining * -Math.expm1(-extinction * prefixLength) * source;
+        }
+        near(radiance, referenceRadiance);
+        for (const opacity of [0, 0.25, 1]) {
+            const insertedShaft = (1 - opacity) * fullShaft + opacity * signedShaft;
+            assert.ok(insertedShaft <= 0);
+            if (opacity === 0) near(insertedShaft, fullShaft);
+            if (opacity === 1) near(insertedShaft, signedShaft);
+        }
+    }
+});
+
+test('constant-source absorption is accurate for optically thin air', () => {
+    const f32 = Math.fround;
+    const depths = [0, ...Array.from({ length: 401 }, (_, i) => 10 ** (-10 + 0.03 * i))];
+    for (const referenceDepth of depths) {
+        const depth = f32(referenceDepth);
+        const absorbed = depth < 1e-3
+            ? f32(depth * f32(1 - f32(depth * f32(0.5 - f32(depth / 6)))))
+            : f32(1 - f32(Math.exp(-depth)));
+        const exact = -Math.expm1(-referenceDepth);
+        assert.ok(Math.abs(absorbed - exact) <= 4e-5 * exact, `depth ${referenceDepth}: ${absorbed} != ${exact}`);
+    }
+});
+
+test('incompatible depth taps do not contaminate the signed shaft reconstruction', () => {
+    const reconstruct = taps => {
+        let support = 0;
+        let total = 0;
+        let value = 0;
+        for (const [kernelWeight, depthError, sameClass, shaft] of taps) {
+            if (!sameClass || depthError > 0.015) continue;
+
+            support += kernelWeight;
+            const weight = kernelWeight * (1 - 0.5 * (depthError / 0.015));
+            total += weight;
+            value += weight * shaft;
+        }
+        return support >= 0.55 && total >= 0.70 * support ? value / total : null;
+    };
+
+    near(reconstruct([[0.60, 0.002, true, -0.2], [0.40, 0.02, true, 10]]), -0.2);
+    assert.equal(reconstruct([[0.5, 0, true, -0.2], [0.5, 0, false, 10]]), null);
+    assert.equal(reconstruct([[1, 0.014, true, -0.2]]), null);
+});
+
+test('large-origin camera displacement and cloud drift preserve relative coordinates', () => {
+    const currentCamera = 29_999_999.125;
+    const previousCamera = 29_999_999.375;
+    assert.equal(Math.fround(currentCamera) - Math.fround(previousCamera), 0);
+    near(Math.fround(currentCamera - previousCamera), -0.25);
+
+    const period = 768;
+    const drift = (day, time) => (day % period) * 720 % period + time * 0.03;
+    const currentDrift = drift(2, 0);
+    const previousDrift = drift(1, 23999);
+    const difference = currentDrift - previousDrift;
+    const wrapped = difference - Math.round(difference / period) * period;
+    near(wrapped, 0.03);
+
+    const visiblePoint = 14.5;
+    const previousPoint = visiblePoint + (currentCamera - previousCamera) + wrapped;
+    const wrap = value => (value % period + period) % period;
+    near(wrap(visiblePoint + currentCamera + currentDrift),
+        wrap(previousPoint + previousCamera + previousDrift));
+});
+
+test('bare-hand motion projects the previous arm pose in HUD space', () => {
+    const localPoint = [0.14, 0.06, -0.07];
+    const currentPoseOffset = [0.31, -0.23, -0.46];
+    const previousPoseOffset = [0.29, -0.20, -0.50];
+    const currentView = add(localPoint, currentPoseOffset);
+    const previousView = add(currentView, subtract(previousPoseOffset, currentPoseOffset));
+    const previousHudProjection = [0.72, 1.28];
+    const previousJitter = [-0.0001, 0.0002];
+
+    const cameraUv = ([x, y, z]) => [0.5 + 0.5 * x / -z, 0.5 + 0.5 * y / -z];
+    const hudUv = ([x, y, z]) => add(
+        [x, y].map((value, i) => 0.5 + 0.5 * previousHudProjection[i] * value / -z),
+        previousJitter
+    );
+    const expected = hudUv(add(localPoint, previousPoseOffset));
+    hudUv(previousView).forEach((value, axis) => near(value, expected[axis]));
+    assert.notDeepEqual(cameraUv(previousView), expected);
+
+    for (const [x, y] of [[0, 0], [512, 291], [1023, 1023]]) {
+        const metadata = Math.fround(-2 - (x + (y << 10)));
+        const decoded = -2 - metadata;
+        assert.deepEqual([decoded & 1023, decoded >>> 10], [x, y]);
+    }
 });

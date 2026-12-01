@@ -7,6 +7,18 @@ struct FogResult {
     float signedShaft;
 };
 
+struct JointFog {
+    FogResult toCloud;
+    FogResult toEnd;
+};
+
+float absorbedFraction(float opticalDepth) {
+    if (opticalDepth < 1e-3) {
+        return opticalDepth * (1.0 - opticalDepth * (0.5 - opticalDepth / 6.0));
+    }
+    return 1.0 - exp(-opticalDepth);
+}
+
 FogResult clearFog() {
     return FogResult(vec3(0.0), 1.0, 0.0);
 }

@@ -1,14 +1,22 @@
 package net.methanium.veiled.mixin.client.atmosphere;
 
 import com.google.common.collect.ImmutableSet;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.Set;
 import java.util.function.Supplier;
 import net.irisshaders.iris.gl.image.GlImage;
 import net.irisshaders.iris.gl.image.ImageHolder;
 import net.irisshaders.iris.gl.sampler.SamplerHolder;
+import net.irisshaders.iris.mixin.LevelRendererAccessor;
+import net.irisshaders.iris.pipeline.CompositeRenderer;
 import net.irisshaders.iris.shaderpack.ShaderPack;
+import net.irisshaders.iris.shadows.ShadowRenderer;
+import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
+import net.minecraft.client.Camera;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -23,9 +31,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class IrisOpticalSceneMixin {
     @Shadow @Final private ShaderPack pack;
     @Shadow @Final private Set<GlImage> customImages;
+    @Shadow @Final private CompositeRenderer beginRenderer;
+    @Shadow @Final private CompositeRenderer prepareRenderer;
+    @Shadow @Final private CompositeRenderer deferredRenderer;
     @Unique private boolean veiled$initialized;
     @Unique private boolean veiled$usesActorSamplers;
     @Unique private IrisOpticalScene veiled$scene;
+    @Unique private ShaderGpuTimings veiled$timings;
 
     @Inject(method = "addGbufferOrShadowSamplers", at = @At("RETURN"))
     private void veiled$attachActorSamplers(SamplerHolder samplers, ImageHolder images,
@@ -48,19 +60,53 @@ abstract class IrisOpticalSceneMixin {
         if (!veiled$initialized) {
             veiled$initialized = true;
             var options = pack.getShaderPackOptions();
-            if (VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST
-                    && options.getOptionSet().isBooleanOption("VEILED_DIRECT_BLOCK_LIGHTS")
-                    && options.getOptionValues().getBooleanValueOrDefault("VEILED_DIRECT_BLOCK_LIGHTS")) {
+            var effective = options.getOptionValues();
+            boolean host = VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST;
+            if (host) veiled$timings = ShaderGpuTimings.create();
+            if (host && options.getOptionSet().isBooleanOption("VEILED_DIRECT_BLOCK_LIGHTS")
+                    && effective.getBooleanValueOrDefault("VEILED_DIRECT_BLOCK_LIGHTS")) {
+                boolean actors = veiled$usesActorSamplers
+                    && (effective.getBooleanValueOrDefault("VEILED_ACTOR_SHADOWS")
+                        || effective.getBooleanValueOrDefault("VEILED_REFLECTIONS"));
                 veiled$scene = new IrisOpticalScene(customImages,
-                    Integer.parseInt(options.getOptionValues().getStringValueOrDefault("LPV_SIZE")), veiled$usesActorSamplers);
+                    Integer.parseInt(effective.getStringValueOrDefault("LPV_SIZE")), actors);
             }
         }
-        if (veiled$scene != null) veiled$scene.publish();
+        if (veiled$timings != null) veiled$timings.beginFrame();
+        if (veiled$scene != null) {
+            boolean measure = veiled$timings != null && veiled$timings.sampleFrame();
+            long start = measure ? System.nanoTime() : 0;
+            veiled$scene.publish();
+            if (measure) veiled$timings.recordCpu("optical scene", System.nanoTime() - start);
+        }
+    }
+
+    @WrapOperation(method = {"beginLevelRendering", "renderShadows", "beginTranslucents", "finalizeLevelRendering"},
+        at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/pipeline/CompositeRenderer;renderAll()V"))
+    private void veiled$timeComposite(CompositeRenderer renderer, Operation<Void> render) {
+        if (veiled$timings == null) {
+            render.call(renderer);
+            return;
+        }
+
+        String stage = renderer == beginRenderer ? "begin" : renderer == prepareRenderer ? "prepare"
+            : renderer == deferredRenderer ? "deferred" : "composite";
+        veiled$timings.measure(stage, () -> render.call(renderer));
+    }
+
+    @WrapOperation(method = "renderShadows", at = @At(value = "INVOKE",
+        target = "Lnet/irisshaders/iris/shadows/ShadowRenderer;renderShadows(Lnet/irisshaders/iris/mixin/LevelRendererAccessor;Lnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V"))
+    private void veiled$timeShadows(ShadowRenderer renderer, LevelRendererAccessor levelRenderer, Camera camera,
+            CameraRenderState state, Operation<Void> render) {
+        if (veiled$timings == null) render.call(renderer, levelRenderer, camera, state);
+        else veiled$timings.measure("shadows", () -> render.call(renderer, levelRenderer, camera, state));
     }
 
     @Inject(method = "destroy", at = @At("HEAD"))
     private void veiled$dropOpticalScene(CallbackInfo callback) {
         if (veiled$scene != null) veiled$scene.close();
         veiled$scene = null;
+        if (veiled$timings != null) veiled$timings.close();
+        veiled$timings = null;
     }
 }

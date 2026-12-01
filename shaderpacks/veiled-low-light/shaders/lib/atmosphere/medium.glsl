@@ -21,20 +21,22 @@ float mediumEndpointTransmittance(AtmosphereEndpoint endpoint) {
     return isImmersed() ? immersionTransmittance(endpoint.pointView) : 1.0;
 }
 
-FogResult integrateMedium(AtmosphereEndpoint endpoint) {
+JointFog integrateMedium(AtmosphereEndpoint endpoint, float cloudDistance) {
     if (isEyeInWater == 0) {
 #ifdef VEILED_FOG
-        return integrateFog(endpoint, fogExtinction());
-#else
-        return clearFog();
+        return integrateFog(endpoint, fogExtinction(), cloudDistance);
 #endif
     }
+    FogResult fog = clearFog();
     if (isImmersed()) {
-        float transmission = immersionTransmittance(endpoint.pointView);
-        vec3 source = toLinear(fogColor);
-        return FogResult(source * (1.0 - transmission), transmission, 0.0);
+        fog.transmittance = immersionTransmittance(endpoint.pointView);
+        fog.radiance = toLinear(fogColor) * (1.0 - fog.transmittance);
     }
-    return clearFog();
+    return JointFog(clearFog(), fog);
+}
+
+FogResult integrateMedium(AtmosphereEndpoint endpoint) {
+    return integrateMedium(endpoint, 0.0).toEnd;
 }
 
 #endif

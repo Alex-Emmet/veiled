@@ -4,18 +4,18 @@
 #include "/lib/shadow/filter.glsl"
 #include "/lib/shadow/bias.glsl"
 
-float celestialMapVisibility(vec3 position, vec3 normal, vec3 light, vec3 raster,
+vec3 celestialMapVisibility(vec3 position, vec3 normal, vec3 light, vec3 raster,
         vec3 dx, vec3 dy, vec3 shadowDx, vec3 shadowDy, vec3 center, bool fullCube,
         float phase, out bool gradientValid, out vec3 biasDebug) {
     biasDebug = vec3(0.0);
     vec2 gradient;
     gradientValid = shadowReceiverGradient(shadowDx, shadowDy, gradient);
     float facing = clamp(dot(normal, light), 0.0, 1.0);
-    if (facing <= 0.0) return 1.0;
+    if (facing <= 0.0) return vec3(1.0);
 
     float texel = shadowWorldTexel(raster.xy);
     float coverage = shadowCasterCoverage(position);
-    if (texel <= 0.0 || coverage <= 0.0) return 1.0;
+    if (texel <= 0.0 || coverage <= 0.0) return vec3(1.0);
 
     float normalOffset = texel * SHADOW_NORMAL_BIAS_TEXELS * sqrt(1.0 - facing * facing);
     float lightOffset = texel * SHADOW_LIGHT_BIAS_TEXELS;
@@ -29,7 +29,7 @@ float celestialMapVisibility(vec3 position, vec3 normal, vec3 light, vec3 raster
         anchor += inset;
         biasDebug.z = length(inset.xy * vec2(textureSize(shadowtex0, 0))) / 0.35;
     }
-    return mix(1.0, filterShadow(anchor, gradient, gradientValid, facing, phase), coverage);
+    return mix(vec3(1.0), filterShadow(anchor, gradient, gradientValid, facing, phase, texel), coverage);
 }
 
 #endif

@@ -1,20 +1,29 @@
 #include "/lib/pipeline/depth.glsl"
+#include "/lib/atmosphere.glsl"
 
-uniform mat4 gbufferModelViewInverse;
 uniform mat4 gbufferPreviousModelView;
 uniform mat4 gbufferPreviousProjection;
-uniform vec3 cameraPosition;
-uniform vec3 previousCameraPosition;
+uniform vec4 veiledCameraDelta;
+
+bool historyUv(vec4 clip, vec2 previousJitter, out vec2 previousUv) {
+    if (!finiteVector(clip) || clip.w <= 0.0) return false;
+
+    previousUv = clip.xy / clip.w * 0.5 + 0.5 + previousJitter;
+    return all(greaterThanEqual(previousUv, vec2(0.0))) && all(lessThan(previousUv, vec2(1.0)));
+}
 
 bool reprojectStaticSurface(vec3 currentView, vec2 previousJitter,
         out vec2 previousUv, out float previousDepth) {
-    vec4 relative = gbufferModelViewInverse * vec4(currentView, 1.0);
-    relative.xyz += cameraPosition - previousCameraPosition;
-    vec4 oldView = gbufferPreviousModelView * relative;
-    vec4 oldClip = gbufferPreviousProjection * oldView;
-    if (!finiteVector(oldClip) || oldClip.w <= 0.0 || -oldView.z <= 0.0) return false;
+    if (veiledCameraDelta.w != 1.0) return false;
 
-    previousUv = oldClip.xy / oldClip.w * 0.5 + 0.5 + previousJitter;
+    vec4 relative = gbufferModelViewInverse * vec4(currentView, 1.0);
+    relative.xyz += veiledCameraDelta.xyz;
+    vec4 oldView = gbufferPreviousModelView * relative;
     previousDepth = -oldView.z;
-    return all(greaterThan(previousUv, vec2(0.0))) && all(lessThan(previousUv, vec2(1.0)));
+    return previousDepth > 0.0 && historyUv(gbufferPreviousProjection * oldView, previousJitter, previousUv);
+}
+
+bool reprojectSky(vec3 worldDirection, vec2 previousJitter, out vec2 previousUv) {
+    vec3 oldView = mat3(gbufferPreviousModelView) * worldDirection;
+    return historyUv(gbufferPreviousProjection * vec4(oldView, 0.0), previousJitter, previousUv);
 }

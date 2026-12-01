@@ -10,18 +10,26 @@ if (!(contract.schemaVersion instanceof Integer) || contract.schemaVersion != 1 
         !(contract.rendererAbi instanceof Integer) || contract.rendererAbi <= 0) {
     throw new GradleException('Unsupported renderer contract schema or ABI')
 }
+if (!(contract.sourceBinSize instanceof Integer)) {
+    throw new GradleException('Missing or invalid LPV source bin size')
+}
+int binSize = contract.sourceBinSize
+if (binSize <= 0 || (binSize & (binSize - 1)) != 0 || (binSize * binSize * binSize) % 32 != 0) {
+    throw new GradleException('Invalid LPV source bin size')
+}
 if (!(contract.volumeSizes instanceof List) || !contract.volumeSizes ||
-        contract.volumeSizes.any { !(it instanceof Integer) || it <= 0 || it % 4 != 0 } ||
+        contract.volumeSizes.any { !(it instanceof Integer) || it <= 0 || it % binSize != 0 } ||
         contract.volumeSizes.toSet().size() != contract.volumeSizes.size()) {
     throw new GradleException('Invalid LPV volume sizes')
 }
 if (contract.shadowFilterQualities != [0, 1, 2]) {
     throw new GradleException('Unsupported shadow filter quality tiers')
 }
-['reflectionDepth': (0..4).toList(), 'reflectionWork': [32, 64, 96, 128, 192]].each { option, ceiling ->
+['reflectionDepth': (0..4).toList(), 'reflectionWork': [32, 64, 96, 128, 192],
+    'actorShadowWork': [32, 64, 96, 128, 192]].each { option, ceiling ->
     Map settings = contract[option]
     if (settings == null || settings.allowed != ceiling || !ceiling.contains(settings.value)) {
-        throw new GradleException("Invalid reflection limits: ${option}")
+        throw new GradleException("Invalid trace limits: ${option}")
     }
 }
 if (!(contract.booleanDefaults instanceof Map) || !contract.booleanDefaults ||
@@ -36,12 +44,13 @@ if (!(contract.profiles instanceof Map) || !contract.profiles) {
 
 ext.veiledRendererContract = [
     file: contractFile, flavor: flavor, schema: contract.schemaVersion, abi: contract.rendererAbi,
-    defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes,
+    defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes, sourceBinSize: binSize,
     numericOptions: [
         LPV_SIZE: [value: contract.volumeSizes.first(), allowed: contract.volumeSizes],
         SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities],
         REFLECTION_DEPTH: contract.reflectionDepth,
-        REFLECTION_WORK: contract.reflectionWork
+        REFLECTION_WORK: contract.reflectionWork,
+        ACTOR_SHADOW_WORK: contract.actorShadowWork
     ],
     profiles: contract.profiles.collectEntries { name, overrides ->
         if (!(name ==~ /[A-Z][A-Z0-9_]*/) || !(overrides instanceof Map) ||

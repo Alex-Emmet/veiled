@@ -5,7 +5,7 @@
 const bool colortex5MipmapEnabled = true;
 #endif
 
-#ifdef VISUAL_PERSISTENCE
+#ifdef VEILED_PERSISTENCE_ACTIVE
 /* RENDERTARGETS: 0,6 */
 layout(location = 1) out vec4 persistenceHistory;
 #else
@@ -14,7 +14,7 @@ layout(location = 1) out vec4 persistenceHistory;
 layout(location = 0) out vec4 perception;
 
 uniform sampler2D colortex0;
-#if defined(DARK_ADAPTATION) || defined(VISUAL_PERSISTENCE)
+#if defined(DARK_ADAPTATION) || defined(VEILED_PERSISTENCE_ACTIVE)
 uniform sampler2D colortex4;
 #endif
 #ifdef VEILED_FILTERED_BLOOM_ACTIVE
@@ -22,18 +22,18 @@ uniform sampler2D colortex18;
 #elif defined(LIGHT_GLARE)
 uniform sampler2D colortex5;
 #endif
-#ifdef VISUAL_PERSISTENCE
+#ifdef VEILED_PERSISTENCE_ACTIVE
 uniform sampler2D colortex6;
 #endif
 #include "/lib/pipeline/depth.glsl"
 #include "/lib/pipeline/hand_depth.glsl"
 
-#ifdef VISUAL_PERSISTENCE
+#ifdef VEILED_PERSISTENCE_ACTIVE
 uniform mat4 gbufferPreviousProjection;
 uniform mat4 gbufferModelView;
 uniform mat4 gbufferPreviousModelView;
-uniform vec3 cameraPosition;
-uniform vec3 previousCameraPosition;
+uniform vec4 veiledCameraDelta;
+#include "/lib/lighting/contact_metadata.glsl"
 uniform float frameTime;
 #endif
 uniform float nightVision;
@@ -84,16 +84,16 @@ float adaptationGain(float light, float gain) {
 void main() {
     vec3 scene = max(textureLod(colortex0, uv, 0.0).rgb, vec3(0.0));
     float light = luminance(scene);
-#if VEILED_RENDER_DEBUG > 0 && VEILED_RENDER_DEBUG < 13
+#if (VEILED_RENDER_DEBUG > 0 && VEILED_RENDER_DEBUG < 13) || VEILED_RENDER_DEBUG >= 21
     perception = vec4(scene, light);
-#ifdef VISUAL_PERSISTENCE
+#ifdef VEILED_PERSISTENCE_ACTIVE
     persistenceHistory = vec4(0.0);
 #endif
     return;
 #endif
 
     float rods = (1.0 - smoothstep(0.003, 0.10, light)) * (1.0 - nightVision);
-#if defined(LOW_LIGHT_SOFTENING) || defined(VISUAL_PERSISTENCE)
+#if defined(LOW_LIGHT_SOFTENING) || defined(VEILED_PERSISTENCE_ACTIVE)
     float depth = logDepth(uv);
 #else
     float depth = 0.0;
@@ -129,7 +129,7 @@ void main() {
 #endif
     response *= mix(1.0, 3.5, nightVision);
 
-#ifdef VISUAL_PERSISTENCE
+#ifdef VEILED_PERSISTENCE_ACTIVE
     float persistenceSignal = clamp(luminance(response), 0.0, 0.08);
 #endif
 
@@ -154,15 +154,17 @@ void main() {
     response = response / (1.0 + 1.55 * luminance(bloom)) + bloom;
 #endif
 
-#ifdef VISUAL_PERSISTENCE
+#ifdef VEILED_PERSISTENCE_ACTIVE
     // Skip persistence when the previous pixel can belong to another surface.
-    float cameraMotion = length(cameraPosition - previousCameraPosition)
+    float cameraMotion = length(veiledCameraDelta.xyz)
         + length(gbufferModelView[2].xyz - gbufferPreviousModelView[2].xyz)
         + length(gbufferModelView[1].xyz - gbufferPreviousModelView[1].xyz);
     bool historyValid = texelFetch(colortex4, ivec2(0, 0), 0).g > 0.5;
-    bool noWorldSurface = depth < 0.0 || texelFetch(
-        depthtex0, ivec2(gl_FragCoord.xy), 0
-    ).r >= 1.0;
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec4 owner = handDepthGuide(pixel);
+    float rawDepth = texelFetch(depthtex0, pixel, 0).r;
+    bool staticSurface = owner.w == staticSurfacePolicy && rawDepth < 1.0
+        && abs(owner.z - rawDepth) <= surfaceDepthIdentityTolerance;
     bool projectionStable =
         all(equal(gbufferProjection[0], gbufferPreviousProjection[0]))
         && all(equal(gbufferProjection[1], gbufferPreviousProjection[1]))
@@ -171,19 +173,21 @@ void main() {
 
     vec4 jitter = texelFetch(colortex4, ivec2(2, 0), 0);
     vec2 previousUv = uv + jitter.zw - jitter.xy;
-    float retained = noWorldSurface ? 0.0 : persistenceSignal;
-    if (historyValid && !noWorldSurface
+    float retained = staticSurface ? persistenceSignal : 0.0;
+    if (historyValid && staticSurface && veiledCameraDelta.w == 1.0
             && all(greaterThan(previousUv, vec2(0.0)))
             && all(lessThan(previousUv, vec2(1.0)))
             && projectionStable
             && cameraMotion < 0.001) {
-        vec2 previous = textureLod(colortex6, previousUv, 0.0).rg;
+        ivec2 previousPixel = ivec2(previousUv * vec2(textureSize(colortex6, 0)));
+        vec2 previous = texelFetch(colortex6, previousPixel, 0).rg;
         float agreement = 1.0 - smoothstep(0.003, 0.015, abs(previous.y - depth));
         float decayed = previous.x * agreement * exp(-max(frameTime, 0.0) / 0.085);
         retained = max(retained, decayed);
         response += vec3(max(0.0, retained - persistenceSignal) * rods * 0.065);
     }
-    persistenceHistory = vec4(retained >= 0.00001 ? retained : 0.0, depth, 0.0, 0.0);
+    persistenceHistory = vec4(retained >= 0.00001 ? retained : 0.0,
+        staticSurface ? depth : 0.0, 0.0, 0.0);
 #endif
 
     perception = vec4(max(response, vec3(0.0)), light);

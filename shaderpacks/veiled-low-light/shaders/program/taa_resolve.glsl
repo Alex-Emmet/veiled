@@ -1,6 +1,8 @@
 #include "/lib/temporal/validation.glsl"
 #include "/lib/temporal/reprojection.glsl"
 #include "/lib/temporal/clip.glsl"
+#include "/lib/temporal/hand.glsl"
+#include "/lib/atmosphere/environment.glsl"
 
 /* RENDERTARGETS: 0,2,3 */
 layout(location = 0) out vec4 sceneOut;
@@ -14,6 +16,11 @@ uniform sampler2D colortex9;
 uniform sampler2D colortex11;
 uniform vec4 veiledTaaLocalLightMin;
 uniform vec4 veiledTaaLocalLightMax;
+uniform bool veiledHandMotionValid;
+uniform mat4 veiledHandPreviousView;
+uniform mat4 veiledHandPreviousProjection;
+
+const float skyPolicy = -1.0;
 
 bool insideImage(ivec2 pixel, ivec2 extent) {
     return all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, extent));
@@ -27,13 +34,30 @@ bool lightingChangedAt(vec3 viewPosition) {
         && all(lessThanEqual(position, veiledTaaLocalLightMax.xyz));
 }
 
-bool loadStaticGuide(ivec2 pixel, ivec2 extent, out vec3 position, out vec3 normal, out float policy) {
+bool loadSurfaceGuide(ivec2 pixel, ivec2 extent, out vec3 position, out vec3 normal, out float policy) {
     vec4 guide = texelFetch(colortex9, pixel, 0);
     float depth = texelFetch(depthtex0, pixel, 0).r;
-    if (guide.w < staticSurfacePolicy || !finiteVector(guide) || !(depth >= 0.0 && depth < 1.0)
+    if (!finiteVector(guide)) return false;
+
+    if (guide.w <= handPolicy) {
+        position = guide.xyz;
+        normal = decodeHandNormal(guide.w);
+        policy = handPolicy;
+        return -position.z > 0.0;
+    }
+
+    vec2 sampleUv = (vec2(pixel) + 0.5) / vec2(extent);
+    if (depth == 1.0 && guide.w == 0.0 && hasSkylight && isEyeInWater == 0) {
+        position = viewPointAtDepth(sampleUv, 0.5);
+        normal = normalize(mat3(gbufferModelViewInverse) * position);
+        policy = skyPolicy;
+        return finiteVector(vec4(normal, 0.0));
+    }
+
+    if (guide.w < staticSurfacePolicy || !(depth >= 0.0 && depth < 1.0)
             || abs(guide.z - depth) > surfaceDepthIdentityTolerance) return false;
 
-    position = viewPointAtDepth((vec2(pixel) + 0.5) / vec2(extent), depth);
+    position = viewPointAtDepth(sampleUv, depth);
     if (!finiteVector(vec4(position, 0.0)) || -position.z <= 0.0) return false;
 
     normal = decodeOctNormal(guide.xy);
@@ -47,7 +71,7 @@ bool gatherHistory(vec2 previousUv, float previousDepth, vec3 normal, float poli
     ivec2 first = ivec2(floor(footprint));
     vec2 fraction = fract(footprint);
     const float normalAgreement = 0.92;
-    float depthTolerance = max(0.04, 0.005 * previousDepth);
+    float depthTolerance = max(policy == handPolicy ? 0.003 : 0.04, 0.005 * previousDepth);
     float total = 0.0;
     history = vec4(0.0);
 
@@ -90,11 +114,12 @@ vec3 clipToNeighborhood(ivec2 pixel, ivec2 extent, vec3 position, vec3 normal, f
             vec3 point;
             vec3 direction;
             float neighborPolicy;
-            if (!loadStaticGuide(neighbor, extent, point, direction, neighborPolicy)
+            if (!loadSurfaceGuide(neighbor, extent, point, direction, neighborPolicy)
                     || neighborPolicy != policy
-                    || lightingChangedAt(point)
-                    || abs(dot(normal, mat3(gbufferModelViewInverse) * (point - position))) > 0.05
                     || dot(direction, normal) < 0.92) continue;
+            if (policy == handPolicy && abs(dot(normal, point - position)) > 0.01) continue;
+            if (policy >= staticSurfacePolicy && (lightingChangedAt(point)
+                    || abs(dot(normal, mat3(gbufferModelViewInverse) * (point - position))) > 0.05)) continue;
 
             vec4 tap = texelFetch(colortex0, neighbor, 0);
             if (!finiteVector(tap)) continue;
@@ -119,26 +144,44 @@ void main() {
 #endif
 
     vec3 position;
-    vec3 normal;
+    vec3 normal = vec3(0.0);
     float policy;
     bool canSeed = taaActiveView() && finiteVector(current) && reactive <= 0.05
-        && loadStaticGuide(pixel, extent, position, normal, policy);
-    if (canSeed && (lightingChangedAt(position)
+        && loadSurfaceGuide(pixel, extent, position, normal, policy);
+    bool sky = canSeed && policy == skyPolicy;
+    bool hand = canSeed && policy == handPolicy;
+    if (canSeed && !sky && !hand && (lightingChangedAt(position)
             || (policy > staticSurfacePolicy && veiledTaaLocalLightMin.w >= 0.5))) {
         reactive = 1.0;
         canSeed = false;
     }
     if (canSeed) {
-        guideOut = vec4(encodeOctNormal(normal), -position.z, policy);
+        guideOut = vec4(encodeOctNormal(normal), sky ? 0.0 : -position.z, policy);
     }
 
     vec2 jitter;
     vec2 previousUv;
-    float previousDepth;
+    float previousDepth = 0.0;
     vec4 history;
     bool descriptorValid = taaPreviousDescriptor(extent, jitter);
-    bool projected = canSeed && descriptorValid && reprojectStaticSurface(position, jitter, previousUv, previousDepth);
-    bool reuse = projected && gatherHistory(previousUv, previousDepth, normal, policy, extent, history);
+    bool projected = false;
+    vec3 previousNormal = normal;
+    if (canSeed && descriptorValid) {
+        if (sky) {
+            projected = reprojectSky(normal, jitter, previousUv);
+        } else if (hand) {
+            if (veiledHandMotionValid) {
+                vec4 previousView = veiledHandPreviousView * vec4(position, 1.0);
+                previousDepth = -previousView.z;
+                previousNormal = normalize(mat3(veiledHandPreviousView) * normal);
+                projected = previousDepth > 0.0
+                    && historyUv(veiledHandPreviousProjection * previousView, jitter, previousUv);
+            }
+        } else {
+            projected = reprojectStaticSurface(position, jitter, previousUv, previousDepth);
+        }
+    }
+    bool reuse = projected && gatherHistory(previousUv, previousDepth, previousNormal, policy, extent, history);
     if (reuse) {
         vec3 clipped = clipToNeighborhood(pixel, extent, position, normal, policy, current.rgb, history.rgb);
         float disagreement = length(history.rgb - current.rgb) / max(max(length(current.rgb), length(history.rgb)), 0.002);

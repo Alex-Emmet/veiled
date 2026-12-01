@@ -8,6 +8,7 @@ uniform usampler3D veiledOpticalBaselineTex;
 uniform usampler3D veiledOpticalValidityTex;
 uniform bool veiledOpticalSceneReady;
 uniform vec2 veiledOpticalWorldHeight;
+uniform int veiledOpticalHistoryGeneration;
 
 const int directFlags = 0;
 const int directSeedMaximum = 1;
@@ -23,13 +24,27 @@ const int directMaterialStamp = 10;
 const int directSourceFlags = 11;
 const int directIterateReusable = 12;
 const int directStorageDeltaMaximum = 13;
+const int directSceneGeneration = 14;
+const int directDomainStamp = 15;
+const int directReuse = 16;
+const int directCutoutDependency = 17;
+const int directSkyRed = 18;
+const int directSkyGreen = 19;
+const int directSkyBlue = 20;
+
+const uint directReuseSources = 1u;
+const uint directReuseSecondary = 2u;
 
 const uint directMissingBaseline = 1u;
 const uint directUnsupportedTopology = 2u;
-const uint directSourceOverflow = 4u;
+const uint directUnsupportedEmitter = 4u;
 const uint directIncompleteRay = 8u;
 const uint directInvalidNumeric = 16u;
 const uint directUnconverged = 32u;
+const uint directWorkExhausted = 64u;
+const uint directPrecisionLimited = 128u;
+const uint directActorUnavailable = 256u;
+const uint directGenerationMismatch = 512u;
 const uint directReadyFrames = 3u;
 
 bool opticalBaselineDescriptorMatches() {
@@ -71,10 +86,13 @@ uint opticalMaterialId(ivec3 cell) {
     return opticalMaterialData(cell) & VEILED_SCENE_ID_MASK;
 }
 
-uint opticalMaterial(ivec3 cell) {
-    uint data = opticalMaterialData(cell);
+uint opticalMaterialFromData(uint data) {
     uint id = data & VEILED_SCENE_ID_MASK;
     return id == 0u ? 0u : materialWithRuntimeEmission(materialRecord(int(id)), data >> VEILED_SCENE_EMISSION_SHIFT);
+}
+
+uint opticalMaterial(ivec3 cell) {
+    return opticalMaterialFromData(opticalMaterialData(cell));
 }
 
 #ifdef DIRECT_STATUS_WRITE
@@ -88,6 +106,10 @@ void flagDirectStatus(uint flags) {
 #ifdef DIRECT_SOURCE_VALIDATION
 void flagDirectSourceStatus(uint flags) {
     imageAtomicOr(veiledDirectStatus, ivec2(directSourceFlags, 0), flags);
+}
+
+void flagDirectCutoutDependency() {
+    imageAtomicOr(veiledDirectStatus, ivec2(directCutoutDependency, 0), 1u);
 }
 #endif
 
@@ -121,10 +143,14 @@ ivec3 directPublicationOrigin() {
         readDirectStatus(directOriginZ));
 }
 
-bool currentDirectSolveIsComplete() {
-    return opticalBaselineDescriptorMatches() && readDirectStatus(directFlags) == 0u
-        && directPublicationMatches(frameCounter) && all(equal(directPublicationOrigin(), cameraPositionInt))
-        && readDirectStatus(directStreak) >= directReadyFrames;
+bool publishedDirectSceneMatches(int frame) {
+    return opticalBaselineDescriptorMatches() && directPublicationMatches(frame)
+        && all(equal(directPublicationOrigin(), cameraPositionInt))
+        && readDirectStatus(directSceneGeneration) == uint(veiledOpticalHistoryGeneration);
+}
+
+bool currentSecondarySolveIsComplete() {
+    return readDirectStatus(directFlags) == 0u && readDirectStatus(directStreak) >= directReadyFrames;
 }
 
 #endif

@@ -2,6 +2,8 @@
 #define VEILED_LPV_CUTOUT_SHADOW_GLSL
 
 #include "/lib/lpv/cutout_data.glsl"
+#include "/lib/lpv/direct_status.glsl"
+#include "/lib/lpv/material.glsl"
 #include "/lib/scene/block_atlas.glsl"
 
 uniform usampler3D veiledCutoutsTex;
@@ -59,7 +61,8 @@ float blockCutoutTransmission(ivec3 cell, vec3 origin, vec3 direction, float ent
     return transmission;
 }
 
-float blockCutoutTransmission(vec3 origin, vec3 direction, float entry, float exit) {
+float blockCutoutTransmission(vec3 origin, vec3 direction, float entry, float exit, out uint flags) {
+    flags = 0u;
     if (entry >= exit) return 1.0;
 
     vec3 start = origin + entry * direction;
@@ -71,7 +74,16 @@ float blockCutoutTransmission(vec3 origin, vec3 direction, float entry, float ex
     for (int z = first.z; z <= last.z; ++z) {
         for (int y = first.y; y <= last.y; ++y) {
             for (int x = first.x; x <= last.x; ++x) {
-                transmission *= blockCutoutTransmission(ivec3(x, y, z), origin, direction, entry, exit);
+                ivec3 cell = ivec3(x, y, z);
+                if (!opticalCellKnown(cell)) {
+                    flags = directMissingBaseline;
+                    return 0.0;
+                }
+                if (materialShape(opticalMaterial(cell)) == OPTICAL_CROSS_PLANE && !blockCutoutRecordUsable(cell)) {
+                    flags = directUnsupportedTopology;
+                    return 0.0;
+                }
+                transmission *= blockCutoutTransmission(cell, origin, direction, entry, exit);
                 if (transmission <= 0.0) return 0.0;
             }
         }

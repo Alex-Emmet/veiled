@@ -3,12 +3,9 @@
 
 #include "/lib/atmosphere/transfer.glsl"
 
-const int VEILED_TRACE_MISS = 0;
-const int VEILED_TRACE_HIT = 1;
-const int VEILED_TRACE_INCOMPLETE = 2;
 
 struct VeiledSceneHit {
-    int status;
+    uint status;
     float distance;
     vec3 normal;
     vec2 uv;
@@ -16,6 +13,8 @@ struct VeiledSceneHit {
     uint material;
     vec2 lightLevels;
     ivec3 cell;
+    float emission;
+    bool waterInterface;
     FogResult medium;
 };
 

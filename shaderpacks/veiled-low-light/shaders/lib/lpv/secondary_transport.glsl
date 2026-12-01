@@ -9,18 +9,36 @@ vec3 readSecondaryInput(ivec3 cell) {
     return texelFetch(SECONDARY_INPUT, cell, 0).rgb;
 }
 
-vec3 iterateSecondary(ivec3 cell) {
-    if (!secondaryCellInSolveDomain(cell) || !opticalCellKnown(cell)) return vec3(0.0);
-    uint receiver = opticalMaterial(cell);
-    if (materialFaces(receiver) == 63u) return vec3(0.0);
+bool secondaryTransportReceiver(ivec3 cell, out uint receiver) {
+    if (!secondaryCellInSolveDomain(cell) || !opticalCellKnown(cell)) return false;
+    receiver = opticalMaterial(cell);
+    return materialFaces(receiver) != 63u;
+}
 
-    vec3 gathered = vec3(0.0);
+bool secondaryTransportDonor(ivec3 donor, uint receiver, int face) {
+    return materialFaceOpen(receiver, face) && secondaryCellInSolveDomain(donor) && opticalCellKnown(donor)
+        && materialFaceOpen(opticalMaterial(donor), face ^ 1);
+}
+
+vec3 secondaryTransportCoefficient(uint receiver) {
+    precise vec3 coefficient = materialTransmission(receiver) * (secondaryRetention / 6.0);
+    return coefficient;
+}
+
+vec3 secondaryUpdate(vec3 gathered, vec3 coefficient, vec3 seed) {
+    precise vec3 next = seed + coefficient * gathered;
+    return next;
+}
+
+vec3 iterateSecondary(ivec3 cell) {
+    uint receiver;
+    if (!secondaryTransportReceiver(cell, receiver)) return vec3(0.0);
+
+    precise vec3 gathered = vec3(0.0);
     for (int face = 0; face < 6; ++face) {
         ivec3 donor = cell + lpvNeighbors[face];
-        if (!secondaryCellInSolveDomain(donor) || !opticalCellKnown(donor) || !materialFaceOpen(receiver, face)) continue;
-        if (!materialFaceOpen(opticalMaterial(donor), face ^ 1)) continue;
-        gathered += readSecondaryInput(donor);
+        if (secondaryTransportDonor(donor, receiver, face)) gathered += readSecondaryInput(donor);
     }
-    return texelFetch(veiledSecondarySeedTex, cell, 0).rgb
-        + materialTransmission(receiver) * (secondaryRetention / 6.0) * gathered;
+    return secondaryUpdate(gathered, secondaryTransportCoefficient(receiver),
+        texelFetch(veiledSecondarySeedTex, cell, 0).rgb);
 }

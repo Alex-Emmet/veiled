@@ -19,6 +19,25 @@ class RendererOptionPolicyTest {
     }
 
     @Test
+    void actorShadowsAndReflectionsHaveIndependentCapabilityFailures() {
+        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
+            "VEILED_ACTOR_SHADOWS", true, "VEILED_REFLECTIONS", true);
+        var noActorShadows = RendererOptionPolicy.resolve(requested, null, null, true, null,
+            "actor shadow limit", null, null);
+        assertFalse(noActorShadows.effective().get("VEILED_ACTOR_SHADOWS"));
+        assertTrue(noActorShadows.effective().get("VEILED_REFLECTIONS"));
+
+        var noReflections = RendererOptionPolicy.resolve(requested, null, null, true, null,
+            null, "reflection depth is zero", null);
+        assertTrue(noReflections.effective().get("VEILED_ACTOR_SHADOWS"));
+        assertFalse(noReflections.effective().get("VEILED_REFLECTIONS"));
+
+        var noTerrain = RendererOptionPolicy.resolve(requested, null, null, true, "no optical upload");
+        assertEquals(Map.of("VEILED_DIRECT_BLOCK_LIGHTS", "no optical upload",
+            "VEILED_ACTOR_SHADOWS", "no optical upload", "VEILED_REFLECTIONS", "no optical upload"), noTerrain.disabled());
+    }
+
+    @Test
     void imageAndBlendingFallbacksKeepTheOtherFeature() {
         var requested = Map.of("VEILED_LPV", true, "VEILED_TAA", true);
         var noImages = RendererOptionPolicy.resolve(requested, null, "no images", true);

@@ -30,11 +30,12 @@ void main() {
     AtmosphereEndpoint endpoint = atmosphereEndpoint(ATMOSPHERE_DEPTH, pixel);
     vec4 fog;
     float signedShaft;
+    float support;
 
     bool reconstructed = reconstructAtmosphere(
         colortex14, colortex15,
-        endpoint.pixel, endpoint.guide,
-        fog, signedShaft
+        endpoint,
+        fog, signedShaft, support
     );
 
     float transmittance;
@@ -50,10 +51,16 @@ void main() {
 #ifdef VEILED_TAA_ACTIVE
     reactiveOut = max(reactiveOut, min(abs(signedShaft) * 0.05, 0.04));
 #endif
-#if VEILED_RENDER_DEBUG == 10
+#if VEILED_RENDER_DEBUG == 27
+    scene.rgb = fog.rgb;
+    return;
+#elif VEILED_RENDER_DEBUG == 28
+    scene.rgb = vec3(1.0 - support, support, float(!reconstructed));
+    return;
+#elif VEILED_RENDER_DEBUG == 10
     scene.rgb = max(scene.rgb, reconstructed ? vec3(0.0) : vec3(0.0, 1.0, 0.0));
     return;
-#elif defined(VEILED_SURFACE_DEBUG)
+#elif defined(VEILED_SURFACE_DEBUG) || defined(VEILED_LIGHTING_DEBUG)
     return;
 #endif
     scene.rgb = scene.rgb * transmittance + fog.rgb;

@@ -8,7 +8,10 @@ public final class RendererOptionPolicy {
     private static final String LPV = "VEILED_LPV";
     private static final String REPLACE = "VEILED_LPV_REPLACE";
     private static final String DIRECT = "VEILED_DIRECT_BLOCK_LIGHTS";
+    private static final String ACTOR_SHADOWS = "VEILED_ACTOR_SHADOWS";
+    private static final String COLORED_CELESTIAL = "VEILED_COLORED_CELESTIAL_SHADOWS";
     private static final String REFLECTIONS = "VEILED_REFLECTIONS";
+    private static final String PERSISTENCE = "VISUAL_PERSISTENCE";
     private static final String TAA = "VEILED_TAA";
     private static final String LAYERED = "VEILED_LAYERED_ATMOSPHERE";
 
@@ -19,8 +22,14 @@ public final class RendererOptionPolicy {
 
     public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
             boolean perBufferBlending, String directFailure) {
+        return resolve(requested, bridgeFailure, lpvFailure, perBufferBlending, directFailure, null, null, null);
+    }
+
+    public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
+            boolean perBufferBlending, String directFailure, String actorFailure, String reflectionFailure,
+            String coloredCelestialFailure) {
         Map<String, String> disabled = new LinkedHashMap<>();
-        for (String option : new String[]{LPV, REPLACE, DIRECT, REFLECTIONS, TAA, LAYERED}) {
+        for (String option : new String[]{LPV, REPLACE, DIRECT, ACTOR_SHADOWS, REFLECTIONS, COLORED_CELESTIAL, TAA, LAYERED, PERSISTENCE}) {
             if (!Boolean.TRUE.equals(requested.get(option))) continue;
 
             String reason = bridgeFailure;
@@ -30,9 +39,14 @@ public final class RendererOptionPolicy {
                     case REPLACE -> "legacy LPV intensity replacement removed";
                     case DIRECT -> Boolean.TRUE.equals(requested.get(LPV))
                         ? (lpvFailure != null ? lpvFailure : directFailure) : "direct lighting requires LPV";
-                    case REFLECTIONS -> Boolean.TRUE.equals(requested.get(DIRECT))
-                        ? disabled.get(DIRECT) : "reflections require traced terrain";
-                    case TAA, LAYERED -> perBufferBlending ? null : "Iris per-buffer blending unavailable";
+                    case ACTOR_SHADOWS, REFLECTIONS -> {
+                        if (!Boolean.TRUE.equals(requested.get(DIRECT))) yield "requires traced terrain";
+                        String terrainFailure = disabled.get(DIRECT);
+                        yield terrainFailure != null ? terrainFailure
+                            : option.equals(ACTOR_SHADOWS) ? actorFailure : reflectionFailure;
+                    }
+                    case COLORED_CELESTIAL -> coloredCelestialFailure;
+                    case TAA, LAYERED, PERSISTENCE -> perBufferBlending ? null : "Iris per-buffer blending unavailable";
                     default -> throw new IllegalArgumentException(option);
                 };
             }

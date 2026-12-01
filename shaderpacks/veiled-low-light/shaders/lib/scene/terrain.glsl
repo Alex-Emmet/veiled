@@ -4,55 +4,44 @@
 #include "/lib/scene/block_atlas.glsl"
 #include "/lib/scene/cube_faces.glsl"
 
-bool veiledTerrainTriangle(vec3 origin, vec3 direction, vec3 a, vec3 b, vec3 c,
-        out float distance, out vec3 barycentric, out vec3 normal) {
-    vec3 ab = b - a;
-    vec3 ac = c - a;
-    vec3 p = cross(direction, ac);
-    float determinant = dot(ab, p);
-    if (determinant <= 0.0) return false;
-
-    vec3 fromA = origin - a;
-    vec3 q = cross(fromA, ab);
-    float u = dot(fromA, p) / determinant;
-    float v = dot(direction, q) / determinant;
-    if (u < 0.0 || v < 0.0 || u + v > 1.0) return false;
-
-    distance = dot(ac, q) / determinant;
-    barycentric = vec3(1.0 - u - v, u, v);
-    normal = normalize(cross(ab, ac));
-    return true;
-}
+#include "/lib/scene/triangle.glsl"
+#include "/lib/scene/cell_event.glsl"
 
 int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDistance, float maxDistance,
-        int entryAxis, float footprint, float spread, inout int workBudget,
-        out float distance, out vec3 normal, out vec2 uv) {
+        int entryAxes, float footprint, float spread, inout int workBudget,
+        out float distance, out vec3 normal, out vec2 uv, out bool tinted) {
     distance = maxDistance;
     normal = vec3(0.0);
     uv = vec2(0.0);
+    tinted = false;
     int model = int((data >> VEILED_SCENE_CUBE_SHIFT) & VEILED_SCENE_CUBE_MASK);
     if (model == 0 || model > int(VEILED_SCENE_CUBE_CAPACITY)) return -1;
 
-    uint enabledFaces = data >> VEILED_SCENE_TERRAIN_CULL_SHIFT;
+    uint enabledFaces = (data >> VEILED_SCENE_TERRAIN_CULL_SHIFT) & 63u;
     ivec2 header = ivec2(int(VEILED_SCENE_TERRAIN_HEADER), model - 1);
-    uint quadCount = texelFetch(veiledSceneCubeFacesTex, header, 0).r;
+    uvec3 record = texelFetch(veiledSceneCubeFacesTex, header, 0).rgb;
+    if (record.b != ((data >> VEILED_SCENE_CUBE_GENERATION_SHIFT) & VEILED_SCENE_CUBE_GENERATION_MASK)) return -1;
+    uint quadCount = record.r;
     if (quadCount == 0u) {
-        if (entryAxis < 0) return -1;
-        int face = (entryAxis == 0 ? 4 : entryAxis == 1 ? 0 : 2) + int(direction[entryAxis] < 0.0);
-        if ((enabledFaces & (1u << face)) == 0u) return 0;
-
-        vec3 point = clamp(origin + direction * minDistance, 0.0, 1.0);
-        vec2 tangents = entryAxis == 0 ? point.yz : entryAxis == 1 ? point.xz : point.xy;
-        distance = minDistance;
-        normal[entryAxis] = -sign(direction[entryAxis]);
-        uv = veiledSceneTexcoord(face, model, tangents);
-        return 1;
+        if (entryAxes == 0) return -1;
+        for (int axis = 0; axis < 3; ++axis) {
+            if ((entryAxes & (1 << axis)) == 0) continue;
+            int face = (axis == 0 ? 4 : axis == 1 ? 0 : 2) + int(direction[axis] < 0.0);
+            if ((enabledFaces & (1u << face)) == 0u) continue;
+            vec3 point = clamp(origin + direction * minDistance, 0.0, 1.0);
+            vec2 tangents = axis == 0 ? point.yz : axis == 1 ? point.xz : point.xy;
+            distance = minDistance;
+            normal[axis] = -sign(direction[axis]);
+            uv = veiledSceneTexcoord(face, model, tangents);
+            return 1;
+        }
+        return 0;
     }
     if (quadCount > VEILED_SCENE_TERRAIN_MAX_QUADS) return -1;
 
     int status = 0;
     for (int i = 0; i < int(quadCount); ++i) {
-        if (workBudget <= 0) return -1;
+        if (workBudget <= 0) return -2;
         workBudget--;
         ivec2 base = header + ivec2(1 + i * int(VEILED_SCENE_TERRAIN_QUAD_TEXELS), 0);
         uvec4 first = texelFetch(veiledSceneCubeFacesTex, base, 0);
@@ -70,10 +59,9 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             float candidate;
             vec3 weights;
             vec3 candidateNormal;
-            if (!veiledTerrainTriangle(origin, direction, positions[0], positions[b], positions[c],
+            if (!veiledSceneTriangle(origin, direction, positions[0], positions[b], positions[c], true,
                     candidate, weights, candidateNormal)) continue;
-            const float edgeTolerance = 1e-5;
-            if (candidate < minDistance - edgeTolerance || candidate > distance + edgeTolerance) continue;
+            if (candidate < cellEventLowerTime(minDistance) || candidate > cellEventUpperTime(distance)) continue;
             if (status != 0 && candidate >= distance) continue;
 
             vec2 uv0 = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, base + ivec2(1, 0), 0).xy);
@@ -81,7 +69,7 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             vec2 uv2 = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, base + ivec2(2 * c + 1, 0), 0).xy);
             vec2 candidateUv = mat3x2(uv0, uv1, uv2) * weights;
             if ((first.w & VEILED_SCENE_TERRAIN_CUTOUT) != 0u) {
-                if (workBudget <= 0) return -1;
+                if (workBudget <= 0) return -2;
                 workBudget--;
                 float lod = log2(max(footprint + candidate * spread, 1.0));
                 if (textureLod(veiledBlockAtlas, candidateUv, lod).a < 0.5) continue;
@@ -91,6 +79,7 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             distance = clamp(candidate, minDistance, maxDistance);
             normal = candidateNormal;
             uv = candidateUv;
+            tinted = (first.w & VEILED_SCENE_TERRAIN_TINTED) != 0u;
         }
     }
     return status;

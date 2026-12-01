@@ -19,6 +19,10 @@ struct CloudLayer {
     vec2 period;
 };
 
+float cloudDrift(int period, int day, int time) {
+    return float((day % period) * 720 % period) + float(time) * 0.03;
+}
+
 CloudLayer cloudLayer() {
     float density = veiledAtmosphere.y > 0.0 ? veiledAtmosphere.y - 1.0 : 0.65;
     density = dailyDensity(density, 0.085, 0x97a3fb2fu);
@@ -28,7 +32,7 @@ CloudLayer cloudLayer() {
     ivec2 textureExtent = textureSize(colortex7, 0);
     ivec2 period = max(ivec2(1), ivec2(round(vec2(textureExtent) * (12.0 * scale))));
     vec2 offset = vec2(cameraPositionInt.xz % period) + cameraPositionFract.xz;
-    float drift = float((worldDay % period.x) * 720 % period.x) + float(worldTime) * 0.03;
+    float drift = cloudDrift(period.x, worldDay, worldTime);
     offset += vec2(drift, 3.96);
     return CloudLayer(density, cloudHeight - 5.0 * scale, 14.0 * scale,
         offset, vec2(period));

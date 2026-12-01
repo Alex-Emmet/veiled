@@ -5,6 +5,13 @@
 #include "/lib/lpv/secondary_domain.glsl"
 
 uniform sampler3D veiledSecondaryATex;
+uint veiledDirectReceiverFlags = 0u;
+#if VEILED_RENDER_DEBUG == 23
+vec3 veiledDirectDebugIrradiance = vec3(0.0);
+#endif
+#if VEILED_RENDER_DEBUG == 24
+vec3 veiledSecondaryDebugRadiance = vec3(0.0);
+#endif
 
 struct SecondarySample {
     vec3 radiance;
@@ -46,16 +53,35 @@ SecondarySample sampleSecondaryRadiance(vec3 receiver) {
 }
 
 vec3 resolveSecondaryBlockLight(vec3 receiver, vec3 normal, vec3 fallback) {
-    if (!currentDirectSolveIsComplete()) return fallback;
+    if (!publishedDirectSceneMatches(frameCounter)) {
+        veiledDirectReceiverFlags = directGenerationMismatch;
+        return fallback;
+    }
     float coverage = smoothstep(1.0, 4.0, directCoverageMargin(receiver));
-    if (coverage <= 0.0) return fallback;
+    if (coverage <= 0.0) {
+        veiledDirectReceiverFlags = directMissingBaseline;
+        return fallback;
+    }
 
     DirectResult direct = evaluateDirectIrradiance(receiver, normal);
-    SecondarySample secondary = sampleSecondaryRadiance(receiver);
-    if (!direct.complete || !secondary.complete) return fallback;
+    veiledDirectReceiverFlags = direct.flags;
+    if (!direct.complete) return fallback;
 
-    float enable = float(readDirectStatus(directStreak) - directReadyFrames) / 4.0;
-    return mix(fallback, direct.irradiance + 3.141592653589793 * secondary.radiance, coverage * enable);
+    vec3 irradiance = direct.irradiance;
+#if VEILED_RENDER_DEBUG == 23
+    veiledDirectDebugIrradiance = irradiance;
+#endif
+    if (currentSecondarySolveIsComplete()) {
+        SecondarySample secondary = sampleSecondaryRadiance(receiver);
+        float enable = float(readDirectStatus(directStreak) - directReadyFrames) / 4.0;
+        if (secondary.complete) {
+            irradiance += (3.141592653589793 * enable) * secondary.radiance;
+#if VEILED_RENDER_DEBUG == 24
+            veiledSecondaryDebugRadiance = secondary.radiance;
+#endif
+        }
+    }
+    return mix(fallback, irradiance, coverage);
 }
 
 #endif

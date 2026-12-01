@@ -4,7 +4,15 @@
     {
       "id": "veiled:iron_block_surface",
       "blocks": ["minecraft:iron_block"],
-      "reflection": {"mode": "whole_block", "strength": 0.46, "blur": 0.12}
+      "reflection": {
+        "mode": "physical",
+        "model": "conductor",
+        "baseColor": [0.72, 0.73, 0.75],
+        "roughness": 0.30,
+        "f0": [0.56, 0.57, 0.59],
+        "coverage": 1.0,
+        "emission": [0.0, 0.0, 0.0]
+      }
     },
     {
       "id": "veiled:iron_ore_surface",

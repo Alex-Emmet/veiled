@@ -3,6 +3,7 @@ package net.methanium.veiled.client.atmosphere.scene;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import java.util.BitSet;
 import java.util.Set;
 import net.irisshaders.iris.gl.image.GlImage;
 import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
@@ -41,15 +42,16 @@ public final class IrisOpticalScene {
     private final SceneActorMeshes actors;
     private final int extent, textureSize;
     private final BakedCubeFaces faces = new BakedCubeFaces();
-    private final Long2ObjectOpenHashMap<LevelChunk> tiles = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<ResidentTile> tiles = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<Tile> dirtySlots = new Long2ObjectOpenHashMap<>();
     private final LongArrayList missing = new LongArrayList();
     private ClientLevel level;
-    private Vector2f epoch = new Vector2f();
-    private boolean reset, ready, failed;
+    private int opticalEpoch;
+    private boolean reset, ready, failed, animatedAtlas;
     private int historyGeneration;
 
-    private record Tile(int[] materials, int[] validity) {}
+    private record ResidentTile(LevelChunk chunk, int[] models, boolean needsModelSlot, int modelRevision, boolean animatedAtlas) {}
+    private record Tile(ResidentTile resident, int[] materials, int[] validity) {}
 
     public IrisOpticalScene(Set<GlImage> images, int extent, boolean useActorSamplers) {
         baseline = find(images, "veiledOpticalBaseline");
@@ -57,7 +59,7 @@ public final class IrisOpticalScene {
         atlasFaces = find(images, "veiledSceneCubeFaces");
         this.extent = extent;
         textureSize = extent + SIZE;
-        failed = !matches(baseline, textureSize, textureSize, textureSize, GL45C.GL_R32UI)
+        failed = !matches(baseline, textureSize, textureSize, textureSize, GL45C.GL_RG32UI)
             || !matches(validity, textureSize, textureSize, textureSize, GL45C.GL_R32UI)
             || !matches(atlasFaces, FACE_WIDTH, RendererContract.SCENE_CUBE_CAPACITY, 0, GL45C.GL_RGBA32UI);
         actors = failed || !useActorSamplers ? null : SceneActorMeshes.allocate();
@@ -80,13 +82,14 @@ public final class IrisOpticalScene {
     }
 
     private void update(Minecraft client, CameraRenderState camera) {
-        var nextEpoch = ClientShaderHistory.uniform();
-        if (level != client.level || !epoch.equals(nextEpoch)) {
+        int nextEpoch = ClientShaderHistory.opticalEpoch();
+        if (level != client.level || opticalEpoch != nextEpoch) {
             level = client.level;
-            epoch = nextEpoch;
+            opticalEpoch = nextEpoch;
             tiles.clear();
             dirtySlots.clear();
             faces.reset();
+            if (actors != null) actors.resetTextures();
             reset = true;
         }
         var center = CameraUniforms.getCameraPositionInt(CameraUniforms.getUnshiftedCameraPosition());
@@ -101,17 +104,22 @@ public final class IrisOpticalScene {
             long key = it.nextLong();
             if (SectionPos.x(key) < minX || SectionPos.x(key) > maxX || SectionPos.y(key) < minY
                     || SectionPos.y(key) > maxY || SectionPos.z(key) < minZ || SectionPos.z(key) > maxZ) {
+                release(tiles.get(key));
                 dirtySlots.put(textureSlot(key), null);
                 it.remove();
             }
         }
+        int modelRevision = faces.publishCompleted();
         for (int z = minZ; z <= maxZ; z++) {
             for (int x = minX; x <= maxX; x++) {
                 var chunk = level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
                 for (int y = minY; y <= maxY; y++) {
                     long key = SectionPos.asLong(x, y, z);
                     var old = tiles.get(key);
-                    if (old != null && old == chunk) continue;
+                    if (old != null && old.chunk() == chunk) {
+                        if (old.needsModelSlot() && old.modelRevision() != modelRevision) missing.add(key);
+                        continue;
+                    }
                     if (old != null) retire(key);
                     if (chunk != null) missing.add(key);
                 }
@@ -125,8 +133,9 @@ public final class IrisOpticalScene {
             long key = missing.getLong(i);
             int x = SectionPos.x(key), z = SectionPos.z(key);
             var chunk = level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
-            var tile = capture(client, chunk, x, SectionPos.y(key), z);
-            tiles.put(key, chunk);
+            retire(key);
+            var tile = capture(client, chunk, x, SectionPos.y(key), z, modelRevision);
+            tiles.put(key, tile.resident());
             dirtySlots.put(textureSlot(key), tile);
         }
 
@@ -136,16 +145,22 @@ public final class IrisOpticalScene {
             upload();
             dirtySlots.clear();
             reset = false;
-            if (terrainChanged) historyGeneration++;
+            if (terrainChanged) {
+                historyGeneration++;
+                animatedAtlas = tiles.values().stream().anyMatch(ResidentTile::animatedAtlas);
+            }
         }
         ready = !tiles.isEmpty();
     }
 
-    private Tile capture(Minecraft client, LevelChunk chunk, int x, int y, int z) {
+    private Tile capture(Minecraft client, LevelChunk chunk, int x, int y, int z, int modelRevision) {
         var ids = WorldRenderingSettings.INSTANCE.getBlockStateIds();
         var models = client.getModelManager().getBlockStateModelSet();
         var section = chunk.getSection(level.getSectionIndexFromSectionY(y));
-        int[] materials = new int[EMPTY_TILE.length], known = new int[EMPTY_TILE.length];
+        int[] materials = new int[2 * EMPTY_TILE.length], known = new int[EMPTY_TILE.length];
+        var referencedModels = new BitSet();
+        boolean needsModelSlot = false;
+        boolean usesAnimatedAtlas = false;
         var position = new BlockPos.MutableBlockPos();
         var neighbor = new BlockPos.MutableBlockPos();
         for (int dz = 0; dz < SIZE; dz++) {
@@ -163,7 +178,9 @@ public final class IrisOpticalScene {
                             && state.getFluidState().isEmpty() && !state.hasBlockEntity() && !state.hasOffsetFunction()) {
                         var model = models.get(state);
                         if (model != models.missingModel()) {
-                            cube = faces.index(model, state.getSeed(position));
+                            int modelSlot = faces.index(model, state.getSeed(position));
+                            needsModelSlot |= modelSlot < 0;
+                            cube = Math.max(0, modelSlot);
                             cull = enabledFaces(state, position, neighbor, chunk, faces.cullFaces(cube));
                             if (cull < 0) {
                                 cube = 0;
@@ -171,18 +188,27 @@ public final class IrisOpticalScene {
                             }
                         }
                     }
+                    if (cube != 0 && !referencedModels.get(cube)) {
+                        referencedModels.set(cube);
+                        faces.pin(cube);
+                        usesAnimatedAtlas |= faces.hasAnimatedSprite(cube);
+                    }
                     boolean empty = state.isAir() || state.is(Blocks.LIGHT) && state.getFluidState().isEmpty();
-                    materials[index] = (material & RendererContract.SCENE_ID_MASK) | (emission << RendererContract.SCENE_EMISSION_SHIFT);
+                    int tintIndex = faces.tintIndex(cube);
+                    var tint = tintIndex < 0 ? null : client.getBlockColors().getTintSource(state, tintIndex);
+                    materials[2 * index] = (material & RendererContract.SCENE_ID_MASK) | (emission << RendererContract.SCENE_EMISSION_SHIFT);
+                    materials[2 * index + 1] = tint == null ? -1 : tint.colorInWorld(state, level, position);
                     known[index] = RendererContract.SCENE_PRESENT | (cube << RendererContract.SCENE_CUBE_SHIFT)
                         | (empty ? RendererContract.SCENE_EMPTY : 0)
                         | cull << RendererContract.SCENE_TERRAIN_CULL_SHIFT
                         | OpticalWater.flatHeight(level, position, state, neighbor) << RendererContract.SCENE_WATER_HEIGHT_SHIFT
                         | level.getBrightness(LightLayer.BLOCK, position) << RendererContract.SCENE_BLOCK_LIGHT_SHIFT
-                        | level.getBrightness(LightLayer.SKY, position) << RendererContract.SCENE_SKY_LIGHT_SHIFT;
+                        | level.getBrightness(LightLayer.SKY, position) << RendererContract.SCENE_SKY_LIGHT_SHIFT
+                        | faces.generation(cube) << RendererContract.SCENE_CUBE_GENERATION_SHIFT;
                 }
             }
         }
-        return new Tile(materials, known);
+        return new Tile(new ResidentTile(chunk, referencedModels.stream().toArray(), needsModelSlot, modelRevision, usesAnimatedAtlas), materials, known);
     }
 
     private int enabledFaces(BlockState state, BlockPos position, BlockPos.MutableBlockPos neighbor, LevelChunk chunk, int faces) {
@@ -216,7 +242,15 @@ public final class IrisOpticalScene {
     }
 
     private void retire(long key) {
-        if (tiles.remove(key) != null) dirtySlots.put(textureSlot(key), null);
+        var tile = tiles.remove(key);
+        if (tile != null) {
+            release(tile);
+            dirtySlots.put(textureSlot(key), null);
+        }
+    }
+
+    private void release(ResidentTile tile) {
+        for (int model : tile.models()) faces.release(model);
     }
 
     private void upload() {
@@ -236,16 +270,12 @@ public final class IrisOpticalScene {
                 var tile = entry.getValue();
                 if (tile != null) {
                     GL45C.glTextureSubImage3D(baseline.getId(), 0, x, y, z, SIZE, SIZE, SIZE,
-                        GL45C.GL_RED_INTEGER, GL45C.GL_UNSIGNED_INT, tile.materials());
+                        GL45C.GL_RG_INTEGER, GL45C.GL_UNSIGNED_INT, tile.materials());
                 }
                 GL45C.glTextureSubImage3D(validity.getId(), 0, x, y, z, SIZE, SIZE, SIZE,
                     GL45C.GL_RED_INTEGER, GL45C.GL_UNSIGNED_INT, tile == null ? EMPTY_TILE : tile.validity());
             }
-            if (faces.changed()) {
-                GL45C.glTextureSubImage2D(atlasFaces.getId(), 0, 0, 0, FACE_WIDTH,
-                    RendererContract.SCENE_CUBE_CAPACITY, GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, faces.data());
-                faces.uploaded();
-            }
+            faces.upload(atlasFaces.getId());
         } finally {
             for (int i = 0; i < UNPACK_FIELDS.length; i++)
                 GL45C.glPixelStorei(UNPACK_FIELDS[i], previousFields[i]);
@@ -256,6 +286,7 @@ public final class IrisOpticalScene {
     public void close() {
         if (current == this) current = null;
         if (actors != null) actors.close();
+        faces.close();
         tiles.clear();
         dirtySlots.clear();
     }
@@ -280,6 +311,7 @@ public final class IrisOpticalScene {
         for (var it = current.tiles.keySet().iterator(); it.hasNext();) {
             long key = it.nextLong();
             if (Math.abs(SectionPos.x(key) - x) <= 1 && Math.abs(SectionPos.z(key) - z) <= 1) {
+                current.release(current.tiles.get(key));
                 current.dirtySlots.put(current.textureSlot(key), null);
                 it.remove();
             }
@@ -288,6 +320,10 @@ public final class IrisOpticalScene {
 
     public static boolean ready() {
         return current != null && current.ready && ClientTemporalFrame.current().interactive();
+    }
+
+    public static boolean usesAnimatedAtlas() {
+        return ready() && current.animatedAtlas;
     }
 
     public static boolean traceable() {

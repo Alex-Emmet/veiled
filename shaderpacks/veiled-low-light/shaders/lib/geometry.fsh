@@ -26,17 +26,14 @@ in vec3 blockCenterOffset;
 #if defined(HAS_SURFACE_NORMAL) && defined(DIRECTIONAL_LIGHTING) && defined(VEILED_CLOUD_SHADOWS)
 #include "/lib/cloudShadow.glsl"
 #endif
-#if defined(TERRAIN) || defined(VEILED_LPV_ACTIVE)
+#if defined(TERRAIN) || defined(VEILED_ITEM_SURFACE) || defined(VEILED_LPV_ACTIVE)
 #include "/lib/lpv/material.glsl"
 #endif
-#if defined(LIT) && defined(VEILED_LPV_ACTIVE)
-#include "/lib/lpv/sample.glsl"
-#endif
-#if defined(LIT) && defined(HAS_SURFACE_NORMAL) && defined(VEILED_SECONDARY_LIGHT_ACTIVE)
-#if defined(VEILED_REFLECTIONS_ACTIVE) && !defined(VEILED_SURFACE_DEBUG)
+#ifdef LIT
+#if defined(HAS_SURFACE_NORMAL) && defined(VEILED_ACTOR_SHADOWS_ACTIVE) && !defined(VEILED_SURFACE_DEBUG)
 #define VEILED_ACTOR_BLOCKERS
 #endif
-#include "/lib/lpv/secondary_sample.glsl"
+#include "/lib/lighting/surface.glsl"
 #endif
 #ifdef VEILED_TAA_ACTIVE
 #include "/lib/temporal/validation.glsl"
@@ -45,11 +42,17 @@ uniform float viewHeight;
 #elif defined(VEILED_SURFACE_GUIDE)
 #include "/lib/lighting/contact_metadata.glsl"
 #endif
+#if defined(VEILED_TAA_ACTIVE) && defined(VEILED_HAND)
+#include "/lib/temporal/hand.glsl"
+uniform bool veiledBareHand;
+#endif
 #include "/lib/pipeline/geometry_outputs.glsl"
 
-#if defined(VEILED_REFLECTIONS_ACTIVE) && defined(TERRAIN) && defined(LIT) && defined(TEXTURED) && defined(HAS_SURFACE_NORMAL) && !defined(VEILED_SURFACE_DEBUG)
+#if defined(VEILED_REFLECTIONS_ACTIVE) && defined(LIT) && defined(TEXTURED) && defined(HAS_SURFACE_NORMAL) && !defined(VEILED_SURFACE_DEBUG)
+#if defined(TERRAIN) || defined(VEILED_ITEM_SURFACE)
 #define VEILED_REFLECTION_RECEIVER
 #include "/lib/reflection/trace.glsl"
+#endif
 #endif
 
 in vec4 vertexColor;
@@ -59,9 +62,6 @@ uniform float alphaTestRef;
 in vec2 uv;
 #endif
 #ifdef LIT
-#include "/lib/localLight.glsl"
-
-uniform float ambientLight;
 in vec2 lightLevels;
 #endif
 #if defined(LIT) || defined(VEILED_FORWARD_ATMOSPHERE)
@@ -69,6 +69,8 @@ in vec3 viewPosition;
 #endif
 #ifdef TERRAIN
 flat in int material;
+#elif defined(VEILED_ITEM_SURFACE)
+uniform int currentRenderedItemId;
 #endif
 #ifdef HAS_SURFACE_NORMAL
 in vec3 viewNormal;
@@ -96,6 +98,11 @@ vec4 sampleGeometryTexture() {
 #endif
 
 void main() {
+#ifdef TERRAIN
+    int surfaceMaterial = material;
+#elif defined(VEILED_ITEM_SURFACE)
+    int surfaceMaterial = currentRenderedItemId;
+#endif
 #ifdef VEILED_REFLECTION_RECEIVER
     vec2 atlasExtent = vec2(textureSize(gtexture, 0));
     float reflectionFootprint = max(length(dFdx(uv) * atlasExtent), length(dFdy(uv) * atlasExtent));
@@ -114,8 +121,12 @@ void main() {
 #if defined(VEILED_SURFACE_SHADOWS) || defined(VEILED_BLOCK_SHADOWS_ACTIVE)
     if (hasNormal) normalWorld = geometricNormal(positionDx, positionDy, normalWorld);
 #endif
-#elif defined(LIT) && defined(VEILED_LPV_ACTIVE)
+#elif defined(LIT)
+#ifdef VEILED_LPV_ACTIVE
     vec3 playerPosition = playerPointFromView(viewPosition);
+#else
+    vec3 playerPosition = vec3(0.0);
+#endif
     vec3 normalWorld = vec3(0.0);
 #endif
 
@@ -147,6 +158,8 @@ void main() {
     vec3 contactDirect = vec3(0.0);
     bool reflectiveReceiver = false;
     uint reflectionHistory = 0u;
+    uint reflectionStatus = VEILED_TRACE_CLEAR_SEGMENT;
+    bool reflectionTerminal = false;
 
 
 #ifdef SKY
@@ -178,21 +191,22 @@ void main() {
     if (hasSkylight && renderStage == MC_RENDER_STAGE_VOID) radiance = vec3(0.0);
 #elif defined LIT
     float skyAccess = lightLevels.y * lightLevels.y;
-    vec3 vanillaBlock = vanillaBlockIrradiance(lightLevels.x);
-    vec3 localDiffuse = vanillaBlock;
-    vec4 volume = vec4(0.0);
-#ifdef VEILED_LPV_ACTIVE
-    vec3 lightReceiver = playerPosition + normalWorld * lightReceiverOffset;
-    volume = sampleLightVolume(lightReceiver);
-    localDiffuse = colourOnlyBlockLight(vanillaBlock, volume);
-#if defined(HAS_SURFACE_NORMAL) && defined(VEILED_SECONDARY_LIGHT_ACTIVE)
-    if (hasNormal) localDiffuse = resolveSecondaryBlockLight(lightReceiver, normalWorld, localDiffuse);
+    vec4 volume;
+    vec3 localDiffuse = veiledSurfaceBlockLight(lightLevels, playerPosition, normalWorld, volume);
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+#if VEILED_RENDER_DEBUG == 23
+    vec3 directDebug = veiledDirectDebugIrradiance;
+#elif VEILED_RENDER_DEBUG == 24
+    vec3 secondaryDebug = veiledSecondaryDebugRadiance;
+#elif VEILED_RENDER_DEBUG == 26
+    uint directDebugFlags = veiledDirectReceiverFlags;
 #endif
 #endif
     vec3 heldDirect = heldIrradiance(viewPosition);
     vec3 sky = skyIrradiance();
     vec3 skyLight = sky * materialAo;
-    float visibility = 1.0;
+    vec3 visibility = vec3(1.0);
+    vec3 celestialIrradiance = vec3(0.0);
     bool gradientValid = true;
     vec3 biasDebug = vec3(0.0);
 
@@ -203,20 +217,8 @@ void main() {
 #endif
 
     if (receiver) {
-        vec3 normalView = normalize(viewNormal);
-        vec3 sun = max(dot(normalView, normalize(sunPosition)), 0.0)
-            * sunIrradiance();
-        vec3 moon = max(dot(normalView, normalize(moonPosition)), 0.0)
-            * moonIrradiance();
-
-        float directionalScale = hasSkylight
-            ? 0.60 * mix(1.0, 0.22, rainStrength)
-            : 0.0;
-
-        bool lunar;
-        vec3 activeLightView = skyLightDirection(lunar);
-        vec3 primary = directionalScale * (lunar ? moon : sun);
-        vec3 secondary = directionalScale * (lunar ? sun : moon);
+        vec3 activeLightView, primary, secondary;
+        skyLight = veiledDirectionalSky(normalize(viewNormal), sky, materialAo, activeLightView, primary, secondary);
 
         if (max(max(primary.r, primary.g), primary.b) > 0.0) {
 #ifdef VEILED_SURFACE_SHADOWS
@@ -245,35 +247,50 @@ void main() {
 #endif
         }
 
-        skyLight = 0.68 * sky * materialAo + secondary + primary * visibility;
-        contactDirect = albedo * skyAccess * primary * visibility;
+        skyLight += secondary + primary * visibility;
+        celestialIrradiance = skyAccess * primary * visibility;
+        contactDirect = albedo * celestialIrradiance;
     }
 #endif
 
-    radiance *= skyLight * skyAccess + materialAo * (localDiffuse + vec3(ambientLight)) + heldDirect;
+    radiance *= veiledSurfaceIrradianceOverPi(lightLevels, materialAo, skyLight, localDiffuse) + heldDirect;
+#if VEILED_RENDER_DEBUG == 30
+    vec3 reflectedRadiance = vec3(0.0);
+#endif
 #ifdef VEILED_REFLECTION_RECEIVER
-    if (hasNormal && isEyeInWater <= 1) {
+#ifdef VEILED_ITEM_SURFACE
+    // An item material ID does not identify which atlas supplied the quad.
+    bool hasReflectionMaterial = surfaceMaterial != 0 && veiledReflectionSprites(surfaceMaterial).y == 0;
+#else
+    const bool hasReflectionMaterial = true;
+#endif
+    if (hasReflectionMaterial && hasNormal && isEyeInWater <= 1) {
 #ifdef COLOR_ONLY
         const bool transparent = true;
 #else
         const bool transparent = false;
 #endif
-        float retainedDiffuse;
-        reflectiveReceiver = veiledBlendReflection(material, uv, log2(max(reflectionFootprint, 1.0)),
-            playerPosition, normalWorld, worldDirectionFromView(viewPosition), transparent, radiance, surface.a,
-            reflectionHistory, retainedDiffuse);
+        vec3 retainedDiffuse;
+        vec3 shadingNormal = normalize(suppliedWorldNormal);
+        if (dot(shadingNormal, normalWorld) <= 0.0) shadingNormal = normalWorld;
+#if VEILED_RENDER_DEBUG == 30
+        vec3 unreflectedRadiance = radiance;
+#endif
+        reflectiveReceiver = veiledBlendReflection(surfaceMaterial, uv, log2(max(reflectionFootprint, 1.0)),
+            playerPosition, normalWorld, shadingNormal, worldDirectionFromView(viewPosition), transparent,
+            vec3(visibility), skyAccess, radiance, surface.a,
+            reflectionHistory, retainedDiffuse, reflectionStatus, reflectionTerminal);
         contactDirect *= retainedDiffuse;
+#if VEILED_RENDER_DEBUG == 30
+        if (reflectiveReceiver) reflectedRadiance = max(radiance - unreflectedRadiance * retainedDiffuse, vec3(0.0));
+#endif
     }
 #endif
-#ifdef EMISSIVE_BLOCKS
-#ifdef TERRAIN
-    uint glow = materialGlow(materialRecord(material));
-    if (glow != 0u) {
-        float emission = glow == 2u ? 2.4 : 3.3 * smoothstep(0.30, 0.72, luminance(albedo));
-        radiance += albedo * emission;
-    }
+    vec3 emission = vec3(0.0);
+#if defined(EMISSIVE_BLOCKS) && (defined(TERRAIN) || defined(VEILED_ITEM_SURFACE))
+    if (surfaceMaterial != 0) emission = veiledSurfaceEmission(albedo, materialGlow(materialRecord(surfaceMaterial)));
 #endif
-#endif
+    radiance += emission;
 #ifndef VEILED_LAYERED_ATMOSPHERE_ACTIVE
     if (isImmersed()) {
         vec3 source = isEyeInWater == 1
@@ -283,7 +300,8 @@ void main() {
     }
 #endif
 #if VEILED_RENDER_DEBUG == 1
-    radiance = vec3(visibility, visibility, gradientValid ? visibility : 0.0);
+    float visible = luminance(visibility);
+    radiance = vec3(visible, visible, gradientValid ? visible : 0.0);
 #elif VEILED_RENDER_DEBUG == 11
     radiance = biasDebug;
 #elif VEILED_RENDER_DEBUG == 2
@@ -299,6 +317,54 @@ void main() {
 #ifdef TERRAIN
     if (materialIsUnknown(materialRecord(material))) radiance = vec3(1.0, 0.0, 1.0);
 #endif
+#elif VEILED_RENDER_DEBUG == 21
+    radiance = emission;
+#elif VEILED_RENDER_DEBUG == 22
+    radiance = celestialIrradiance;
+#elif VEILED_RENDER_DEBUG == 23
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    radiance = directDebug;
+#else
+    radiance = vec3(0.0);
+#endif
+#elif VEILED_RENDER_DEBUG == 24
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    radiance = secondaryDebug;
+#else
+    radiance = vec3(0.0);
+#endif
+#elif VEILED_RENDER_DEBUG == 25
+    radiance = vec3(0.0);
+    if (reflectionTerminal) radiance = vec3(0.12, 0.8, 0.2);
+    else if (reflectionStatus == VEILED_TRACE_ENVIRONMENT_ESCAPE) radiance = vec3(0.1, 0.5, 1.0);
+    else if (reflectionStatus == VEILED_TRACE_BUDGET) radiance = vec3(1.0, 0.4, 0.0);
+    else if (reflectionStatus == VEILED_TRACE_UNKNOWN) radiance = vec3(1.0, 0.0, 0.6);
+#elif VEILED_RENDER_DEBUG == 26
+    radiance = vec3(0.0);
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    uint flags = directDebugFlags;
+    if (flags == 0u) radiance = vec3(0.12, 0.8, 0.2);
+    else if ((flags & directGenerationMismatch) != 0u) radiance = vec3(1.0, 0.0, 1.0);
+    else if ((flags & directActorUnavailable) != 0u) radiance = vec3(0.2, 0.1, 1.0);
+    else if ((flags & directWorkExhausted) != 0u) radiance = vec3(1.0, 0.4, 0.0);
+    else if ((flags & directMissingBaseline) != 0u) radiance = vec3(0.1, 0.6, 1.0);
+    else if ((flags & directUnsupportedEmitter) != 0u) radiance = vec3(0.9, 0.8, 0.1);
+    else radiance = vec3(1.0, 0.0, 0.0);
+#endif
+#elif VEILED_RENDER_DEBUG == 29
+    radiance = vec3(0.0);
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    if (publishedDirectSceneMatches(frameCounter)) {
+        uint flags = readDirectStatus(directFlags);
+        if (currentSecondarySolveIsComplete()) radiance = vec3(0.12, 0.8, 0.2);
+        else if ((flags & directPrecisionLimited) != 0u) radiance = vec3(1.0, 0.0, 0.6);
+        else if ((flags & directUnconverged) != 0u) radiance = vec3(1.0, 0.4, 0.0);
+        else if (flags == 0u) radiance = vec3(0.1, 0.6, 1.0);
+        else radiance = vec3(1.0, 0.0, 0.0);
+    }
+#endif
+#elif VEILED_RENDER_DEBUG == 30
+    radiance = reflectedRadiance;
 #elif VEILED_RENDER_DEBUG == 6 && defined(VEILED_LPV_ACTIVE)
     ivec3 cell = ivec3(floor(lpvPosition(playerPosition)));
     radiance = vec3(0.0);
@@ -315,6 +381,12 @@ void main() {
     float reactive = 1.0;
 #if defined(VEILED_HAND) && defined(METADATA_OUTPUT)
     metadata = vec4(viewPosition, -1.0);
+#ifdef VEILED_TAA_ACTIVE
+    if (veiledBareHand && hasNormal && surface.a >= 1.0) {
+        metadata.w = encodeHandNormal(normalize(viewNormal));
+        reactive = 0.0;
+    }
+#endif
 #endif
 #ifdef SKY
     reactive = 0.0;
@@ -333,7 +405,7 @@ void main() {
 #ifdef VEILED_ACTOR_BLOCKERS
     if (veiledActorShadowReactive) reactive = 1.0;
 #endif
-#if defined(VEILED_FORWARD_ATMOSPHERE) && !defined(VEILED_SURFACE_DEBUG) && VEILED_RENDER_DEBUG != 10
+#if defined(VEILED_FORWARD_ATMOSPHERE) && !defined(VEILED_SURFACE_DEBUG) && !defined(VEILED_LIGHTING_DEBUG) && VEILED_RENDER_DEBUG != 10
     if (veiledForwardPass != 0) {
         FogResult transfer = forwardAtmosphere(viewPosition, gl_FragCoord.xy);
 #ifdef VEILED_FORWARD_ALPHA

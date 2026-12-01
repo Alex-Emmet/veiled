@@ -72,7 +72,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
             && veiled$targetMatches(renderTargets.get(3), InternalTextureFormat.RGBA32F, width, height)
             && veiled$targetMatches(renderTargets.get(9), InternalTextureFormat.RGBA32F, width, height)
             && veiled$targetMatches(renderTargets.get(11), InternalTextureFormat.R16F, width, height)
-            && veiled$targetMatches(renderTargets.get(16), InternalTextureFormat.RGBA32F, 2, 1);
+            && veiled$targetMatches(renderTargets.get(16), InternalTextureFormat.RGBA32F, 3, 1);
     }
 
     @Unique

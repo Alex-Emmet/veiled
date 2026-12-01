@@ -4,7 +4,7 @@
 #include "/lib/pipeline/features.glsl"
 
 uniform sampler2D colortex0;
-#if defined(VEILED_FILTERED_BLOOM_ACTIVE) && VEILED_RENDER_DEBUG >= 13
+#if defined(VEILED_FILTERED_BLOOM_ACTIVE) && VEILED_RENDER_DEBUG >= 13 && VEILED_RENDER_DEBUG <= 20
 #if VEILED_RENDER_DEBUG == 14
 uniform sampler2D colortex19;
 #define BLOOM_DEBUG_BUFFER colortex19
@@ -48,7 +48,7 @@ void main() {
     vec3 debugColor = VEILED_RENDER_DEBUG == 19 ? vec3(glare.a) : glare.rgb;
     fragColor = vec4(clamp(debugColor, 0.0, 1.0), 1.0);
     return;
-#elif VEILED_RENDER_DEBUG > 0 && VEILED_RENDER_DEBUG < 13
+#elif (VEILED_RENDER_DEBUG > 0 && VEILED_RENDER_DEBUG < 13) || VEILED_RENDER_DEBUG >= 21
     fragColor = vec4(clamp(textureLod(colortex0, sceneUv, 0.0).rgb, 0.0, 1.0), 1.0);
     return;
 #endif

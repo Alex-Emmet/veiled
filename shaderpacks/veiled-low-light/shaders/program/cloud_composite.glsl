@@ -23,11 +23,12 @@ void main() {
     AtmosphereEndpoint endpoint = atmosphereEndpoint(ATMOSPHERE_DEPTH, pixel);
 
     vec4 cloud;
-    float unusedDistanceMoment;
+    float unusedCloudDistance;
+    float support;
     bool reconstructed = reconstructAtmosphere(
         colortex12, colortex13,
-        endpoint.pixel, endpoint.guide,
-        cloud, unusedDistanceMoment
+        endpoint,
+        cloud, unusedCloudDistance, support
     );
 
     if (!reconstructed) {
@@ -36,12 +37,16 @@ void main() {
     }
 
 #ifdef VEILED_TAA_ACTIVE
-    reactiveOut = max(reactiveOut, clamp(cloud.a * 4.0, 0.0, 1.0));
+    float cloudReactive = endpoint.sky && cloud.a > 0.0 ? 1.0 : clamp(cloud.a * 4.0, 0.0, 1.0);
+    reactiveOut = max(reactiveOut, cloudReactive);
 #endif
-#if VEILED_RENDER_DEBUG == 10
+#if VEILED_RENDER_DEBUG == 28
+    scene.rgb = vec3(1.0 - support, support, float(!reconstructed));
+    return;
+#elif VEILED_RENDER_DEBUG == 10
     scene.rgb = max(scene.rgb, reconstructed ? vec3(0.0) : vec3(1.0, 0.0, 0.0));
     return;
-#elif defined(VEILED_SURFACE_DEBUG)
+#elif defined(VEILED_SURFACE_DEBUG) || defined(VEILED_LIGHTING_DEBUG)
     return;
 #endif
     scene.rgb = scene.rgb * (1.0 - cloud.a) + cloud.rgb;

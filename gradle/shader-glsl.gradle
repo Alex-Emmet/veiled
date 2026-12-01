@@ -1,7 +1,18 @@
-ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List passes, Closure resolvePasses, File report ->
+ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List passes, Closure resolvePasses, Closure activeImages, File report ->
     // Iris 1.11.7 StandardMacros uses WorldRenderingPhase ordinals.
     Map<String, Integer> stages = [SKY: 1, SUNSET: 2, SUN: 4, MOON: 5, STARS: 6, VOID: 7,
         TERRAIN_SOLID: 8, TERRAIN_CUTOUT_MIPPED: 9, TERRAIN_CUTOUT: 10, TERRAIN_TRANSLUCENT: 17]
+    def reflect = { String output, String section ->
+        output.readLines().dropWhile { it != section + ' reflection:' }.drop(1).takeWhile { !it.isEmpty() }
+            .collect { line ->
+                def match = line =~ /^(.*): offset -?\d+, type ([0-9a-f]+), size (\d+), index -?\d+, binding -?\d+, stages (\d+).*$/
+                if (!match.matches()) throw new GradleException("Unexpected compiler reflection: ${line}")
+                [name: match[0][1], type: Integer.parseInt(match[0][2], 16), size: match[0][3] as int, stages: match[0][4] as int]
+            }
+    }
+    def samplerType = { int type ->
+        type in 0x8B5D..0x8B64 || type in 0x8DC0..0x8DD7 || type in 0x900C..0x900F || type in 0x9108..0x910D
+    }
     Map<String, String> suffixes = [vsh: 'vert', fsh: 'frag', csh: 'comp']
     File optionFile = new File(shaders, 'lib/pipeline/generated_options.glsl')
     Map defaults = [:]
@@ -88,8 +99,26 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         [VEILED_LOCAL_FOG: 1, VEILED_FOG_SHADOWS: 1, VEILED_CONTACT_SHADOWS: 1, LPV_SIZE: 64, SHADOW_FILTER_QUALITY: 2])
     withOverrides('VEILED_MAP/direct/gl460/volume48', profiles.VEILED_MAP, [VEILED_DIRECT_BLOCK_LIGHTS: true],
         full, [LPV_SIZE: 48])
-    withOverrides('VEILED_MAP/reflection/gl460/depth4', profiles.VEILED_MAP,
-        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true], full, [REFLECTION_DEPTH: 4, REFLECTION_WORK: 192])
+    numeric.REFLECTION_DEPTH.allowed.eachWithIndex { depth, index ->
+        int work = numeric.REFLECTION_WORK.allowed[index]
+        withOverrides("VEILED_MAP/reflection/gl460/depth${depth}/work${work}", profiles.VEILED_MAP,
+            [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true], full,
+            [REFLECTION_DEPTH: depth, REFLECTION_WORK: work])
+    }
+    withOverrides('VEILED_MAP/actor-shadows/gl460', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true], full, [:])
+    withOverrides('VEILED_MAP/actor-shadows-and-reflections/gl460', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true, VEILED_REFLECTIONS: true], full, [:])
+    withOverrides('VEILED_MAP/actor-shadows/no-custom-images', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true], lowTargets, [:])
+    withOverrides('VEILED_MAP/celestial/gl460', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_VARIABLE_PENUMBRA: true, VEILED_COLORED_CELESTIAL_SHADOWS: true],
+        full, [VEILED_CELESTIAL_SHADOWS: 1])
+    withOverrides('BASE/colored-celestial/gl460/no-lpv', profiles.BASE,
+        [VEILED_COLORED_CELESTIAL_SHADOWS: true], full, [:])
+    withOverrides('VEILED_MAP/lighting-debug/gl460', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true, VEILED_ACTOR_SHADOWS: true], full,
+        [VEILED_RENDER_DEBUG: 26])
     withOverrides('VEILED_MAP/bloom/gl460', profiles.VEILED_MAP, [VEILED_FILTERED_BLOOM: true], full,
         [VEILED_RENDER_DEBUG: 20])
     withOverrides('BASE/bloom/gl330/18-targets', profiles.BASE, [VEILED_FILTERED_BLOOM: true], lowTargets,
@@ -123,7 +152,8 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
 
             verified[testCase.name] = [options: testCase.selected, numeric: selectedNumeric.collectEntries { name, spec ->
                 [(name): spec.value]
-            }, environment: environment, passes: resolvePasses(activeMacros, properties)]
+            }, environment: environment, images: activeImages(activeMacros),
+                passes: resolvePasses(activeMacros, properties), programBindings: [:]]
             Map expanded = [:]
             def includes
             includes = { File file ->
@@ -161,11 +191,16 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
                     output.setText(source, 'UTF-8')
                     output.absolutePath
                 }
-                def process = new ProcessBuilder([validator, '-l'] + paths).redirectErrorStream(true).start()
+                def process = new ProcessBuilder([validator, '-l', '-q'] + paths).redirectErrorStream(true).start()
                 String output = process.inputStream.getText('UTF-8')
                 if (process.waitFor() != 0) {
                     throw new GradleException("GLSL failed for ${testCase.name}/${program}\n${output}")
                 }
+                def uniforms = reflect(output, 'Uniform')
+                def samplers = uniforms.findAll { samplerType(it.type) }
+                def images = uniforms.findAll { it.type in 0x904C..0x906C }
+                def outputs = reflect(output, 'Pipeline output')
+                verified[testCase.name].programBindings[program] = [samplers: samplers, images: images, outputs: outputs]
             }
             logger.lifecycle("Verified GLSL ${testCase.name}")
         }
