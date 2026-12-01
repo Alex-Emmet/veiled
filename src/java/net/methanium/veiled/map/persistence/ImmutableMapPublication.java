@@ -62,9 +62,11 @@ public final class ImmutableMapPublication {
             var checked = lease.checked();
             var previous = checked.manifest();
             if (!previous.intent().source().equals(source)) return java.util.Optional.empty();
-            var definition = MapDefinitionPublication.read(repository, checked, candidate.id());
-            if (!candidate.sameGeometryAs(definition) || candidate.artifactRevision() != definition.artifactRevision())
-                return java.util.Optional.empty();
+            try (var opened = MapDefinitionPublication.open(repository, checked, candidate.id())) {
+                var definition = opened.definition();
+                if (!candidate.sameGeometryAs(definition) || candidate.artifactRevision() != definition.artifactRevision())
+                    return java.util.Optional.empty();
+            }
             var world = previous.intent().worldSnapshot();
             boolean navigationRequired = candidate.kind() == MapKind.LOBBY || navigation.hasAuthoredIntent();
             var binding = MapSaveTransaction.acousticBinding(candidate, previous.intent().id(), source.ordinal(),

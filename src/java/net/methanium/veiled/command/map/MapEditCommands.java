@@ -2,6 +2,9 @@ package net.methanium.veiled.command.map;
 
 import net.methanium.veiled.command.*;
 
+import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.network.receiver.mapeditor.CartographyNetworking;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import net.minecraft.commands.CommandSourceStack;
@@ -21,18 +24,8 @@ final class MapEditCommands {
 
     static void registerMutationCommands(LiteralArgumentBuilder<CommandSourceStack> editor) {
         editor.then(MapEditCommandBuilders.mapSettingsCommands().requires(CommandAccess::canModifyEditor))
-            .then(Commands.literal("undo").requires(CommandAccess::canModifyEditor)
-                .executes(context -> CommandRunner.run(context, "Undo map edit", () -> {
-                    var source = context.getSource();
-                    CommandManagers.require(source).mapAdmin().undo(source.getPlayerOrException());
-                    CommandOutput.sendTranslated(source, "command.veiled.maps.undone");
-                })))
-            .then(Commands.literal("redo").requires(CommandAccess::canModifyEditor)
-                .executes(context -> CommandRunner.run(context, "Redo map edit", () -> {
-                    var source = context.getSource();
-                    CommandManagers.require(source).mapAdmin().redo(source.getPlayerOrException());
-                    CommandOutput.sendTranslated(source, "command.veiled.maps.redone");
-                })))
+            .then(historyCommand("undo", "Undo map edit", "command.veiled.maps.undone", new MapEditorAction.Undo()))
+            .then(historyCommand("redo", "Redo map edit", "command.veiled.maps.redone", new MapEditorAction.Redo()))
             .then(MapEditCommandBuilders.mapAreaCommands().requires(CommandAccess::canModifyEditor))
             .then(Commands.literal("set").requires(CommandAccess::canModifyEditor)
                 .then(Commands.literal("name").then(Commands.argument("name", StringArgumentType.greedyString())
@@ -83,6 +76,34 @@ final class MapEditCommands {
                     CommandManagers.require(source).mapOperations().cancelMapEditor(source.getPlayerOrException());
                     CommandOutput.sendTranslated(source, "command.veiled.maps.canceled");
                 })));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> historyCommand(String name, String operation, String successKey,
+            MapEditorAction.HistoryEdit action) {
+        return Commands.literal(name).requires(CommandAccess::canModifyEditor)
+            .executes(context -> CommandRunner.run(context, operation, () -> {
+                var source = context.getSource();
+                var player = source.getPlayerOrException();
+                var editor = CommandManagers.require(source).mapAdmin();
+                var status = editor.status(player.getUUID());
+                if (status == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
+
+                var work = editor.transformCartography(player, status.sessionId(), status.draftRevision(), action,
+                    CartographyNetworking.worker(source.getServer()));
+                work.whenComplete((commit, failure) -> {
+                    if (failure != null) {
+                        CommandRunner.reportFailure(source, operation, failure);
+                        return;
+                    }
+
+                    try {
+                        commit.deliverView().run();
+                    } catch (RuntimeException deliveryFailure) {
+                        net.methanium.veiled.Veiled.LOGGER.error("Could not publish map edit for {}", status.definition().id(), deliveryFailure);
+                    }
+                    CommandOutput.sendTranslated(source, successKey);
+                });
+            }));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> saveCommand(String name, String operation, String successKey,

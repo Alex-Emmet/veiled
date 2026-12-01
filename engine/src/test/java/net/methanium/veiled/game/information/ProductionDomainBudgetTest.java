@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.math.BigInteger;
@@ -233,7 +234,7 @@ class ProductionDomainBudgetTest {
                 return false;
             });
         var ability = new net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance(definition);
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var result = new net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor(session).execute(
             new net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent(actor.id(), ability.instanceId(),
                 new net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.NoTarget()), null);

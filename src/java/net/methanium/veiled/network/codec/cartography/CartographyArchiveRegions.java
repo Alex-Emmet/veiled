@@ -31,11 +31,11 @@ final class CartographyArchiveRegions {
     }
 
     static long bytes(int regions) {
-        return (long) nodes(regions) * NODE_BYTES;
+        return (regions == 0 ? 0 : 2L * regions - 1) * NODE_BYTES;
     }
 
     private static int nodes(int regions) {
-        return regions == 0 ? 0 : 2 * regions - 1;
+        return regions == 0 ? 0 : Math.toIntExact(2L * regions - 1);
     }
 
     static void write(RandomAccessFile file, List<MapWorldRegion> regions) throws IOException {

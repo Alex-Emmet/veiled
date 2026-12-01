@@ -33,6 +33,7 @@ import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.model.MapWorldRegion;
 import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
+import net.methanium.veiled.map.cartography.raster.TileAddress;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 import net.minecraft.network.FriendlyByteBuf;
@@ -42,7 +43,6 @@ public final class CartographyCodec {
     private static final int VERSION = 2;
     private static final int ROWS_PER_FRAME = 16;
     private static final int FRAME_BYTES = 128 * 1024;
-    private static final int TILES_PER_SIDE = CartographyLimits.PAGE_DIMENSION / PixelTile.SIZE;
     private static final int ROOT = 1;
     private static final int PAGE = 2;
     private static final int RASTER = 3;
@@ -71,7 +71,20 @@ public final class CartographyCodec {
         }
     }
 
+    public static boolean fitsLegacy(CartographyDefinition book) {
+        if (book.pages().size() > CartographyLimits.PAGES) return false;
+        for (var page : book.pages()) {
+            if (page.width() > CartographyLimits.HISTORICAL_PAGE_DIMENSION
+                    || page.height() > CartographyLimits.HISTORICAL_PAGE_DIMENSION
+                    || page.drawing().elements().size() > CartographyLimits.ELEMENTS
+                    || page.hotspots().size() > CartographyLimits.HOTSPOTS
+                    || page.worldRegions().size() > CartographyLimits.WORLD_REGIONS) return false;
+        }
+        return true;
+    }
+
     public static long write(CartographyDefinition book, OutputStream destination, long byteLimit) throws IOException {
+        if (!fitsLegacy(book)) throw new IOException("Cartography exceeds the legacy preview format");
         CartographyValidator.requireValid(book);
         var frames = new FrameWriter(destination, byteLimit);
         frames.header();
@@ -173,13 +186,13 @@ public final class CartographyCodec {
             MapElementCodec.count(buffer, CartographyLimits.PAGES)));
         var pages = new ArrayList<MapPage>(root.pageCount());
         for (int i = 0; i < root.pageCount(); i++) {
-            var section = frames.read(PAGE, Section::read);
+            var section = frames.read(PAGE, buffer -> Section.read(buffer, length));
             var page = section.header();
-            var tileIndex = new int[section.tiles()];
+            var tileIndex = new TileAddress[section.tiles()];
             long[] rasterBytes = {0};
             var tiles = frames.rows(RASTER, section.tiles(), PixelCodec::readTile, (index, tile) -> {
-                int key = tile.tileY() * TILES_PER_SIDE + tile.tileX();
-                if (index > 0 && key <= tileIndex[index - 1]) {
+                var key = tile.address();
+                if (index > 0 && key.compareTo(tileIndex[index - 1]) <= 0) {
                     throw new IOException("Cartography raster tiles are duplicated or out of order");
                 }
                 tileIndex[index] = key;
@@ -189,7 +202,7 @@ public final class CartographyCodec {
             var hotspots = frames.identifiedRows(HOTSPOTS, section.hotspots(), MapHotspotCodec::read, MapHotspot::id);
             var regions = frames.identifiedRows(REGIONS, section.regions(), MapWorldRegionCodec::readRegion, MapWorldRegion::id);
             pages.add(new MapPage(page.id(), page.name(), page.width(), page.height(), page.projection(),
-                new MapDrawing(PixelLayer.indexed(tiles, tileIndex, rasterBytes[0]), labels), hotspots, regions));
+                new MapDrawing(PixelLayer.indexed(tiles, index -> tileIndex[index], rasterBytes[0], null), labels), hotspots, regions));
         }
         if (frames.input.read() != -1) throw new IOException("Trailing cartography bytes");
         var header = root.header();
@@ -243,9 +256,14 @@ public final class CartographyCodec {
     private record Root(CartographyWireHeader header, int pageCount) {}
 
     private record Section(MapPageHeader header, int tiles, int labels, int hotspots, int regions) {
-        static Section read(FriendlyByteBuf buffer) {
-            return new Section(MapPageHeader.read(buffer),
-                MapElementCodec.count(buffer, TILES_PER_SIDE * TILES_PER_SIDE),
+        static Section read(FriendlyByteBuf buffer, long length) {
+            var header = MapPageHeader.read(buffer);
+            if (header.width() > CartographyLimits.HISTORICAL_PAGE_DIMENSION
+                    || header.height() > CartographyLimits.HISTORICAL_PAGE_DIMENSION) {
+                throw new IllegalArgumentException("Invalid legacy cartography page dimensions");
+            }
+            return new Section(header,
+                MapElementCodec.count(buffer, (int) Math.min(Integer.MAX_VALUE, length / 6)),
                 MapElementCodec.count(buffer, CartographyLimits.ELEMENTS),
                 MapElementCodec.count(buffer, CartographyLimits.HOTSPOTS),
                 MapElementCodec.count(buffer, CartographyLimits.WORLD_REGIONS));

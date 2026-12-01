@@ -4,6 +4,7 @@ import net.methanium.veiled.map.model.MapIds;
 
 
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.publication.MapCompatibilityAnalyzer;
 import net.methanium.veiled.map.publication.MapCompatibilityReport;
 import net.methanium.veiled.map.publication.MapValidationService;
@@ -29,11 +30,14 @@ public final class MapRepository {
     private final MapStore store;
     private final PathSourceStorage pathSource;
     private final boolean authoring;
+    private final boolean managesDraftBackings;
     private final Map<String, MapDefinition> maps = new LinkedHashMap<>();
     private final Map<String, MapDefinition> legacyMaps = new LinkedHashMap<>();
     private final Map<String, MapDefinition> drafts = new LinkedHashMap<>();
     private final Map<String, MapDefinition> repairableMaps = new LinkedHashMap<>();
     private List<MapDefinition> publishedSnapshot;
+    private final Map<MapDefinition, CartographyReadLease> draftBackings = new java.util.IdentityHashMap<>();
+    private final List<CompletableFuture<Void>> draftReleases = new java.util.ArrayList<>();
     private List<MapStore.MapLoadProblem> loadProblems = List.of();
 
     public MapRepository(MapStore store, MapValidationService validation) {
@@ -45,10 +49,16 @@ public final class MapRepository {
     }
 
     public MapRepository(MapStore store, MapValidationService validation, PathSourceStorage pathSource, boolean authoring) {
+        this(store, validation, pathSource, authoring, true);
+    }
+
+    private MapRepository(MapStore store, MapValidationService validation, PathSourceStorage pathSource,
+            boolean authoring, boolean managesDraftBackings) {
         this.store = store;
         this.validation = validation;
         this.pathSource = pathSource;
         this.authoring = authoring;
+        this.managesDraftBackings = managesDraftBackings;
         compatibility = new MapCompatibilityAnalyzer(validation);
         reload();
     }
@@ -118,7 +128,9 @@ public final class MapRepository {
     }
 
     public CompletableFuture<Void> closePathSource() {
-        return pathSource == null ? CompletableFuture.completedFuture(null) : pathSource.close();
+        retireDraftBackings(null);
+        var files = CompletableFuture.allOf(draftReleases.toArray(CompletableFuture[]::new));
+        return pathSource == null ? files : CompletableFuture.allOf(files, pathSource.close());
     }
 
     private PathSourceStorage requirePathSource() {
@@ -165,6 +177,12 @@ public final class MapRepository {
         MapDefinition repairable = repairableMaps.get(id);
         if (repairable != null && (selected == null || repairable.revision() > selected.revision())) selected = repairable;
         return selected;
+    }
+
+    public CartographyReadLease retainCartography(MapDefinition definition) {
+        if (usesSourceDraft(definition.id())) return pathSource.retainDraftCartography(definition);
+        var backing = draftBackings.get(definition);
+        return backing == null ? CartographyReadLease.retainDocument(definition.cartography()) : backing.retain();
     }
 
     public MapDefinition requireEditable(String id) {
@@ -220,21 +238,29 @@ public final class MapRepository {
         return pathSource == null ? publishedSnapshot : publishedSnapshot.stream().filter(map -> !isRetired(map.id())).toList();
     }
 
-    public List<MapDefinition> persistedDefinitions(String id) {
+    boolean matchesPersistedDefinition(MapDefinition expected) {
         try {
+            String id = expected.id();
             if (usesWritableSource(id) || usesSourceDraft(id)) {
-                return java.util.stream.Stream.concat(pathSource.persistedPublication(id).stream(), pathSource.persistedDraft(id).stream()).toList();
+                if (pathSource.persistedPublication(id).filter(expected::equals).isPresent()) return true;
+                try (var draft = pathSource.openPersistedDraft(id).orElse(null)) {
+                    return draft != null && expected.equals(draft.definition());
+                }
             }
-            return store.persistedDefinitions(id);
+            return store.matchesPersistedDefinition(expected);
+        } catch (IOException failure) {
+            throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, expected.id(), failure);
         }
-        catch (IOException failure) { throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, id, failure); }
     }
+
     public List<MapStore.PersistedMapIdentity> persistedIdentities(String id) {
         try {
             if (usesWritableSource(id) || usesSourceDraft(id)) {
                 var identities = new java.util.ArrayList<MapStore.PersistedMapIdentity>();
                 pathSource.persistedPublication(id).ifPresent(map -> identities.add(persistedIdentity(map, "map.json")));
-                pathSource.persistedDraft(id).ifPresent(map -> identities.add(persistedIdentity(map, "draft.json")));
+                try (var draft = pathSource.openPersistedDraft(id).orElse(null)) {
+                    if (draft != null) identities.add(persistedIdentity(draft.definition(), "draft.json"));
+                }
                 return List.copyOf(identities);
             }
             return store.persistedIdentities(id);
@@ -278,16 +304,21 @@ public final class MapRepository {
     public void reload() {
         MapStore.LoadedMaps loaded;
         try {
-            loaded = store.loadAll();
+            loaded = managesDraftBackings ? store.loadOwnedDrafts() : store.loadAll();
         } catch (IOException exception) {
             throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, "", exception);
         }
-        installLoaded(loaded);
+        try {
+            installLoaded(loaded);
+        } catch (RuntimeException | Error failure) {
+            loaded.draftBackings().values().forEach(CartographyReadLease::retire);
+            throw failure;
+        }
     }
 
-    public MapRepository detachedCopy() { return new MapRepository(store, validation, pathSource, authoring); }
+    public MapRepository detachedCopy() { return new MapRepository(store, validation, pathSource, authoring, false); }
 
-    public MapStore.LoadedMaps loadDetached() throws IOException { return store.loadAll(); }
+    public MapStore.LoadedMaps loadDetached() throws IOException { return store.loadOwnedDrafts(); }
 
     public void installLoaded(MapStore.LoadedMaps loaded) {
         if (pathSource != null) legacyInputIds(loaded).distinct().forEach(this::requireLegacyInput);
@@ -323,6 +354,7 @@ public final class MapRepository {
         repairableMaps.clear();
         repairableMaps.putAll(nextRepairable);
         loadProblems = List.copyOf(loaded.problems());
+        installDraftBackings(loaded, null);
     }
 
     public void installScoped(MapStore.LoadedMaps loaded, String id) {
@@ -340,6 +372,42 @@ public final class MapRepository {
                 old == null || parsed.revision() > old.revision() ? parsed : old);
         }
         loadProblems = java.util.stream.Stream.concat(loadProblems.stream().filter(problem -> !problem.id().equals(id)), problems.stream()).toList();
+        installDraftBackings(loaded, id);
+    }
+
+    private void installDraftBackings(MapStore.LoadedMaps loaded, String scope) {
+        retireDraftBackings(scope);
+        loaded.draftBackings().forEach((definition, backing) -> {
+            String id = definition.id();
+            if ((scope == null || scope.equals(id)) && (drafts.get(id) == definition || repairableMaps.get(id) == definition)) {
+                draftBackings.put(definition, backing);
+            } else retireDraftBacking(backing);
+        });
+    }
+
+    private void retireDraftBackings(String id) {
+        draftBackings.entrySet().removeIf(entry -> {
+            if (id != null && !id.equals(entry.getKey().id())) return false;
+            retireDraftBacking(entry.getValue());
+            return true;
+        });
+    }
+
+    private void retireDraftBacking(CartographyReadLease backing) {
+        draftReleases.removeIf(release -> release.isDone() && !release.isCompletedExceptionally());
+        var release = backing.retire();
+        if (!release.isDone() || release.isCompletedExceptionally()) draftReleases.add(release);
+    }
+
+    private void adoptDraftBacking(MapDefinition map) {
+        var previous = drafts.get(map.id());
+        if (previous == null) previous = repairableMaps.get(map.id());
+        var backing = draftBackings.get(previous);
+        if (backing == null) return;
+
+        var retained = backing.retain(map.cartography());
+        retireDraftBackings(map.id());
+        draftBackings.put(map, retained);
     }
 
     public record PersistedDefinition(MapDefinition definition, boolean draft, java.util.UUID publicationOperation,
@@ -349,19 +417,46 @@ public final class MapRepository {
     }
     public PersistedDefinition persistDefinition(MapDefinition map, boolean draft) throws IOException {
         if (draft && usesWritableSource(map.id())) {
-            return persistEditorDraft(map, getEditable(map.id()), pathSourceHead(map.id()).orElse(null),
+            pathSource.persistDraft(map, pathSourceHead(map.id()).orElse(null),
                 java.util.UUID.randomUUID(), LegacySourceReader.identity("draft-checkpoint-actor"));
+            return new PersistedDefinition(map, true);
         }
         requireLegacySourceWrite(map.id());
         if (draft) store.saveDraft(map); else store.save(map);
         return new PersistedDefinition(map, draft);
     }
 
-    public PersistedDefinition persistEditorDraft(MapDefinition map, MapDefinition previous,
-            PathSourceRepository.Revision expected, java.util.UUID operation, java.util.UUID actor) throws IOException {
+    public PersistedDefinition persistEditorDraft(MapDefinition map, PathSourceRepository.Revision expected,
+            java.util.UUID operation, java.util.UUID actor,
+            net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation,
+            java.util.function.Consumer<MapSaveTransaction.NativeCheckpoint> journal) throws IOException {
         if (!usesWritableSource(map.id())) return persistDefinition(map, true);
-        pathSource.persistDraft(map, previous, expected, operation, actor);
+        pathSource.persistDraft(map, expected, operation, actor, cancellation, journal);
         return new PersistedDefinition(map, true);
+    }
+
+    boolean draftCheckpointCommitted(String id, MapSaveTransaction.NativeCheckpoint checkpoint) {
+        try {
+            return requirePathSource().resolveDraftCheckpoint(id, checkpoint)
+                .filter(outcome -> outcome.kind() == PathSourceRepository.OutcomeKind.APPLIED).isPresent();
+        } catch (IOException failure) {
+            throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, id, failure);
+        }
+    }
+
+    void reconcileOrphanedDraftCheckpoints(java.util.Set<String> journalStages) {
+        if (pathSource != null) pathSource.reconcileOrphanedDraftCheckpoints(journalStages);
+    }
+
+    void verifyCheckpointDraft(MapDefinition expected) {
+        try (var opened = requirePathSource().openPersistedDraft(expected.id()).orElseThrow()) {
+            var stored = opened.definition();
+            if (stored.revision() < expected.revision() || stored.revision() == expected.revision() && !stored.equals(expected)) {
+                throw new IllegalStateException("Persisted draft differs from its checkpoint receipt");
+            }
+        } catch (IOException failure) {
+            throw new MapStorageException(MapStorageException.Kind.STORAGE_FAILURE, expected.id(), failure);
+        }
     }
 
     public void installPersisted(PersistedDefinition receipt) {
@@ -376,6 +471,7 @@ public final class MapRepository {
             return;
         }
         requireLegacySourceWrite(map.id());
+        adoptDraftBacking(map);
         if (receipt.draft()) {
             drafts.put(map.id(), map);
             repairableMaps.compute(map.id(), (id, previous) -> previous == null || map.revision() >= previous.revision() ? map : previous);
@@ -434,6 +530,7 @@ public final class MapRepository {
     }
 
     public void installDeleted(String id) {
+        retireDraftBackings(id);
         publishedSnapshot = null;
         maps.remove(id);
         drafts.remove(id);

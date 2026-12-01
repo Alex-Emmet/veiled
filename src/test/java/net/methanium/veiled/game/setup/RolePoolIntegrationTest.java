@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.setup;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.knowledge.information.domain.*;
 import net.methanium.veiled.game.knowledge.information.value.*;
 
@@ -60,7 +61,7 @@ class RolePoolIntegrationTest {
     void excludedInstalledRoleStaysOutsideEffectivePoolAcrossSystems() {
         GameSession session = sessionWithPool(POOL);
         GamePlayer viewer = session.players().getFirst();
-        viewer.setRole(new RoleInstance(session.content().role("chef")));
+        PlayerTestAccess.setRole(viewer, new RoleInstance(session.content().role("chef")));
 
         assertFalse(session.possibleRoleIds().contains("monk"));
         assertEquals("monk", session.content().role("monk").id());
@@ -70,9 +71,9 @@ class RolePoolIntegrationTest {
         assertFalse(reference.availableRoleIds().contains("monk"));
 
         GamePlayer gambler = session.players().get(2);
-        gambler.setRole(new RoleInstance(session.content().role("gambler")));
+        PlayerTestAccess.setRole(gambler, new RoleInstance(session.content().role("gambler")));
         var guessAbility = new AbilityInstance(session.content().ability("gambler_guess"));
-        gambler.abilities().add(guessAbility);
+        PlayerTestAccess.addAbility(gambler, guessAbility);
         TargetSpec spec = guessAbility.definition().effectiveTargetSpec(
             new TargetSpecContext(session, gambler, guessAbility));
         assertEquals(TargetInputKind.PLAYER_ROLE_GUESS, spec.kind());
@@ -93,7 +94,7 @@ class RolePoolIntegrationTest {
         GamePlayer drunk = session.players().get(1);
         var drunkDefinition = session.content().role("drunk");
         var drunkRole = new RoleInstance(drunkDefinition);
-        drunk.setRole(drunkRole);
+        PlayerTestAccess.setRole(drunk, drunkRole);
         drunkRole.setApparentDefinition(session.absentGoodRoles().transformedAppearance(
             drunk.id(), drunkDefinition, drunk.roleGeneration()));
         assertTrue(session.possibleRoleIds().contains(drunkRole.apparentDefinition().id()));
@@ -111,7 +112,7 @@ class RolePoolIntegrationTest {
         assertFalse(session.possibleRoleIds().contains("lunatic"));
 
         var gambler = session.players().getFirst();
-        gambler.setRole(new RoleInstance(session.content().role("gambler")));
+        PlayerTestAccess.setRole(gambler, new RoleInstance(session.content().role("gambler")));
         var ability = new AbilityInstance(session.content().ability("gambler_guess"));
         var spec = ability.definition().effectiveTargetSpec(new TargetSpecContext(session, gambler, ability));
         var target = session.players().get(1);

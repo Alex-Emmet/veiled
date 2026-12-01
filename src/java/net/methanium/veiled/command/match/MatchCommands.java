@@ -75,15 +75,15 @@ public final class MatchCommands {
                     ? "command.veiled.match.failed_resolution_terminated" : "error.veiled.match.no_failed_resolution");
             })));
         match.then(admin("phase").then(Commands.literal("skip").requires(CommandAccess::canSkipPhase)
-            .executes(context -> CommandRunner.run(context, "Skip phase", () -> {
-                manager(context.getSource()).matchAdministration().skipPhase();
-                CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.phase_skipped");
+            .executes(context -> AdminCommandRunner.runAdmin(context, "Skip phase", () -> {
+                var source = context.getSource();
+                return manager(source).matchAdministration().skipPhase(AdminCommandRunner.actor(source));
             }))));
         var night = admin("night");
         night.then(Commands.literal("force").requires(CommandAccess::canForceNightProgress)
-            .executes(context -> CommandRunner.run(context, "Force night progress", () -> {
-                manager(context.getSource()).matchAdministration().forceNightProgress();
-                CommandOutput.sendTranslated(context.getSource(), "command.veiled.match.night_forced");
+            .executes(context -> AdminCommandRunner.runAdmin(context, "Force night progress", () -> {
+                var source = context.getSource();
+                return manager(source).matchAdministration().forceNightProgress(AdminCommandRunner.actor(source));
             })));
         night.then(Commands.literal("status")
                 .executes(context -> CommandRunner.run(context, "Show night status",

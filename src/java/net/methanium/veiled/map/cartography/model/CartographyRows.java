@@ -93,6 +93,10 @@ public abstract class CartographyRows<T> extends AbstractList<T> {
         return Math.min(offset, size());
     }
 
+    public int nextWithin(int offset, int end, Bounds region) {
+        return Math.min(end, nextWithin(offset, region));
+    }
+
     protected int indexOfId(String id, int start, int end) {
         if (identity == null) throw new IllegalStateException("Cartography rows have no stable identity");
         for (int index = end - 1; index >= start; index--) {

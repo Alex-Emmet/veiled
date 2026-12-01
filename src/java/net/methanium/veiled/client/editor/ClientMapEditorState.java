@@ -89,9 +89,22 @@ public final class ClientMapEditorState {
             && cartographyRevision == view.cartography().revision() && cartographyPages.ready(cartographyWorkspace.page());
     }
 
+    public static EditorCartographyPagesCodec.HeaderWindow cartographyHeaders(String search, int offset) {
+        return cartographyPages.headers(search, offset);
+    }
+
+    public static boolean cartographyWindowed() { return cartographyPages.windowed(); }
+
+    public static long cartographyHeaderGeneration() { return cartographyPages.headerGeneration(); }
+
+    public static int cartographyPageCount() { return cartographyPages.totalPages(); }
+
+    public static int cartographyPageOrdinal(String id) { return cartographyPages.pageOrdinal(id); }
+
     public static String cartographyPage() { return cartographyWorkspace.page(); }
     public static void cartographyPage(String id) {
-        cartographyWorkspace.page(cartography != null && cartography.page(id) == null ? cartography.basePageId() : id);
+        cartographyWorkspace.page(!cartographyPages.windowed() && cartography != null && cartography.page(id) == null
+            ? cartography.basePageId() : id);
         pendingStroke = java.util.List.of();
     }
     public static java.util.List<net.methanium.veiled.map.cartography.model.MapPoint> pendingStroke() { return pendingStroke; }
@@ -106,7 +119,9 @@ public final class ClientMapEditorState {
 
     public static MapPage cartographyRegionPage(MapPage page) { return cartographyOverlays.regionPage(page); }
 
-    public static void requestCartographyRegions(String page) { cartographyOverlays.selectRegions(page); }
+    public static int cartographyRegionCount(String page) { return cartographyPages.regionCount(page); }
+
+    public static void requestCartographyRegions(String page, int offset) { cartographyOverlays.selectRegions(page, offset); }
 
     public static boolean cartographyRegionsReady(String page) { return cartographyOverlays.regionsReady(page); }
 
@@ -130,7 +145,10 @@ public final class ClientMapEditorState {
         cartographyOverlays.openPosition(page, new Position(x, y, z, null), () -> view != null
             && view.sessionId().equals(expected.sessionId()) && view.draftRevision() == expected.draftRevision()
             && Minecraft.getInstance().gui.screen() == owner, (position, failure) -> {
-                if (failure == null) completed.accept(position);
+                if (failure == null) {
+                cartographyPages.rememberHeader(position.resolvedHeader());
+                completed.accept(position);
+            }
             });
     }
 
@@ -152,7 +170,7 @@ public final class ClientMapEditorState {
     public static long cartographyCategoryGeneration() { return cartographyOverlays.categoryGeneration(); }
 
     public static EditorCartographyQueryCodec.LinkGraph cartographyGraph(String pageId) {
-        return cartographyOverlays.graph(pageId);
+        return cartography == null ? null : cartographyOverlays.graph(pageId, cartography);
     }
 
     public static EditorCartographyQueryCodec.LinkPage cartographyLinks(String pageId, String search, int offset, int limit) {
@@ -215,7 +233,7 @@ public final class ClientMapEditorState {
 
     public static void openCartographyPreview(String page, CartographyViewSource.WorldPosition position, Screen back) {
         if (!cartographyReady()) return;
-        cartographyPreview = new EditorCartographyPreview(view, cartography, page, position, back);
+        cartographyPreview = new EditorCartographyPreview(view, cartographyPages.previewBook(cartography, page), page, position, back);
         Minecraft.getInstance().gui.setScreen(cartographyPreview.screen());
     }
 
@@ -260,7 +278,7 @@ public final class ClientMapEditorState {
 
     public static void receiveCartographyQuery(EditorCartographyQueries.Reply reply) {
         if (view != null && view.sessionId().equals(reply.request().session())
-                && view.cartography().revision() == reply.request().revision()) cartographyOverlays.receive(reply, cartography);
+                && view.cartography().revision() == reply.request().revision()) cartographyOverlays.receive(reply);
     }
 
     private static void clearCartography() {

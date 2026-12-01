@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.knowledge.information.value.*;
@@ -44,7 +45,7 @@ class ExecutionInformationTest {
     private static net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution undertakerInformation(
             GameSession session, net.methanium.veiled.game.participant.player.GamePlayer undertaker) {
         var ability = new AbilityInstance(session.content().ability("undertaker_info"));
-        undertaker.abilities().add(ability);
+        PlayerTestAccess.addAbility(undertaker, ability);
         return new AbilityExecutor(session).execute(
             new AbilityIntent(undertaker.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
     }
@@ -65,7 +66,7 @@ class ExecutionInformationTest {
                         session.players().getLast().id(), undertaker.id(), net.methanium.veiled.game.content.core.CoreStatuses.POISONED, 1));
                     var ability = new AbilityInstance(session.content().ability("undertaker_info"));
                     ability.setExecutionMode(mode);
-                    undertaker.abilities().add(ability);
+                    PlayerTestAccess.addAbility(undertaker, ability);
                     var result = new AbilityExecutor(session).execute(
                         new AbilityIntent(undertaker.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
                     assertEquals(history == 0 ? 0 : 1, result.effects().observations().size());
@@ -120,7 +121,7 @@ class ExecutionInformationTest {
         bob.markDead();
         sage.markDead();
         var ability = new AbilityInstance(session.content().ability("sage_info"));
-        sage.abilities().add(ability);
+        PlayerTestAccess.addAbility(sage, ability);
         var death = new DeathRecord(sage.id(), DeathCause.NIGHT_KILL, session.round(), MatchPhase.NIGHT_RESOLUTION,
             List.of(new DeathSource(instigator.id(), "imp_kill", AttackKind.DEMON_NIGHT_KILL,
                 Team.BAD, RoleArchetype.INSTIGATOR)));

@@ -114,10 +114,13 @@ public final class NavigationArtifactStore {
 
     public NavigationSourceLease loadSource(String template, long revision, NavigationValidationInput input,
             NavigationAccounting accounting, Runnable checkpoint, AutoCloseable packagePin) throws IOException {
-        FileChannel file = null;
-        try {
-            var path = path(template, revision);
-            file = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+        return loadSource(template, revision, input, accounting, checkpoint, packagePin, NavigationArtifactStore::retireSource);
+    }
+
+    public NavigationSourceLease loadSource(String template, long revision, NavigationValidationInput input,
+            NavigationAccounting accounting, Runnable checkpoint, AutoCloseable packagePin,
+            java.util.function.Consumer<AutoCloseable> retire) throws IOException {
+        return openSource(template, revision, packagePin, retire, file -> {
             int format = format(file);
             if (PagedNavigationFile.stableDestinations(format))
                 throw new InvalidNavigationArtifactException("Stable navigation destinations require their pinned source receipt");
@@ -144,17 +147,17 @@ public final class NavigationArtifactStore {
             }
             checkpoint.run();
             return new FileNavigationSource(file, metadata, NavigationValidationReceipt.forSource(metadata, input), paged, packagePin);
-        } catch (Throwable failure) {
-            closeFailedSource(file, packagePin, failure);
-            throw failure;
-        }
+        });
     }
 
     public NavigationSourceLease loadPublishedSource(String template, long revision, PublishedNavigationInput expected,
             Runnable checkpoint, AutoCloseable packagePin) throws IOException {
-        FileChannel file = null;
-        try {
-            file = FileChannel.open(path(template, revision), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+        return loadPublishedSource(template, revision, expected, checkpoint, packagePin, NavigationArtifactStore::retireSource);
+    }
+
+    public NavigationSourceLease loadPublishedSource(String template, long revision, PublishedNavigationInput expected,
+            Runnable checkpoint, AutoCloseable packagePin, java.util.function.Consumer<AutoCloseable> retire) throws IOException {
+        return openSource(template, revision, packagePin, retire, file -> {
             var blob = expected.receipt().blob();
             long size = file.size();
             if (size != blob.byteLength()) {
@@ -179,15 +182,29 @@ public final class NavigationArtifactStore {
             });
             var metadata = new NavigationMetadata(revision, format, paged.identity().movementProfile(), hash, size, List.of());
             return new FileNavigationSource(file, metadata, NavigationValidationReceipt.forSource(metadata, identity), paged, packagePin);
-        } catch (Throwable failure) {
-            closeFailedSource(file, packagePin, failure);
+        });
+    }
+
+    @FunctionalInterface
+    private interface SourceRead {
+        NavigationSourceLease open(FileChannel file) throws IOException;
+    }
+
+    private NavigationSourceLease openSource(String template, long revision, AutoCloseable pin,
+            java.util.function.Consumer<AutoCloseable> retire, SourceRead read) throws IOException {
+        FileChannel file = null;
+        try {
+            file = FileChannel.open(path(template, revision), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+            return read.open(file);
+        } catch (IOException | RuntimeException | Error failure) {
+            retire.accept(new NavigationSourceDisposal(file, pin));
             throw failure;
         }
     }
 
-    private static void closeFailedSource(FileChannel file, AutoCloseable packagePin, Throwable failure) {
-        if (file != null) ResourceCleanup.closeAfterFailure(file, failure);
-        if (packagePin != null) ResourceCleanup.closeAfterFailure(packagePin, failure);
+    private static void retireSource(AutoCloseable source) {
+        net.methanium.veiled.server.lifecycle.DetachedStorageDrain.releaseAfterRetrying(
+            "Rejected navigation source", CompletableFuture.completedFuture(null), source);
     }
 
     public NavigationMetadata validate(String template, long revision, List<PositionRegion> destinations, Runnable checkpoint)

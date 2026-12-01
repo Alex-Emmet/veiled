@@ -1,10 +1,14 @@
 package net.methanium.veiled.map.cartography.model;
 
 import java.util.AbstractList;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.ToIntFunction;
 
 public abstract class CartographyPages extends AbstractList<MapPage> {
     public record Connection(String pageId, MapPoint focus, boolean outgoing, String label) {}
@@ -16,16 +20,25 @@ public abstract class CartographyPages extends AbstractList<MapPage> {
     }
 
     private final CartographyPageSection section;
-    private final Map<String, Integer> ordinals;
+    private final ToIntFunction<String> ordinals;
+    private Set<CartographyReadLease.Backing> backings = Set.of();
 
     protected CartographyPages(List<MapPage> pages) {
-        section = CartographyPageSection.build(pages, 0, pages.size());
-        ordinals = java.util.Collections.unmodifiableMap(pageOrdinals(pages));
+        this(CartographyPageSection.build(pages, 0, pages.size()), ordinalLookup(pages));
     }
 
-    CartographyPages(CartographyPageSection section, Map<String, Integer> ordinals) {
+    protected CartographyPages(CartographyPageSection section, ToIntFunction<String> ordinals) {
         this.section = section;
         this.ordinals = ordinals;
+    }
+
+    public static CartographyPages indexed(int count, CartographyPageSection.PageSource source, ToIntFunction<String> ordinals) {
+        return new CartographyPageIndex(CartographyPageSection.indexed(count, source), ordinals);
+    }
+
+    private static ToIntFunction<String> ordinalLookup(List<MapPage> pages) {
+        var ordinals = pageOrdinals(pages);
+        return id -> ordinals.getOrDefault(id, -1);
     }
 
     protected static Map<String, Integer> pageOrdinals(List<MapPage> pages) {
@@ -34,6 +47,14 @@ public abstract class CartographyPages extends AbstractList<MapPage> {
             byId.putIfAbsent(pages.get(ordinal).id(), ordinal);
         }
         return byId;
+    }
+
+    final synchronized Set<CartographyReadLease.Backing> backings() {
+        return backings;
+    }
+
+    final synchronized void bindBackings(Set<CartographyReadLease.Backing> source) {
+        if (backings.isEmpty()) backings = source;
     }
 
     @Override
@@ -48,6 +69,19 @@ public abstract class CartographyPages extends AbstractList<MapPage> {
 
     public final CartographyPageSection section() { return section; }
 
+    public final List<MapPage> window(int first, int limit) {
+        if (first < 0 || first > size() || limit < 1) throw new IllegalArgumentException("Invalid cartography page window");
+        return List.copyOf(subList(first, first + Math.min(limit, size() - first)));
+    }
+
+    public final Optional<List<Integer>> changedOrdinals(CartographyPages before) {
+        if (before.ordinals != ordinals) return Optional.empty();
+
+        var changed = new ArrayList<Integer>();
+        CartographyPageSection.changedOrdinals(before.section, section, 0, changed);
+        return Optional.of(List.copyOf(changed));
+    }
+
     @Override
     public final boolean equals(Object other) {
         if (other instanceof CartographyPages pages) return CartographyPageSection.samePages(section, pages.section);
@@ -58,16 +92,22 @@ public abstract class CartographyPages extends AbstractList<MapPage> {
         int ordinal = pageOrdinal(replacement.id());
         if (ordinal < 0) throw new IllegalArgumentException("Unknown cartography page");
         var next = section.replace(ordinal, replacement);
-        return next == section ? this : new CartographyPageIndex(next, ordinals);
+        if (next == section) return this;
+        var pages = new CartographyPageIndex(next, ordinals);
+        pages.bindBackings(backings());
+        return pages;
     }
 
     public final int pageOrdinal(String id) {
-        return ordinals.getOrDefault(id, -1);
+        return ordinals.applyAsInt(id);
     }
 
     public final MapPage page(String id) {
         int ordinal = pageOrdinal(id);
-        return ordinal < 0 ? null : get(ordinal);
+        if (ordinal < 0) return null;
+        var page = get(ordinal);
+        if (!Objects.equals(id, page.id())) throw new IllegalStateException("Cartography page index identity mismatch");
+        return page;
     }
 
     public final MapPlayerMarker.Presence presence(String pageId, double x, double y, double z) {

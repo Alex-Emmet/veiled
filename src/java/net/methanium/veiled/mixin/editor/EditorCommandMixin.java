@@ -18,9 +18,12 @@ public abstract class EditorCommandMixin {
     @Inject(method = "execute(Lnet/minecraft/commands/ExecutionCommandSource;Lnet/minecraft/commands/execution/ExecutionContext;Lnet/minecraft/commands/execution/Frame;)V",
         at = @At("HEAD"), cancellable = true)
     private void veiled$protectEditorCommand(ExecutionCommandSource<?> source, ExecutionContext<?> context, Frame frame, CallbackInfo ci) {
-        if (source instanceof CommandSourceStack stack && EditorWorldMutationTracker.protectedForSave(stack.getLevel())) {
+        if (!(source instanceof CommandSourceStack stack)) return;
+        if (EditorWorldMutationTracker.protectedForSave(stack.getLevel())) {
             stack.sendFailure(Component.translatable("error.veiled.map.workspace_saving"));
             ci.cancel();
+            return;
         }
+        EditorWorldMutationTracker.contentChanged(stack.getLevel());
     }
 }

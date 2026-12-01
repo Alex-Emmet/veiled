@@ -5,8 +5,10 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailability;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityRule;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityNature;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
+import net.methanium.veiled.game.mechanics.ability.policy.AbilityExecutionMode;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionVisibility;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
 import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
@@ -24,10 +26,13 @@ import net.methanium.veiled.game.mechanics.ability.target.TargetRules;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpecResolver;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 
 /** Shares permitted targeting metadata, replacing all mechanical effects with bounded simulation. */
 public final class ApparentRoleProfiles {
@@ -98,14 +103,33 @@ public final class ApparentRoleProfiles {
         return List.copyOf(result);
     }
 
-    public static void install(GameSession session, GamePlayer player, String role) {
-        var definitions = definitions(session, role);
-        player.abilities().clear();
-        for (var definition : definitions) {
-            var ability = session.newAbilityInstance(player, definition);
+    public static void install(GameSession session, GamePlayer player, RoleDefinition apparent) {
+        var abilities = new ArrayList<AbilityInstance>();
+        for (var definition : definitions(session, apparent.id())) {
+            var ability = session.prepareAbilityInstance(player.id(), player.roleGeneration(), abilities.size(), definition);
             ability.setNature(AbilityNature.APPARENT);
-            player.abilities().add(ability);
+            abilities.add(ability);
         }
+        player.role().setApparentDefinition(apparent);
+        RoleMutation.refreshApparentAbilities(player, abilities);
+    }
+
+    public static void installSetupProfile(GameSession session, GamePlayer player, RoleDefinition apparent,
+            AbilityExecutionMode executionMode) {
+        var role = player.role();
+        int previous = player.roleGeneration();
+        int generation = Math.incrementExact(previous);
+        var abilities = new ArrayList<AbilityInstance>();
+        for (var id : apparent.abilityIds()) {
+            var ability = session.prepareAbilityInstance(player.id(), generation, abilities.size(), session.content().ability(id));
+            ability.setExecutionMode(executionMode);
+            abilities.add(ability);
+        }
+
+        for (var ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
+        role.setApparentDefinition(apparent);
+        if (executionMode == AbilityExecutionMode.NORMAL) role.setFunctionalDefinition(apparent);
+        RoleMutation.install(player, previous, role, player.teamOverride(), abilities);
     }
 
     public static List<java.util.UUID> killBadgeTargets(GameSession session, GamePlayer actor, String slot, AbilityTarget target) {

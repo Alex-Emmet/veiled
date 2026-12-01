@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.protection;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -109,9 +110,9 @@ class MoonchildTest {
         var session = session();
         var owner = session.players().getFirst();
         var target = session.players().get(1);
-        owner.setRole(new RoleInstance(RoleRegistry.get("moonchild")));
-        target.setRole(new RoleInstance(goodRole()));
-        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("moonchild_choice")));
+        PlayerTestAccess.setRole(owner, new RoleInstance(RoleRegistry.get("moonchild")));
+        PlayerTestAccess.setRole(target, new RoleInstance(goodRole()));
+        PlayerTestAccess.addAbility(owner, new AbilityInstance(AbilityRegistry.get("moonchild_choice")));
         owner.markDead();
         owner.setConnected(false);
         return new Fixture(session, owner, target);

@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
@@ -20,6 +22,7 @@ import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.minecraft.core.BlockPos;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLease;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 public final class NavigationTransferData {
     public static final int FRAGMENT_BYTES = 16384;
@@ -27,11 +30,19 @@ public final class NavigationTransferData {
     private final NavigationSourceLease source;
     private final WorldIoExecutor worker;
     private final NavigationAccounting accounting;
+    private final BiFunction<CompletableFuture<Void>, AutoCloseable, CompletableFuture<Void>> retireSource;
 
     public NavigationTransferData(NavigationSourceLease source, WorldIoExecutor worker, NavigationAccounting accounting) {
+        this(source, worker, accounting, (finished, lease) ->
+            DetachedStorageDrain.releaseAfterRetrying("Navigation transfer source", finished, lease).settled());
+    }
+
+    public NavigationTransferData(NavigationSourceLease source, WorldIoExecutor worker, NavigationAccounting accounting,
+            BiFunction<CompletableFuture<Void>, AutoCloseable, CompletableFuture<Void>> retireSource) {
         this.source = source;
         this.worker = worker;
         this.accounting = accounting;
+        this.retireSource = retireSource;
     }
 
     public NavigationMetadata metadata() { return source.metadata(); }
@@ -146,6 +157,8 @@ public final class NavigationTransferData {
     private WorldIoExecutor.CancellableSubmission<Fragment> prefetchPages(PageReadOperation operation) {
         var cancellation = new IoCancellation();
         var lease = source.retain();
+        var readerFinished = new CompletableFuture<Void>();
+        var leaseRetired = retireSource.apply(readerFinished, lease);
         try {
             var work = worker.submitCancellable(() -> PerformanceTimer.measure(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> {
                 cancellation.check();
@@ -153,15 +166,20 @@ public final class NavigationTransferData {
                 cancellation.check();
                 return new Fragment(pages, accounting.retain(NavigationAccounting.Kind.ENCODED_BYTES, pages.bytes().length));
             }), cancellation::request, Fragment::close);
-            work.cleanupFinished().whenComplete((ignored, failure) -> {
-                if (failure != null) System.getLogger(NavigationTransferData.class.getName()).log(
-                    System.Logger.Level.WARNING, "Navigation fragment cleanup failed", failure);
-            });
-            work.workerFinished().whenComplete((ignored, failure) -> lease.close());
-            return work;
-        } catch (Throwable failure) {
-            lease.close();
+            work.workerFinished().thenRun(() -> readerFinished.complete(null));
+            return new TransferSubmission(work, CompletableFuture.allOf(work.cleanupFinished(), leaseRetired));
+        } catch (RuntimeException | Error failure) {
+            readerFinished.complete(null);
             throw failure;
         }
+    }
+
+    private record TransferSubmission(WorldIoExecutor.CancellableSubmission<Fragment> work, CompletableFuture<Void> cleanup)
+            implements WorldIoExecutor.CancellableSubmission<Fragment> {
+        @Override public boolean admitted() { return work.admitted(); }
+        @Override public CompletableFuture<Fragment> completion() { return work.completion(); }
+        @Override public CompletableFuture<Void> workerFinished() { return work.workerFinished(); }
+        @Override public CompletableFuture<Void> cleanupFinished() { return cleanup.copy(); }
+        @Override public void cancel() { work.cancel(); }
     }
 }

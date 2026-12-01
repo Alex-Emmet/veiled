@@ -28,6 +28,7 @@ public record PixelTile(int tileX, int tileY, byte[] pixels) {
 
     @Override public byte[] pixels() { return pixels.clone(); }
     public int encodedBytes() { return pixels.length; }
+    public TileAddress address() { return new TileAddress(tileX, tileY); }
     @Override public boolean equals(Object other) {
         return other instanceof PixelTile tile && tileX == tile.tileX && tileY == tile.tileY && Arrays.equals(pixels, tile.pixels);
     }

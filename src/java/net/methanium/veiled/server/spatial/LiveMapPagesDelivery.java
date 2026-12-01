@@ -92,7 +92,8 @@ public final class LiveMapPagesDelivery {
 
     private void offerRoot(Recipient recipient) {
         if (recipient.manifestSent || !recipients.canPublish(recipient)
-                || !ServerPlayNetworking.canSend(recipient.player, Root.TYPE)) return;
+                || !ServerPlayNetworking.canSend(recipient.player, Root.TYPE)
+                || !ServerPlayNetworking.canSend(recipient.player, Reply.TYPE)) return;
 
         ServerRuntime.get(server).assetSendScheduler().offer(recipient, recipient.player, () -> root.length + 512, sender -> {
             if (!recipients.canPublish(recipient)) return false;
@@ -111,8 +112,11 @@ public final class LiveMapPagesDelivery {
         if (page == null) return;
 
         Supplier<byte[]> task = switch (request.query()) {
+            case Headers headers -> () -> LiveMapPagesCodec.headers(source, headers);
+            case Header header -> () -> LiveMapPagesCodec.header(source, header);
             case Raster raster -> () -> LiveMapPagesCodec.raster(page, raster);
             case Overlay overlay -> () -> LiveMapPagesCodec.overlays(page, overlay);
+            case HotspotHit hit -> () -> LiveMapPagesCodec.hotspotHit(page, hit);
             case Connections links -> () -> LiveMapPagesCodec.connections(source.indexedPages().connections(page.id(), links.offset(), links.limit()));
             case Location ignored -> {
                 double x = player.getX(), y = player.getY(), z = player.getZ();

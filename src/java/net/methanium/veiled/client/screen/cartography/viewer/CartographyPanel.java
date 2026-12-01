@@ -18,6 +18,7 @@ import net.methanium.veiled.client.cartography.*;
 import net.methanium.veiled.client.session.*;
 
 import net.methanium.veiled.client.screen.widgets.UiRect;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec.HeaderWindow;
 import net.methanium.veiled.network.view.LobbyDestinationView;
 import net.methanium.veiled.network.payload.spatial.LobbyTutorialStatusPayload.Status;
 
@@ -33,7 +34,11 @@ import net.minecraft.network.chat.Component;
 
 public final class CartographyPanel extends ReferencePanel {
     private final MapPaperRenderer paper = new MapPaperRenderer();
-    private final Map<String, MapCanvasTransform> transforms = new HashMap<>();
+    private final Map<String, MapCanvasTransform> transforms = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, MapCanvasTransform> eldest) {
+            return size() > 96;
+        }
+    };
     private final Deque<String> history = new ArrayDeque<>();
     private final CartographyViewSource source;
     private final String identity;
@@ -43,7 +48,7 @@ public final class CartographyPanel extends ReferencePanel {
     private boolean panning, followPlayer;
     private UiRect previousViewport;
     private Button backButton;
-    private final CartographyPageList pages = new CartographyPageList();
+    private final CartographyPageList pages = new CartographyPageList(this::pageHeaders);
     private CartographyEditorJobs sidebarJobs;
     private CartographyValidationCache validation;
     private boolean showPages, showHotspots, rebuildPages;
@@ -59,8 +64,10 @@ public final class CartographyPanel extends ReferencePanel {
     private boolean embedded;
     private boolean showConnections;
     private ClientLiveMapViewport liveViewport;
+    private PendingPage pendingPage;
     private boolean waitingToLocate;
     private boolean centerAfterLocate;
+    private record PendingPage(String id, MapPoint focus, boolean remember, boolean locate) {}
     public void initInBody(int width, int bodyHeight) {
         embedded = true;
         init(width, bodyHeight);
@@ -133,7 +140,16 @@ public final class CartographyPanel extends ReferencePanel {
     private UiRect connectionBounds() { var bounds = pageBounds(); return new UiRect(bounds.left(), (bounds.top() + bounds.bottom()) / 2, bounds.right(), bounds.bottom()); }
     private UiRect paperBounds() { return layout.paper(); }
     private UiRect viewport() { return layout.viewport(); }
-    private MapPage page() { var book = book(); return book == null ? null : book.page(pageId); }
+    private MapPage page() { return page(pageId); }
+
+    private MapPage page(String id) {
+        var book = book();
+        return id == null || book == null ? null : liveViewport == null ? book.page(id) : liveViewport.header(id);
+    }
+
+    private HeaderWindow pageHeaders(String search, int offset, int rows) {
+        return liveViewport == null ? null : liveViewport.pageHeaders(search, offset, rows);
+    }
     private MapCanvasTransform transform() {
         return transforms.computeIfAbsent(pageId, id -> {
             var saved = source instanceof GameplaySource ? ClientLiveCartographyState.readingView(identity, id) : null;
@@ -172,11 +188,15 @@ public final class CartographyPanel extends ReferencePanel {
         if (!source.available()) { onClose(); return; }
         if (liveViewport == null) liveViewport = source.openViewport(() -> rebuildPages = true);
         if (pageId == null) {
-            pageId = source.initialPageId();
-            if (pageId == null || book().page(pageId) == null) pageId = book().basePageId();
-            if (worldPosition() != null) locate(false);
+            var initial = source.initialPageId();
+            pageId = page(initial) == null ? book().basePageId() : initial;
+            if (liveViewport != null) liveViewport.select(pageId);
+            if (liveViewport != null && initial != null && !initial.equals(pageId)) {
+                pendingPage = new PendingPage(initial, null, false, worldPosition() != null);
+                liveViewport.requestHeader(initial);
+            } else if (worldPosition() != null) locate(false);
         }
-        boolean multiplePages = book().pages().size() > 1;
+        boolean multiplePages = (liveViewport == null ? book().pages().size() : liveViewport.pageCount()) > 1;
         showPages &= multiplePages;
         destinations = availableDestinations();
         selectedDestination = ClientLobbyDestinationState.selected();
@@ -188,8 +208,9 @@ public final class CartographyPanel extends ReferencePanel {
             : CartographyViewerLayout.compute(width, height - 60, page().width(), page().height(), showSidebar);
         var nextViewport = viewport();
         if (previousViewport != null && !previousViewport.equals(nextViewport)) {
+            transforms.keySet().removeIf(id -> page(id) == null);
             transforms.replaceAll((id, saved) -> {
-                var savedPage = book().page(id);
+                var savedPage = page(id);
                 return restoreView(readingView(saved, savedPage, previousViewport), savedPage, nextViewport);
             });
         }
@@ -251,12 +272,13 @@ public final class CartographyPanel extends ReferencePanel {
                     liveViewport == null ? source::outgoingConnections : liveViewport::outgoingConnections);
             }
             for (int i = 0; links != null && i < links.rows().size(); i++) {
-                var link = links.rows().get(i); var target = document.page(link.pageId());
-                var label = Component.literal((link.outgoing() ? "> " : "< ") + link.label() + " / " + target.displayName());
+                var link = links.rows().get(i); var target = page(link.pageId());
+                var targetName = target == null ? link.pageId() : target.displayName();
+                var label = Component.literal((link.outgoing() ? "> " : "< ") + link.label() + " / " + targetName);
                 var button = addRenderableWidget(Button.builder(label, ignored -> openPage(link.pageId(), link.focus(), true))
                     .bounds(connections.left(), connections.top() + header + i * 22, connections.width(), 20).build());
                 button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(link.outgoing()
-                    ? page().displayName() + " -> " + target.displayName() : target.displayName() + " -> " + page().displayName())));
+                    ? page().displayName() + " -> " + targetName : targetName + " -> " + page().displayName())));
             }
         }
         if (showDestinations) {
@@ -290,8 +312,8 @@ public final class CartographyPanel extends ReferencePanel {
         setTransform(transform().zoom((bounds.left() + bounds.right()) / 2.0, (bounds.top() + bounds.bottom()) / 2.0, factor));
     }
     private void locate(boolean center) {
-        var position = worldPosition(); var book = book();
-        if (position == null || book == null) return;
+        var position = worldPosition();
+        if (position == null || book() == null) return;
         var location = location(pageId, position);
         waitingToLocate = location == null;
         if (waitingToLocate) {
@@ -299,15 +321,30 @@ public final class CartographyPanel extends ReferencePanel {
             return;
         }
         String resolved = location.selectedPage();
-        var target = book.page(resolved);
+        var target = page(resolved);
+        if (target == null) {
+            if (liveViewport != null && !liveViewport.missingHeader(resolved)) {
+                liveViewport.requestHeader(resolved);
+                waitingToLocate = true;
+                centerAfterLocate = center;
+            }
+            return;
+        }
         var marker = MapPlayerMarker.of(target, position.x(), position.z(), position.yaw(), MapPlayerMarker.Presence.UNCONFIGURED);
         openPage(resolved, center ? marker.position() : null, false);
     }
     private void openPage(String id, MapPoint focus, boolean remember) {
-        if (book().page(id) == null) return;
-        if (remember && pageId != null && !pageId.equals(id)) history.push(pageId);
         if (remember) followPlayer = false;
         if (remember) waitingToLocate = false;
+        if (page(id) == null) {
+            if (liveViewport != null && !liveViewport.missingHeader(id)) {
+                pendingPage = new PendingPage(id, focus, remember, false);
+                liveViewport.requestHeader(id);
+            }
+            return;
+        }
+        pendingPage = null;
+        if (remember && pageId != null && !pageId.equals(id)) history.push(pageId);
         if (!id.equals(pageId)) rebuildPages = true;
         pageId = id; source.rememberPage(id);
         if (liveViewport != null) liveViewport.select(id);
@@ -324,8 +361,18 @@ public final class CartographyPanel extends ReferencePanel {
 
     @Override public void tick() {
         if (!source.available()) { onClose(); return; }
-        if (followPlayer) locate(true);
-        else if (waitingToLocate) locate(centerAfterLocate);
+        if (pendingPage != null) {
+            var next = pendingPage;
+            if (page(next.id()) != null || liveViewport.missingHeader(next.id())) {
+                pendingPage = null;
+                if (page(next.id()) != null) openPage(next.id(), next.focus(), next.remember());
+                if (next.locate()) locate(false);
+            }
+        }
+        if (pendingPage == null) {
+            if (followPlayer) locate(true);
+            else if (waitingToLocate) locate(centerAfterLocate);
+        }
         if (liveViewport != null) liveViewport.tick();
         if (source.changed()) rebuildPages = true;
         if (!destinations.equals(availableDestinations()) || tutorialStatus != availableTutorial()
@@ -358,20 +405,35 @@ public final class CartographyPanel extends ReferencePanel {
             if (event.button() == InputConstants.MOUSE_BUTTON_MIDDLE) { panning = true; followPlayer = false; waitingToLocate = false; return true; }
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
                 var point = transform().toCanvas(event.x(), event.y());
-                var targetPage = liveViewport == null ? source.projectedPage(page()) : liveViewport.projected(page());
-                var hotspot = CartographyValidator.inside(targetPage, point)
-                    ? MapCanvasRenderer.hitHotspot(targetPage, point, !pagedCatalogue()) : null;
-                if (hotspot != null) {
-                    switch (hotspot.action()) { case MapHotspotAction.OpenPage action -> openPage(action.pageId(), action.focus(), true); }
-                    return true;
+                if (CartographyValidator.inside(page(), point)) {
+                    if (liveViewport != null) {
+                        if (liveViewport.activateHotspot(point, this::openHotspot)) return true;
+                    } else {
+                        var hotspot = MapCanvasRenderer.hitHotspot(source.projectedPage(page()), point, !pagedCatalogue());
+                        if (hotspot != null) {
+                            openHotspot(hotspot);
+                            return true;
+                        }
+                    }
                 }
                 panning = true; followPlayer = false; waitingToLocate = false; return true;
             }
         }
         return false;
     }
+
+    private void openHotspot(MapHotspot hotspot) {
+        panning = false;
+        var action = (MapHotspotAction.OpenPage) hotspot.action();
+        openPage(action.pageId(), action.focus(), true);
+    }
+
     @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (panning) { setTransform(transform().pan(dx, dy)); return true; }
+        if (panning) {
+            if (liveViewport != null) liveViewport.cancelHotspotActivation();
+            setTransform(transform().pan(dx, dy));
+            return true;
+        }
         return super.mouseDragged(event, dx, dy);
     }
     @Override public boolean mouseReleased(MouseButtonEvent event) {
@@ -401,12 +463,18 @@ public final class CartographyPanel extends ReferencePanel {
         net.methanium.veiled.client.onboarding.OnboardingExposure.mapVisible();
         var paintMask = paper.extract(graphics, paperBounds(), (identity + pageId).hashCode());
         graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
-        var hovered = bounds.contains(mouseX, mouseY) ? MapCanvasRenderer.hitHotspot(page, transform().toCanvas(mouseX, mouseY), false) : null;
-        var position = worldPosition();
-        var marker = position == null ? null : playerMarker(page, position);
+        MapHotspot hovered = null;
+        if (bounds.contains(mouseX, mouseY)) {
+            var point = transform().toCanvas(mouseX, mouseY);
+            if (CartographyValidator.inside(page, point)) hovered = liveViewport == null
+                ? MapCanvasRenderer.hitHotspot(page, point, false) : liveViewport.hoverHotspot(point);
+        }
+        var position = worldPosition(); var marker = position == null ? null : playerMarker(page, position);
         MapCanvasRenderer.render(graphics, page, transform(), new MapRenderOptions(showHotspots, false,
-            hovered == null ? null : hovered.id(), null, List.of(), null, List.of(), 48, true, marker), bounds, paintMask,
-            liveViewport == null ? source.raster(page, transform(), bounds) : liveViewport::tile);
+            hovered == null || liveViewport != null ? null : hovered.id(), null, List.of(), null, List.of(), 48, true, marker,
+            liveViewport == null ? null : hovered), bounds, paintMask,
+            liveViewport == null ? source.raster(page, transform(), bounds) : liveViewport::tile,
+            liveViewport == null ? null : liveViewport.hotspotOutlines());
         if (source.allowAnnotations()) {
             graphics.enableScissor(bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
             for (var note : ClientMapAnnotations.page(pageId)) {
@@ -433,7 +501,7 @@ public final class CartographyPanel extends ReferencePanel {
         String breadcrumb = "";
         if (!history.isEmpty()) {
             var path = new ArrayList<String>();
-            for (var id : history) { var previous = book().page(id); if (previous != null) path.addFirst(previous.displayName()); }
+            for (var id : history) { var previous = page(id); if (previous != null) path.addFirst(previous.displayName()); }
             path.add(page.displayName());
             breadcrumb = String.join(" > ", path);
         }
@@ -445,7 +513,7 @@ public final class CartographyPanel extends ReferencePanel {
         if (bounds.contains(mouseX, mouseY)) {
             if (hovered != null) {
                 var action = (MapHotspotAction.OpenPage) hovered.action();
-                var target = book().page(action.pageId());
+                var target = page(action.pageId());
                 graphics.setTooltipForNextFrame(font, Component.literal(hovered.label() + " > " + (target == null ? "?" : target.displayName())), mouseX, mouseY);
             } else if (marker != null) {
                 var markerPoint = MapCanvasRenderer.markerPosition(page, transform(), marker);
@@ -475,6 +543,7 @@ public final class CartographyPanel extends ReferencePanel {
         if (liveViewport != null) {
             source.closeViewport(liveViewport);
             liveViewport = null;
+            pendingPage = null;
         }
         if (sidebarJobs != null) {
             sidebarJobs.close();

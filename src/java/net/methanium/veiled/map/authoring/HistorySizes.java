@@ -72,6 +72,7 @@ final class HistorySizes {
                     retainSection(branch.left());
                     retainSection(branch.right());
                 }
+                case CartographyPageSection.Paged paged -> bytes += paged.admissionBytes();
                 case CartographyPageSection.Page leaf -> {
                     var retention = pages.computeIfAbsent(leaf.value(), page -> {
                         long weight = leaf.admissionBytes();
@@ -96,6 +97,7 @@ final class HistorySizes {
                     releaseSection(branch.left());
                     releaseSection(branch.right());
                 }
+                case CartographyPageSection.Paged paged -> bytes -= paged.admissionBytes();
                 case CartographyPageSection.Page leaf -> {
                     var page = leaf.value();
                     var retention = pages.get(page);

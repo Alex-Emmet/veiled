@@ -26,6 +26,7 @@ interface PageInspectorContext extends InspectorWidgets {
     void inspectIncomingLinks(MapPage page);
     void startRedirect(MapPage page);
     int pageIndex(MapPage page);
+    int pageCount();
     String playerX();
     String playerZ();
 }

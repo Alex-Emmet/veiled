@@ -96,7 +96,8 @@ final class CartographyInspectorAdapter {
         @Override public void inspectIncomingLinks(MapPage page) { port.inspectIncomingLinks(page); }
         @Override public void startRedirect(MapPage page) { port.startRedirect(page); }
         @Override public void startCopy() { port.startCopy(); }
-        @Override public int pageIndex(MapPage page) { return definition().pages().indexOf(page); }
+        @Override public int pageIndex(MapPage page) { return ClientMapEditorState.cartographyPageOrdinal(page.id()); }
+        @Override public int pageCount() { return ClientMapEditorState.cartographyPageCount(); }
         @Override public String playerX() { return Double.toString(minecraft.player == null ? 0 : minecraft.player.getX()); }
         @Override public String playerZ() { return Double.toString(minecraft.player == null ? 0 : minecraft.player.getZ()); }
         @Override public void setNewPageId(String pageId) { port.setNewPageId(pageId); }

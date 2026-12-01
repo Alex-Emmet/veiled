@@ -181,6 +181,10 @@ public final class MapPackageExporter {
                     preview = new PackagePreview(CartographyPreviewPages.ROOT_PATH, CartographyPreviewPages.FORMAT, initialPage);
                     scratch.write(root.resolve(preview.path()), CartographyPreviewPages.encode(previewRoot));
                 } else {
+                    if (!CartographyCodec.fitsLegacy(map.cartography())) {
+                        throw new IOException(streamed ? "Save the map with an indexed cartography archive before exporting."
+                            : "ZIP previews cannot represent this cartography. Export with archiveFormat=v3.");
+                    }
                     preview = new PackagePreview(PackagePreview.LEGACY_PATH, PackagePreview.CARTOGRAPHY, initialPage);
                     try (var output = scratch.open(root.resolve(preview.path()), limits.maximumFileBytes())) {
                         CartographyCodec.write(map.cartography(), output, limits.maximumFileBytes());

@@ -9,8 +9,14 @@ import java.util.List;
 import net.minecraft.world.entity.player.Player;
 
 public record MapRenderOptions(boolean showHotspots, boolean showGrid, String selectedId, MapElement preview,
-        List<MapPoint> polygon, Player player, List<PixelSpan> gesture, int gridOpacity, boolean declutterLabels, MapPlayerMarker marker) {
+        List<MapPoint> polygon, Player player, List<PixelSpan> gesture, int gridOpacity, boolean declutterLabels,
+        MapPlayerMarker marker, MapHotspot highlightedHotspot) {
     public MapRenderOptions { polygon = List.copyOf(polygon); gesture = List.copyOf(gesture); }
+    public MapRenderOptions(boolean showHotspots, boolean showGrid, String selectedId, MapElement preview,
+            List<MapPoint> polygon, Player player, List<PixelSpan> gesture, int gridOpacity, boolean declutterLabels,
+            MapPlayerMarker marker) {
+        this(showHotspots, showGrid, selectedId, preview, polygon, player, gesture, gridOpacity, declutterLabels, marker, null);
+    }
     public MapRenderOptions(boolean showHotspots, boolean showGrid, String selectedId, MapElement preview,
             List<MapPoint> polygon, Player player, List<PixelSpan> gesture, int gridOpacity, boolean declutterLabels) {
         this(showHotspots, showGrid, selectedId, preview, polygon, player, gesture, gridOpacity, declutterLabels, null);

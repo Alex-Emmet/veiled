@@ -12,7 +12,8 @@ public final class CartographyLimits {
     public static final int LABEL_LENGTH = 256;
     public static final int NAME_LENGTH = 80;
     public static final int ID_LENGTH = 80;
-    public static final int PAGE_DIMENSION = 8192;
+    public static final int HISTORICAL_PAGE_DIMENSION = 8192;
+    public static final int PAGE_DIMENSION = Integer.MAX_VALUE - 31;
     public static final int DOCUMENT_BYTES = 4 * 1024 * 1024;
     public static final int FRAGMENT_BYTES = 16384;
     public static final int FRAGMENTS = DOCUMENT_BYTES / FRAGMENT_BYTES;

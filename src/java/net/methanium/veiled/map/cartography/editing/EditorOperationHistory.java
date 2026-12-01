@@ -12,10 +12,16 @@ public final class EditorOperationHistory {
     private final BitSet seen = new BitSet(BITS);
     private long latestRevision;
     private UUID pending;
+    private String pendingFingerprint;
 
     public boolean begin(UUID id) {
+        return begin(id, null);
+    }
+
+    public boolean begin(UUID id, String fingerprint) {
         if (pending != null || get(id) != null) return false;
         pending = id;
+        pendingFingerprint = fingerprint;
         return true;
     }
 
@@ -32,6 +38,7 @@ public final class EditorOperationHistory {
         return new Outcome(false, latestRevision);
     }
     public boolean matches(UUID id, String fingerprint) {
+        if (pending(id)) return Objects.equals(pendingFingerprint, fingerprint);
         var receipt = outcomes.get(id);
         return receipt == null || Objects.equals(receipt.fingerprint(), fingerprint);
     }
@@ -42,7 +49,10 @@ public final class EditorOperationHistory {
 
     public Outcome complete(UUID id, boolean accepted, long revision, String fingerprint) {
         var previous = get(id); if (previous != null) return previous;
-        if (pending(id)) pending = null;
+        if (pending(id)) {
+            pending = null;
+            pendingFingerprint = null;
+        }
         latestRevision = Math.max(latestRevision, revision);
         for (int bit : bits(id)) seen.set(bit);
         var outcome = new Outcome(accepted, revision);

@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.information;
 
+import net.methanium.veiled.game.participant.admin.AdminActor;
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 import net.methanium.veiled.game.knowledge.information.value.*;
 
@@ -35,7 +36,7 @@ class InformationServiceTest {
             .forcedUnreliable();
         session.information().resolve(morningRequest, DeliveryTiming.NEXT_MORNING, "empath_info");
         assertEquals(1, player.knowledge().entries().size());
-        session.skipPhase();
+        session.skipPhase(new AdminActor(null, "test"));
         SessionTestAccess.finishMorning(session);
         assertEquals("empath_info", player.knowledge().entries().getLast().source());
         assertTrue(morningRequest.domain().validatedCandidates(session, morningRequest)

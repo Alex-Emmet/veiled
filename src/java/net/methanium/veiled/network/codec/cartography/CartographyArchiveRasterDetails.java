@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import net.methanium.veiled.map.cartography.model.MapPage;
@@ -11,13 +13,13 @@ import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
 import net.methanium.veiled.map.cartography.raster.RasterDetailCompiler;
 import net.methanium.veiled.map.cartography.raster.RasterPageAddress;
+import net.methanium.veiled.map.cartography.raster.TileAddress;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 
 final class CartographyArchiveRasterDetails implements PixelLayer.DetailIndex {
-    private static final int LEVELS = RasterPageAddress.MAX_DETAIL;
+    private static final int HISTORICAL_LEVELS = 8;
     private static final int LEVEL_BYTES = Long.BYTES + Integer.BYTES;
-    private static final int HEADER_BYTES = Long.BYTES + LEVELS * LEVEL_BYTES;
-    private static final int SLOT_BYTES = Long.BYTES + 2 * Integer.BYTES;
+    private static final int HISTORICAL_SLOT_BYTES = Long.BYTES + 2 * Integer.BYTES;
 
     record Opened(PixelLayer.DetailIndex index, long nextOffset) {}
     private record Level(long start, int count, int columns, int rows) {}
@@ -25,52 +27,83 @@ final class CartographyArchiveRasterDetails implements PixelLayer.DetailIndex {
     private final CartographyFrameStore store;
     private final long dataStart;
     private final Level[] levels;
+    private final boolean sparse;
 
-    CartographyArchiveRasterDetails(CartographyFrameStore store, long dataStart, Level[] levels) {
+    CartographyArchiveRasterDetails(CartographyFrameStore store, long dataStart, Level[] levels, boolean sparse) {
         this.store = store;
         this.dataStart = dataStart;
         this.levels = levels;
+        this.sparse = sparse;
     }
 
-    static void write(RandomAccessFile file, MapPage page) throws IOException {
+    static void write(RandomAccessFile file, MapPage page, boolean sparse) throws IOException {
         requireDimensions(page.width(), page.height());
+        int levels = levels(page.width(), page.height(), sparse);
         long block = file.getFilePointer();
-        file.seek(block + HEADER_BYTES);
-        var directories = new DirectoryWriter[LEVELS];
-        for (int i = 0; i < LEVELS; i++) {
-            int detail = i + 1;
-            int columns = grid(page.width(), detail), rows = grid(page.height(), detail);
-            directories[i] = new DirectoryWriter(columns, rows);
-        }
-        RasterDetailCompiler.compile(page.drawing().pixels(), page.width(), page.height(), () -> {}, (detail, tile) ->
-            directories[detail - 1].append(file, tile));
-        for (var directory : directories) directory.write(file);
-        long end = file.getFilePointer();
+        file.seek(block + headerBytes(levels));
+        long[] starts = new long[levels];
+        int[] counts = new int[levels];
+        Path slots = Files.createTempFile("veiled-cartography-detail", ".index");
+        try (var spool = new RandomAccessFile(slots.toFile(), "rw")) {
+            RasterDetailCompiler.compile(page.drawing().pixels(), page.width(), page.height(), levels, () -> {}, (detail, tile) -> {
+                byte[] bytes = CartographyArchive.encode(buffer -> PixelCodec.writeTile(buffer, tile));
+                var entry = new CartographyArchiveRaster.Slot(tile.address(), file.getFilePointer(), bytes.length);
+                counts[detail - 1] = Math.incrementExact(counts[detail - 1]);
+                file.write(bytes);
+                spool.writeByte(detail);
+                entry.write(spool);
+            });
 
+            long endOfSlots = spool.length();
+            for (int detail = 1; detail <= levels; detail++) {
+                starts[detail - 1] = file.getFilePointer();
+                if (counts[detail - 1] == 0) continue;
+                spool.seek(0);
+                while (spool.getFilePointer() < endOfSlots) {
+                    int level = spool.readUnsignedByte();
+                    var address = new TileAddress(spool.readLong(), spool.readLong());
+                    long offset = spool.readLong();
+                    int bytes = spool.readInt();
+                    if (level != detail) continue;
+                    if (sparse) new CartographyArchiveRaster.Slot(address, offset, bytes).write(file);
+                    else {
+                        file.writeLong(offset);
+                        file.writeInt(bytes);
+                        file.writeInt(Math.toIntExact(address.y() * grid(page.width(), detail) + address.x()));
+                    }
+                }
+            }
+        } finally {
+            Files.deleteIfExists(slots);
+        }
+        long end = file.getFilePointer();
         file.seek(block);
         file.writeLong(end);
-        for (var directory : directories) {
-            file.writeLong(directory.start);
-            file.writeInt(directory.count);
+        for (int i = 0; i < levels; i++) {
+            file.writeLong(starts[i]);
+            file.writeInt(counts[i]);
         }
         file.seek(end);
     }
 
-    static Opened read(CartographyFrameStore store, long start, long archiveEnd, int width, int height) throws IOException {
+    static Opened read(CartographyFrameStore store, long start, long archiveEnd, int width, int height,
+            boolean sparse) throws IOException {
         requireDimensions(width, height);
-        if (start < 0 || archiveEnd - start < HEADER_BYTES) throw new IOException("Missing cartography raster detail index");
-        var header = ByteBuffer.wrap(store.read(start, HEADER_BYTES));
-        long end = header.getLong(), data = start + HEADER_BYTES;
+        int countLevels = levels(width, height, sparse);
+        int headerBytes = headerBytes(countLevels);
+        if (start < 0 || archiveEnd - start < headerBytes) throw new IOException("Missing cartography raster detail index");
+        var header = ByteBuffer.wrap(store.read(start, headerBytes));
+        long end = header.getLong(), data = start + headerBytes;
         if (end < data || end > archiveEnd) throw new IOException("Invalid cartography raster detail bounds");
 
-        var levels = new Level[LEVELS];
+        var levels = new Level[countLevels];
         long next = -1;
-        for (int i = 0; i < LEVELS; i++) {
+        for (int i = 0; i < levels.length; i++) {
             long directory = header.getLong();
             int count = header.getInt();
             int cols = grid(width, i + 1), rows = grid(height, i + 1);
-            long extent = (long) count * SLOT_BYTES;
-            if (count < 0 || count > cols * rows || directory < data || directory > end || extent > end - directory
+            long extent = (long) count * slotBytes(sparse);
+            if (count < 0 || count > (long) cols * rows || directory < data || directory > end || extent > end - directory
                     || next >= 0 && directory != next) {
                 throw new IOException("Invalid cartography raster detail directory");
             }
@@ -78,8 +111,10 @@ final class CartographyArchiveRasterDetails implements PixelLayer.DetailIndex {
             next = directory + extent;
         }
         if (next != end) throw new IOException("Trailing cartography raster detail bytes");
-        return new Opened(new CartographyArchiveRasterDetails(store, data, levels), end);
+        return new Opened(new CartographyArchiveRasterDetails(store, data, levels, sparse), end);
     }
+
+    @Override public int maxDetail() { return levels.length; }
 
     @Override public int entries(int detail) {
         return levels[detail - 1].count();
@@ -88,23 +123,36 @@ final class CartographyArchiveRasterDetails implements PixelLayer.DetailIndex {
     @Override public PixelTile tile(RasterPageAddress address) {
         var level = levels[address.detail() - 1];
         if (address.x() >= level.columns() || address.y() >= level.rows()) return null;
-        int wanted = address.y() * level.columns() + address.x();
+        var wanted = new TileAddress(address.x(), address.y());
         int first = 0, last = level.count() - 1;
+        int bytes = slotBytes(sparse);
         try {
             while (first <= last) {
-                int middle = (first + last) >>> 1;
-                var slot = ByteBuffer.wrap(store.read(level.start() + (long) middle * SLOT_BYTES, SLOT_BYTES));
-                long offset = slot.getLong();
-                int length = slot.getInt(), key = slot.getInt();
-                if (key < 0 || key >= level.columns() * level.rows()) throw new IOException("Invalid cartography raster detail key");
-                if (key < wanted) first = middle + 1;
-                else if (key > wanted) last = middle - 1;
-                else return load(address, offset, length);
+                int middle = first + (last - first) / 2;
+                var entry = ByteBuffer.wrap(store.read(level.start() + (long) middle * bytes, bytes));
+                var slot = sparse ? CartographyArchiveRaster.Slot.read(entry) : historicalSlot(entry, level);
+                if (slot.address().x() >= level.columns() || slot.address().y() >= level.rows())
+                    throw new IOException("Invalid cartography raster detail key");
+                int order = slot.address().compareTo(wanted);
+                if (order < 0) first = middle + 1;
+                else if (order > 0) last = middle - 1;
+                else return load(address, slot.offset(), slot.length());
             }
             return null;
         } catch (IOException invalid) {
             throw new UncheckedIOException(invalid);
         }
+    }
+
+    private static CartographyArchiveRaster.Slot historicalSlot(ByteBuffer entry, Level level) throws IOException {
+        long offset = entry.getLong();
+        int length = entry.getInt(), key = entry.getInt();
+        if (key < 0) throw new IOException("Invalid cartography raster detail key");
+        return new CartographyArchiveRaster.Slot(new TileAddress(key % level.columns(), key / level.columns()), offset, length);
+    }
+
+    private static int slotBytes(boolean sparse) {
+        return sparse ? CartographyArchiveRaster.SLOT_BYTES : HISTORICAL_SLOT_BYTES;
     }
 
     private PixelTile load(RasterPageAddress address, long offset, int length) throws IOException {
@@ -128,9 +176,10 @@ final class CartographyArchiveRasterDetails implements PixelLayer.DetailIndex {
         var raster = page.drawing().pixels();
         var details = raster.details();
         if (details == null) return;
-        int[] expected = new int[LEVELS];
+        int levels = details.maxDetail();
+        int[] expected = new int[levels];
         try {
-            RasterDetailCompiler.compile(raster, page.width(), page.height(), checkpoint, (detail, tile) -> {
+            RasterDetailCompiler.compile(raster, page.width(), page.height(), levels, checkpoint, (detail, tile) -> {
                 var address = new RasterPageAddress(tile.tileX(), tile.tileY(), detail);
                 if (!Objects.equals(details.tile(address), tile)) throw new IOException("Cartography raster detail does not match source");
                 expected[detail - 1]++;
@@ -138,9 +187,19 @@ final class CartographyArchiveRasterDetails implements PixelLayer.DetailIndex {
         } catch (UncheckedIOException invalid) {
             throw invalid.getCause();
         }
-        for (int detail = 1; detail <= LEVELS; detail++) {
+        for (int detail = 1; detail <= levels; detail++) {
             if (details.entries(detail) != expected[detail - 1]) throw new IOException("Unreferenced cartography raster detail");
         }
+    }
+
+    private static int levels(int width, int height, boolean sparse) {
+        if (!sparse) return HISTORICAL_LEVELS;
+        int tiles = Math.ceilDiv(Math.max(width, height), PixelTile.SIZE);
+        return Math.clamp(Integer.SIZE - Integer.numberOfLeadingZeros(tiles - 1), 1, RasterPageAddress.MAX_DETAIL);
+    }
+
+    private static int headerBytes(int levels) {
+        return Long.BYTES + levels * LEVEL_BYTES;
     }
 
     private static int grid(int pixels, int detail) {
@@ -154,36 +213,4 @@ final class CartographyArchiveRasterDetails implements PixelLayer.DetailIndex {
         }
     }
 
-    private static final class DirectoryWriter {
-        private final int columns;
-        private final long[] offsets;
-        private final int[] lengths;
-        private int count;
-        private long start;
-
-        DirectoryWriter(int columns, int rows) {
-            this.columns = columns;
-            offsets = new long[columns * rows];
-            lengths = new int[offsets.length];
-        }
-
-        void append(RandomAccessFile file, PixelTile tile) throws IOException {
-            int key = tile.tileY() * columns + tile.tileX();
-            byte[] bytes = CartographyArchive.encode(buffer -> PixelCodec.writeTile(buffer, tile));
-            offsets[key] = file.getFilePointer();
-            lengths[key] = bytes.length;
-            count++;
-            file.write(bytes);
-        }
-
-        void write(RandomAccessFile file) throws IOException {
-            start = file.getFilePointer();
-            for (int key = 0; key < lengths.length; key++) {
-                if (lengths[key] == 0) continue;
-                file.writeLong(offsets[key]);
-                file.writeInt(lengths[key]);
-                file.writeInt(key);
-            }
-        }
-    }
 }

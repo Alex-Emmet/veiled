@@ -17,7 +17,6 @@ import net.methanium.veiled.client.navigation.ClientNavigationPlan.InitialAdmiss
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Negative;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.NegativeKind;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.RebaseAdmission;
-import net.methanium.veiled.client.navigation.ClientNavigationPlan.Submission;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Terminal;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Authored;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Binding;
@@ -28,7 +27,6 @@ import net.methanium.veiled.client.navigation.ClientNavigationPlan.RouteAttempt;
 import net.methanium.veiled.client.navigation.ClientRoutePresentation.AcceptedRoute;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.client.session.SpatialWorkOwner;
-import net.methanium.veiled.config.persistence.ConfigStore;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
@@ -53,6 +51,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
 final class ClientPagedNavigation implements AutoCloseable {
+    private record Submission(ClientNavigationPlan plan, SpatialWorkOwner owner, NavigationAccessSnapshot access,
+            RouteWindow previous, PendingNavigationRequest pending) {}
+
     private final NavigationManifestPayload manifest;
     private final ClientNavigationPages pages;
     private final NavigationSearchController searches;
@@ -68,15 +69,11 @@ final class ClientPagedNavigation implements AutoCloseable {
     private NavigationAccessSnapshot access = new NavigationAccessSnapshot(0, false, Set.of());
     private AcceptedRoute accepted;
     private Admission admission;
-    private RouteWindow landingWindow;
     private Vec3 prefetchedLanding;
     private long requestSequence;
     private RouteAttempt attempt;
-    private final ClientNavigationWait searchWait = new ClientNavigationWait();
-    private Dependencies dependencies = Ready.INSTANCE;
-    private ClientNavigationPlan plan;
+    private PendingNavigationRequest pending;
     private Submission scheduled;
-    private Rebase rebase;
     private int retryAt, tick;
     private int roadRetryAt;
     private Terminal terminal;
@@ -107,8 +104,8 @@ final class ClientPagedNavigation implements AutoCloseable {
         if (failed() && (accepted == null || continuation)) return ClientNavigationService.Status.UNAVAILABLE;
         if (continuation) return ClientNavigationService.Status.CONTINUING;
         if (accepted != null) return playback.elevationStatus();
-        if (roadRetryAt != 0 || dependencies != Ready.INSTANCE) return ClientNavigationService.Status.LOADING;
-        return plan != null || retryOrdinary || admission != null ? ClientNavigationService.Status.FINDING : ClientNavigationService.Status.NONE;
+        if (roadRetryAt != 0 || pending != null && pending.dependencies != Ready.INSTANCE) return ClientNavigationService.Status.LOADING;
+        return pending != null || retryOrdinary || admission != null ? ClientNavigationService.Status.FINDING : ClientNavigationService.Status.NONE;
     }
 
     void access(NavigationAccessSnapshot snapshot) {
@@ -121,7 +118,7 @@ final class ClientPagedNavigation implements AutoCloseable {
 
     void suspendAccess() {
         accessSuspended = true;
-        searchWait.clear();
+        if (pending != null) pending.wait.clear();
         if (physicalPlan() != null) NavigationPathRenderer.clear();
         else invalidate();
     }
@@ -142,7 +139,7 @@ final class ClientPagedNavigation implements AutoCloseable {
                 || !context.dimension().equals(manifest.dimension())
                 || !level.dimension().identifier().toString().equals(manifest.dimension())
                 || target.localOnly() || target.destination().contains(position.x, position.y, position.z)) {
-            if (plan != null || accepted != null || terminal != null || admission != null || retryOrdinary || roadRetryAt != 0 || replanning) invalidate();
+            if (pending != null || accepted != null || terminal != null || admission != null || retryOrdinary || roadRetryAt != 0 || replanning) invalidate();
             return;
         }
 
@@ -155,7 +152,7 @@ final class ClientPagedNavigation implements AutoCloseable {
             if (source != physicalPlan()) admission = null;
             else if (searches.searching() || airborne || !rebase(client, binding, position, climbing)) return;
         }
-        if (plan != null && !binding.equals(plan.binding()) || accepted != null && !binding.equals(accepted.binding)) {
+        if (pending != null && !binding.equals(pending.plan.binding()) || accepted != null && !binding.equals(accepted.binding)) {
             if (canRebase(binding)) {
                 if (searches.searching() || airborne) return;
                 if (!rebase(client, binding, position, climbing)) return;
@@ -165,7 +162,7 @@ final class ClientPagedNavigation implements AutoCloseable {
                 || terminal.position().distanceToSqr(position) > 2.25
                 || terminal instanceof Negative negative && tick % 20 == 0
                     && negative.observation() != observation(client).revision())) {
-            if (plan != null && canRebase(binding)) {
+            if (pending != null && canRebase(binding)) {
                 if (searches.searching() || !rebase(client, binding, position, climbing)) return;
             } else {
                 boolean ordinary = terminal instanceof Negative;
@@ -174,30 +171,30 @@ final class ClientPagedNavigation implements AutoCloseable {
             }
         }
         if (accepted != null && followRoute(client, binding, position, airborne)) return;
-        if (landingWindow != null) {
-            if (!airborne) installWindow(landingWindow, client, plan, null);
+        if (pending != null && pending.landing != null) {
+            if (!airborne) installWindow(pending.landing, client, pending.plan, null);
             return;
         }
 
-        if (!airborne && plan != null && terminal == null && accepted == null
-                && plan.position().distanceToSqr(position) > 16) {
+        if (!airborne && pending != null && terminal == null && accepted == null
+                && pending.plan.position().distanceToSqr(position) > 16) {
             if (canRebase(binding)) {
                 if (searches.searching()) return;
                 if (!rebase(client, binding, position, climbing)) return;
             } else {
-                if (!plan.physical()) PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PHYSICAL_FALLBACKS, 1);
-                plan.trace(manifest, presentation.generation(), "search origin moved", "try physical route");
+                if (!pending.plan.physical()) PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PHYSICAL_FALLBACKS, 1);
+                pending.plan.trace(manifest, presentation.generation(), "search origin moved", "try physical route");
                 clearSearch();
                 retryOrdinary = true;
             }
         }
         boolean retryRoads = roadsRetryDue();
         if (searches.searching() || !retryRoads && (tick < retryAt || terminal != null)) return;
-        if (airborne && (plan == null || retryRoads || unreachable())) return;
+        if (airborne && (pending == null || retryRoads || unreachable())) return;
         var owner = SpatialWorkOwner.capture(client);
         if (owner == null) return;
 
-        if (plan == null || retryRoads) {
+        if (pending == null || retryRoads) {
             if (attempt == null || !attempt.binding().equals(binding)) attempt = new RouteAttempt(binding, System.nanoTime());
             var region = new PositionRegion(target.destination(), target.objectId());
             boolean stableDestinations = PagedNavigationFile.stableDestinations(pages.identity().formatVersion());
@@ -213,9 +210,9 @@ final class ClientPagedNavigation implements AutoCloseable {
             clearSearch();
             DestinationKey authored = useRoads ? (stableDestinations ? DestinationKey.authored(region) : DestinationKey.of(region)) : null;
             createPlan(binding, region, authored, position, climbing, observation(client), retirement);
-            plan.trace(manifest, presentation.generation(), "selected", useRoads ? "authored" : "physical");
+            pending.plan.trace(manifest, presentation.generation(), "selected", useRoads ? "authored" : "physical");
         }
-        schedule(client, owner, plan, null, false);
+        schedule(client, owner, pending.plan, null, false);
     }
 
     private boolean followRoute(Minecraft client, Binding binding, Vec3 position, boolean airborne) {
@@ -256,7 +253,7 @@ final class ClientPagedNavigation implements AutoCloseable {
             var owner = SpatialWorkOwner.capture(client);
             if (owner != null) schedule(client, owner, producer, current, !continueRoute);
         }
-        return plan == null && !roadsRetryDue() && !retryOrdinary;
+        return pending == null && !roadsRetryDue() && !retryOrdinary;
     }
 
     private boolean rejoin(Minecraft client, GuidanceTarget target, Vec3 position) {
@@ -270,7 +267,7 @@ final class ClientPagedNavigation implements AutoCloseable {
     private boolean roadsRetryDue() { return roadRetryAt != 0 && tick - roadRetryAt >= 0; }
 
     private ClientNavigationPlan physicalPlan() {
-        var active = plan != null || accepted == null ? plan : accepted.producer;
+        var active = pending != null ? pending.plan : accepted == null ? null : accepted.producer;
         return active != null && active.physical() ? active : null;
     }
 
@@ -298,9 +295,9 @@ final class ClientPagedNavigation implements AutoCloseable {
         if (reusable) {
             if (accepted != null && source == accepted.producer) accepted.producer = null;
             clearRoute(retainPrefix);
-            plan = new ClientNavigationPlan(++requestSequence, binding, position, observed, source.owner());
+            pending = new PendingNavigationRequest(new ClientNavigationPlan(++requestSequence, binding, position, observed, source.owner()));
             resetPending();
-            rebase = new Rebase(observed.seed(), climbing);
+            pending.rebase = new Rebase(observed.seed(), climbing);
         } else {
             clearSearch();
             clearRoute(retainPrefix);
@@ -315,7 +312,7 @@ final class ClientPagedNavigation implements AutoCloseable {
     private boolean acceptsCompletion(Minecraft client, Submission submission) {
         var request = submission.plan();
         var binding = request.binding();
-        boolean owned = submission.previous() == null ? request == plan
+        boolean owned = submission.previous() == null ? submission.pending() == pending
             : accepted != null && request == accepted.producer && submission.previous() == playback.current;
         return owned && !accessSuspended && submission.access() == access && submission.owner().current()
             && client.level == binding.level() && binding.boundaryGeneration() == ClientBoundaryState.generation()
@@ -323,7 +320,7 @@ final class ClientPagedNavigation implements AutoCloseable {
     }
 
     private void waitFor(RouteWindow previous, Dependencies needed) {
-        if (previous == null) dependencies = needed;
+        if (previous == null) pending.dependencies = needed;
         else accepted.dependencies = needed;
         pages.request(needed);
     }
@@ -332,45 +329,48 @@ final class ClientPagedNavigation implements AutoCloseable {
         if (source != pages || searches.searching() || accessSuspended || !access.permitted()) return;
         var owner = SpatialWorkOwner.capture(client);
         if (owner == null) return;
-        if (plan != null && dependencies != Ready.INSTANCE) resumeInitial(client, new Submission(plan, owner, access, null));
+        if (pending != null && pending.dependencies != Ready.INSTANCE)
+            resumeInitial(client, new Submission(pending.plan, owner, access, null, pending));
         if (accepted != null && accepted.producer != null && accepted.dependencies != Ready.INSTANCE
                 && pages.ready(accepted.dependencies) && playback.current != null) {
-            var submission = new Submission(accepted.producer, owner, access, playback.current);
+            var submission = new Submission(accepted.producer, owner, access, playback.current, null);
             if (acceptsCompletion(client, submission)) schedule(client, owner, accepted.producer, playback.current, false);
         }
     }
 
     private void resumeInitial(Minecraft client, Submission submission) {
         var request = submission.plan();
-        if (landingWindow != null || terminal != null || client.player == null
+        var initial = submission.pending();
+        if (initial.landing != null || terminal != null || client.player == null
                 || request.position().distanceToSqr(client.player.position()) > 16
                 || !acceptsCompletion(client, submission)) return;
-        if (pages.ready(dependencies)) schedule(client, submission.owner(), request, null, false);
+        if (pages.ready(initial.dependencies)) schedule(client, submission.owner(), request, null, false);
     }
 
     private void schedule(Minecraft client, SpatialWorkOwner owner, ClientNavigationPlan request, RouteWindow previous, boolean warm) {
         if (searches.searching() || admission != null) return;
         if (previous == null && terminal != null) return;
-        var needed = previous == null ? dependencies : accepted.dependencies;
+        var initial = previous == null ? pending : null;
+        var needed = previous == null ? initial.dependencies : accepted.dependencies;
         if (!pages.ready(needed)) {
             pages.request(needed);
             return;
         }
-        var submission = new Submission(request, owner, access, previous);
+        var submission = new Submission(request, owner, access, previous, initial);
         scheduled = submission;
         var overlay = submission.access();
-        var nextStart = previous == null ? rebase : null;
-        int budget = ConfigStore.loadNavigationSettings().maxVisitedNodes();
+        var nextStart = initial == null ? null : initial.rebase;
+        int budget = NavigationGraphReceiver.settings().maxVisitedNodes();
         var searchStage = warm ? PerformanceStage.NAVIGATION_PHYSICAL_WARMUP
             : request.physical() ? PerformanceStage.NAVIGATION_PHYSICAL_SEARCH_SLICE : PerformanceStage.NAVIGATION_ROAD_SEARCH_SLICE;
         long submitted = System.nanoTime();
-        if (previous == null) searchWait.resume(submitted, PerformanceRegistry.shared);
+        if (initial != null) initial.wait.resume(submitted, PerformanceRegistry.shared);
         searches.request(checkpoint -> request.advance(budget, previous, warm, nextStart, overlay, searchStage, submitted, checkpoint), outcome -> {
             scheduled = null;
             if (!acceptsCompletion(client, submission)) return;
-            if (nextStart != null) rebase = null;
+            if (nextStart != null) initial.rebase = null;
             PerformanceRegistry.shared.recordWall(searchStage, System.nanoTime() - submitted);
-            if (previous == null) dependencies = Ready.INSTANCE;
+            if (initial != null) initial.dependencies = Ready.INSTANCE;
             else accepted.dependencies = Ready.INSTANCE;
             request.resize(outcome.units());
             switch (outcome) {
@@ -387,10 +387,10 @@ final class ClientPagedNavigation implements AutoCloseable {
                     installRoad(result, client, request, previous);
                 }
             }
-            if (previous == null && request == plan && landingWindow == null && !unreachable()) {
-                var waitStage = pages.ready(dependencies)
+            if (initial != null && initial == pending && initial.landing == null && !unreachable()) {
+                var waitStage = pages.ready(initial.dependencies)
                     ? PerformanceStage.NAVIGATION_SEARCH_RESUBMIT_WAIT : PerformanceStage.NAVIGATION_DEPENDENCY_WAIT;
-                searchWait.pause(waitStage, System.nanoTime());
+                initial.wait.pause(waitStage, System.nanoTime());
                 if (waitStage == PerformanceStage.NAVIGATION_SEARCH_RESUBMIT_WAIT) resumeInitial(client, submission);
             }
         }, failure -> {
@@ -448,17 +448,17 @@ final class ClientPagedNavigation implements AutoCloseable {
         if (previous == null) {
             var player = client.player;
             if (player != null && !player.onGround() && !ClientRouteConnectors.climbing(client)) {
-                landingWindow = candidate;
+                pending.landing = candidate;
                 return;
             }
-            landingWindow = null;
+            pending.landing = null;
             if (!installRoute(candidate.route(), client, request.binding())) return;
             roadRetryAt = 0;
             playback.current = candidate;
             if (candidate.last() && !request.physical()) clearSearch();
             else {
                 accepted.producer = request;
-                plan = null;
+                pending = null;
             }
             presentation.render(request.binding().target());
         } else {
@@ -490,7 +490,7 @@ final class ClientPagedNavigation implements AutoCloseable {
         }
         createPlan(request.binding(), new PositionRegion(request.binding().target().destination()), null,
             position, climbing, observation(client), retirement);
-        plan.trace(manifest, presentation.generation(), "selected", "physical fallback");
+        pending.plan.trace(manifest, presentation.generation(), "selected", "physical fallback");
     }
 
     private void createPlan(Binding binding, PositionRegion region, DestinationKey authored, Vec3 position, boolean climbing,
@@ -508,7 +508,8 @@ final class ClientPagedNavigation implements AutoCloseable {
         }
         long id = ++requestSequence;
         try {
-            plan = new ClientNavigationPlan(id, binding, position, observed, new ClientNavigationPlan.Owner(backend, retirement, accounting));
+            pending = new PendingNavigationRequest(new ClientNavigationPlan(id, binding, position, observed,
+                new ClientNavigationPlan.Owner(backend, retirement, accounting)));
         } catch (RuntimeException | Error failure) {
             trackRetirement(retirement.retire(id, backend.planner()::retire, () -> {}));
             throw failure;
@@ -540,6 +541,7 @@ final class ClientPagedNavigation implements AutoCloseable {
     }
 
     private boolean installRoute(NavigationRoute candidate, Minecraft client, Binding binding) {
+        var plan = pending.plan;
         var player = client.player;
         if (player == null) return false;
         var position = player.position();
@@ -586,17 +588,16 @@ final class ClientPagedNavigation implements AutoCloseable {
     }
 
     private void clearSearch() {
-        cancelWork(plan);
-        if (plan != null) trackRetirement(plan.retire());
-        plan = null;
-        rebase = null;
+        var detached = pending;
+        pending = null;
+        if (detached != null) {
+            cancelWork(detached.plan);
+            trackRetirement(detached.plan.retire());
+        }
         resetPending();
     }
 
     private void resetPending() {
-        searchWait.clear();
-        landingWindow = null;
-        dependencies = Ready.INSTANCE;
         admission = null;
         retryAt = 0;
         retryOrdinary = false;

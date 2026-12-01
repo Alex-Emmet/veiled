@@ -12,7 +12,7 @@ import net.methanium.veiled.game.knowledge.memory.RuntimeMemory;
 
 public final class RoleInstance {
     private final RoleDefinition startingDefinition;
-    private RoleDefinition currentDefinition;
+    private final RoleDefinition currentDefinition;
     private RoleDefinition apparentDefinition;
     private RoleDefinition functionalDefinition;
     private final RuntimeMemory memory = new RuntimeMemory();
@@ -39,7 +39,6 @@ public final class RoleInstance {
     public RoleDefinition apparentDefinition() { return apparentDefinition; }
     public RoleDefinition functionalDefinition() { return functionalDefinition == null ? currentDefinition : functionalDefinition; }
     public void setFunctionalDefinition(RoleDefinition definition) { functionalDefinition = definition; }
-    public void setCurrentDefinition(RoleDefinition role) { currentDefinition = role; }
     public void setApparentDefinition(RoleDefinition role) { apparentDefinition = role; }
 
     public RuntimeMemory memory() {

@@ -116,13 +116,13 @@ final class MapTileRenderer {
             }
             int side = coordinate.side();
             var a = transform.toScreen(new MapPoint(coordinate.x() * side, coordinate.y() * side));
-            var b = transform.toScreen(new MapPoint((coordinate.x() + 1) * side, (coordinate.y() + 1) * side));
+            var b = transform.toScreen(new MapPoint((coordinate.x() + 1L) * side, (coordinate.y() + 1L) * side));
             List<UiRect> clips = paintMask == null ? null : paintMask.stream().filter(rect ->
                 rect.left() < b.x() && rect.right() > a.x() && rect.top() < b.y() && rect.bottom() > a.y()
                     && rect.left() < scissor.right() && rect.right() > scissor.left()
                     && rect.top() < scissor.bottom() && rect.bottom() > scissor.top()).toList();
             cached.lease.retainFor(graphics.guiRenderState);
-            graphics.guiRenderState.addGuiElement(new TileState(cached.texture, a, b, clips, new Matrix3x2f(graphics.pose()), scissor, scissor));
+            graphics.guiRenderState.addGuiElement(new TextureState(cached.texture, a, b, clips, new Matrix3x2f(graphics.pose()), scissor, scissor));
         }
         if (!missing.isEmpty()) request(view, pixels, missing);
     }
@@ -219,7 +219,7 @@ final class MapTileRenderer {
     long estimatedBytes() { return (long) textures.size() * TILE_BYTES; }
     long[] statistics() { return new long[] {hits, misses, creations, evictions}; }
 
-    private record TileState(DynamicTexture texture, MapPoint a, MapPoint b, List<UiRect> clips, Matrix3x2fc pose,
+    record TextureState(DynamicTexture texture, MapPoint a, MapPoint b, List<UiRect> clips, Matrix3x2fc pose,
             ScreenRectangle scissorArea, ScreenRectangle bounds) implements GuiElementRenderState {
         @Override public RenderPipeline pipeline() { return RenderPipelines.GUI_TEXTURED; }
         @Override public TextureSetup textureSetup() { return TextureSetup.singleTexture(texture.getTextureView(), texture.getSampler()); }

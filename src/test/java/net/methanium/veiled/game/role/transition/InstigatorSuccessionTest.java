@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.transition;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.life.*;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
@@ -254,7 +255,7 @@ class InstigatorSuccessionTest {
                 observed.add(successor.role().definition().id());
                 return true;
             }).build();
-        potentialMan.abilities().add(session.newAbilityInstance(potentialMan, watcher));
+        PlayerTestAccess.addAbility(potentialMan, session.newAbilityInstance(potentialMan, watcher));
         var original = normalDeathRequest(potentialMan);
         var deaths = session.deaths().resolve(List.of(new DeathRequest(
             original.victim(), original.cause(), original.sources(), true)));
@@ -391,8 +392,8 @@ class InstigatorSuccessionTest {
 
     private static void assign(GameSession session, net.methanium.veiled.game.participant.player.GamePlayer player,
             String roleId, String... abilityIds) {
-        player.setRole(new RoleInstance(RoleRegistry.get(roleId)));
-        for (String abilityId : abilityIds) player.abilities().add(new AbilityInstance(AbilityRegistry.get(abilityId)));
+        PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get(roleId)));
+        for (String abilityId : abilityIds) PlayerTestAccess.addAbility(player, new AbilityInstance(AbilityRegistry.get(abilityId)));
     }
 
     private static void assignDefaults(GameSession session) {

@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.client.session.SpatialWorkOwner;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
@@ -101,7 +100,6 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
             binding.target().targetRevision(), manifest.revision(), manifest.hash(), binding.accessRevision(), routeGeneration, stage, outcome);
     }
 
-    record Submission(ClientNavigationPlan plan, SpatialWorkOwner owner, NavigationAccessSnapshot access, RouteWindow previous) {}
     sealed interface Admission permits InitialAdmission, RebaseAdmission { Binding binding(); }
     record InitialAdmission(Binding binding) implements Admission {}
     record RebaseAdmission(Binding binding, ClientNavigationPlan source) implements Admission {}

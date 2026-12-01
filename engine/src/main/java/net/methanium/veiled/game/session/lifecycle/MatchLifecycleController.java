@@ -1,5 +1,8 @@
 package net.methanium.veiled.game.session.lifecycle;
 
+import java.util.EnumMap;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
 
 import net.methanium.veiled.game.session.state.*;
@@ -13,6 +16,8 @@ import net.methanium.veiled.game.mechanics.action.resolution.NightResolver;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 import net.methanium.veiled.game.mechanics.status.StatusExpiry;
+import net.methanium.veiled.game.participant.admin.AdminActor;
+import net.methanium.veiled.game.participant.admin.AdminResult;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.game.session.ending.MatchEndPreparation;
 import net.methanium.veiled.game.session.ending.MatchEndSchedule;
@@ -24,16 +29,18 @@ public final class MatchLifecycleController {
     private long currentTick;
     private int round;
     private boolean finished;
-    private boolean initialNightPending;
-    private boolean eveningPending;
-    private boolean freeDayPending;
-    private boolean meetingPending;
-    private boolean meetingEndPending;
-    private long pendingCarriedDayTicks;
-    private boolean pendingImmediateMeeting;
+    private boolean livePreparationStarted;
+    private final EnumMap<Transition, Occurrence> pending = new EnumMap<>(Transition.class);
+    private PendingMeeting pendingMeeting;
     private final NightLifecycle night;
     private final MorningLifecycle morning;
     private final MatchMovementLifecycle movement;
+
+    private enum ExitSettlement { READY, WAITING, ABANDONED }
+    private enum Transition { INITIAL_NIGHT, FINISH_EVENING, FINISH_MEETING, FREE_DAY }
+    private record Occurrence(MatchPhase phase, long revision) {}
+    private record PendingMeeting(Occurrence source, long carriedDayTicks, boolean immediate) {}
+
     public net.methanium.veiled.game.mechanics.action.night.NightPreparation nightPreparation() { return night.preparation(); }
 
     public MatchLifecycleController(GameSession session, NightResolver nightResolver) {
@@ -102,7 +109,7 @@ public final class MatchLifecycleController {
 
     public void beginInitialNight() {
         if (!session.resolution().stable()) {
-            initialNightPending = true;
+            retain(Transition.INITIAL_NIGHT, occurrence());
             return;
         }
         startNight(currentTick);
@@ -128,6 +135,12 @@ public final class MatchLifecycleController {
     }
 
     public void tick(long tick) {
+        try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_LIFECYCLE)) {
+            tickPhases(tick);
+        }
+    }
+
+    private void tickPhases(long tick) {
         currentTick = tick;
         if (phase() == MatchPhase.GAME_END) {
             tickGameEnd(tick);
@@ -157,19 +170,7 @@ public final class MatchLifecycleController {
         }
         if (!session.resolution().stable()) return;
 
-        if (initialNightPending) {
-            initialNightPending = false;
-            startNight(tick);
-            return;
-        }
-        if (eveningPending) {
-            eveningPending = false;
-            finishEvening();
-            return;
-        }
-        if (meetingEndPending) { meetingEndPending = false; onMeetingFinished(); return; }
-        if (freeDayPending) { freeDayPending = false; startFreeDay(tick); return; }
-        if (meetingPending) { meetingPending = false; startMeetingPositioning(tick, pendingCarriedDayTicks, pendingImmediateMeeting); return; }
+        if (resumeTransition(tick)) return;
         switch (phase()) {
             case MORNING -> tickMorning(tick);
             case FREE_DAY -> tickFreeDay(tick);
@@ -182,7 +183,10 @@ public final class MatchLifecycleController {
     }
 
     private void startNight(long tick) {
-        if (!settleLeavingPhase(MatchPhase.NIGHT_SELECTION)) { initialNightPending = session.outcome() == null; return; }
+        var source = occurrence();
+        var exit = settleLeavingPhase(source, MatchPhase.NIGHT_SELECTION);
+        if (exit == ExitSettlement.WAITING) retain(Transition.INITIAL_NIGHT, source);
+        if (exit != ExitSettlement.READY) return;
         phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
         night.start(tick);
     }
@@ -207,7 +211,26 @@ public final class MatchLifecycleController {
         session.audit("admin_force_night_selection", "decisions=" + forcedDecisions);
     }
 
-    public void skipPhase() {
+    public void closeReadyNightForAdministration() {
+        session.host().requireOwnerThread();
+        if (session.paused()) throw new GameRuleException("MATCH_PAUSED");
+        if (phase() != MatchPhase.NIGHT_SELECTION || session.actions().inputsFrozen())
+            throw new GameRuleException("NIGHT_CHOICES_LOCKED");
+        if (!session.resolution().stable()) throw new GameRuleException("RESOLUTION_UNSETTLED");
+        closeNight();
+        session.views().publishAll();
+    }
+
+    public AdminResult skipPhase(AdminActor actor) {
+        var result = new AdminResult[1];
+        session.views().mutate(() -> result[0] = skipPhaseInMutation(actor));
+        return result[0];
+    }
+
+    private AdminResult skipPhaseInMutation(AdminActor actor) {
+        session.host().requireOwnerThread();
+        java.util.Objects.requireNonNull(actor);
+        if (session.paused()) return AdminResult.rejected(AdminResult.Code.LOCKED, "match_paused");
         if (session.resolution().evaluating()) throw new IllegalStateException("Cannot skip active evaluation");
         if (morning.active()) throw new IllegalStateException("Morning initialization is pending");
         if (session.resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.DEFERRED
@@ -234,21 +257,24 @@ public final class MatchLifecycleController {
             }
             case NIGHT_SELECTION, NIGHT_RESOLUTION -> {
                 session.audit("admin_skip_phase", phase().name());
-                recoverPendingPrompts();
-                if (phase() == MatchPhase.NIGHT_SELECTION) forceCloseNightSelection();
+                if (phase() == MatchPhase.NIGHT_SELECTION || session.prompts().hasPending()) {
+                    var recovery = session.adminDecisions().forceNightProgress(actor);
+                    if (recovery.code() != AdminResult.Code.APPLIED) return recovery;
+                }
                 while (phase() == MatchPhase.NIGHT_RESOLUTION) {
                     resolveNight();
-                    recoverPendingPrompts();
-                    if (!session.resolution().stable()) return;
+                    if (!session.resolution().stable() || session.prompts().hasPending())
+                        return new AdminResult(AdminResult.Code.PENDING, true, "night_resolution_pending");
                 }
                 if (phase() == MatchPhase.MORNING) {
-                    if (morning.active()) freeDayPending = true;
+                    if (morning.active()) retain(Transition.FREE_DAY, occurrence());
                     else startFreeDay(currentTick);
                 }
             }
             default -> throw new GameRuleException("GAME.PHASE_CANNOT_BE_SKIPPED");
         }
         session.views().publishAll();
+        return AdminResult.applied("phase_skipped");
     }
 
     private void resolveNight() {
@@ -260,14 +286,6 @@ public final class MatchLifecycleController {
         night.finishResolution();
         advanceRound();
         startMorning();
-    }
-
-    private void recoverPendingPrompts() {
-        while (session.prompts().hasPending()) {
-            if (session.prompts().forceResolveAccordingToPolicy() == 0) {
-                throw new GameRuleException("GAME.PROMPT_RECOVERY_REQUIRES_CHOICE");
-            }
-        }
     }
 
     private void startMorning() {
@@ -293,7 +311,10 @@ public final class MatchLifecycleController {
     }
 
     private void startFreeDay(long tick) {
-        if (!settleLeavingPhase(MatchPhase.FREE_DAY)) { freeDayPending = session.outcome() == null; return; }
+        var source = occurrence();
+        var exit = settleLeavingPhase(source, MatchPhase.FREE_DAY);
+        if (exit == ExitSettlement.WAITING) retain(Transition.FREE_DAY, source);
+        if (exit != ExitSettlement.READY) return;
         session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.PhaseStarted(CommittedHistoryBatch.Phase.DAY)));
         phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
         session.meeting().beginFreeDay();
@@ -319,12 +340,10 @@ public final class MatchLifecycleController {
         if (phase() != MatchPhase.FREE_DAY) {
             throw new IllegalStateException("Meeting positioning can only start during free day");
         }
-        if (!settleLeavingPhase(MatchPhase.MEETING)) {
-            meetingPending = session.outcome() == null;
-            pendingCarriedDayTicks = carriedDayTicks;
-            pendingImmediateMeeting = immediate;
-            return;
-        }
+        var source = occurrence();
+        var exit = settleLeavingPhase(source, MatchPhase.MEETING);
+        if (exit == ExitSettlement.WAITING) pendingMeeting = new PendingMeeting(source, carriedDayTicks, immediate);
+        if (exit != ExitSettlement.READY) return;
         session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.PhaseStarted(CommittedHistoryBatch.Phase.MEETING)));
         phases.beginOpenEnded(MatchPhase.MEETING, tick);
         session.resetAbilityUses(UseResetPolicy.EACH_MEETING);
@@ -336,13 +355,17 @@ public final class MatchLifecycleController {
     }
 
     public void onMeetingFinished() {
-        if (!settleLeavingPhase(MatchPhase.RETURN_HOME)) { meetingEndPending = session.outcome() == null; return; }
+        var source = occurrence();
+        var exit = settleLeavingPhase(source, MatchPhase.RETURN_HOME);
+        if (exit == ExitSettlement.WAITING) retain(Transition.FINISH_MEETING, source);
+        if (exit != ExitSettlement.READY) return;
         session.statuses().expire(StatusExpiry.END_OF_DAY);
         session.statuses().expireEndOfDay(round);
         session.committedEffects().expireEndOfDay(round);
         session.resolveEvent(new GameEvent.EveningStarted(round));
+        if (!stillOwnsTransition(source)) return;
         if (!session.resolution().stable()) {
-            eveningPending = true;
+            retain(Transition.FINISH_EVENING, source);
             return;
         }
         finishEvening();
@@ -356,17 +379,56 @@ public final class MatchLifecycleController {
         startReturnHome();
     }
 
-    private boolean settleLeavingPhase(MatchPhase entering) {
+    private Occurrence occurrence() { return new Occurrence(phase(), phases.transitionRevision()); }
+
+    private boolean stillOwnsTransition(Occurrence source) {
+        return phase() == source.phase() && phase() != MatchPhase.GAME_END
+            && phases.transitionRevision() == source.revision();
+    }
+
+    private void retain(Transition transition, Occurrence source) {
+        if (stillOwnsTransition(source)) pending.put(transition, source);
+    }
+
+    private boolean resumeTransition(long tick) {
+        var requests = pending.entrySet().iterator();
+        while (requests.hasNext()) {
+            var entry = requests.next();
+            var kind = entry.getKey();
+            var source = entry.getValue();
+            requests.remove();
+            if (!stillOwnsTransition(source)) continue;
+
+            switch (kind) {
+                case INITIAL_NIGHT -> startNight(tick);
+                case FINISH_EVENING -> finishEvening();
+                case FINISH_MEETING -> onMeetingFinished();
+                case FREE_DAY -> startFreeDay(tick);
+            }
+            return true;
+        }
+        var meeting = pendingMeeting;
+        pendingMeeting = null;
+        if (meeting == null || !stillOwnsTransition(meeting.source())) return false;
+        startMeetingPositioning(tick, meeting.carriedDayTicks(), meeting.immediate());
+        return true;
+    }
+
+    private ExitSettlement settleLeavingPhase(Occurrence source, MatchPhase entering) {
+        if (!stillOwnsTransition(source)) return ExitSettlement.ABANDONED;
         session.choices().requestSettlement();
+        if (!stillOwnsTransition(source)) return ExitSettlement.ABANDONED;
         session.resolution().pump();
+        if (!stillOwnsTransition(source)) return ExitSettlement.ABANDONED;
         boolean matured = session.schedule().endPhase(new net.methanium.veiled.game.mechanics.schedule.PhaseOccurrence(
             round, entering, entering.name(), 0));
-        if (!session.resolution().stable()) return false;
+        if (!stillOwnsTransition(source)) return ExitSettlement.ABANDONED;
+        if (!session.resolution().stable()) return ExitSettlement.WAITING;
         if (matured && (session.outcome() != null || session.checkWinConditions())) {
             beginGameEnd();
-            return false;
+            return ExitSettlement.ABANDONED;
         }
-        return true;
+        return stillOwnsTransition(source) ? ExitSettlement.READY : ExitSettlement.ABANDONED;
     }
 
     private void startReturnHome() {
@@ -401,11 +463,8 @@ public final class MatchLifecycleController {
         session.execution().discardForGameEnd();
         session.choices().recordTerminalCancellations();
         morning.clear();
-        initialNightPending = false;
-        eveningPending = false;
-        freeDayPending = false;
-        meetingPending = false;
-        meetingEndPending = false;
+        pending.clear();
+        pendingMeeting = null;
         session.schedule().clear();
         session.nightDeferrals().clear();
         boolean prepareLive = session.outcome() != null && !session.matchEnd().terminationAdmitted();
@@ -440,11 +499,13 @@ public final class MatchLifecycleController {
     }
 
     private void sealTerminalHistory() {
-        if (phase() == MatchPhase.GAME_END && session.actionExecutions().terminalPrepared()
-                && session.resolution().terminalCleanupSettled() && !session.historySealed()) {
-            session.sealRecapHistory();
-            if (session.outcome() != null && !session.matchEnd().terminationAdmitted())
-                session.presentation().startMatchEndPreparation(session.historySnapshot());
+        if (phase() != MatchPhase.GAME_END || !session.actionExecutions().terminalPrepared()
+                || !session.resolution().terminalCleanupSettled()) return;
+
+        session.sealRecapHistory();
+        if (session.outcome() != null && !session.matchEnd().terminationAdmitted() && !livePreparationStarted) {
+            session.presentation().startMatchEndPreparation(session.historySnapshot());
+            livePreparationStarted = true;
         }
     }
 

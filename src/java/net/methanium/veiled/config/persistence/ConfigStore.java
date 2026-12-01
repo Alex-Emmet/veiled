@@ -27,6 +27,14 @@ public final class ConfigStore {
         }
     }
 
+    public static long loadNavigationCacheBudget() throws IOException {
+        var path = DIRECTORY.resolve("navigation-cache.json");
+        if (Files.notExists(path)) return 0;
+        Long bytes = GSON.fromJson(Files.readString(path, StandardCharsets.UTF_8), Long.class);
+        if (bytes == null || bytes < 0) throw new IOException("Invalid navigation cache byte budget");
+        return bytes;
+    }
+
     public static BoundaryPresentationSettings loadBoundaryPresentationSettings() {
         try {
             return loadSettings("boundary.json", BoundaryPresentationSettings.class, () -> BoundaryPresentationSettings.DEFAULT);

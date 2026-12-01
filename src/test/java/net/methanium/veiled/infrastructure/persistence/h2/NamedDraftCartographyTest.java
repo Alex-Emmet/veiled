@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.AbstractList;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
@@ -21,6 +22,7 @@ import net.methanium.veiled.map.cartography.model.MapDrawing;
 import net.methanium.veiled.map.cartography.model.MapElement;
 import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.model.MapPoint;
+import net.methanium.veiled.map.cartography.model.MapWorldRegion;
 import net.methanium.veiled.map.cartography.model.MapProjection;
 import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.raster.PixelSpan;
@@ -59,13 +61,69 @@ class NamedDraftCartographyTest {
             assertEquals(0, reads.get());
             var conflict = second.withCartography(book(first.cartography().page("base"), untouched));
             assertThrows(MapStorageException.class, () -> opened.maps.saveDraft(conflict));
-            assertEquals(second, opened.source.persistedDraft("village").orElseThrow());
+            try (var persisted = opened.source.openPersistedDraft("village").orElseThrow()) {
+                assertEquals(second, persisted.definition());
+            }
         }
 
         try (var database = H2SourceDatabase.open(storage.resolve("database"), 1)) {
             int retained = database.read(connection -> Jdbc.one(connection,
                 "SELECT COUNT(*) FROM map_storage.cartography_block", row -> row.getInt(1)));
             assertEquals(4, retained);
+        }
+    }
+
+    @Test
+    void retainsWideTileCoordinatesAcrossCheckpointAndReopen() throws Exception {
+        var storage = root.resolve("wide-draft");
+        int width = 40_000;
+        var initial = PixelLayer.empty().paint(List.of(new PixelSpan(8_192, 0, 1, INK),
+            new PixelSpan(0, 32, 1, NEW_INK)), width, width);
+        var original = map("village", 1).withCartography(single(page("base", width, width, initial, List.of())));
+        try (var opened = new OpenSource(storage)) {
+            opened.maps.saveDraft(original);
+        }
+
+        try (var opened = new OpenSource(storage)) {
+            var latest = opened.maps.requireEditable(original.id());
+            var raster = latest.cartography().page("base").drawing().pixels();
+            var updated = raster.paint(List.of(new PixelSpan(8_192, 0, 1, 0)), width, width);
+            var successor = map(original.id(), 2).withCartography(single(page("base", width, width, updated, List.of())));
+            opened.maps.saveDraft(successor);
+        }
+
+        try (var opened = new OpenSource(storage)) {
+            var raster = opened.maps.requireEditable(original.id()).cartography().page("base").drawing().pixels();
+            assertEquals(0, raster.sample(8_192, 0));
+            assertEquals(NEW_INK, raster.sample(0, 32));
+        }
+    }
+
+    @Test
+    void checkpointsPagesBeyondTheHistoricalRootLimit() throws Exception {
+        var storage = root.resolve("indexed-draft");
+        var pages = new java.util.ArrayList<MapPage>();
+        pages.add(page("base", 0, List.of()));
+        for (int i = 1; i < 75; i++) pages.add(page("page" + i, 0, List.of()));
+        var cartography = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, pages);
+        var initial = map("village", 1).withCartography(cartography);
+        try (var opened = new OpenSource(storage)) {
+            opened.maps.saveDraft(initial);
+        }
+
+        try (var opened = new OpenSource(storage)) {
+            var book = opened.maps.requireEditable(initial.id()).cartography();
+            var last = book.page("page74");
+            var next = new CartographyDefinition(book.basePageId(), false, book.fallback(),
+                book.indexedPages().replacePage(page(last.id(), INK, List.of())), book.palette());
+            opened.maps.saveDraft(map(initial.id(), 2).withCartography(next));
+        }
+
+        try (var opened = new OpenSource(storage)) {
+            var book = opened.maps.requireEditable(initial.id()).cartography();
+            assertEquals(75, book.pages().size());
+            assertEquals("page74", book.indexedPages().window(74, 1).getFirst().id());
+            assertEquals(INK, book.page("page74").drawing().pixels().sample(0, 0));
         }
     }
 
@@ -88,7 +146,9 @@ class NamedDraftCartographyTest {
             opened.maps.saveDraft(first);
             var next = map("village", 2).withCartography(first.cartography());
             opened.maps.saveDraft(next);
-            assertEquals(next, opened.source.persistedDraft("village").orElseThrow());
+            try (var persisted = opened.source.openPersistedDraft("village").orElseThrow()) {
+                assertEquals(next, persisted.definition());
+            }
         }
 
         try (var database = H2SourceDatabase.open(storage.resolve("database"), 1)) {
@@ -125,7 +185,10 @@ class NamedDraftCartographyTest {
         String retained = PackageHashes.sha256(DraftCartographyCodec.ELEMENTS.encode(List.of(label("retained"))));
         try (var database = H2SourceDatabase.open(storage.resolve("database"), 1)) {
             var hashes = database.read(connection -> Jdbc.rows(connection,
-                "SELECT block_hash FROM map_storage.cartography_slot WHERE page_id = 'base' ORDER BY slot", row -> row.getString(1)));
+                """
+                SELECT block_hash FROM map_storage.cartography_slot_indexed WHERE page_id = 'base'
+                ORDER BY kind, row_index, column_index
+                """, row -> row.getString(1)));
             assertEquals(4, hashes.size());
             assertEquals(stripe, hashes.get(2));
             assertEquals(retained, hashes.getLast());
@@ -148,6 +211,8 @@ class NamedDraftCartographyTest {
                         throw new SQLException("Could not seed format-1 draft", failure);
                     }
                 });
+                Jdbc.update(connection, "DROP TABLE map_storage.cartography_page_indexed");
+                Jdbc.update(connection, "DROP TABLE map_storage.cartography_slot_indexed");
                 Jdbc.update(connection, "DROP TABLE map_storage.cartography_slot");
                 Jdbc.update(connection, "DROP TABLE map_storage.cartography_block");
                 Jdbc.update(connection, "DROP CONSTANT map_storage.cartography_layout_version");
@@ -160,12 +225,14 @@ class NamedDraftCartographyTest {
             opened.maps.saveDraft(first);
             var next = map(first.id(), 2).withCartography(first.cartography());
             opened.maps.saveDraft(next);
-            assertEquals(next, opened.source.persistedDraft(first.id()).orElseThrow());
+            try (var persisted = opened.source.openPersistedDraft(first.id()).orElseThrow()) {
+                assertEquals(next, persisted.definition());
+            }
         }
         try (var database = H2SourceDatabase.open(storage.resolve("database"), 1)) {
             assertEquals(1, database.read(connection -> Jdbc.update(connection, """
                 UPDATE map_storage.cartography_block SET content = ? WHERE block_hash IN (
-                    SELECT block_hash FROM map_storage.cartography_slot WHERE slot = 65536
+                    SELECT block_hash FROM map_storage.cartography_slot_indexed WHERE kind = 1 AND row_index = 0 AND column_index = 0
                 )
                 """, new byte[] {1, 1})).intValue());
         }
@@ -222,6 +289,36 @@ class NamedDraftCartographyTest {
             assertEquals(2, draft.revision());
             assertEquals(0, draft.cartography().page("base").drawing().pixels().sample(0, 0));
             assertEquals(legend, draft.cartography().page("legend"));
+        }
+    }
+
+    @Test
+    void indexedDraftReopensPageAndOverlayCountsAboveLegacyCeilings() throws Exception {
+        var storage = root.resolve("indexed-capacity");
+        var pages = new java.util.ArrayList<MapPage>();
+        for (int ordinal = 0; ordinal <= net.methanium.veiled.map.cartography.validation.CartographyLimits.PAGES; ordinal++) {
+            pages.add(page("page_" + ordinal, 0, List.of()));
+        }
+        var end = pages.getLast();
+        var labels = IntStream.rangeClosed(0, net.methanium.veiled.map.cartography.validation.CartographyLimits.ELEMENTS)
+            .<MapElement>mapToObj(index -> label("label_" + index)).toList();
+        var regions = IntStream.rangeClosed(0, net.methanium.veiled.map.cartography.validation.CartographyLimits.WORLD_REGIONS)
+            .mapToObj(index -> new MapWorldRegion("region_" + index, index * 2, 0, 0, index * 2 + 1, 1, 1, 0)).toList();
+        pages.set(pages.size() - 1, new MapPage(end.id(), end.displayName(), end.width(), end.height(), end.projection(),
+            new MapDrawing(labels), List.of(), regions));
+        var definition = new CartographyDefinition(end.id(), false, CartographyDefinition.PageFallback.BASE_PAGE, pages);
+
+        try (var opened = new OpenSource(storage)) {
+            opened.maps.saveDraft(map("indexed_capacity", 1).withCartography(definition));
+        }
+        try (var reopened = new OpenSource(storage)) {
+            var book = reopened.maps.requireEditable("indexed_capacity").cartography();
+            var last = book.page(end.id());
+            assertEquals(pages.size(), book.pages().size());
+            assertEquals(labels.size(), last.drawing().elements().size());
+            assertEquals(labels.getLast(), last.drawing().elements().getLast());
+            assertEquals(regions.size(), last.worldRegions().size());
+            assertEquals(regions.getLast(), last.worldRegions().getLast());
         }
     }
 

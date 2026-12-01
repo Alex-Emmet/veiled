@@ -204,6 +204,21 @@ public final class CartographyFrameStore implements AutoCloseable {
         }
     }
 
+    @FunctionalInterface
+    interface RowReader<T> {
+        T read() throws IOException;
+    }
+
+    <T> T cachedRow(long frame, int cost, RowReader<T> read) {
+        return cached(frame, cost, () -> {
+            try {
+                return List.of(read.read());
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        }).getFirst();
+    }
+
     synchronized void evictDecoded() {
         cache.clear();
         decodedBytes = 0;

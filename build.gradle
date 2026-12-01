@@ -472,7 +472,8 @@ tasks.named("runGameTest", JavaExec) {
 	workingDir directory
 
 	if (checkpoint != null) {
-		if (!(checkpoint in ["TRANSACTION_PREPARED", "TEMPLATE_PUBLISHED", "ACOUSTICS_PUBLISHED", "NAVIGATION_PUBLISHED", "MAP_METADATA_COMMITTED", "TRANSACTION_REMOVED"]))
+		if (!(checkpoint in ["TRANSACTION_PREPARED", "TEMPLATE_PUBLISHED", "ACOUSTICS_PUBLISHED", "NAVIGATION_PUBLISHED",
+			"MAP_METADATA_COMMITTED", "TRANSACTION_REMOVED", "NATIVE_CHECKPOINT_PREPARED", "NATIVE_METADATA_COMMITTED"]))
 			throw new GradleException("Unknown publication checkpoint: ${checkpoint}")
 		systemProperty "veiled.test.recoveryCheckpoint", checkpoint
 		systemProperty "veiled.test.recoveryPhase", phase

@@ -1,7 +1,10 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
@@ -19,6 +22,38 @@ import net.methanium.veiled.server.spatial.VoiceContributionSink;
 import net.methanium.veiled.spatial.SpatialContextId;
 
 final class LobbyPreparationJob {
+    static final class ArtifactCleanup {
+        private final Function<AutoCloseable, CompletableFuture<Void>> release;
+        private final List<CompletableFuture<Void>> receipts = new ArrayList<>();
+        private CompletableFuture<Void> producers;
+        private CompletableFuture<Void> settled;
+        private boolean sealed;
+
+        ArtifactCleanup(Function<AutoCloseable, CompletableFuture<Void>> release) {
+            this.release = release;
+        }
+
+        synchronized void retire(AutoCloseable resource) {
+            if (sealed) throw new IllegalStateException("Artifact cleanup registration is closed");
+            receipts.add(release.apply(resource));
+        }
+
+        synchronized CompletableFuture<Void> finishAfter(CompletableFuture<Void> fence) {
+            if (producers != null && producers != fence) throw new IllegalArgumentException("Artifact producer fence changed");
+            if (settled == null) {
+                producers = fence;
+                settled = fence.handle((ignored, failure) -> seal())
+                    .thenCompose(resources -> CompletableFuture.allOf(fence, resources));
+            }
+            return settled.copy();
+        }
+
+        private synchronized CompletableFuture<Void> seal() {
+            sealed = true;
+            return CompletableFuture.allOf(receipts.toArray(CompletableFuture[]::new));
+        }
+    }
+
     private final RuntimeMap runtime;
     private final InstalledLobby installed;
     private final SpatialContextId context;
@@ -27,6 +62,8 @@ final class LobbyPreparationJob {
     private final OwnerResultMailbox<RuntimeArtifactResidency.LoadedArtifacts> read;
     private final OwnedSpatialPreparation handle;
     private RuntimeArtifactResidency.LoadedArtifacts retained;
+    private final ArtifactCleanup cleanup;
+    private final CompletableFuture<Void> decisionFinished = new CompletableFuture<>();
     private LobbyChunkPreparation chunks;
     private CompletableFuture<Void> chunkRetirement = CompletableFuture.completedFuture(null);
     private AcousticRuntime acoustic;
@@ -34,14 +71,18 @@ final class LobbyPreparationJob {
 
     LobbyPreparationJob(RuntimeMap runtime, InstalledLobby installed, SpatialContextId context,
             VoiceContributionSink sink, IoCancellation cancellation,
-            OwnerResultMailbox<RuntimeArtifactResidency.LoadedArtifacts> read, LongSupplier clock) {
+            OwnerResultMailbox<RuntimeArtifactResidency.LoadedArtifacts> read, ArtifactCleanup cleanup,
+            LongSupplier clock) {
         this.runtime = runtime;
         this.installed = installed;
         this.context = context;
         this.sink = sink;
         this.cancellation = cancellation;
         this.read = read;
-        handle = new OwnedSpatialPreparation(read.workerReturned(), read.settled(), this::cancel, clock);
+        this.cleanup = cleanup;
+        var worker = read.workerReturned();
+        handle = new OwnedSpatialPreparation(worker,
+            cleanup.finishAfter(CompletableFuture.allOf(worker, read.settled(), decisionFinished)), this::cancel, clock);
     }
 
     RuntimeMap runtime() { return runtime; }
@@ -92,21 +133,24 @@ final class LobbyPreparationJob {
     private void acceptRead(WorldPreparationService worlds, RuntimeArtifactResidency artifacts) {
         var result = read.takeAfterWorkerReturned();
         if (result == null) return;
-        if (result.failure() != null) {
-            handle.fail(result.failure());
-            return;
-        }
-
-        var loaded = result.value();
         try {
-            cancellation.check();
-        } catch (RuntimeException failure) {
-            ResourceCleanup.closeAfterFailure(loaded, failure);
-            throw failure;
+            if (result.failure() != null) {
+                handle.fail(result.failure());
+                return;
+            }
+            var loaded = result.value();
+            try {
+                cancellation.check();
+            } catch (RuntimeException failure) {
+                cleanup.retire(loaded);
+                throw failure;
+            }
+            retained = artifacts.retainLobby(runtime, loaded, installed, cleanup::retire);
+            chunks = worlds.prepareLobby(runtime.level(), retained.lobbyPlan());
+            handle.advance(LobbyPreparationStage.LOADING_CHUNKS);
+        } finally {
+            decisionFinished.complete(null);
         }
-        retained = artifacts.retainLobby(runtime, loaded, installed);
-        chunks = worlds.prepareLobby(runtime.level(), retained.lobbyPlan());
-        handle.advance(LobbyPreparationStage.LOADING_CHUNKS);
     }
 
     private void pollChunks() {
@@ -123,7 +167,11 @@ final class LobbyPreparationJob {
 
     private void cancel() {
         cancellation.request();
-        read.close();
+        try {
+            read.close();
+        } finally {
+            decisionFinished.complete(null);
+        }
         if (acoustic != null) {
             acoustic.release();
             acoustic = null;

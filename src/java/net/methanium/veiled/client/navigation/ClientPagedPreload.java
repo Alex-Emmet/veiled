@@ -10,7 +10,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentAssembler;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
@@ -67,7 +66,11 @@ final class ClientPagedPreload {
         this.accounting = accounting;
         this.worker = worker;
         var cancellation = new IoCancellation();
-        opening = open(() -> cache.loadPaged(manifest.hash(), this.header, manifest.length(), cancellation), cancellation);
+        opening = open(() -> {
+            var cached = cache.loadPaged(manifest.hash(), this.header, manifest.length(), cancellation);
+            if (cached == null) download.admit(cancellation);
+            return cached;
+        }, cancellation);
     }
 
     boolean preloaded() { return reader != null; }
@@ -132,7 +135,12 @@ final class ClientPagedPreload {
                 return true;
             }
             if (reader != null) {
+                downloadCleanup.start();
                 PerformanceRegistry.shared.recordWall(PerformanceStage.NAVIGATION_MAP_PRELOAD, System.nanoTime() - started);
+                return true;
+            }
+            if (!download.admitted()) {
+                state = State.NETWORK_ONLY;
                 return true;
             }
         }
@@ -187,12 +195,9 @@ final class ClientPagedPreload {
         opening.work().workerFinished().whenComplete((ignored, failure) -> complete.close());
     }
 
-    private Opening open(Callable<PagedNavigationFile> load, IoCancellation cancellation) {
+    private Opening open(Callable<ClientNavigationReader> load, IoCancellation cancellation) {
         var discarded = new AtomicReference<>(CompletableFuture.<Void>completedFuture(null));
-        var submission = worker.submitCancellable(() -> {
-            var file = load.call();
-            return file == null ? null : new ClientNavigationReader(file);
-        }, cancellation::request, value -> {
+        var submission = worker.submitCancellable(load, cancellation::request, value -> {
             if (value != null) discarded.set(value.retire());
         });
         return new Opening(submission, discarded);

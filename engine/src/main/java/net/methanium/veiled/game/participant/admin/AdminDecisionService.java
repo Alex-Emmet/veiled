@@ -1,15 +1,14 @@
 package net.methanium.veiled.game.participant.admin;
 
-import net.methanium.veiled.game.session.state.*;
-
-
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpecContext;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 import net.methanium.veiled.game.session.state.GameSession;
@@ -29,6 +28,80 @@ public final class AdminDecisionService {
     private final AdminDecisionTokens tokens = new AdminDecisionTokens();
 
     public AdminDecisionService(GameSession session) { this.session = session; }
+
+    public AdminResult forceNightProgress(AdminActor actor) {
+        session.host().requireOwnerThread();
+        Objects.requireNonNull(actor);
+        if (session.paused()) return AdminResult.rejected(AdminResult.Code.LOCKED, "match_paused");
+
+        var result = new AdminResult[1];
+        session.views().mutate(() -> result[0] = forceNightProgressInMutation(actor));
+        return result[0];
+    }
+
+    private AdminResult forceNightProgressInMutation(AdminActor actor) {
+        var phase = session.phase();
+        var selection = phase == MatchPhase.NIGHT_SELECTION;
+        if (selection) {
+            if (!session.resolution().stable() || session.actions().inputsFrozen())
+                return AdminResult.rejected(AdminResult.Code.LOCKED, "night_input_locked");
+        } else if (phase != MatchPhase.NIGHT_RESOLUTION || !session.resolution().acceptsPromptInput()
+                || !session.prompts().hasPending()) {
+            return AdminResult.rejected(AdminResult.Code.UNAVAILABLE, "not_waiting_for_night_input");
+        }
+
+        boolean changed = false;
+        var candidates = selection ? pendingNightInPolicyOrder() : pendingPromptsInPolicyOrder();
+        for (var candidate : candidates) {
+            if (session.phase() != phase) break;
+            var owner = candidate.descriptor().reference().owner();
+            var applied = selection ? emergencySkip(actor, owner, candidate.token())
+                : recover(actor, owner, candidate.token());
+            changed |= applied.changed();
+            if (applied.code() == AdminResult.Code.FAILED)
+                return new AdminResult(applied.code(), changed, applied.detail());
+        }
+        if (selection && session.phase() == phase) {
+            if (!session.resolution().stable() || !session.actions().allNightPlayersReady())
+                return new AdminResult(AdminResult.Code.PENDING, changed, "night_input_remains");
+            session.closeReadyNightForAdministration();
+            return AdminResult.applied("night_closed");
+        }
+        if (session.phase() == phase && session.prompts().hasPending())
+            return new AdminResult(AdminResult.Code.PENDING, changed, "prompt_input_remains");
+        return changed ? AdminResult.applied("prompt_recovery_applied")
+            : AdminResult.unchanged("no_recoverable_missing_decisions");
+    }
+
+    private List<Pending> pendingNightInPolicyOrder() {
+        var abilities = new HashMap<UUID, List<Pending>>();
+        var collective = new HashMap<UUID, Pending>();
+        for (var pending : pending(null)) {
+            if (pending.descriptor().reference() instanceof AdminDecisionRef.Night night) {
+                if (night.kind() == AdminDecisionRef.NightKind.ABILITY)
+                    abilities.computeIfAbsent(night.owner(), ignored -> new ArrayList<>()).add(pending);
+                else collective.put(night.instanceId(), pending);
+            }
+        }
+        var ordered = new ArrayList<Pending>();
+        for (var player : session.players()) {
+            var owned = abilities.get(player.id());
+            if (owned != null) ordered.addAll(owned);
+        }
+        for (var decision : session.collectiveNightActions().adminSnapshot()) {
+            var pending = collective.get(decision.instanceId());
+            if (pending != null) ordered.add(pending);
+        }
+        return ordered;
+    }
+
+    private List<Pending> pendingPromptsInPolicyOrder() {
+        return session.prompts().pending().stream()
+            .filter(prompt -> session.prompts().canAnswer(prompt.player(), prompt.promptId()))
+            .map(prompt -> issue(new AdminDecisionRef.Prompt(session.matchId().value(), prompt.player(),
+                prompt.promptId(), prompt.ownerRoleGeneration())))
+            .toList();
+    }
 
     // Inspection derives effective input state without normalizing live selections.
     public List<Pending> pending(UUID ownerFilter) {
@@ -56,6 +129,7 @@ public final class AdminDecisionService {
             for (var prompt : session.prompts().pending()) {
                 if (prompt.player().equals(owner.id()) && !session.prompts().hasAnswer(prompt.promptId())
                         && owner.roleGeneration() == prompt.ownerRoleGeneration()
+                        && owner.abilities().stream().anyMatch(ability -> ability.instanceId().equals(prompt.abilityInstance()))
                         && (prompt.route() == PromptRoute.TRIGGER_NOW || owner.alive()))
                     references.add(new AdminDecisionRef.Prompt(match, owner.id(), prompt.promptId(), prompt.ownerRoleGeneration()));
             }
@@ -64,7 +138,11 @@ public final class AdminDecisionService {
                     references.add(new AdminDecisionRef.Deferred(match, owner.id(), choice.id(), choice.input().ownerRoleGeneration()));
             }
         }
-        return references.stream().map(ref -> new Pending(tokens.issue(ref), describeReference(ref))).toList();
+        return references.stream().map(this::issue).toList();
+    }
+
+    private Pending issue(AdminDecisionRef reference) {
+        return new Pending(tokens.issue(reference), describeReference(reference));
     }
 
     public Descriptor describe(UUID owner, UUID token) { return describeReference(tokens.require(token, owner)); }
@@ -99,9 +177,10 @@ public final class AdminDecisionService {
                 if (prompt == null) yield new Descriptor(reference, null, false, "");
                 if (!prompt.player().equals(owner.id()) || prompt.ownerRoleGeneration() != input.acquiredRoleGeneration()
                         || prompt.route() != PromptRoute.TRIGGER_NOW && !owner.alive()) throw new GameRuleException("STALE_ADMIN_DECISION");
-                session.findAbility(owner, prompt.abilityInstance());
+                var ability = owner.abilities().stream().filter(value -> value.instanceId().equals(prompt.abilityInstance()))
+                    .findFirst().orElseThrow(() -> new GameRuleException("STALE_ADMIN_DECISION"));
                 yield new Descriptor(reference, prompt.targetSpec(), !session.prompts().hasAnswer(prompt.promptId()),
-                    session.findAbility(owner, prompt.abilityInstance()).definition().id());
+                    ability.definition().id());
             }
             case AdminDecisionRef.Deferred input -> {
                 var choice = session.choices().obligations().stream().filter(value -> value.id().equals(input.choiceId()))

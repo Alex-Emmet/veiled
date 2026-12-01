@@ -24,6 +24,7 @@ import net.methanium.veiled.game.mechanics.action.*;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 
 public final class GrantedInstigatorAbilities {
     private GrantedInstigatorAbilities() {}
@@ -34,10 +35,10 @@ public final class GrantedInstigatorAbilities {
             boolean hostage = session.players().stream().anyMatch(player -> player.role() != null
                 && player.role().definition().id().equals("hostage"));
             if (hostage && actor.abilities().stream().noneMatch(ability -> ability.definition().id().equals("hostage_kill")))
-                actor.abilities().add(session.newAbilityInstance(actor, session.content().ability("hostage_kill")));
+                RoleMutation.grant(actor, session.newAbilityInstance(actor, session.content().ability("hostage_kill")));
             if (session.possibleRoleIds().contains("harbinger")
                     && actor.abilities().stream().noneMatch(ability -> ability.definition().id().equals("harbinger_kill")))
-                actor.abilities().add(session.newAbilityInstance(actor, session.content().ability("harbinger_kill")));
+                RoleMutation.grant(actor, session.newAbilityInstance(actor, session.content().ability("harbinger_kill")));
         }
     }
 }

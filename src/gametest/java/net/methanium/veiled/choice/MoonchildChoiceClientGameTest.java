@@ -1,5 +1,6 @@
 package net.methanium.veiled.choice;
 
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.List;
 import java.util.Set;
@@ -54,10 +55,10 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
                     var spawn = new PositionRegion(player.getX(), player.getY(), player.getZ(), 0, 0, 1);
                     match[0] = new ObserverTestMatch(ServerRuntime.get(server), player.level(), spawn, players);
                     var session = match[0].session();
-                    session.player(instigator).setRole(new RoleInstance(session.content().role("imp")));
+                    RoleMutation.initialize(session.player(instigator), new RoleInstance(session.content().role("imp")), null, List.of());
                     var moonchild = session.player(owner);
-                    moonchild.setRole(new RoleInstance(session.content().role("moonchild")));
-                    moonchild.abilities().add(session.newAbilityInstance(moonchild, session.content().ability("moonchild_choice")));
+                    RoleMutation.initialize(moonchild, new RoleInstance(session.content().role("moonchild")), null, List.of());
+                    RoleMutation.grant(moonchild, session.newAbilityInstance(moonchild, session.content().ability("moonchild_choice")));
                     session.executePlayer(owner);
                     session.views().resynchronize(owner);
                 });
@@ -259,10 +260,10 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
 
     private static void assign(GameSession session, UUID id, String roleId) {
         var player = session.player(id);
-        player.setRole(new RoleInstance(session.content().role(roleId)));
-        player.abilities().clear();
+        RoleMutation.initialize(player, new RoleInstance(session.content().role(roleId)), player.teamOverride(), List.of());
+        RoleMutation.refreshApparentAbilities(player, List.of());
         for (var abilityId : player.role().definition().abilityIds())
-            player.abilities().add(session.newAbilityInstance(player, session.content().ability(abilityId)));
+            RoleMutation.grant(player, session.newAbilityInstance(player, session.content().ability(abilityId)));
     }
 
     private static void verifyAccepted(ClientGameTestContext context, UUID handle, UUID target) {

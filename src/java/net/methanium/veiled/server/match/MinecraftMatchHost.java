@@ -1,5 +1,7 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
 import net.methanium.veiled.server.item.inventory.*;
 import net.methanium.veiled.server.item.physical.*;
@@ -86,16 +88,28 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override
     public void tickMatchAdapters(GameSession session) {
-        houseOccupancy.tick(session, this);
-        if (navigation == null) navigation = new MatchNavigation(this, session, runtime.navigation());
-        navigation.tick();
-        if (cartography == null) cartography = new MatchCartography(this, session);
-        cartography.tick();
-        delivery.tick(session, server.getTickCount());
-        var lanternHands = lanternLights.tick(session, runtimeLevel(), this::player);
-        if (viewPublisher != null) viewPublisher.publishLanternHands(lanternHands);
-        drainShopEvents(session);
-        shopViews.tick(session, server);
+        try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_HOUSE_OCCUPANCY)) {
+            houseOccupancy.tick(session, this);
+        }
+        try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_NAVIGATION)) {
+            if (navigation == null) navigation = new MatchNavigation(this, session, runtime.navigation());
+            navigation.tick();
+        }
+        try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_CARTOGRAPHY)) {
+            if (cartography == null) cartography = new MatchCartography(this, session);
+            cartography.tick();
+        }
+        try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ITEM_DELIVERY)) {
+            delivery.tick(session, server.getTickCount());
+        }
+        try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_LANTERN_LIGHTS)) {
+            var lanternHands = lanternLights.tick(session, runtimeLevel(), this::player);
+            if (viewPublisher != null) viewPublisher.publishLanternHands(lanternHands);
+        }
+        try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_SHOP_DELIVERY)) {
+            drainShopEvents(session);
+            shopViews.tick(session, server);
+        }
     }
 
     @Override public void publishShopEvents(GameSession session) {}

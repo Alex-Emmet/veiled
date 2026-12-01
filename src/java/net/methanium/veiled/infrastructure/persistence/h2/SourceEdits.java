@@ -5,6 +5,8 @@ import static net.methanium.veiled.map.persistence.PathSourceRepository.*;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.sql.Connection;
@@ -12,16 +14,28 @@ import java.sql.SQLException;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.storage.IoProgress;
+import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
+import net.methanium.veiled.map.persistence.MapSaveTransaction.NativeCheckpoint;
+import net.methanium.veiled.map.persistence.PathSourceScan;
 
 final class SourceEdits {
-    record Command(Operation edit, List<Change> changes, byte[] fingerprint) {}
+    record Command(Operation edit, List<Change> changes, byte[] fingerprint) {
+        Receipts.Key key() {
+            return new Receipts.Key(edit.expected(), edit.operationId(), edit.actorId(), fingerprint);
+        }
+    }
     record Head(long ordinal, long nextIdentityOrder) {}
     private record Key(Kind kind, UUID id) {}
     private record Identity(Kind kind, long order) {}
@@ -43,27 +57,31 @@ final class SourceEdits {
             if (edit instanceof PathCommand path) PathCommands.fingerprint(bytes, path.action());
             else bytes.writeInt(changes.size());
             for (var change : changes) {
-                bytes.writeUTF(change.kind().name());
-                uuid(bytes, change.id());
-                bytes.writeBoolean(change instanceof Put);
-                if (change instanceof Put(var value)) {
-                    // The payload fields include the versioned cell partition and canonical link pair.
-                    for (var field : SourceTable.fields(value)) {
-                        switch (field) {
-                            case UUID id -> uuid(bytes, id);
-                            case String name -> bytes.writeUTF(name);
-                            case Long number -> bytes.writeLong(number);
-                            case Integer number -> bytes.writeInt(number);
-                            case Double number -> bytes.writeDouble(number);
-                            default -> throw new IllegalStateException("Unknown source fingerprint field");
-                        }
-                    }
-                }
+                fingerprintChange(bytes, change);
             }
         } catch (IOException impossible) {
             throw new IllegalStateException("Could not fingerprint source edit", impossible);
         }
         return new Command(edit, changes, digest.digest());
+    }
+
+    static void fingerprintChange(DataOutputStream bytes, Change change) throws IOException {
+        bytes.writeUTF(change.kind().name());
+        uuid(bytes, change.id());
+        bytes.writeBoolean(change instanceof Put);
+        if (change instanceof Put(var value)) {
+            // The payload fields include the versioned cell partition and canonical link pair.
+            for (var field : SourceTable.fields(value)) {
+                switch (field) {
+                    case UUID id -> uuid(bytes, id);
+                    case String name -> bytes.writeUTF(name);
+                    case Long number -> bytes.writeLong(number);
+                    case Integer number -> bytes.writeInt(number);
+                    case Double number -> bytes.writeDouble(number);
+                    default -> throw new IllegalStateException("Unknown source fingerprint field");
+                }
+            }
+        }
     }
 
     static void uuid(DataOutputStream bytes, UUID id) throws IOException {
@@ -79,28 +97,15 @@ final class SourceEdits {
         return head;
     }
 
-    static Outcome replay(Connection connection, Command command) throws SQLException {
-        var edit = command.edit();
-        UUID map = edit.expected().mapId();
-        return Jdbc.one(connection, "SELECT * FROM map_operation WHERE map_id = ? AND operation_id = ?", row -> {
-            if (!edit.actorId().equals(row.getObject("actor_id", UUID.class))
-                    || !MessageDigest.isEqual(command.fingerprint(), row.getBytes("payload_digest"))) {
-                throw new OperationIdConflict(edit.operationId());
-            }
-            Long committed = row.getObject("committed_ordinal", Long.class);
-            return new Outcome(OutcomeKind.valueOf(row.getString("outcome_kind")), new Revision(map, row.getLong("observed_ordinal")),
-                Optional.ofNullable(committed).map(ordinal -> new Revision(map, ordinal)));
-        }, map, edit.operationId());
-    }
-
     static Outcome write(Connection connection, Command command, int allowance) throws SQLException {
         var edit = command.edit();
         UUID map = edit.expected().mapId();
         var head = lock(connection, map);
-        var prior = replay(connection, command);
+        var receiptKey = command.key();
+        var prior = Receipts.replay(connection, receiptKey);
         if (prior != null) return prior;
         if (MapRetirements.contains(connection, map) || head.ordinal() != edit.expected().ordinal()) {
-            return receipt(connection, command, OutcomeKind.HEAD_CONFLICT, head.ordinal(), null);
+            return Receipts.record(connection, receiptKey, OutcomeKind.HEAD_CONFLICT, head.ordinal(), null);
         }
 
         var changes = new LinkedHashMap<Key, Value>();
@@ -123,12 +128,12 @@ final class SourceEdits {
             }
             plan.validate(allowance);
         } catch (InvalidEdit | IllegalArgumentException failure) {
-            return receipt(connection, command, OutcomeKind.INVALID_EDIT, head.ordinal(), null);
+            return Receipts.record(connection, receiptKey, OutcomeKind.INVALID_EDIT, head.ordinal(), null);
         }
 
         for (var key : changes.keySet()) plan.identity(key.id());
         changes.entrySet().removeIf(entry -> java.util.Objects.equals(entry.getValue(), plan.originals.get(entry.getKey())));
-        if (changes.isEmpty()) return receipt(connection, command, OutcomeKind.APPLIED, head.ordinal(), head.ordinal());
+        if (changes.isEmpty()) return Receipts.record(connection, receiptKey, OutcomeKind.APPLIED, head.ordinal(), head.ordinal());
 
         long ordinal = Math.incrementExact(head.ordinal());
         long nextOrder = head.nextIdentityOrder();
@@ -166,15 +171,7 @@ final class SourceEdits {
 
         Jdbc.update(connection, "UPDATE map_catalog SET draft_ordinal = ?, next_identity_order = ? WHERE map_id = ?",
             ordinal, nextOrder, map);
-        return receipt(connection, command, OutcomeKind.APPLIED, head.ordinal(), ordinal);
-    }
-
-    private static Outcome receipt(Connection connection, Command command, OutcomeKind kind, long observed, Long committed) throws SQLException {
-        var edit = command.edit();
-        UUID map = edit.expected().mapId();
-        Jdbc.update(connection, "INSERT INTO map_operation VALUES (?, ?, ?, ?, ?, ?, ?)",
-            map, edit.operationId(), edit.actorId(), command.fingerprint(), kind.name(), observed, committed);
-        return new Outcome(kind, new Revision(map, observed), Optional.ofNullable(committed).map(ordinal -> new Revision(map, ordinal)));
+        return Receipts.record(connection, receiptKey, OutcomeKind.APPLIED, head.ordinal(), ordinal);
     }
 
     static void index(Connection connection, UUID map, long order, Value value) throws SQLException {
@@ -310,6 +307,245 @@ final class SourceEdits {
                 row -> new Key(pair.kind(), row.getObject(1, UUID.class)), map, pair.first(), pair.second());
             if (existing != null && !changes.containsKey(existing)) throw new InvalidEdit();
         }
+    }
+
+    static final class Receipts {
+        record Key(Revision expected, UUID operation, UUID actor, byte[] digest) {
+            Key {
+                digest = digest.clone();
+            }
+
+            @Override public byte[] digest() { return digest.clone(); }
+        }
+
+        static Outcome replay(Connection connection, Key key) throws SQLException {
+            UUID map = key.expected().mapId();
+            return Jdbc.one(connection, "SELECT * FROM map_operation WHERE map_id = ? AND operation_id = ?", row -> {
+                if (!key.actor().equals(row.getObject("actor_id", UUID.class))
+                        || !MessageDigest.isEqual(key.digest(), row.getBytes("payload_digest"))) {
+                    throw new OperationIdConflict(key.operation());
+                }
+                return outcome(map, OutcomeKind.valueOf(row.getString("outcome_kind")),
+                    row.getLong("observed_ordinal"), row.getObject("committed_ordinal", Long.class));
+            }, map, key.operation());
+        }
+
+        static Outcome record(Connection connection, Key key, OutcomeKind kind, long observed, Long committed) throws SQLException {
+            UUID map = key.expected().mapId();
+            Jdbc.update(connection, "INSERT INTO map_operation VALUES (?, ?, ?, ?, ?, ?, ?)",
+                map, key.operation(), key.actor(), key.digest(), kind.name(), observed, committed);
+            return outcome(map, kind, observed, committed);
+        }
+
+        private static Outcome outcome(UUID map, OutcomeKind kind, long observed, Long committed) {
+            return new Outcome(kind, new Revision(map, observed),
+                Optional.ofNullable(committed).map(ordinal -> new Revision(map, ordinal)));
+        }
+
+        private Receipts() {}
+    }
+
+    static final class PreparedDraftCheckpoint implements AutoCloseable {
+        static final int PAGE_ROWS = 256;
+        private static final SourceTable DESTINATION = SourceTable.DESTINATION;
+
+        private record Row(String sortKey, UUID id, Destination destination) {}
+        private record Identity(Kind kind, long order) {}
+
+        private final Connection index;
+        private final MapDefinition definition;
+        private final MapDefinition retainedDraft;
+        private final NativeCheckpoint evidence;
+        private final long changes;
+        private final IoCancellation cancellation;
+
+        private PreparedDraftCheckpoint(Connection index, MapDefinition definition, MapDefinition retainedDraft,
+                NativeCheckpoint evidence, long changes,
+                IoCancellation cancellation) {
+            this.index = index;
+            this.definition = definition;
+            this.retainedDraft = retainedDraft;
+            this.evidence = evidence;
+            this.changes = changes;
+            this.cancellation = cancellation;
+        }
+
+        static PreparedDraftCheckpoint prepare(H2SourceDatabase database, Path directory, MapDefinition definition,
+                MapDefinition retainedDraft, View source,
+                UUID operation, UUID actor, IoCancellation cancellation) throws SQLException, IOException {
+            Connection index = database.draftCheckpointIndex(directory);
+            try {
+                try (var statement = index.createStatement()) {
+                    statement.execute("CREATE CACHED TABLE delta (sort_key VARCHAR(32) PRIMARY KEY, object_id UUID NOT NULL, "
+                        + DESTINATION.payloadColumns() + ")");
+                }
+                Revision expected = source.revision();
+                LegacySourceReader.visitDestinations(definition, destination -> {
+                    cancellation.check();
+                    put(index, destination);
+                });
+                var sourceAllowance = new Allowance(PAGE_ROWS, PAGE_ROWS * DESTINATION.decodedBytes, PAGE_ROWS * 2);
+                var previous = new PathSourceScan<>(expected, source::destinations, sourceAllowance);
+                while (!previous.exhausted()) {
+                    cancellation.check();
+                    for (var destination : previous.nextPage()) comparePrevious(index, destination);
+                }
+
+                long changes = Jdbc.one(index, "SELECT COUNT(*) FROM delta", row -> row.getLong(1));
+                String metadata = NamedMapDrafts.checkpointIdentity(database, expected.mapId(), definition, retainedDraft);
+                String digest = fingerprint(index, metadata, expected, actor, changes, cancellation);
+                try (var statement = index.createStatement()) {
+                    statement.execute("CHECKPOINT SYNC");
+                }
+                DurableFiles.forceDirectory(directory);
+                DurableFiles.forceDirectory(directory.getParent());
+                var evidence = new NativeCheckpoint(expected, operation, actor, definition.revision(), digest,
+                    directory.getFileName().toString());
+                return new PreparedDraftCheckpoint(index, definition, retainedDraft, evidence, changes, cancellation);
+            } catch (SQLException | IOException | RuntimeException | Error failure) {
+                try {
+                    index.close();
+                } catch (SQLException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        }
+
+        private static void put(Connection index, Destination destination) throws SQLException {
+            var fields = SourceTable.fields(destination);
+            var values = new Object[fields.length + 2];
+            values[0] = sortKey(destination.id());
+            values[1] = destination.id();
+            System.arraycopy(fields, 0, values, 2, fields.length);
+            Jdbc.update(index, "INSERT INTO delta VALUES (" + "?,".repeat(values.length - 1) + "?)", values);
+        }
+
+        private static void comparePrevious(Connection index, Destination previous) throws SQLException {
+            var sortKey = sortKey(previous.id());
+            var desired = Jdbc.one(index, "SELECT * FROM delta WHERE sort_key = ?",
+                row -> (Destination) DESTINATION.decode(row), sortKey);
+            if (desired == null) {
+                Jdbc.update(index, "INSERT INTO delta (sort_key, object_id) VALUES (?, ?)", sortKey, previous.id());
+            } else if (desired.equals(previous)) {
+                Jdbc.update(index, "DELETE FROM delta WHERE sort_key = ?", sortKey);
+            }
+        }
+
+        private static String sortKey(UUID id) {
+            var hex = HexFormat.of();
+            return hex.toHexDigits(id.getMostSignificantBits() ^ Long.MIN_VALUE)
+                + hex.toHexDigits(id.getLeastSignificantBits() ^ Long.MIN_VALUE);
+        }
+
+        private static void visit(Connection index, JdbcRowVisitor visitor, IoCancellation cancellation) throws SQLException, IOException {
+            String after = "";
+            while (true) {
+                cancellation.check();
+                var page = Jdbc.rows(index, "SELECT * FROM delta WHERE sort_key > ? ORDER BY sort_key FETCH FIRST ? ROWS ONLY",
+                    row -> new Row(row.getString("sort_key"), row.getObject("object_id", UUID.class),
+                        row.getString("destination_kind") == null ? null : (Destination) DESTINATION.decode(row)), after, PAGE_ROWS);
+                if (page.isEmpty()) return;
+                for (var row : page) visitor.accept(row);
+                after = page.getLast().sortKey();
+            }
+        }
+
+        @FunctionalInterface
+        private interface JdbcRowVisitor {
+            void accept(Row row) throws SQLException, IOException;
+        }
+
+        private static String fingerprint(Connection index, String metadata, Revision expected, UUID actor, long changes,
+                IoCancellation cancellation) throws SQLException, IOException {
+            var digest = PackageHashes.sha256Digest();
+            try (var bytes = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+                bytes.writeUTF("veiled:native-draft-checkpoint:v1");
+                uuid(bytes, expected.mapId());
+                bytes.writeLong(expected.ordinal());
+                uuid(bytes, actor);
+                var encoded = metadata.getBytes(StandardCharsets.UTF_8);
+                bytes.writeInt(encoded.length);
+                bytes.write(encoded);
+                bytes.writeLong(changes);
+                visit(index, row -> fingerprintChange(bytes, row.destination() == null
+                    ? new Delete(Kind.DESTINATION, row.id()) : new Put(row.destination())), cancellation);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        }
+
+        NativeCheckpoint evidence() { return evidence; }
+
+        Outcome write(Connection tx) throws SQLException {
+            var key = key(evidence);
+            var map = key.expected().mapId();
+            var head = lock(tx, map);
+            var replay = Receipts.replay(tx, key);
+            if (replay != null) return replay;
+            if (MapRetirements.contains(tx, map) || head.ordinal() != key.expected().ordinal()) {
+                return Receipts.record(tx, key, OutcomeKind.HEAD_CONFLICT, head.ordinal(), null);
+            }
+
+            long ordinal = head.ordinal();
+            try {
+                cancellation.check();
+                if (changes != 0) ordinal = writeDestinations(tx, key, head);
+                NamedMapDrafts.register(tx, definition.id(), map);
+                NamedMapDrafts.checkpoint(tx, map, definition, retainedDraft);
+                cancellation.check();
+            } catch (InvalidDestination rejected) {
+                return Receipts.record(tx, key, OutcomeKind.INVALID_EDIT, head.ordinal(), null);
+            } catch (IOException failure) {
+                throw new SQLException("Could not read the draft checkpoint index", failure);
+            }
+            return Receipts.record(tx, key, OutcomeKind.APPLIED, head.ordinal(), ordinal);
+        }
+
+        private long writeDestinations(Connection tx, Receipts.Key key, Head head)
+                throws SQLException, IOException {
+            UUID map = key.expected().mapId();
+            long ordinal = Math.incrementExact(head.ordinal());
+            var next = new long[]{head.nextIdentityOrder()};
+            visit(index, row -> {
+                var identity = identity(tx, map, row.id());
+                if (identity != null && identity.kind() != Kind.DESTINATION
+                        || row.destination() == null && (identity == null || SourceView.value(tx, DESTINATION, map, row.id(), null) == null)) {
+                    throw new InvalidDestination();
+                }
+                if (identity == null) next[0] = Math.incrementExact(next[0]);
+            }, cancellation);
+            long highWater = next[0] - 1;
+            Jdbc.update(tx, "INSERT INTO source_revision VALUES (?, ?, ?, ?, ?, TRUE)",
+                map, ordinal, head.ordinal(), highWater, key.digest());
+
+            next[0] = head.nextIdentityOrder();
+            visit(index, row -> {
+                var identity = identity(tx, map, row.id());
+                long order = identity == null ? next[0]++ : identity.order();
+                if (identity == null) Jdbc.update(tx, "INSERT INTO source_identity VALUES (?, ?, ?, ?, ?)",
+                    map, row.id(), Kind.DESTINATION.name(), order, ordinal);
+                Jdbc.update(tx, "DELETE FROM source_destination_current WHERE map_id = ? AND object_id = ?", map, row.id());
+                DESTINATION.append(tx, map, row.id(), order, ordinal, row.destination());
+                cancellation.advance("draft-destinations", IoProgress.Unit.ENTRIES, 1);
+            }, cancellation);
+            Jdbc.update(tx, "UPDATE map_catalog SET draft_ordinal = ?, next_identity_order = ? WHERE map_id = ?",
+                ordinal, next[0], map);
+            return ordinal;
+        }
+
+        private static Identity identity(Connection tx, UUID map, UUID id) throws SQLException {
+            return Jdbc.one(tx, "SELECT object_kind, identity_order FROM source_identity WHERE map_id = ? AND object_id = ?",
+                row -> new Identity(Kind.valueOf(row.getString(1)), row.getLong(2)), map, id);
+        }
+
+        static Receipts.Key key(NativeCheckpoint evidence) {
+            return new Receipts.Key(evidence.expected(), evidence.operation(), evidence.actor(),
+                HexFormat.of().parseHex(evidence.digest()));
+        }
+
+        private static final class InvalidDestination extends IOException {}
+
+        @Override public void close() throws SQLException { index.close(); }
     }
 
     private SourceEdits() {}

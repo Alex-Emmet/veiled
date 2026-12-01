@@ -57,6 +57,7 @@ public final class MapAdministrationService {
     public MapEditorWorkspace workspace(String mapId) { return editor.workspace(mapId); }
     public MapEditorWorkspace reserveWorkspace(MapDefinition definition) { return editor.reserveWorkspace(definition); }
     public void forgetIdleWorkspace(MapEditorWorkspace workspace) { editor.forgetIdleWorkspace(workspace); }
+    public java.util.concurrent.CompletableFuture<Void> drainCartography() { return editor.drainCartography(); }
     public MapEditorWorkspace workspace(UUID id) { return editor.workspace(id); }
     public MapEditorWorkspace workspaceFor(UUID administrator) { return editor.workspaceFor(administrator); }
     public void resendView(UUID administrator, UUID sessionId) { editor.resendView(administrator, sessionId); }
@@ -113,7 +114,10 @@ public final class MapAdministrationService {
     public void applyAction(ServerPlayer admin, UUID sessionId, long observedRevision, MapEditorAction action) {
         editor().applyAction(admin, sessionId, observedRevision, action);
     }
-    public java.util.concurrent.CompletableFuture<Long> transformCartography(ServerPlayer admin, UUID sessionId,
+    public static boolean requiresCartographyWork(MapEditorAction action) {
+        return MapEditorCartographyCommands.requiresWork(action);
+    }
+    public java.util.concurrent.CompletableFuture<MapEditorService.CartographyCommit> transformCartography(ServerPlayer admin, UUID sessionId,
             long observedRevision, MapEditorAction action, net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor worker) {
         return editor().transformCartography(admin, sessionId, observedRevision, action, worker);
     }

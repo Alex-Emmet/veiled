@@ -39,8 +39,9 @@ public final class InstalledPackageRegistry {
             var source = MapPackageValidator.validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation());
             synchronized(this) { leases.merge(selection.archiveSha256(), 1, Integer::sum); }
             return new Lease(release, source, root, new RetainedPin(pin));
-        } catch (IOException | RuntimeException failure) {
-            try { pin.close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); } throw failure;
+        } catch (IOException | RuntimeException | Error failure) {
+            PackageSourceLocks.retire(pin);
+            throw failure;
         }
     }
 
@@ -258,6 +259,7 @@ public final class InstalledPackageRegistry {
     private static final class RetainedPin {
         final AutoCloseable pin;
         int users = 1;
+        boolean released;
         RetainedPin(AutoCloseable pin) { this.pin = pin; }
     }
 
@@ -291,11 +293,14 @@ public final class InstalledPackageRegistry {
         }
         @Override public void close() {
             synchronized (InstalledPackageRegistry.this) {
-                if (closed) return;
-                closed = true;
-                leases.compute(selection().archiveSha256(), (key, count) -> count == 1 ? null : count - 1);
-                if (--pin.users == 0) {
+                if (!closed) {
+                    closed = true;
+                    leases.compute(selection().archiveSha256(), (key, count) -> count == 1 ? null : count - 1);
+                    pin.users--;
+                }
+                if (pin.users == 0 && !pin.released) {
                     try { pin.pin.close(); } catch (Exception failure) { throw new IllegalStateException("Could not release the package source lock",failure); }
+                    pin.released = true;
                 }
             }
         }

@@ -69,14 +69,36 @@ public final class PixelCodec {
     }
 
     public static byte[] compress(List<PixelSpan> spans) {
+        boolean wide = false;
+        int x = 0, y = 0;
+        for (var span : spans) {
+            long dx = (long) span.x() - x, dy = (long) span.y() - y;
+            if (dx < Short.MIN_VALUE || dx > Short.MAX_VALUE || dy < Short.MIN_VALUE || dy > Short.MAX_VALUE
+                    || span.length() > 0xffff) {
+                wide = true;
+                break;
+            }
+            x = span.x();
+            y = span.y();
+        }
         try {
             var bytes = new ByteArrayOutputStream();
             try (var output = new DataOutputStream(new DeflaterOutputStream(bytes))) {
-                output.writeInt(spans.size());
+                output.writeInt(wide ? ~spans.size() : spans.size());
                 int previousX = 0, previousY = 0;
                 for (var span : spans) {
-                    output.writeShort(span.x() - previousX); output.writeShort(span.y() - previousY); output.writeShort(span.length()); output.writeInt(span.color());
-                    previousX = span.x(); previousY = span.y();
+                    if (wide) {
+                        output.writeInt(span.x());
+                        output.writeInt(span.y());
+                        output.writeInt(span.length());
+                    } else {
+                        output.writeShort(span.x() - previousX);
+                        output.writeShort(span.y() - previousY);
+                        output.writeShort(span.length());
+                        previousX = span.x();
+                        previousY = span.y();
+                    }
+                    output.writeInt(span.color());
                 }
             }
             if (bytes.size() > CartographyLimits.ACTION_BYTES - 128) throw CartographyValidator.invalid("gesture_size");
@@ -86,13 +108,17 @@ public final class PixelCodec {
 
     public static List<PixelSpan> decompress(byte[] bytes) {
         try (var input = new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(bytes)))) {
-            int count = input.readInt();
+            int header = input.readInt();
+            boolean wide = header < 0;
+            int count = wide ? ~header : header;
             if (count < 0 || count > CartographyLimits.PIXEL_SPANS) throw CartographyValidator.invalid("gesture_size");
             var spans = new ArrayList<PixelSpan>(count);
             int x = 0, y = 0;
             for (int i = 0; i < count; i++) {
-                x += input.readShort(); y += input.readShort();
-                spans.add(new PixelSpan(x, y, input.readUnsignedShort(), input.readInt()));
+                x = wide ? input.readInt() : Math.addExact(x, input.readShort());
+                y = wide ? input.readInt() : Math.addExact(y, input.readShort());
+                int length = wide ? input.readInt() : input.readUnsignedShort();
+                spans.add(new PixelSpan(x, y, length, input.readInt()));
             }
             if (input.read() != -1) throw new IllegalArgumentException("Trailing pixel patch bytes");
             return List.copyOf(spans);

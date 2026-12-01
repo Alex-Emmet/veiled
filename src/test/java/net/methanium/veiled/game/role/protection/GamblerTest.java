@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.protection;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.life.*;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
@@ -75,9 +76,9 @@ class GamblerTest {
     void guessIsUnavailableOnFirstNightAndAfterDeath() {
         GameSession session = TestSessionFactory.create(5);
         var gambler = session.players().getFirst();
-        gambler.setRole(new RoleInstance(RoleRegistry.get("gambler")));
+        PlayerTestAccess.setRole(gambler, new RoleInstance(RoleRegistry.get("gambler")));
         AbilityInstance ability = new AbilityInstance(AbilityRegistry.get("gambler_guess"));
-        gambler.abilities().add(ability);
+        PlayerTestAccess.addAbility(gambler, ability);
         var available = ability.definition().availabilityRule();
 
         assertFalse(available.available(new AbilityAvailabilityContext(session, gambler, ability, null)));
@@ -94,10 +95,10 @@ class GamblerTest {
         GameSession session = TestSessionFactory.create(5);
         var gambler = session.players().getFirst();
         var target = session.players().get(1);
-        gambler.setRole(new RoleInstance(RoleRegistry.get("gambler")));
-        target.setRole(new RoleInstance(roleRegisteredAsChef()));
+        PlayerTestAccess.setRole(gambler, new RoleInstance(RoleRegistry.get("gambler")));
+        PlayerTestAccess.setRole(target, new RoleInstance(roleRegisteredAsChef()));
         AbilityInstance ability = new AbilityInstance(AbilityRegistry.get("gambler_guess"));
-        gambler.abilities().add(ability);
+        PlayerTestAccess.addAbility(gambler, ability);
 
         assertEquals("chef", session.registration().resolve(gambler.id(), target.id()).roleId());
         resolve(session, gambler.id(), ability, target.id(), "chef");
@@ -112,10 +113,10 @@ class GamblerTest {
         var session = TestSessionFactory.create(5);
         var gambler = session.players().getFirst();
         var target = session.players().get(1);
-        gambler.setRole(new RoleInstance(RoleRegistry.get("gambler")));
-        target.setRole(new RoleInstance(RoleRegistry.get("monk")));
+        PlayerTestAccess.setRole(gambler, new RoleInstance(RoleRegistry.get("gambler")));
+        PlayerTestAccess.setRole(target, new RoleInstance(RoleRegistry.get("monk")));
         var ability = new AbilityInstance(AbilityRegistry.get("gambler_guess"));
-        gambler.abilities().add(ability);
+        PlayerTestAccess.addAbility(gambler, ability);
         return new GuessFixture(session, gambler, target, ability);
     }
 

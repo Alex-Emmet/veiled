@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.attack;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.life.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -98,11 +99,11 @@ class PoTest {
     private GameSession configuredSession() {
         GameSession session = TestSessionFactory.create(4);
         var po = session.players().getFirst();
-        po.setRole(new RoleInstance(RoleRegistry.get("po")));
+        PlayerTestAccess.setRole(po, new RoleInstance(RoleRegistry.get("po")));
         for (var player : session.players().subList(1, 4)) {
-            player.setRole(new RoleInstance(RoleRegistry.get("washerwoman")));
+            PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get("washerwoman")));
         }
-        po.abilities().add(new AbilityInstance(AbilityRegistry.get("po_kill")));
+        PlayerTestAccess.addAbility(po, new AbilityInstance(AbilityRegistry.get("po_kill")));
         return session;
     }
 

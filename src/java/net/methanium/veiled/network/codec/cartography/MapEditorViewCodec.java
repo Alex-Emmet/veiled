@@ -81,8 +81,7 @@ public final class MapEditorViewCodec {
         buffer.writeBoolean(view.cartography().canUndo());
         buffer.writeBoolean(view.cartography().canRedo());
         buffer.writeUtf(view.cartography().basePageId(), 80);
-        buffer.writeVarInt(view.cartography().pages().size());
-        for (var page : view.cartography().pages()) { buffer.writeUtf(page.id(), 80); buffer.writeUtf(page.displayName(), 80); }
+        buffer.writeVarInt(view.cartography().pageCount());
         buffer.writeVarInt(view.slots().size());
         for (MapEditorSlotView slot : view.slots()) {
             buffer.writeVarInt(slot.index());
@@ -169,9 +168,7 @@ public final class MapEditorViewCodec {
         boolean canUndoCartography = buffer.readBoolean();
         boolean canRedoCartography = buffer.readBoolean();
         String base = buffer.readUtf(80);
-        int pageCount = MapElementCodec.count(buffer, net.methanium.veiled.map.cartography.validation.CartographyLimits.PAGES);
-        var pages = new ArrayList<net.methanium.veiled.network.view.cartography.MapPageSummary>(pageCount);
-        for (int i = 0; i < pageCount; i++) pages.add(new net.methanium.veiled.network.view.cartography.MapPageSummary(buffer.readUtf(80), buffer.readUtf(80)));
+        int pageCount = MapElementCodec.count(buffer, Integer.MAX_VALUE);
         int slotCount = readSize(buffer);
         List<MapEditorSlotView> slots = new ArrayList<>(slotCount);
         for (int index = 0; index < slotCount; index++) {
@@ -206,7 +203,7 @@ public final class MapEditorViewCodec {
         var progress = buffer.readBoolean() ? EditorSaveProgressCodec.read(buffer) : null;
         return new MapEditorView(sessionId, draftRevision, viewRevision, mapId, displayName, levelId, area, vertical, day, slots, executions, issues,
             meeting, dirty, canUndo, canRedo, gameDefaults, editors, saving, undoAuthor,
-            new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(configured, base, pages, cartographyRevision,
+            new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(configured, base, pageCount, cartographyRevision,
                 unpublished, canUndoCartography, canRedoCartography), kind, spatial, panorama, evidence, progress,
             new net.methanium.veiled.network.view.cartography.PathSourceRef(
                 buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong(),

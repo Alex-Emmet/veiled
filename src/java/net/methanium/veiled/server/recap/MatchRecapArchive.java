@@ -34,6 +34,7 @@ public final class MatchRecapArchive implements AutoCloseable {
         private final Team winner;
         private final boolean aborted;
         private final Map<UUID, PersonalResult> audience;
+        private final FinalMatchProjection.Identity sourceIdentity;
         private long sequence;
         private MatchRecap pending;
         private FinalMatchProjection source;
@@ -43,6 +44,7 @@ public final class MatchRecapArchive implements AutoCloseable {
 
         private Entry(RecapKey key, MatchRecap recap, Set<UUID> audience) {
             this.key = key;
+            sourceIdentity = null;
             this.revision = recap.revision();
             this.winner = recap.winningTeam();
             this.aborted = recap.aborted();
@@ -57,6 +59,7 @@ public final class MatchRecapArchive implements AutoCloseable {
         private Entry(RecapKey key, FinalMatchProjection source, Set<UUID> audience) {
             this.key = key;
             this.source = source;
+            sourceIdentity = source.identity();
             var result = source.history().result();
             revision = MatchRecap.INITIAL_REVISION;
             aborted = result.decision() == null;
@@ -73,6 +76,7 @@ public final class MatchRecapArchive implements AutoCloseable {
         private Entry(RecapArchivePageStore.Published published) {
             var manifest = published.manifest();
             key = manifest.key();
+            sourceIdentity = null;
             revision = manifest.revision();
             winner = manifest.winner();
             aborted = manifest.aborted();
@@ -158,13 +162,16 @@ public final class MatchRecapArchive implements AutoCloseable {
         if (!key.matchId().equals(identity.match()) || !key.roomEpoch().equals(identity.room())) {
             throw new IllegalArgumentException("Recap key mismatch");
         }
+        var old = entries.get(key);
+        if (old != null && !identity.equals(old.sourceIdentity))
+            throw new IllegalStateException("Recap key already belongs to another projection");
         return capture(key, () -> new Entry(key, source, audience));
     }
 
     private Entry capture(RecapKey key, java.util.function.Supplier<Entry> capture) {
-        if (draining) throw new IllegalStateException("Recap archive is draining");
         var old = entries.get(key);
         if (old != null) return old;
+        if (draining) throw new IllegalStateException("Recap archive is draining");
         var entry = capture.get();
         entries.put(key, entry);
         awaiting.add(entry);
@@ -172,21 +179,23 @@ public final class MatchRecapArchive implements AutoCloseable {
     }
 
     public Entry find(RecapKey key, UUID viewer) {
+        if (draining) return null;
         var entry = entries.get(key);
         return entry != null && entry.audience.containsKey(viewer) ? entry : null;
     }
 
     public Entry latest(UUID viewer) {
+        if (draining) return null;
         return entries.values().stream().filter(entry -> entry.sequence > 0 && entry.audience.containsKey(viewer))
             .max(Comparator.comparingLong(Entry::sequence)).orElse(null);
     }
 
-    public List<Entry> entries() { return List.copyOf(entries.values()); }
+    public List<Entry> entries() { return draining ? List.of() : List.copyOf(entries.values()); }
 
-    boolean contains(RecapKey key) { return entries.containsKey(key); }
+    boolean contains(RecapKey key) { return !draining && entries.containsKey(key); }
 
     public RetryResult retry(Entry entry) {
-        if (entries.get(entry.key) != entry) return RetryResult.NOT_RETRYABLE;
+        if (draining || entries.get(entry.key) != entry) return RetryResult.NOT_RETRYABLE;
         if (entry.state == State.READY) return RetryResult.ALREADY_READY;
         if (entry.state == State.PREPARING) return RetryResult.ALREADY_PREPARING;
 
@@ -197,6 +206,7 @@ public final class MatchRecapArchive implements AutoCloseable {
     }
 
     List<Entry> advance() {
+        if (draining) return List.of();
         if (recovery != null) {
             if (!recovery.isDone()) return List.of();
             try {
@@ -339,11 +349,16 @@ public final class MatchRecapArchive implements AutoCloseable {
                 } catch (Throwable error) {
                     closingFailure = error;
                 } finally {
+                    for (var entry : remaining) {
+                        entry.pending = null;
+                        entry.source = null;
+                        entry.writing = null;
+                    }
                     finishClose(closingFailure);
                 }
             });
         });
-        entries.clear();
+        recovery = null;
         readyBySequence.clear();
         awaiting.clear();
         changed.clear();

@@ -20,6 +20,23 @@ class EditorOperationHistoryTest {
         assertSame(committed, history.complete(id, true, 13));
         assertSame(committed, history.complete(id, false, 14));
     }
+    @Test void pendingOperationKeepsItsFingerprintAndCommittedReceipt() {
+        var history = new EditorOperationHistory();
+        var id = UUID.randomUUID();
+
+        assertTrue(history.begin(id, "paint"));
+        assertTrue(history.pending(id));
+        assertTrue(history.matches(id, "paint"));
+        assertFalse(history.matches(id, "erase"));
+        assertFalse(history.begin(id, "erase"));
+
+        var outcome = history.complete(id, true, 7, "paint");
+        assertFalse(history.pending(id));
+        assertTrue(history.matches(id, "paint"));
+        assertFalse(history.matches(id, "erase"));
+        assertSame(outcome, history.recover(id, 8));
+    }
+
     @Test void recoveringUnknownOperationPreventsDelayedExecution() {
         var history = new EditorOperationHistory(); var id = UUID.randomUUID();
         assertFalse(history.recover(id, 4).accepted());

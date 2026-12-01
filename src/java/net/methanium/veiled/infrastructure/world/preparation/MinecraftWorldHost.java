@@ -258,7 +258,7 @@ public final class MinecraftWorldHost implements WorldHost {
     public DetachedStorageDrain detachPrimaryLobbyForShutdown(RuntimeMap runtime, AutoCloseable pin) {
         var detached = retirements.detachPrimaryLobby(runtime);
         if (detached != null) otherArtifactWorkers = detached.otherWorkers();
-        return DetachedStorageDrain.releaseAfter("primary lobby artifacts",
+        return DetachedStorageDrain.releaseAfterRetrying("primary lobby artifacts",
             detached == null ? CompletableFuture.completedFuture(null) : detached.cleanup(), pin);
     }
 

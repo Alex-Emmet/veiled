@@ -25,6 +25,7 @@ import org.joml.Matrix3x2fc;
 public final class MapCanvasRenderer {
     private MapCanvasRenderer() {}
     private static final int LABEL_CANDIDATES = 512;
+    static final int HOTSPOT_CANDIDATES = 512;
     private static final MapTileRenderer raster = new MapTileRenderer();
     private static final MapOverlayCache<MapElement> labels = new MapOverlayCache<>(MapOverlayIndex.Entry::label);
     private static final MapOverlayCache<MapHotspot> hotspots = new MapOverlayCache<>(MapOverlayIndex.Entry::hotspot);
@@ -125,6 +126,12 @@ public final class MapCanvasRenderer {
 
     public static void render(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform, MapRenderOptions options,
             UiRect viewport, List<UiRect> paintMask, java.util.function.Function<RasterPageAddress, PixelTile> remoteRaster) {
+        render(graphics, page, transform, options, viewport, paintMask, remoteRaster, null);
+    }
+
+    public static void render(GuiGraphicsExtractor graphics, MapPage page, MapCanvasTransform transform, MapRenderOptions options,
+            UiRect viewport, List<UiRect> paintMask, java.util.function.Function<RasterPageAddress, PixelTile> remoteRaster,
+            MapHotspotOutlines streamedHotspots) {
         MapPoint min = transform.toScreen(new MapPoint(0, 0)), max = transform.toScreen(new MapPoint(page.width(), page.height()));
         if (min.x() >= viewport.right() || min.y() >= viewport.bottom() || max.x() <= viewport.left() || max.y() <= viewport.top()) return;
         graphics.enableScissor(Math.max(viewport.left(), (int) Math.floor(min.x())), Math.max(viewport.top(), (int) Math.floor(min.y())),
@@ -152,7 +159,10 @@ public final class MapCanvasRenderer {
             graphics.nextStratum();
             renderLabels(graphics, page, transform, options, top, bottom);
             graphics.nextStratum();
-            renderHotspots(graphics, page, transform, options, top, bottom);
+            if (streamedHotspots == null) renderHotspots(graphics, page, transform, options, top, bottom);
+            else if (options.showHotspots()) streamedHotspots.render(graphics);
+            if (options.highlightedHotspot() != null)
+                outline(graphics, transform, options.highlightedHotspot().polygon(), 0xFFE46820, true);
             if (options.showHotspots()) {
                 outline(graphics, transform, options.polygon(), 0xFFE46820, false);
             }
@@ -275,12 +285,13 @@ public final class MapCanvasRenderer {
         if (index == null) return;
         double handle = 3 / transform.scale();
         var candidates = options.showHotspots() ? index.visible(new MapPoint(top.x() - handle, top.y() - handle),
-            new MapPoint(bottom.x() + handle, bottom.y() + handle), transform.scale(), 0, 0, 0, CartographyLimits.HOTSPOTS) : List.<Integer>of();
+            new MapPoint(bottom.x() + handle, bottom.y() + handle), transform.scale(), 0, 0, 0, HOTSPOT_CANDIDATES) : List.<Integer>of();
         int selected = index.ordinal(options.selectedId());
         hotspots.request(candidates, selected);
         for (int ordinal : candidates) {
             var hotspot = hotspots.row(ordinal);
-            if (hotspot != null) outline(graphics, transform, hotspot.polygon(), ordinal == selected ? 0xFFE46820 : 0xAA367FA0, true);
+            if (hotspot != null && (options.highlightedHotspot() == null || !options.highlightedHotspot().id().equals(hotspot.id())))
+                outline(graphics, transform, hotspot.polygon(), ordinal == selected ? 0xFFE46820 : 0xAA367FA0, true);
         }
         if (selected >= 0 && !candidates.contains(selected)) {
             var hotspot = hotspots.row(selected);
@@ -300,7 +311,7 @@ public final class MapCanvasRenderer {
         var index = hotspotHits.select(source);
         if (index == null) return immediate ? MapPolygons.hit(source, point) : null;
 
-        var candidates = index.visible(point, point, 0, 0, 0, 0, CartographyLimits.HOTSPOTS);
+        var candidates = index.visible(point, point, 0, 0, 0, 0, HOTSPOT_CANDIDATES);
         hotspotHits.request(candidates, -1);
         MapHotspot best = null;
         for (int ordinal : candidates) {
@@ -344,10 +355,7 @@ public final class MapCanvasRenderer {
             MapPoint top, MapPoint bottom, LabelOcclusionGrid occupied, Integer width, Font font, LabelDrawBudget work) {
         int length = label.text().length();
         if (width == null || work.labels == 0 || work.characters < length) return;
-        if (transform.scale() < label.style().minimumZoom() || transform.scale() > label.style().maximumZoom()) return;
-        double factor = MapLabelLayout.canvasScale(transform.scale());
-        if (label.position().x() > bottom.x() || label.position().y() > bottom.y()
-                || label.position().y() + font.lineHeight * factor < top.y() || label.position().x() + width * factor < top.x()) return;
+        if (!MapLabelLayout.visible(label, top, bottom, transform.scale(), width, font.lineHeight)) return;
 
         var point = transform.toScreen(label.position());
         double scale = MapLabelLayout.screenScale(transform.scale());
@@ -364,20 +372,34 @@ public final class MapCanvasRenderer {
     }
 
     public static void outline(GuiGraphicsExtractor graphics, MapCanvasTransform transform, List<MapPoint> points, int color, boolean closed) {
-        for (int i = 1; i < points.size(); i++) line(graphics, transform.toScreen(points.get(i - 1)), transform.toScreen(points.get(i)), color);
-        if (closed && points.size() > 2) line(graphics, transform.toScreen(points.getLast()), transform.toScreen(points.getFirst()), color);
+        var clip = graphics.scissorStack.peek();
+        if (clip == null) return;
+        outlinePixels(transform, points, closed, clip, (left, top, right, bottom) -> graphics.fill(left, top, right, bottom, color));
+    }
+
+    @FunctionalInterface
+    interface Fill { void accept(int left, int top, int right, int bottom); }
+
+    static void outlinePixels(MapCanvasTransform transform, List<MapPoint> points, boolean closed, ScreenRectangle clip, Fill fill) {
+        for (int i = 1; i < points.size(); i++)
+            linePixels(transform.toScreen(points.get(i - 1)), transform.toScreen(points.get(i)), clip, fill);
+        if (closed && points.size() > 2)
+            linePixels(transform.toScreen(points.getLast()), transform.toScreen(points.getFirst()), clip, fill);
         for (var point : points) {
             var screen = transform.toScreen(point);
-            var clip = graphics.scissorStack.peek();
-            if (clip == null || !Double.isFinite(screen.x()) || !Double.isFinite(screen.y())
+            if (!Double.isFinite(screen.x()) || !Double.isFinite(screen.y())
                     || screen.x() < clip.left() - 3 || screen.x() > clip.right() + 3 || screen.y() < clip.top() - 3 || screen.y() > clip.bottom() + 3) continue;
-            graphics.fill((int) screen.x() - 2, (int) screen.y() - 2, (int) screen.x() + 3, (int) screen.y() + 3, color);
+            fill.accept((int) screen.x() - 2, (int) screen.y() - 2, (int) screen.x() + 3, (int) screen.y() + 3);
         }
     }
 
     public static void line(GuiGraphicsExtractor graphics, MapPoint a, MapPoint b, int color) {
         var clip = graphics.scissorStack.peek();
         if (clip == null) return;
+        linePixels(a, b, clip, (left, top, right, bottom) -> graphics.fill(left, top, right, bottom, color));
+    }
+
+    private static void linePixels(MapPoint a, MapPoint b, ScreenRectangle clip, Fill fill) {
         // Clip in double precision before stepping. Geographic overlays can be far off-page.
         double dxWorld = b.x() - a.x(), dyWorld = b.y() - a.y(), enter = 0, exit = 1;
         if (!Double.isFinite(a.x()) || !Double.isFinite(a.y()) || !Double.isFinite(dxWorld) || !Double.isFinite(dyWorld)) return;
@@ -392,9 +414,12 @@ public final class MapCanvasRenderer {
         b = new MapPoint(a.x() + exit * dxWorld, a.y() + exit * dyWorld);
         a = new MapPoint(a.x() + enter * dxWorld, a.y() + enter * dyWorld);
         int x = (int) a.x(), y = (int) a.y(), endX = (int) b.x(), endY = (int) b.y();
-        if (x == endX || y == endY) { graphics.fill(Math.min(x, endX), Math.min(y, endY), Math.max(x, endX) + 1, Math.max(y, endY) + 1, color); return; }
+        if (x == endX || y == endY) {
+            fill.accept(Math.min(x, endX), Math.min(y, endY), Math.max(x, endX) + 1, Math.max(y, endY) + 1);
+            return;
+        }
         // Clipping precedes stepping so off-screen coordinates cannot create unbounded work.
         net.methanium.veiled.map.cartography.raster.PixelPainting.visitLine(x, y, endX, endY,
-            (cellX, cellY) -> graphics.fill(cellX, cellY, cellX + 1, cellY + 1, color));
+            (cellX, cellY) -> fill.accept(cellX, cellY, cellX + 1, cellY + 1));
     }
 }

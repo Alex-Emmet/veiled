@@ -178,8 +178,8 @@ public final class RoleAcquisitionService {
         var preflight = new PolicyContext(id, administrative, random, identity);
         var preparedPolicy = session.content().acquisitionPolicies().get(functional.id()).policy().bind(preflight);
         var detached = new GamePlayer(id, 0, player.statuses());
-        detached.setRole(identity);
-        detached.setTeamOverride(policy == TeamPolicy.KEEP_EFFECTIVE ? player.effectiveTeam() : null);
+        GamePlayer.RoleMutation.initialize(detached, identity,
+            policy == TeamPolicy.KEEP_EFFECTIVE ? player.effectiveTeam() : null, List.of());
         detached.setSeatIndex(player.seatIndex());
         if (!player.alive()) detached.markDead();
         var starts = new ArrayList<AbilityInstance>();

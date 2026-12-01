@@ -30,7 +30,6 @@ import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.content.role.definition.RoleInstance;
 
 import net.methanium.veiled.game.mechanics.ability.policy.AbilityExecutionMode;
-import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
 import net.methanium.veiled.game.mechanics.death.rules.DeathInterceptor;
 import net.methanium.veiled.game.mechanics.death.rules.DeathInterception;
@@ -268,15 +267,8 @@ public final class CoreRoles {
     private static RoleSetupHook drunkSetup() {
         return (session, player, role) -> {
             RoleDefinition apparent = session.absentGoodRoles().startingAppearance(player.id());
-            role.setApparentDefinition(apparent);
-            player.nextRoleGeneration();
-            for (AbilityInstance ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
-            player.abilities().clear();
-            for (String abilityId : apparent.abilityIds()) {
-                AbilityInstance ability = session.newAbilityInstance(player, session.content().ability(abilityId));
-                ability.setExecutionMode(AbilityExecutionMode.DUD);
-                player.abilities().add(ability);
-            }
+            net.methanium.veiled.game.content.role.apparent.ApparentRoleProfiles.installSetupProfile(
+                session, player, apparent, AbilityExecutionMode.DUD);
         };
     }
 

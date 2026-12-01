@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.prompt;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.content.*;
 import net.methanium.veiled.game.session.state.*;
 
@@ -106,11 +107,11 @@ class PromptTimeoutPoliciesTest {
         var definition = new RoleDefinition("timeout-test", "", "", Team.GOOD, RoleArchetype.VILLAGER,
             List.of(), RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,
             List.of(), List.of());
-        actor.setRole(new RoleInstance(definition));
-        target.setRole(new RoleInstance(definition));
+        PlayerTestAccess.setRole(actor, new RoleInstance(definition));
+        PlayerTestAccess.setRole(target, new RoleInstance(definition));
         var abilityDefinition = PromptServiceTestAbility.create();
         AbilityInstance ability = new AbilityInstance(abilityDefinition);
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         TargetSpec spec = TargetSpec.player(true, false);
         var prompt = new PendingAbilityPrompt(UUID.randomUUID(), actor.id(), ability.instanceId(),
             new GameEvent.GameStarted(), spec, net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility.PRIVATE, 0);

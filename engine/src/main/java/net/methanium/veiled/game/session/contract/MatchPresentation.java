@@ -7,7 +7,8 @@ import net.methanium.veiled.game.session.ending.MatchEndPreparation;
 
 public interface MatchPresentation {
     default void matchEndPreparationFailed(RuntimeException failure) {}
-    void sealHistory(net.methanium.veiled.game.history.output.FinalHistorySnapshot history);
+    /** Accepts a frozen history idempotently when retried with the same snapshot object. */
+    void sealHistory(FinalHistorySnapshot history);
     boolean historySealed();
     default boolean finalHistoryAvailable() { return false; }
     default net.methanium.veiled.game.history.output.DetachedHistoryWork prepareFinalHistory() { return null; }

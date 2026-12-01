@@ -529,7 +529,11 @@ public final class MapEditorWorldController {
             })) return false;
         }
         tick();
-        return cleanup.shutdown(deadline);
+        if (!cleanup.shutdown(deadline)) return false;
+        var cartography = maps.drainCartography();
+        if (!deadline.await(server, cartography::isDone)) return false;
+        cartography.join();
+        return true;
     }
 
 

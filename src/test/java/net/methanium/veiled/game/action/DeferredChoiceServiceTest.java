@@ -1,5 +1,7 @@
 package net.methanium.veiled.game.action;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
+import net.methanium.veiled.game.participant.admin.AdminActor;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.game.session.state.*;
@@ -150,7 +152,7 @@ class DeferredChoiceServiceTest {
         var session = HydraTestSupport.hydraSession("moonchild", "hydra", "poisoner", "goon", "chef", "soldier", "slayer", "monk");
         var source = session.players().getFirst();
         var accomplice = session.players().get(2);
-        accomplice.setTeamOverride(Team.GOOD);
+        PlayerTestAccess.setTeamOverride(accomplice, Team.GOOD);
         session.executePlayer(source.id());
         var choice = session.choices().pending().getFirst();
         session.choices().confirm(source.id(), choice.id(), target(session, 2));
@@ -192,7 +194,7 @@ class DeferredChoiceServiceTest {
         assertEquals(MatchPhase.RETURN_HOME, session.phase());
         session.resolveEvent(session.roles().transform(owner.id(), session.content().role("chef")));
         session.life().revive(owner.id()).ifPresent(session::resolveEvent);
-        session.skipPhase();
+        session.skipPhase(new AdminActor(null, "test"));
         assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
         assertSame(choice, session.choices().pending().getFirst());
         session.answerPrompt(owner.id(), choice.id(), target(session, 1));

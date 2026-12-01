@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.protection;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.model.*;
 import net.methanium.veiled.game.mechanics.death.rules.*;
 
@@ -152,7 +153,7 @@ class DeathRedirectionTest {
     @Test
     void transientGuardRedirectsOnlyMatchingLethalContribution() {
         Fixture fixture = new Fixture("ordinary", "ordinary");
-        fixture.a.setRole(new RoleInstance(RoleRegistry.get("washerwoman")));
+        PlayerTestAccess.setRole(fixture.a, new RoleInstance(RoleRegistry.get("washerwoman")));
         ResolutionAccumulator effects = new ResolutionAccumulator();
         effects.redirectLethal(new net.methanium.veiled.game.mechanics.action.effect.life.LethalRedirectEffect(
             fixture.protector.id(), fixture.a.id(), fixture.protector.id(), "bodyguard_guard",
@@ -194,7 +195,7 @@ class DeathRedirectionTest {
     @Test
     void bodyguardDoesNotRedirectAnImmuneTarget() {
         Fixture fixture = new Fixture("ordinary", "ordinary");
-        fixture.a.setRole(new RoleInstance(RoleRegistry.get("soldier")));
+        PlayerTestAccess.setRole(fixture.a, new RoleInstance(RoleRegistry.get("soldier")));
         fixture.resolveBodyguardAttack();
         assertTrue(fixture.a.alive());
         assertTrue(fixture.protector.alive());
@@ -233,7 +234,7 @@ class DeathRedirectionTest {
                 }
             };
             var original = RoleRegistry.get("washerwoman");
-            fixture.a.setRole(new RoleInstance(new RoleDefinition("trace_test", original.text(), Team.GOOD, RoleArchetype.VILLAGER,
+            PlayerTestAccess.setRole(fixture.a, new RoleInstance(new RoleDefinition("trace_test", original.text(), Team.GOOD, RoleArchetype.VILLAGER,
                 List.of(), RosterModifiers.NONE, List.of(), List.of(),
                 List.of(RoleModifierBinding.aliveOnly("partial", first), RoleModifierBinding.aliveOnly("redirect", redirect)),
                 List.of(), List.of(), RoleScores.UNSCORED, RoleSetupHooks.NONE, List.of(), List.of())));
@@ -297,14 +298,14 @@ class DeathRedirectionTest {
             a = players.get(ids.get(2));
             b = players.get(ids.get(3));
             c = players.get(ids.get(4));
-            source.setRole(new RoleInstance(RoleRegistry.get("imp")));
-            protector.setRole(new RoleInstance(RoleRegistry.get("washerwoman")));
-            a.setRole(new RoleInstance(redirectRole("redirect-a", b.id())));
-            b.setRole(new RoleInstance(switch (bRole) {
+            PlayerTestAccess.setRole(source, new RoleInstance(RoleRegistry.get("imp")));
+            PlayerTestAccess.setRole(protector, new RoleInstance(RoleRegistry.get("washerwoman")));
+            PlayerTestAccess.setRole(a, new RoleInstance(redirectRole("redirect-a", b.id())));
+            PlayerTestAccess.setRole(b, new RoleInstance(switch (bRole) {
                 case "redirect-b" -> redirectRole("redirect-b", c.id());
                 default -> RoleRegistry.get("washerwoman");
             }));
-            c.setRole(new RoleInstance("redirect-c".equals(cRole)
+            PlayerTestAccess.setRole(c, new RoleInstance("redirect-c".equals(cRole)
                 ? redirectRole("redirect-c", a.id()) : RoleRegistry.get("washerwoman")));
         }
 

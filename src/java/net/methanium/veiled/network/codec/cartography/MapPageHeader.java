@@ -15,10 +15,14 @@ record MapPageHeader(String id, String name, int width, int height, MapProjectio
     }
 
     static MapPageHeader read(FriendlyByteBuf buffer) {
+        return read(buffer, CartographyLimits.PAGE_DIMENSION);
+    }
+
+    static MapPageHeader read(FriendlyByteBuf buffer, int maxDimension) {
         String id = buffer.readUtf(CartographyLimits.ID_LENGTH);
         String name = buffer.readUtf(CartographyLimits.NAME_LENGTH);
-        int width = MapElementCodec.count(buffer, CartographyLimits.PAGE_DIMENSION);
-        int height = MapElementCodec.count(buffer, CartographyLimits.PAGE_DIMENSION);
+        int width = MapElementCodec.count(buffer, maxDimension);
+        int height = MapElementCodec.count(buffer, maxDimension);
         return new MapPageHeader(id, name, width, height, MapProjectionCodec.read(buffer));
     }
 }

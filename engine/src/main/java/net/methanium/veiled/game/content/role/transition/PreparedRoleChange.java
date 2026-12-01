@@ -13,5 +13,9 @@ import java.util.UUID;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 
 public record PreparedRoleChange(UUID player, int expectedGeneration, RoleInstance role, List<AbilityInstance> abilities) {
-    public PreparedRoleChange { abilities = List.copyOf(abilities); }
+    public PreparedRoleChange {
+        java.util.Objects.requireNonNull(role);
+        abilities = List.copyOf(abilities);
+        Math.incrementExact(expectedGeneration);
+    }
 }

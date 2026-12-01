@@ -9,6 +9,15 @@ public record CartographyIssueTarget(String pageId, String objectId, String sect
     private static final Pattern PAGE = Pattern.compile("cartography\\.pages\\[(\\d+)\\](.*)");
     private static final Pattern OBJECT = Pattern.compile("\\.(drawing\\.elements|hotspots|worldRegions)\\[(\\d+)\\].*");
 
+    static int pageOrdinal(CartographyDefinition book, String path) {
+        var match = PAGE.matcher(path);
+        if (match.matches()) {
+            int index = Integer.parseInt(match.group(1));
+            if (index < book.pages().size()) return index;
+        }
+        return book.indexedPages().pageOrdinal(book.basePageId());
+    }
+
     public static CartographyIssueTarget resolve(CartographyDefinition book, String path) {
         if (book == null || !path.startsWith("cartography")) return null;
         var match = PAGE.matcher(path);

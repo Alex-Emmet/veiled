@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.protection;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.model.*;
 import net.methanium.veiled.game.mechanics.win.rules.*;
 
@@ -61,12 +62,12 @@ class PoisonSemanticsTest {
     void poisonMakesInformationUnreliable() {
         GameSession session = TestSessionFactory.create(3);
         var players = session.players();
-        players.forEach(player -> player.setRole(new RoleInstance(RoleRegistry.get("empath"))));
+        players.forEach(player -> PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get("empath"))));
         var empath = players.getFirst();
         session.statuses().apply(new StatusApplication(empath.id(), empath.id(), StatusRegistry.POISONED, 1),
             new net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance(empath.id(), UUID.randomUUID(), "test_poison"));
         var ability = new AbilityInstance(AbilityRegistry.get("empath_info"));
-        empath.abilities().add(ability);
+        PlayerTestAccess.addAbility(empath, ability);
 
         AbilityResolution result = new AbilityExecutor(session).execute(
             new AbilityIntent(empath.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
@@ -79,8 +80,8 @@ class PoisonSemanticsTest {
         GameSession session = TestSessionFactory.create(2);
         var actor = session.players().getFirst();
         var target = session.players().get(1);
-        actor.setRole(new RoleInstance(RoleRegistry.get("mayor")));
-        target.setRole(new RoleInstance(RoleRegistry.get("empath")));
+        PlayerTestAccess.setRole(actor, new RoleInstance(RoleRegistry.get("mayor")));
+        PlayerTestAccess.setRole(target, new RoleInstance(RoleRegistry.get("empath")));
         session.statuses().apply(new StatusApplication(actor.id(), actor.id(), StatusRegistry.POISONED, 1),
             new net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance(actor.id(), UUID.randomUUID(), "test_poison"));
         var definition = new AbilityDefinition("poison_test_mechanical", "", "", AbilityTrigger.ACTIVE_NIGHT,
@@ -92,7 +93,7 @@ class PoisonSemanticsTest {
                 return true;
             });
         var ability = new AbilityInstance(definition);
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
 
         AbilityResolution result = new AbilityExecutor(session).execute(
             new AbilityIntent(actor.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
@@ -107,8 +108,8 @@ class PoisonSemanticsTest {
         GameSession session = TestSessionFactory.create(2);
         var soldier = session.players().getFirst();
         var attacker = session.players().get(1);
-        soldier.setRole(new RoleInstance(RoleRegistry.get("soldier")));
-        attacker.setRole(new RoleInstance(RoleRegistry.get("imp")));
+        PlayerTestAccess.setRole(soldier, new RoleInstance(RoleRegistry.get("soldier")));
+        PlayerTestAccess.setRole(attacker, new RoleInstance(RoleRegistry.get("imp")));
         session.statuses().apply(new StatusApplication(soldier.id(), soldier.id(), StatusRegistry.POISONED, 1),
             new net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance(soldier.id(), UUID.randomUUID(), "test_poison"));
         var ability = new AbilityInstance(AbilityRegistry.get("test_kill"));
@@ -127,10 +128,10 @@ class PoisonSemanticsTest {
     void poisonDoesNotDisableRoleWinRule() {
         GameSession session = TestSessionFactory.create(3);
         var saint = session.players().getFirst();
-        saint.setRole(new RoleInstance(RoleRegistry.get("saint")));
+        PlayerTestAccess.setRole(saint, new RoleInstance(RoleRegistry.get("saint")));
         saint.role().memory().set(net.methanium.veiled.game.content.core.roles.state.CoreMemoryKeys.SAINT_EXECUTION_QUALIFIED, true);
-        session.players().get(1).setRole(new RoleInstance(RoleRegistry.get("empath")));
-        session.players().get(2).setRole(new RoleInstance(RoleRegistry.get("empath")));
+        PlayerTestAccess.setRole(session.players().get(1), new RoleInstance(RoleRegistry.get("empath")));
+        PlayerTestAccess.setRole(session.players().get(2), new RoleInstance(RoleRegistry.get("empath")));
         session.statuses().apply(new StatusApplication(saint.id(), saint.id(), StatusRegistry.POISONED, 1),
             new net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance(saint.id(), UUID.randomUUID(), "test_poison"));
         saint.markDead();

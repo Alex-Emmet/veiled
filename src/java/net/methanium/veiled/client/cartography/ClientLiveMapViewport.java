@@ -3,31 +3,38 @@ package net.methanium.veiled.client.cartography;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
+import net.methanium.veiled.client.screen.cartography.render.MapHotspotOutlines;
+import net.methanium.veiled.client.screen.cartography.render.MapLabelLayout;
 import net.methanium.veiled.client.screen.cartography.render.MapRasterPages;
 import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache;
 import net.methanium.veiled.client.screen.widgets.UiRect;
-import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.CartographyPages;
 import net.methanium.veiled.map.cartography.model.MapDrawing;
 import net.methanium.veiled.map.cartography.model.MapElement;
 import net.methanium.veiled.map.cartography.model.MapHotspot;
 import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.model.MapPoint;
+import net.methanium.veiled.map.cartography.model.MapPolygons;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
 import net.methanium.veiled.map.cartography.raster.RasterPageAddress;
-import net.methanium.veiled.map.cartography.validation.CartographyLimits;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec.HeaderRow;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec.HeaderWindow;
 import net.methanium.veiled.network.codec.cartography.LiveMapPagesCodec;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.locale.Language;
+import net.minecraft.server.packs.resources.ResourceManager;
 
 public final class ClientLiveMapViewport implements AutoCloseable {
     private static final long MAX_RASTER_BYTES = 16L * 1024 * 1024;
@@ -42,24 +49,47 @@ public final class ClientLiveMapViewport implements AutoCloseable {
         long bytes() { return 128L + (tile == null ? 0 : tile.encodedBytes()); }
     }
 
+    private record OverlayViewport(MapCanvasTransform transform, UiRect bounds, MapPoint top, MapPoint bottom, Font font,
+            Language language, ResourceManager resources) {
+        boolean visible(MapElement.Label label) {
+            return MapLabelLayout.visible(label, top, bottom, transform.scale(), font.width(label.text()), font.lineHeight);
+        }
+    }
+
+    private static final class HotspotSearch {
+        final MapPoint point;
+        int offset;
+        int readyAt;
+        MapHotspot best;
+        Consumer<MapHotspot> activate;
+
+        HotspotSearch(MapPoint point, int readyAt) {
+            this.point = point;
+            this.readyAt = readyAt;
+        }
+    }
+
     private final Scope scope;
-    private final CartographyDefinition document;
-    private final Map<String, Integer> outgoing;
+    private final ClientLiveMapHeaders headers;
     private final Runnable widgetsChanged;
     private final BooleanSupplier current;
     private final UUID view = UUID.randomUUID();
     private final LinkedHashMap<RasterKey, RasterValue> raster = new LinkedHashMap<>(32, 0.75f, true);
-    private final ArrayList<MapElement> labels = new ArrayList<>();
-    private final ArrayList<MapHotspot> hotspots = new ArrayList<>();
+    private final LiveViewportOverlays overlayRows = new LiveViewportOverlays();
 
     private String page;
+    private MapPage selectedHeader;
+    private int selectedOutgoing;
     private MapRasterPages.Window rasterWindow;
     private List<RasterPageAddress> visibleRaster = List.of();
     private int nextRaster;
     private long rasterBytes;
     private Overlay overlay;
+    private OverlayViewport overlayViewport;
+    private MapHotspotOutlines hotspotOutlines;
     private MapPage projected;
     private int overlayOffset = -1;
+    private HotspotSearch hotspotSearch;
     private Connections connections;
     private CartographyPages.ConnectionWindow connectionWindow;
     private CartographyValidationCache.Result diagnostics;
@@ -79,17 +109,20 @@ public final class ClientLiveMapViewport implements AutoCloseable {
 
     ClientLiveMapViewport(Scope scope, LiveMapPagesCodec.RootDocument document, Runnable widgetsChanged, BooleanSupplier current) {
         this.scope = scope;
-        this.document = document.book();
-        outgoing = document.outgoing();
+        headers = new ClientLiveMapHeaders(document);
         this.widgetsChanged = widgetsChanged;
         this.current = current;
     }
 
     public void select(String pageId) {
-        if (pageId.equals(page) || document.page(pageId) == null) return;
+        if (pageId.equals(page)) return;
+        var header = headers.page(pageId);
+        if (header == null) return;
         advance();
         page = pageId;
-        resetOverlay(null);
+        selectedHeader = header;
+        selectedOutgoing = headers.outgoing(pageId);
+        resetOverlay(null, null);
         rasterWindow = null;
         visibleRaster = List.of();
         nextRaster = 0;
@@ -108,10 +141,14 @@ public final class ClientLiveMapViewport implements AutoCloseable {
         var rasterTop = new MapPoint(Math.max(0, top.x()), Math.max(0, top.y()));
         var rasterBottom = new MapPoint(Math.min(header.width(), bottom.x()), Math.min(header.height(), bottom.y()));
         var next = MapRasterPages.window(rasterTop, rasterBottom, transform.scale());
+        double handles = 3 / transform.scale();
         var viewport = new Overlay(
-            alignDown(top.x(), header.width()), alignDown(top.y(), header.height()),
-            alignUp(bottom.x(), header.width()), alignUp(bottom.y(), header.height()), transform.scale(), 0);
-        if (next.equals(rasterWindow) && viewport.equals(overlay)) return;
+            alignDown(top.x() - handles, header.width()), alignDown(top.y() - handles, header.height()),
+            alignUp(bottom.x() + handles, header.width()), alignUp(bottom.y() + handles, header.height()), transform.scale(), 0);
+        var client = Minecraft.getInstance();
+        var view = new OverlayViewport(transform, bounds, top, bottom, client.font, Language.getInstance(), client.getResourceManager());
+        boolean changedOverlay = !viewport.equals(overlay) || !view.equals(overlayViewport);
+        if (next.equals(rasterWindow) && !changedOverlay) return;
 
         advance();
         if (!next.equals(rasterWindow)) {
@@ -119,7 +156,7 @@ public final class ClientLiveMapViewport implements AutoCloseable {
             visibleRaster = next.positions();
             nextRaster = 0;
         }
-        if (!viewport.equals(overlay)) resetOverlay(viewport);
+        if (changedOverlay) resetOverlay(viewport, view);
     }
 
     private static int alignDown(double coordinate, int maximum) {
@@ -130,11 +167,15 @@ public final class ClientLiveMapViewport implements AutoCloseable {
         return Math.clamp((int) Math.ceil(Math.clamp(coordinate, 0, maximum) / PixelTile.SIZE) * PixelTile.SIZE, 0, maximum);
     }
 
-    private void resetOverlay(Overlay next) {
+    private void resetOverlay(Overlay next, OverlayViewport viewport) {
         overlay = next;
+        overlayViewport = viewport;
         overlayOffset = next == null ? -1 : 0;
-        labels.clear();
-        hotspots.clear();
+        overlayRows.clear();
+        hotspotSearch = null;
+        if (hotspotOutlines != null) hotspotOutlines.close();
+        hotspotOutlines = viewport == null ? null : new MapHotspotOutlines(
+            viewport.transform(), viewport.bounds(), selectedHeader.width(), selectedHeader.height());
         if (projected != null) MapCanvasRenderer.releaseOverlays(projected);
         projected = null;
     }
@@ -143,19 +184,58 @@ public final class ClientLiveMapViewport implements AutoCloseable {
         return header.id().equals(page) && projected != null ? projected : header;
     }
 
+    public MapHotspotOutlines hotspotOutlines() { return hotspotOutlines; }
+
+    public MapHotspot hoverHotspot(MapPoint point) {
+        if (hotspotsComplete()) return MapPolygons.hit(overlayRows.hotspots(), point);
+        if (hotspotSearch != null && hotspotSearch.point.equals(point) && hotspotSearch.offset == -1)
+            return hotspotSearch.best;
+        if (overlayRows.omittedHotspots() && (hotspotSearch == null || hotspotSearch.activate == null)) {
+            if (hotspotSearch == null || !hotspotSearch.point.equals(point)) hotspotSearch = new HotspotSearch(point, tick + 2);
+            return null;
+        }
+        return MapPolygons.hit(overlayRows.hotspots(), point);
+    }
+
+    public boolean activateHotspot(MapPoint point, Consumer<MapHotspot> activate) {
+        if (hotspotsComplete() || hotspotSearch != null && hotspotSearch.point.equals(point) && hotspotSearch.offset == -1) {
+            var hit = hoverHotspot(point);
+            if (hit == null) return false;
+            activate.accept(hit);
+            return true;
+        }
+        if (hotspotSearch == null || !hotspotSearch.point.equals(point)) hotspotSearch = new HotspotSearch(point, tick);
+        hotspotSearch.readyAt = tick;
+        hotspotSearch.activate = activate;
+        return false;
+    }
+
+    public void cancelHotspotActivation() {
+        if (hotspotSearch != null && hotspotSearch.activate != null) hotspotSearch = null;
+    }
+
+    private boolean hotspotsComplete() {
+        return overlay != null && overlayOffset == -1 && !overlayRows.omittedHotspots();
+    }
+
     public PixelTile tile(RasterPageAddress position) {
         var value = raster.get(new RasterKey(page, position));
         return value == null ? null : value.tile();
     }
 
     public int outgoingConnections(MapPage page) {
-        return outgoing.getOrDefault(page.id(), 0);
+        return page.id().equals(this.page) ? selectedOutgoing : headers.outgoing(page.id());
     }
+
+    public int pageCount() { return headers.total(); }
+    public MapPage header(String id) { return id != null && id.equals(page) ? selectedHeader : headers.page(id); }
+    public boolean missingHeader(String id) { return headers.missing(id); }
+    public void requestHeader(String id) { headers.request(id); }
+    public HeaderWindow pageHeaders(String search, int offset, int visible) { return headers.window(search, offset, visible); }
 
     public CartographyPages.ConnectionWindow connections(String pageId, int offset, int limit) {
         select(pageId);
-        var query = new Connections(Math.min(offset, CartographyLimits.PAGES * CartographyLimits.HOTSPOTS),
-            Math.min(limit, LiveMapPagesProtocol.MAX_CONNECTIONS));
+        var query = new Connections(offset, Math.min(limit, LiveMapPagesProtocol.MAX_CONNECTIONS));
         if (!query.equals(connections)) {
             if (connectionWindow == null || query.offset() != connectionWindow.offset() || query.limit() != connections.limit()) {
                 connectionWindow = null;
@@ -185,7 +265,7 @@ public final class ClientLiveMapViewport implements AutoCloseable {
 
     private void advance() {
         generation++;
-        if (pending != null) cancelPending();
+        if (pending != null && !(pending.query() instanceof Header) && !(pending.query() instanceof Headers)) cancelPending();
     }
 
     private void cancelPending() {
@@ -210,6 +290,10 @@ public final class ClientLiveMapViewport implements AutoCloseable {
     }
 
     private Query query() {
+        var metadata = headers.next();
+        if (metadata != null) return metadata;
+        if (hotspotSearch != null && hotspotSearch.offset >= 0 && hotspotSearch.readyAt <= tick)
+            return new HotspotHit(hotspotSearch.point, hotspotSearch.offset);
         if (diagnose && diagnostics == null) return new Diagnostics();
         if (locate) return new Location();
         if (connections != null && connectionWindow == null) return connections;
@@ -233,7 +317,7 @@ public final class ClientLiveMapViewport implements AutoCloseable {
     void receive(Reply reply) {
         var request = pending;
         if (closed || request == null || !request.scope().equals(reply.scope()) || !view.equals(reply.view())
-                || generation != reply.generation() || request.serial() != reply.serial() || !current.getAsBoolean()) return;
+                || request.generation() != reply.generation() || request.serial() != reply.serial() || !current.getAsBoolean()) return;
         if (reply.length() == 0) {
             pending = null;
             failed(request.query());
@@ -257,8 +341,11 @@ public final class ClientLiveMapViewport implements AutoCloseable {
 
     private static Object decode(Query query, byte[] bytes) {
         return switch (query) {
+            case Headers ignored -> EditorCartographyPagesCodec.readHeaders(bytes);
+            case Header ignored -> EditorCartographyPagesCodec.readHeader(bytes);
             case Raster raster -> LiveMapPagesCodec.readRaster(bytes, raster);
             case Overlay overlay -> LiveMapPagesCodec.readOverlays(bytes, overlay.offset());
+            case HotspotHit hit -> LiveMapPagesCodec.readHotspotHit(bytes, hit);
             case Connections connection -> LiveMapPagesCodec.readConnections(bytes, connection.limit());
             case Location ignored -> LiveMapPagesCodec.readLocation(bytes);
             case Diagnostics ignored -> new CartographyValidationCache.Result(CartographyValidationCache.Status.READY,
@@ -268,6 +355,12 @@ public final class ClientLiveMapViewport implements AutoCloseable {
 
     private void accept(Query query, Object decoded) {
         switch (query) {
+            case Headers window -> {
+                if (headers.accept(window, (HeaderWindow) decoded)) widgetsChanged.run();
+            }
+            case Header target -> {
+                if (headers.accept(target, (HeaderRow) decoded)) widgetsChanged.run();
+            }
             case Raster positions -> {
                 var tiles = (List<?>) decoded;
                 for (int i = 0; i < tiles.size(); i++) {
@@ -286,29 +379,35 @@ public final class ClientLiveMapViewport implements AutoCloseable {
             case Overlay window -> {
                 var values = (LiveMapPagesCodec.Overlays) decoded;
                 overlayOffset = values.next();
-                if (values.hotspots().isEmpty() && values.labels().isEmpty()) return;
-                if (labels.size() + values.labels().size() > CartographyLimits.ELEMENTS
-                        || hotspots.size() + values.hotspots().size() > CartographyLimits.HOTSPOTS) {
-                    overlayOffset = -1;
-                    return;
-                }
-                labels.addAll(values.labels());
-                hotspots.addAll(values.hotspots());
-                var header = document.page(page);
+                if (!overlayRows.accept(values, overlayViewport::visible, hotspot -> hotspotOutlines.add(hotspot.polygon()))) return;
+                var header = selectedHeader;
                 if (projected != null) MapCanvasRenderer.releaseOverlays(projected);
                 projected = new MapPage(header.id(), header.displayName(), header.width(), header.height(), header.projection(),
-                    new MapDrawing(header.drawing().pixels(), labels), hotspots, List.of());
+                    new MapDrawing(header.drawing().pixels(), overlayRows.labels()), List.of(), List.of());
+            }
+            case HotspotHit queryHit -> {
+                var search = hotspotSearch;
+                if (search == null || !search.point.equals(queryHit.point()) || search.offset != queryHit.offset()) return;
+                var result = (LiveMapPagesCodec.HotspotHit) decoded;
+                if (result.hotspot() != null) {
+                    search.best = search.best == null ? result.hotspot()
+                        : MapPolygons.hit(List.of(search.best, result.hotspot()), search.point);
+                }
+                search.offset = result.next();
+                if (search.offset == -1 && search.activate != null) {
+                    var activate = search.activate;
+                    search.activate = null;
+                    if (search.best != null) activate.accept(search.best);
+                }
             }
             case Connections window -> {
                 if (!window.equals(connections)) return;
                 var values = (CartographyPages.ConnectionWindow) decoded;
-                if (values.rows().stream().anyMatch(link -> document.page(link.pageId()) == null)) return;
                 connectionWindow = values;
                 widgetsChanged.run();
             }
             case Location ignored -> {
                 var value = (LiveMapPagesCodec.Location) decoded;
-                if (document.page(value.selectedPage()) == null) return;
                 location = value;
                 locationTick = tick;
                 locationSample = requestedLocation;
@@ -327,6 +426,6 @@ public final class ClientLiveMapViewport implements AutoCloseable {
         closed = true;
         pending = null;
         raster.clear();
-        resetOverlay(null);
+        resetOverlay(null, null);
     }
 }

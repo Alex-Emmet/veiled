@@ -1,18 +1,25 @@
 package net.methanium.veiled.network.codec.cartography;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.map.cartography.editing.CartographyEdits;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.CartographyPages;
 import net.methanium.veiled.map.cartography.model.CartographyRows;
 import net.methanium.veiled.map.cartography.model.MapDrawing;
+import net.methanium.veiled.map.cartography.model.MapElement;
 import net.methanium.veiled.map.cartography.model.MapHotspot;
 import net.methanium.veiled.map.cartography.model.MapHotspotAction;
 import net.methanium.veiled.map.cartography.model.MapPage;
@@ -21,6 +28,7 @@ import net.methanium.veiled.map.cartography.model.MapPlayerMarker;
 import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.map.cartography.model.MapProjection;
 import net.methanium.veiled.map.cartography.model.MapWorldRegion;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -103,6 +111,57 @@ class CartographyArchiveNavigationTest {
             assertEquals("a", MapPageResolver.resolveOnOpen(restored, "a", 1, 1, 1));
             assertEquals(original.indexedPages().connections("a", 0, 10), restored.indexedPages().connections("a", 0, 10));
             assertEquals(original.indexedPages().connections("b", 0, 10), restored.indexedPages().connections("b", 0, 10));
+        }
+    }
+
+    @Test
+    void sparseArchiveLooksUpAndEditsPagesPastTheLegacyWindow(@TempDir Path directory) throws Exception {
+        var pages = new ArrayList<MapPage>();
+        for (int ordinal = 0; ordinal < CartographyLimits.PAGES + 12; ordinal++) {
+            pages.add(page("page_" + ordinal, List.of(), List.of()));
+        }
+        var last = pages.getLast();
+        var labels = IntStream.range(0, CartographyLimits.ELEMENTS + 1).<MapElement>mapToObj(index ->
+            new MapElement.Label("label_" + index, FOCUS, "Label " + index, 0xFFFFFFFF)).toList();
+        var links = IntStream.rangeClosed(0, CartographyLimits.HOTSPOTS).mapToObj(index ->
+            new MapHotspot("link_" + index, "Link " + index, POLYGON, index,
+                new MapHotspotAction.OpenPage(pages.getFirst().id(), FOCUS))).toList();
+        var regions = IntStream.rangeClosed(0, CartographyLimits.WORLD_REGIONS).mapToObj(index ->
+            new MapWorldRegion("region_" + index, index * 3, 0, 0, index * 3 + 2, 1, 1, index)).toList();
+        pages.set(pages.size() - 1, new MapPage(last.id(), last.displayName(), last.width(), last.height(), last.projection(),
+            new MapDrawing(labels), links, regions));
+
+        var book = new CartographyDefinition(pages.getFirst().id(), false, CartographyDefinition.PageFallback.BASE_PAGE, pages);
+        var path = directory.resolve("sparse.bin");
+        assertThrows(IOException.class, () -> CartographyArchive.write(path, book, CartographyArchiveRef.INDEXED_FORMAT));
+        CartographyArchive.write(path, book, CartographyArchiveRef.SPARSE_FORMAT);
+        byte[] stored = Files.readAllBytes(path);
+        var bytesRead = new AtomicInteger();
+        CartographyArchive.Source source = new CartographyArchive.Source() {
+            @Override public void read(long offset, byte[] target, int start, int count) {
+                bytesRead.addAndGet(count);
+                System.arraycopy(stored, Math.toIntExact(offset), target, start, count);
+            }
+
+            @Override public void close() {}
+        };
+        var reference = new CartographyArchiveRef(CartographyArchiveRef.SPARSE_FORMAT, stored.length, PackageHashes.sha256(stored));
+        try (var opened = CartographyArchive.openVerified(reference, source)) {
+            var restored = opened.document();
+            assertEquals(pages.size(), restored.pages().size());
+            assertEquals(last.id(), restored.indexedPages().window(pages.size() - 1, 1).getFirst().id());
+            var selected = restored.page(last.id());
+            assertEquals(labels.getLast(), selected.drawing().elements().getLast());
+            assertEquals(labels.size() - 1, CartographyRows.freeze(selected.drawing().elements()).indexOfId(labels.getLast().id()));
+            assertEquals(links.getLast(), selected.hotspots().getLast());
+            assertEquals(regions.getLast(), selected.worldRegions().getLast());
+            assertEquals(links.getLast().label(), restored.indexedPages().connections(book.basePageId(), links.size() - 1, 1)
+                .rows().getFirst().label());
+
+            var changed = CartographyEdits.replacePage(restored, CartographyEdits.rename(selected, "Changed"));
+            assertEquals(List.of(pages.size() - 1), changed.indexedPages().changedOrdinals(restored.indexedPages()).orElseThrow());
+            assertEquals("Changed", changed.page(last.id()).displayName());
+            assertTrue(bytesRead.get() < stored.length / 8, "Opening and editing read too much of the archive");
         }
     }
 

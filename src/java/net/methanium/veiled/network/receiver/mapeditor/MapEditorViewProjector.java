@@ -82,7 +82,7 @@ public final class MapEditorViewProjector {
             status.editorNames(), status.saving(), status.undoAuthor(), map.cartography() == null
                 ? net.methanium.veiled.network.view.cartography.CartographyEditorSummary.unavailable()
                 : new net.methanium.veiled.network.view.cartography.CartographyEditorSummary(true, map.cartography().basePageId(),
-                    map.cartography().pages().stream().map(page -> new net.methanium.veiled.network.view.cartography.MapPageSummary(page.id(), page.displayName())).toList(),
+                    map.cartography().pages().size(),
                     status.cartographyRevision(), unpublishedCartography, status.canUndoCartography(), status.canRedoCartography()), map.kind(), map.spatial(), map.panorama(), status.evidence(), status.saveProgress(),
             paths);
     }

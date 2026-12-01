@@ -1,9 +1,12 @@
 package net.methanium.veiled.map.cartography.raster;
 
-import it.unimi.dsi.fastutil.ints.IntArrayList;
-import net.methanium.veiled.map.cartography.validation.*;
-
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.NavigableMap;
+import java.util.TreeMap;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 
 /** Integer geometry shared by gesture previews and committed patches. */
 public final class PixelPainting {
@@ -13,12 +16,15 @@ public final class PixelPainting {
     public interface CellConsumer { void accept(int x, int y); }
 
     public static void visitLine(int x, int y, int endX, int endY, CellConsumer consumer) {
-        int dx = Math.abs(endX - x), sx = x < endX ? 1 : -1;
-        int dy = -Math.abs(endY - y), sy = y < endY ? 1 : -1, error = dx + dy;
+        long dx = Math.abs((long) endX - x), dy = -Math.abs((long) endY - y);
+        if (Math.max(dx, -dy) >= CartographyLimits.PIXEL_SPANS)
+            throw new IllegalArgumentException("Line exceeds the pixel span budget");
+        long error = dx + dy;
+        int sx = x < endX ? 1 : -1, sy = y < endY ? 1 : -1;
         while (true) {
             consumer.accept(x, y);
             if (x == endX && y == endY) return;
-            int twice = 2 * error;
+            long twice = 2 * error;
             if (twice >= dy) { error += dy; x += sx; }
             if (twice <= dx) { error += dx; y += sy; }
         }
@@ -32,6 +38,13 @@ public final class PixelPainting {
 
     public static List<PixelSpan> rectangle(int x, int y, int endX, int endY, int color, boolean filled) {
         int left = Math.min(x, endX), right = Math.max(x, endX), top = Math.min(y, endY), bottom = Math.max(y, endY);
+        if (left < 0 || top < 0 || right >= CartographyLimits.PAGE_DIMENSION || bottom >= CartographyLimits.PAGE_DIMENSION)
+            throw new IllegalArgumentException("Invalid rectangle dimensions");
+        long height = (long) bottom - top + 1;
+        long count = height + (!filled && right > left ? Math.max(0, height - 2) : 0);
+        if (count > CartographyLimits.PIXEL_SPANS)
+            throw new IllegalArgumentException("Rectangle exceeds the pixel span budget");
+
         var spans = new ArrayList<PixelSpan>();
         for (int row = top; row <= bottom; row++) {
             if (filled || row == top || row == bottom) spans.add(new PixelSpan(left, row, right - left + 1, color));
@@ -43,7 +56,7 @@ public final class PixelPainting {
         return List.copyOf(spans);
     }
 
-    /** Scanline flood fill with a bounded visited bitmap, including transparent cells. */
+    /** Scanline flood fill with visited spans indexed by row. */
     public static List<PixelSpan> fill(PixelLayer layer, int width, int height, int x, int y, int color) {
         return fill(layer, width, height, x, y, color, 32_000_000, () -> false);
     }
@@ -72,30 +85,43 @@ public final class PixelPainting {
         };
         int original = sample.applyAsInt(x, y);
         if (skipNoop && original == color) return List.of();
-        var visited = new BitSet(width * height);
-        var pending = new IntArrayList();
-        pending.push(y * width + x);
+        var visited = new HashMap<Integer, NavigableMap<Integer, Integer>>();
+        record Cell(int x, int y) {}
+        var pending = new ArrayDeque<Cell>();
+        pending.push(new Cell(x, y));
         var result = new ArrayList<PixelSpan>();
         while (!pending.isEmpty()) {
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
-            int cell = pending.popInt(), row = cell / width, column = cell % width;
-            if (visited.get(cell) || sample.applyAsInt(column, row) != original) continue;
+            var cell = pending.pop();
+            int row = cell.y(), column = cell.x();
+            var rowVisits = visited.get(row);
+            if (visited(rowVisits, column) || sample.applyAsInt(column, row) != original) continue;
             int left = column, right = column;
-            while (left > 0 && !visited.get(row * width + left - 1) && sample.applyAsInt(left - 1, row) == original) left--;
-            while (right + 1 < width && !visited.get(row * width + right + 1) && sample.applyAsInt(right + 1, row) == original) right++;
-            visited.set(row * width + left, row * width + right + 1);
+            while (left > 0 && !visited(rowVisits, left - 1) && sample.applyAsInt(left - 1, row) == original) left--;
+            while (right + 1 < width && !visited(rowVisits, right + 1) && sample.applyAsInt(right + 1, row) == original) right++;
+            visited.computeIfAbsent(row, ignored -> new TreeMap<>()).put(left, right);
             result.add(new PixelSpan(left, row, right - left + 1, color));
             if (result.size() > CartographyLimits.PIXEL_SPANS) throw new IllegalArgumentException("Fill is too complex");
             for (int neighbor : new int[] {row - 1, row + 1}) {
                 if (neighbor < 0 || neighbor >= height) continue;
+                var neighborVisits = visited.get(neighbor);
                 boolean run = false;
                 for (int next = left; next <= right; next++) {
-                    boolean matches = !visited.get(neighbor * width + next) && sample.applyAsInt(next, neighbor) == original;
-                    if (matches && !run) pending.push(neighbor * width + next);
+                    boolean matches = !visited(neighborVisits, next) && sample.applyAsInt(next, neighbor) == original;
+                    if (matches && !run) {
+                        if (pending.size() >= CartographyLimits.PIXEL_SPANS)
+                            throw new IllegalArgumentException("Fill is too complex");
+                        pending.push(new Cell(next, neighbor));
+                    }
                     run = matches;
                 }
             }
         }
         return List.copyOf(result);
+    }
+
+    private static boolean visited(NavigableMap<Integer, Integer> spans, int x) {
+        var span = spans == null ? null : spans.floorEntry(x);
+        return span != null && x <= span.getValue();
     }
 }

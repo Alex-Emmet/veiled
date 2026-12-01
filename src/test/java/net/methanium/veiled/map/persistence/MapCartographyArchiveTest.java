@@ -7,10 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.MapDrawing;
@@ -19,6 +21,8 @@ import net.methanium.veiled.map.cartography.model.MapProjection;
 import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.map.fixtures.MapFixtures;
+import net.methanium.veiled.map.publication.MapValidationService;
+import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -61,6 +65,45 @@ class MapCartographyArchiveTest {
         assertFalse(Files.exists(archive.path(directory)));
         var leasedPixels = opened.current().getFirst().cartography().page("base").drawing().pixels();
         assertEquals(0xFFD0B480, leasedPixels.sample(31 * 32 + 1, 21 * 32));
+    }
+
+    @Test
+    void ownedFileAndStreamReadsReleaseTheirLazyBacking() throws IOException {
+        var archive = root.resolve("owned.bin");
+        CartographyArchive.write(archive, MapFixtures.largeCartography());
+        var reference = MapCartographyFiles.inspect(archive);
+
+        try (var input = Files.newInputStream(archive)) {
+            for (var opened : List.of(CartographyArchive.openVerified(archive, reference),
+                    CartographyArchive.openVerified(input, reference))) {
+                var pixels = opened.document().page("base").drawing().pixels();
+                try (opened) {
+                    assertEquals(0xFFA0513A, pixels.sample(0, 0));
+                }
+                assertThrows(UncheckedIOException.class, () -> pixels.sample(31 * 32 + 1, 21 * 32));
+            }
+        }
+    }
+
+    @Test
+    void editorBackingSurvivesCatalogueReplacementUntilItsLastReaderRetires() throws Exception {
+        var store = new MapStore(root);
+        var definition = MapFixtures.map("draft", 1).withCartography(MapFixtures.largeCartography());
+        store.saveDraft(definition);
+        var repository = new MapRepository(store, new MapValidationService());
+        var editor = repository.retainCartography(repository.getDraft(definition.id()));
+        var reader = editor.retain();
+        var pixels = reader.document().page("base").drawing().pixels();
+
+        store.saveDraft(definition.withCartography(null));
+        repository.reload();
+        editor.retire().get(5, TimeUnit.SECONDS);
+        assertThrows(IllegalStateException.class, editor::retain);
+        assertEquals(0xFFA0513A, pixels.sample(0, 0));
+
+        reader.retire().get(5, TimeUnit.SECONDS);
+        assertThrows(UncheckedIOException.class, () -> pixels.sample(31 * 32 + 1, 21 * 32));
+        repository.closePathSource().get(5, TimeUnit.SECONDS);
     }
 
     @Test

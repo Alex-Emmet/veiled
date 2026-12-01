@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.attack;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -203,7 +204,7 @@ class HitmanTest {
             "hitman", "monk", "soldier", "butler", "poisoner");
         for (GamePlayer player : session.players()) {
             for (String abilityId : player.role().definition().abilityIds()) {
-                player.abilities().add(session.newAbilityInstance(player, session.content().ability(abilityId)));
+                PlayerTestAccess.addAbility(player, session.newAbilityInstance(player, session.content().ability(abilityId)));
             }
         }
         return session;

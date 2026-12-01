@@ -94,21 +94,24 @@ final class H2PathSourceRepositoryTest {
 
     private static Attempt editWithFailure(H2SourceDatabase db, Edit edit, String failureAfter) throws SQLException {
         var connection = db.acquire(false);
-        var interrupted = (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
-            new Class<?>[]{Connection.class}, (proxy, method, arguments) -> {
-                try {
-                    Object result = method.invoke(connection, arguments);
-                    if (failureAfter.equals(method.getName())) throw new SQLException("Simulated failure after " + failureAfter);
-                    return result;
-                } catch (InvocationTargetException exception) {
-                    throw exception.getCause();
-                }
-            });
         try {
-            return H2PathSourceRepository.commitEdit(interrupted, SourceEdits.prepare(edit, 20), 20);
+            return H2PathSourceRepository.commitEdit(failAfter(connection, failureAfter), SourceEdits.prepare(edit, 20), 20);
         } finally {
             db.release(false);
         }
+    }
+
+    static Connection failAfter(Connection connection, String operation) {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
+            (proxy, method, arguments) -> {
+                try {
+                    var result = method.invoke(connection, arguments);
+                    if (operation.equals(method.getName())) throw new SQLException("Simulated failure after " + operation);
+                    return result;
+                } catch (InvocationTargetException failure) {
+                    throw failure.getCause();
+                }
+            });
     }
 
     @Test

@@ -161,30 +161,40 @@ public final class LegacySourceReader implements View {
 
     public static List<Destination> destinations(MapDefinition map) {
         var values = new ArrayList<Destination>();
-        String mapId = map.id();
-        add(values, mapId, "day-spawn", DestinationKind.SPAWN, map.daySpawn());
-        for (var location : map.spatial().locations()) {
-            var target = location.target();
-            UUID id = destinationId(mapId, "location/" + location.id(), target);
-            values.add(new Destination(id, DestinationKind.LOCATION, new PositionRegion(target.target()),
-                Optional.of(new LocationPresentation(location.id(), location.labelKey()))));
-        }
-        if (map.kind() == MapKind.MATCH) {
-            add(values, mapId, "meeting-area", DestinationKind.MEETING, map.meetingArea());
-            for (int i = 0; i < map.playerSlots().size(); i++) {
-                var slot = map.playerSlots().get(i);
-                add(values, mapId, "home/" + i, DestinationKind.HOME, slot.house());
-            }
-            for (int i = 0; i < map.executionPositions().size(); i++) {
-                add(values, mapId, "execution/" + i, DestinationKind.EXECUTION, map.executionPositions().get(i));
-            }
-        }
+        visitDestinations(map, values::add);
         return values.stream().sorted(Comparator.comparing(Destination::id)).toList();
     }
 
-    private static void add(List<Destination> values, String mapId, String key, DestinationKind kind, PositionRegion target) {
+    @FunctionalInterface
+    public interface DestinationVisitor<E extends Exception> {
+        void accept(Destination value) throws E;
+    }
+
+    public static <E extends Exception> void visitDestinations(MapDefinition map, DestinationVisitor<E> visitor) throws E {
+        String mapId = map.id();
+        visit(visitor, mapId, "day-spawn", DestinationKind.SPAWN, map.daySpawn());
+        for (var location : map.spatial().locations()) {
+            var target = location.target();
+            UUID id = destinationId(mapId, "location/" + location.id(), target);
+            visitor.accept(new Destination(id, DestinationKind.LOCATION, new PositionRegion(target.target()),
+                Optional.of(new LocationPresentation(location.id(), location.labelKey()))));
+        }
+        if (map.kind() == MapKind.MATCH) {
+            visit(visitor, mapId, "meeting-area", DestinationKind.MEETING, map.meetingArea());
+            for (int i = 0; i < map.playerSlots().size(); i++) {
+                var slot = map.playerSlots().get(i);
+                visit(visitor, mapId, "home/" + i, DestinationKind.HOME, slot.house());
+            }
+            for (int i = 0; i < map.executionPositions().size(); i++) {
+                visit(visitor, mapId, "execution/" + i, DestinationKind.EXECUTION, map.executionPositions().get(i));
+            }
+        }
+    }
+
+    private static <E extends Exception> void visit(DestinationVisitor<E> visitor, String mapId, String key,
+            DestinationKind kind, PositionRegion target) throws E {
         if (target == null) return;
-        values.add(new Destination(destinationId(mapId, key, target), kind, new PositionRegion(target.target())));
+        visitor.accept(new Destination(destinationId(mapId, key, target), kind, new PositionRegion(target.target())));
     }
 
     public static UUID destinationId(String mapId, String key, PositionRegion target) {

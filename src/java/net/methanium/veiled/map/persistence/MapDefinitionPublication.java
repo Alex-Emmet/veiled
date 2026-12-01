@@ -16,6 +16,7 @@ import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
@@ -50,8 +51,9 @@ public final class MapDefinitionPublication {
             long length = Files.size(persisted);
             MapDefinition decoded;
             if (archive) {
-                try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(persisted)))) {
-                    decoded = validate(MapDefinitionEnvelope.read(input, length, definition.id()), definition.id());
+                try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(persisted)));
+                        var opened = MapDefinitionEnvelope.open(input, length, definition.id())) {
+                    decoded = validate(opened.definition(), definition.id());
                 }
             } else decoded = decode(persisted, definition.id());
 
@@ -70,18 +72,33 @@ public final class MapDefinitionPublication {
         return validate(MapStore.decodeSource(json, mapId, true, input.getParent()), mapId);
     }
 
-    public static MapDefinition read(PublicationRepository repository, CheckedManifest checked, String mapId)
+    public record Opened(MapDefinition definition, CartographyReadLease cartography) implements AutoCloseable {
+        @Override public void close() { cartography.retire(); }
+    }
+
+    public static Opened open(PublicationRepository repository, CheckedManifest checked, String mapId)
             throws IOException, SQLException {
         if (checked.unavailableReason().isPresent()) throw new IOException(checked.unavailableReason().orElseThrow());
         var receipt = checked.manifest().artifacts().get(ArtifactKind.MAP_DEFINITION);
         if (receipt == null) throw new IOException("Missing published definition " + mapId);
         boolean archive = archiveMedia(receipt.blob());
         var digest = PackageHashes.sha256Digest();
+        CartographyReadLease backing = null;
         try (var input = new DataInputStream(new BufferedInputStream(new DigestInputStream(repository.open(receipt.blob()), digest)))) {
-            var definition = archive ? MapDefinitionEnvelope.read(input, receipt.blob().byteLength(), mapId)
-                : decodeJson(input, receipt.blob().byteLength(), mapId);
+            MapDefinition definition;
+            if (archive) {
+                var opened = MapDefinitionEnvelope.open(input, receipt.blob().byteLength(), mapId);
+                backing = MapCartographyFiles.own(mapId, opened.cartography());
+                definition = opened.definition();
+            } else {
+                definition = decodeJson(input, receipt.blob().byteLength(), mapId);
+                backing = CartographyReadLease.resident(definition.cartography());
+            }
             verifyDigest(receipt, digest);
-            return verifyDefinition(receipt, definition, archive, mapId);
+            return new Opened(verifyDefinition(receipt, definition, archive, mapId), backing);
+        } catch (IOException | SQLException | RuntimeException | Error failure) {
+            if (backing != null) backing.retire();
+            throw failure;
         }
     }
 

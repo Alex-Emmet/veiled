@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.presentation;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 import net.methanium.veiled.game.knowledge.information.value.*;
 
@@ -127,7 +128,7 @@ final class BadTeamPlayerViewTest {
     }
 
     private static void assign(GameSession session, GamePlayer player, String roleId) {
-        player.setRole(new RoleInstance(session.content().role(roleId)));
+        PlayerTestAccess.setRole(player, new RoleInstance(session.content().role(roleId)));
     }
 
     private static Map<UUID, RoleArchetype> memberMap(PlayerGameView view) {

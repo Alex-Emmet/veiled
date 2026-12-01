@@ -82,7 +82,8 @@ final class CartographyInspectorController {
     }
     void pageCreationSubmitted(String pageId) { newPageId = pageId; creatingPage = false; }
     void selectCreatedPage() {
-        if (newPageId != null && ClientMapEditorState.cartographyReady() && ClientMapEditorState.cartography().page(newPageId) != null) {
+        if (newPageId != null && ClientMapEditorState.cartographyReady()
+                && (ClientMapEditorState.cartographyWindowed() || ClientMapEditorState.cartography().page(newPageId) != null)) {
             ClientMapEditorState.cartographyPage(newPageId); newPageId = null;
         }
     }
@@ -156,7 +157,7 @@ final class CartographyInspectorController {
         return switch (inspector()) {
             case LABEL -> tools.selection.id() != null && tools.selection.element(page) == null;
             case LINK -> elementInspector.replacingLink() && elementInspector.authoritativeLink() == null;
-            case REGIONS -> regionInspector.selectedRegionId() != null && (page == null || page.worldRegions().stream().noneMatch(region -> region.id().equals(regionInspector.selectedRegionId())));
+            case REGIONS -> regionInspector.missingSelectedRegion(page);
             default -> false;
         };
     }
@@ -181,6 +182,7 @@ final class CartographyInspectorController {
         return switch (inspector()) {
             case LABEL -> tools.selection.labelPin(page.get());
             case LINK -> elementInspector.linkPin();
+            case REGIONS -> regionInspector.selectedRegionPin(page.get());
             default -> null;
         };
     }
@@ -192,7 +194,8 @@ final class CartographyInspectorController {
     private boolean awaitingRegions() {
         if (inspector() != Inspector.REGIONS) return false;
         var selected = page.get();
-        return selected == null || !ClientMapEditorState.cartographyRegionsReady(selected.id());
+        return selected == null || !ClientMapEditorState.cartographyRegionsReady(selected.id())
+            || regionInspector.waitingForSelectedRegion(selected);
     }
 
     void reconcile(long revision, long documentRevision) {
@@ -270,8 +273,25 @@ final class CartographyInspectorController {
         creatingPage = true;
         navigation.refresh();
     }
+    private CartographyIssueTarget pendingFocus;
+
+    void resumeFocus() {
+        var target = pendingFocus;
+        pendingFocus = null;
+        if (target == null) return;
+        if (target.pageId().equals(ClientMapEditorState.cartographyPage())) focusTarget(target);
+        else setInspector(Inspector.SETTINGS);
+    }
+
     void focusTarget(CartographyIssueTarget target) {
-        if (target == null || ClientMapEditorState.cartography().page(target.pageId()) == null) { setInspector(Inspector.SETTINGS); return; }
+        if (target == null) { setInspector(Inspector.SETTINGS); return; }
+        if (ClientMapEditorState.cartography().page(target.pageId()) == null) {
+            if (ClientMapEditorState.cartographyWindowed()) {
+                pendingFocus = target;
+                ClientMapEditorState.cartographyPage(target.pageId());
+            } else setInspector(Inspector.SETTINGS);
+            return;
+        }
         navigation.cancelGesture(); ClientMapEditorState.cartographyPage(target.pageId());
         switch (target.section()) {
             case "hotspots" -> tools.selection.id(target.objectId(), ObjectKind.HOTSPOT);

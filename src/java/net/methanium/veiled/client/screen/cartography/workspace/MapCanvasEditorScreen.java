@@ -46,11 +46,12 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
     private final CartographyGeometryPreviewController geometryPreview = new CartographyGeometryPreviewController(
         jobs, this, this::source, message -> this.error = message, this::refreshWidgets);
     private final CartographyCanvasRenderer canvasRenderer = new CartographyCanvasRenderer();
-    private final CartographyPageList pages = new CartographyPageList();
+    private final CartographyPageList pages = new CartographyPageList(ClientMapEditorState::cartographyHeaders);
     private final CartographyViewport viewport = new CartographyViewport();
     private boolean configured, rebuildPages;
     private ClientMapEditorState.CartographyStatus seenStatus;
     private long seenRevision = -1;
+    private long seenHeaderGeneration;
     private CartographyEditClient.SubmissionTicket pendingSecondCapture;
     private final CartographyInspectorFormHost formHost = new CartographyInspectorFormHost(
         (draft, key, initial, limit, valid) -> this.inspectorWidgets.addInspectorField(draft, key, initial, limit, valid), this::submitTracked, this::setInspectorError, this::refreshWidgets);
@@ -456,6 +457,11 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
             ClientMapEditorState.cartographyPage(ClientMapEditorState.cartography().basePageId());
             inspectorController.handleMissingPage(); rebuildPages = true;
         }
+        long headerGeneration = ClientMapEditorState.cartographyHeaderGeneration();
+        if (headerGeneration != seenHeaderGeneration) {
+            seenHeaderGeneration = headerGeneration;
+            rebuildPages = true;
+        }
         long regionGeneration = ClientMapEditorState.cartographyRegionGeneration();
         if (regionGeneration != seenRegionGeneration) {
             seenRegionGeneration = regionGeneration;
@@ -468,6 +474,7 @@ public final class MapCanvasEditorScreen extends CartographyEditorPanel {
         }
         if (inspectorController.observeSelection(documentRevision()) || settingsInspector.categoriesChanged()) rebuildPages = true;
         if (ClientMapEditorState.cartographyReady()) {
+            inspectorController.resumeFocus();
             var target = ClientMapEditorState.cartographyFocus().take(view);
             if (target != null) inspectorController.focusTarget(target);
         }

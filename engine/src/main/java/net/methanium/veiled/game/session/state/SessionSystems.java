@@ -30,6 +30,13 @@ final class SessionSystems {
         return work.advance(items.allowanceForTick(tick)) ? work.completedValue() : null;
     }
 
+    static void finishItemTick(GameSession session, MatchItemSystems items, long tick) {
+        var photography = session.photography();
+        photography.advanceDevelopment(tick, items.allowanceForTick(tick));
+        photography.acknowledgeChangedPhotographItems(
+            session.host().synchronizeTransformedItems(session, photography.changedPhotographItems()));
+    }
+
     private static Map<UUID, Boolean> incomeBonuses(GameSession session) {
         Map<UUID, Boolean> incomeBonuses = new java.util.HashMap<>();
         for (GamePlayer player : session.players()) {

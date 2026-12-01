@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.game.session.state.*;
@@ -157,7 +158,7 @@ class LunaticObservationTest {
             && entry.subject().players().equals(List.of(subject.id())) && "lunatic".equals(entry.value().roleId())));
         service.presentOtherStartingInstigatorAsLunatic();
         assertEquals(1, session.ledger().facts(type).size());
-        owner.nextRoleGeneration();
+        PlayerTestAccess.nextRoleGeneration(owner);
         assertTrue(service.presentedLunaticPlayersFor(owner.id()).isEmpty());
     }
 

@@ -16,8 +16,8 @@ public final class EditorCartographyPages {
     public static final int MAX_BYTES = 80 * 1024;
 
     public enum Layer {
-        ROOT(0), METADATA(0), RASTER(65_536), LABELS(CartographyLimits.ELEMENTS), LINKS(CartographyLimits.HOTSPOTS),
-        REGIONS(CartographyLimits.WORLD_REGIONS), VIEWPORT(0);
+        ROOT(0), METADATA(Integer.MAX_VALUE), RASTER(Integer.MAX_VALUE), LABELS(Integer.MAX_VALUE), LINKS(Integer.MAX_VALUE),
+        REGIONS(Integer.MAX_VALUE), VIEWPORT(0), HEADERS(Integer.MAX_VALUE), HEADER(0);
 
         private final int limit;
         Layer(int limit) { this.limit = limit; }
@@ -40,10 +40,13 @@ public final class EditorCartographyPages {
             EditorCartographyQueries.validateScope(session, revision, ticket);
             Objects.requireNonNull(layer);
             Objects.requireNonNull(page);
-            boolean document = layer == Layer.ROOT || layer == Layer.METADATA;
+            boolean validPage = switch (layer) {
+                case ROOT -> page.isEmpty();
+                case METADATA, HEADERS -> page.length() <= CartographyLimits.NAME_LENGTH;
+                default -> CartographyValidator.validId(page);
+            };
             if (offset < 0 || offset > layer.limit()
-                    || (layer == Layer.VIEWPORT) != (viewport != null)
-                    || (document ? !page.isEmpty() : !CartographyValidator.validId(page))) {
+                    || (layer == Layer.VIEWPORT) != (viewport != null) || !validPage) {
                 throw new IllegalArgumentException("Invalid editor cartography request");
             }
         }

@@ -1,24 +1,41 @@
 package net.methanium.veiled.map.authoring;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import net.methanium.veiled.map.authoring.HistorySizes.CartographyHistory.CartographyLease;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 
 public final class MapEditorDocument {
     record CartographyInput(long revision, MapDraftState current, MapDraftState clean) {}
-    record CartographyChange(MapDraftState replacement, boolean dirty) {}
+    record CartographyChange(MapDraftState replacement, boolean cartographyDirty) {}
+    record HistoryMove(MapEditorAction.HistoryEdit action, CartographyDefinition target, CartographyReadLease backing) {
+        HistoryChange calculate(CartographyInput input, Runnable checkpoint) {
+            checkpoint.run();
+            var before = input.current().cartography();
+            HistorySizes.cartography(before);
+            boolean changed = !Objects.equals(before, target);
+            checkpoint.run();
+            boolean dirty = !Objects.equals(target, input.clean().cartography());
+            return new HistoryChange(action, changed, dirty);
+        }
+    }
+
+    record HistoryChange(MapEditorAction.HistoryEdit action, boolean cartographyChanged, boolean cartographyDirty) {}
 
     private interface RetainedHistory {
         long bytes();
         long sequence();
         CartographyLease cartography();
+        CartographyReadLease backing();
     }
 
     private record HistoryEntry(
@@ -26,17 +43,22 @@ public final class MapEditorDocument {
         String author,
         long bytes,
         long sequence,
-        CartographyLease cartography
+        CartographyLease cartography,
+        CartographyReadLease backing
     ) implements RetainedHistory {}
 
     private record CartographySnapshot(
         CartographyLease cartography,
+        CartographyReadLease backing,
         long sequence
     ) implements RetainedHistory {
         @Override public long bytes() { return 64; }
     }
 
     private final MapDraft draft;
+    private CartographyReadLease backing;
+    private CartographyReadLease cleanBacking;
+    private final List<CompletableFuture<Void>> backingReleases = new ArrayList<>();
     private final Deque<HistoryEntry> undo = new ArrayDeque<>();
     private final Deque<HistoryEntry> redo = new ArrayDeque<>();
     private final Deque<CartographySnapshot> cartographyUndo = new ArrayDeque<>();
@@ -46,6 +68,7 @@ public final class MapEditorDocument {
     private long historyBytes;
     private long nextHistorySequence;
     private boolean dirty;
+    private boolean cartographyDirty;
     private long draftRevision;
     private long pathSourceRevision;
     private long positionalGeneration;
@@ -60,13 +83,23 @@ public final class MapEditorDocument {
     }
 
     public MapEditorDocument(MapDraft draft, long baseMapRevision, boolean persisted) {
-        this(draft, baseMapRevision, persisted, Long.getLong("veiled.cartography.historyBytes", 64L * 1024 * 1024));
+        this(draft, baseMapRevision, persisted, CartographyReadLease.retainDocument(draft.cartography()));
+    }
+
+    MapEditorDocument(MapDraft draft, long baseMapRevision, boolean persisted, CartographyReadLease backing) {
+        this(draft, baseMapRevision, persisted, Long.getLong("veiled.cartography.historyBytes", 64L * 1024 * 1024), backing);
     }
 
     public MapEditorDocument(MapDraft draft, long baseMapRevision, boolean persisted, long historyBudget) {
+        this(draft, baseMapRevision, persisted, historyBudget, CartographyReadLease.retainDocument(draft.cartography()));
+    }
+
+    private MapEditorDocument(MapDraft draft, long baseMapRevision, boolean persisted, long historyBudget, CartographyReadLease backing) {
         if (historyBudget < 0) throw new IllegalArgumentException("Negative history budget");
         this.historyBudget = historyBudget;
         this.draft = draft;
+        this.backing = backing;
+        this.cleanBacking = backing.retain();
         draft.resolveLegacyApproaches();
         this.cleanState = draft.snapshot();
         this.baseMapRevision = baseMapRevision;
@@ -96,7 +129,11 @@ public final class MapEditorDocument {
         var previousPaths = draft.paths();
         draft.restore(normalized.snapshot());
         if (!previousPaths.equals(draft.paths())) pathSourceRevision++;
+        if (backing.document() != draft.cartography()) replaceBacking(backing.retain(draft.cartography()));
+        recordRelease(cleanBacking.retire());
+        cleanBacking = backing.retain();
         cleanState = draft.snapshot();
+        cartographyDirty = false;
         dirty = false;
     }
 
@@ -121,9 +158,34 @@ public final class MapEditorDocument {
 
         if (next.equals(previous)) return false;
 
-        commitMutation(previous, next, author, !Objects.equals(previous.cartography(), next.cartography()));
+        boolean cartographyChanged = !Objects.equals(previous.cartography(), next.cartography());
+        commitMutation(previous, next, author, cartographyChanged);
+        if (cartographyChanged) updateCartographyDirty();
         updateDirty();
         return true;
+    }
+
+    public CartographyReadLease retainCartographyBacking() {
+        return backing.retain();
+    }
+
+    CartographyReadLease retainCartographyWork(HistoryMove history) {
+        return history == null ? backing.retainWith(cleanBacking) : backing.retainWith(cleanBacking, history.backing());
+    }
+
+    public void releaseCartographyAfter(CartographyReadLease reader, CompletableFuture<Void> settled) {
+        recordRelease(settled.thenCompose(ignored -> reader.retire()));
+    }
+
+    CompletableFuture<Void> retireCartographyBacking() {
+        recordRelease(backing.retire());
+        recordRelease(cleanBacking.retire());
+        return CompletableFuture.allOf(backingReleases.toArray(CompletableFuture[]::new));
+    }
+
+    private void recordRelease(CompletableFuture<Void> release) {
+        backingReleases.removeIf(known -> known.isDone() && !known.isCompletedExceptionally());
+        if (!release.isDone() || release.isCompletedExceptionally()) backingReleases.add(release);
     }
 
     CartographyInput captureCartography() {
@@ -137,7 +199,8 @@ public final class MapEditorDocument {
     void commitCartography(CartographyInput input, CartographyChange change, String author) {
         if (!owns(input)) throw new IllegalStateException("Cartography input changed before commit");
         commitMutation(input.current(), change.replacement(), author, true);
-        dirty = change.dirty();
+        cartographyDirty = change.cartographyDirty();
+        updateDirty();
     }
 
     private void commitMutation(MapDraftState previous, MapDraftState next, String author, boolean cartographyChanged) {
@@ -145,6 +208,7 @@ public final class MapEditorDocument {
         var previousCartography = cartographyChanged ? retain(previous.cartography()) : null;
         var previousHistory = retain(previous, author, bytes);
 
+        if (previous.cartography() != next.cartography()) replaceBacking(backing.retain(next.cartography()));
         draft.restore(next);
         if (!previous.paths().equals(next.paths())) pathSourceRevision++;
         if (cartographyChanged) {
@@ -163,10 +227,30 @@ public final class MapEditorDocument {
         viewRevision++;
     }
 
-    public boolean undo() { return moveHistory(undo, redo); }
-    public boolean redo() { return moveHistory(redo, undo); }
+    public boolean undo() { return moveHistory(undo, redo, null); }
+    public boolean redo() { return moveHistory(redo, undo, null); }
 
-    private boolean moveHistory(Deque<HistoryEntry> from, Deque<HistoryEntry> to) {
+    HistoryMove captureHistoryMove(MapEditorAction.HistoryEdit action) {
+        RetainedHistory entry = switch (action) {
+            case MapEditorAction.Undo ignored -> undo.peek();
+            case MapEditorAction.Redo ignored -> redo.peek();
+            case MapEditorAction.UndoCartography ignored -> cartographyUndo.peek();
+            case MapEditorAction.RedoCartography ignored -> cartographyRedo.peek();
+        };
+        return entry == null ? null : new HistoryMove(action, entry.cartography().definition(), entry.backing());
+    }
+
+    boolean commitHistory(CartographyInput input, HistoryChange change) {
+        if (!owns(input)) throw new IllegalStateException("History input changed before commit");
+        return switch (change.action()) {
+            case MapEditorAction.Undo ignored -> moveHistory(undo, redo, change);
+            case MapEditorAction.Redo ignored -> moveHistory(redo, undo, change);
+            case MapEditorAction.UndoCartography ignored -> moveCartography(cartographyUndo, cartographyRedo, change);
+            case MapEditorAction.RedoCartography ignored -> moveCartography(cartographyRedo, cartographyUndo, change);
+        };
+    }
+
+    private boolean moveHistory(Deque<HistoryEntry> from, Deque<HistoryEntry> to, HistoryChange change) {
         if (from.isEmpty()) return false;
         var current = draft.snapshot();
         var replacement = retain(current, from.peek().author(), HistorySizes.draft(current));
@@ -174,26 +258,30 @@ public final class MapEditorDocument {
         push(to, replacement);
         CartographyDefinition previousCartography = draft.cartography();
         var previousPaths = draft.paths();
+        replaceBacking(entry.backing().retain());
         draft.restore(entry.state());
         release(entry);
         if (!previousPaths.equals(draft.paths())) pathSourceRevision++;
         positionalGeneration++;
-        boolean cartographyChanged = !Objects.equals(previousCartography, draft.cartography());
+        boolean cartographyChanged = change == null
+            ? !Objects.equals(previousCartography, draft.cartography()) : change.cartographyChanged();
         if (cartographyChanged) {
             clearHistory(cartographyUndo);
             clearHistory(cartographyRedo);
         }
         recordHistoryChange(cartographyChanged);
+        if (change != null) cartographyDirty = change.cartographyDirty();
+        else if (cartographyChanged) updateCartographyDirty();
         updateDirty();
         return true;
     }
 
-    public boolean undoCartography() { return moveCartography(cartographyUndo, cartographyRedo); }
-    public boolean redoCartography() { return moveCartography(cartographyRedo, cartographyUndo); }
+    public boolean undoCartography() { return moveCartography(cartographyUndo, cartographyRedo, null); }
+    public boolean redoCartography() { return moveCartography(cartographyRedo, cartographyUndo, null); }
     public boolean canUndoCartography() { return !cartographyUndo.isEmpty(); }
     public boolean canRedoCartography() { return !cartographyRedo.isEmpty(); }
 
-    private boolean moveCartography(Deque<CartographySnapshot> from, Deque<CartographySnapshot> to) {
+    private boolean moveCartography(Deque<CartographySnapshot> from, Deque<CartographySnapshot> to, HistoryChange change) {
         if (from.isEmpty()) return false;
 
         MapDraftState previous = draft.snapshot();
@@ -202,12 +290,15 @@ public final class MapEditorDocument {
         var replacementHistory = retain(previous, "", bytes);
         CartographySnapshot entry = from.pop();
         push(to, replacementCartography);
+        replaceBacking(entry.backing().retain());
         draft.setCartography(entry.cartography().definition());
         release(entry);
 
         push(undo, replacementHistory);
         clearHistory(redo);
         recordHistoryChange(true);
+        if (change == null) updateCartographyDirty();
+        else cartographyDirty = change.cartographyDirty();
         updateDirty();
         return true;
     }
@@ -217,9 +308,15 @@ public final class MapEditorDocument {
     }
 
     public void markSaved(long revision, MapDraftState savedState) {
-        cleanState = Objects.requireNonNull(savedState);
+        var saved = Objects.requireNonNull(savedState);
+        var retained = saved.cartography() == backing.document() ? backing.retain()
+            : CartographyReadLease.retainDocument(saved.cartography());
+        recordRelease(cleanBacking.retire());
+        cleanBacking = retained;
+        cleanState = saved;
         baseMapRevision = revision;
         persisted = true;
+        updateCartographyDirty();
         updateDirty();
         viewRevision++;
     }
@@ -232,16 +329,26 @@ public final class MapEditorDocument {
         historyBytes = 0;
     }
 
+    private void replaceBacking(CartographyReadLease replacement) {
+        var previous = backing;
+        backing = replacement;
+        recordRelease(previous.retire());
+    }
+
+    private void updateCartographyDirty() {
+        cartographyDirty = !Objects.equals(draft.cartography(), cleanState.cartography());
+    }
+
     private void updateDirty() {
-        dirty = !draft.snapshot().equals(cleanState);
+        dirty = cartographyDirty || !draft.snapshot().withCartography(cleanState.cartography()).equals(cleanState);
     }
 
     private HistoryEntry retain(MapDraftState state, String author, long bytes) {
-        return new HistoryEntry(state, author, bytes, nextHistorySequence++, cartographyHistory.retain(state.cartography()));
+        return new HistoryEntry(state, author, bytes, nextHistorySequence++, cartographyHistory.retain(state.cartography()), backing.retain());
     }
 
     private CartographySnapshot retain(CartographyDefinition definition) {
-        return new CartographySnapshot(cartographyHistory.retain(definition), nextHistorySequence++);
+        return new CartographySnapshot(cartographyHistory.retain(definition), backing.retain(), nextHistorySequence++);
     }
 
     private <T extends RetainedHistory> void push(Deque<T> history, T entry) {
@@ -252,6 +359,7 @@ public final class MapEditorDocument {
     private void release(RetainedHistory entry) {
         historyBytes -= entry.bytes();
         entry.cartography().close();
+        recordRelease(entry.backing().retire());
     }
 
     private void clearHistory(Deque<? extends RetainedHistory> history) {

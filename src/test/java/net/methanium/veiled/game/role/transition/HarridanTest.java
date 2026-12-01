@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.transition;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -90,10 +91,10 @@ class HarridanTest {
         GameSession session = TestSessionFactory.create(5);
         for (int index = 0; index < session.players().size(); index++) {
             var player = session.players().get(index);
-            player.setRole(new RoleInstance(RoleRegistry.get(index == 0 ? "harridan" : "washerwoman")));
+            PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get(index == 0 ? "harridan" : "washerwoman")));
             if (index == 0) {
-                player.abilities().add(new AbilityInstance(AbilityRegistry.get("vote_curse")));
-                player.abilities().add(new AbilityInstance(AbilityRegistry.get("vote_curse_trigger")));
+                PlayerTestAccess.addAbility(player, new AbilityInstance(AbilityRegistry.get("vote_curse")));
+                PlayerTestAccess.addAbility(player, new AbilityInstance(AbilityRegistry.get("vote_curse_trigger")));
             }
         }
         return session;

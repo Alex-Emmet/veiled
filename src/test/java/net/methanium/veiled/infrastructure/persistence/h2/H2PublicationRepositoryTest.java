@@ -5,11 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
 import java.util.Optional;
@@ -364,19 +361,9 @@ final class H2PublicationRepositoryTest {
 
     private static Attempt publishWithFailure(H2SourceDatabase db, Intent intent, String failAfter) throws SQLException {
         var connection = db.acquire(true);
-        var failed = (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
-            (proxy, method, arguments) -> {
-                try {
-                    var result = method.invoke(connection, arguments);
-                    if (method.getName().equals(failAfter)) throw new SQLException("Injected failure after " + failAfter);
-                    return result;
-                } catch (InvocationTargetException failure) {
-                    throw failure.getCause();
-                }
-            });
         try {
             var receipts = db.read(tx -> PublicationRows.artifacts(tx, intent));
-            return H2PublicationRepository.commit(failed, intent, receipts);
+            return H2PublicationRepository.commit(H2PathSourceRepositoryTest.failAfter(connection, failAfter), intent, receipts);
         } finally {
             db.release(true);
         }

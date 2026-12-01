@@ -81,6 +81,7 @@ class MapEditorActionCodecTest {
             new MapEditorAction.SetVerticalBounds(-64, 319), new MapEditorAction.InspectAcoustic(),
             new MapEditorAction.SetDisplayName("Test village"),
              new MapEditorAction.SetGameDefault("morningTicks", "500"), new MapEditorAction.Clear(house),
+             new MapEditorAction.MoveMapPage("base", 70),
              new MapEditorAction.EditPageWindow("base", new MapPageWindow(-32, 16, 512, 480), false),
              new MapEditorAction.PaintMapTerrain("base", List.of(new PixelSpan(0, 0, 32, 0xFFFFFFFF))),
              new MapEditorAction.StartWorldBrush("base", 0xFF493426, 3, false, false, Integer.MIN_VALUE, Integer.MAX_VALUE, CartographyPaintSource.MANUAL),
@@ -100,6 +101,15 @@ class MapEditorActionCodecTest {
                 }
             });
         }
+    }
+
+    @Test
+    void rejectsNegativePageDestination() {
+        withPacketBuffer(buffer -> {
+            var action = new MapEditorActionPayload(UUID.randomUUID(), 27, new MapEditorAction.MoveMapPage("base", -1));
+            MapEditorActionPayload.CODEC.encode(buffer, action);
+            assertThrows(IllegalArgumentException.class, () -> MapEditorActionPayload.CODEC.decode(buffer));
+        });
     }
 
     @Test

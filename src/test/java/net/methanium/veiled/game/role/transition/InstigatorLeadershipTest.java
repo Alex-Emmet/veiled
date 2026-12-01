@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.transition;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -18,8 +19,8 @@ class InstigatorLeadershipTest {
         var session = TestSessionFactory.create(2);
         var first = session.players().get(0);
         var second = session.players().get(1);
-        first.setRole(new RoleInstance(RoleRegistry.get("imp")));
-        second.setRole(new RoleInstance(RoleRegistry.get("greater_imp")));
+        PlayerTestAccess.setRole(first, new RoleInstance(RoleRegistry.get("imp")));
+        PlayerTestAccess.setRole(second, new RoleInstance(RoleRegistry.get("greater_imp")));
         assertEquals(first.id(), InstigatorLeadership.startingLeader(session).orElseThrow().id());
         assertTrue(InstigatorLeadership.isStartingLeader(session, first.id()));
         assertFalse(InstigatorLeadership.isStartingLeader(session, second.id()));

@@ -23,22 +23,32 @@ class CartographyValidatorTest {
         assertTrue(validator.validate(CartographyFixtures.book()).valid());
         assertFalse(has(CartographyFixtures.book(), "unreachable"));
     }
-    @Test void everyCollectionLimitRejectsTheNextValue() {
+    @Test void authoredCollectionsCanExceedHistoricalFormatLimits() {
         var page = CartographyFixtures.page("base");
-        var pages = IntStream.rangeClosed(0, CartographyLimits.PAGES).mapToObj(i -> CartographyFixtures.page("page_" + i)).toList();
-        assertTrue(has(new CartographyDefinition("page_0", false, CartographyDefinition.PageFallback.BASE_PAGE, pages), "pages"));
-        var elements = IntStream.rangeClosed(0, CartographyLimits.ELEMENTS).<MapElement>mapToObj(i -> new MapElement.Label("element_" + i, new MapPoint(1, 1), "Label", 0xFF000000)).toList();
-        assertTrue(has(withPage(CartographyEdits.elements(page, elements)), "elements"));
-        assertThrows(IllegalArgumentException.class, () -> new PixelSpan(8192, 0, 1, 0xFF000000));
+        var pages = IntStream.rangeClosed(0, CartographyLimits.PAGES)
+            .mapToObj(index -> CartographyFixtures.page("page_" + index)).toList();
+        var book = new CartographyDefinition("page_0", false, CartographyDefinition.PageFallback.BASE_PAGE, pages);
+        assertTrue(validator.validate(book).valid());
+
+        var elements = IntStream.rangeClosed(0, CartographyLimits.ELEMENTS).<MapElement>mapToObj(index ->
+            new MapElement.Label("element_" + index, new MapPoint(1, 1), "Label", 0xFF000000)).toList();
+        assertTrue(validator.validate(withPage(CartographyEdits.elements(page, elements))).valid());
+
+        var hotspots = IntStream.rangeClosed(0, CartographyLimits.HOTSPOTS).mapToObj(index -> new MapHotspot(
+            "stairs_" + index, "Stairs", CartographyFixtures.polygon(), 0, new MapHotspotAction.OpenPage("base", new MapPoint(10, 10)))).toList();
+        assertTrue(validator.validate(withPage(CartographyEdits.hotspots(page, hotspots))).valid());
+
+        var regions = IntStream.rangeClosed(0, CartographyLimits.WORLD_REGIONS).mapToObj(index ->
+            new MapWorldRegion("region_" + index, index, 0, 0, index + 1, 1, 1, 0)).toList();
+        assertTrue(validator.validate(withPage(CartographyEdits.regions(page, regions))).valid());
+    }
+
+    @Test void rasterCoordinatesAndPolygonVertexCountsRemainBounded() {
+        assertThrows(IllegalArgumentException.class, () -> new PixelSpan(CartographyLimits.PAGE_DIMENSION, 0, 1, 0xFF000000));
         var polygon = IntStream.rangeClosed(0, CartographyLimits.POLYGON_VERTICES)
-            .mapToObj(i -> new MapPoint(100 + 20 * Math.cos(i), 100 + 20 * Math.sin(i))).toList();
+            .mapToObj(index -> new MapPoint(100 + 20 * Math.cos(index), 100 + 20 * Math.sin(index))).toList();
         assertFalse(CartographyValidator.validHotspot(new MapHotspot("stairs", "Stairs", polygon, 0,
             new MapHotspotAction.OpenPage("base", new MapPoint(10, 10)))));
-        var hotspots = IntStream.rangeClosed(0, CartographyLimits.HOTSPOTS).mapToObj(i -> new MapHotspot("stairs_" + i, "Stairs",
-            CartographyFixtures.polygon(), 0, new MapHotspotAction.OpenPage("base", new MapPoint(10, 10)))).toList();
-        assertTrue(has(withPage(CartographyEdits.hotspots(page, hotspots)), "hotspots"));
-        var regions = IntStream.rangeClosed(0, CartographyLimits.WORLD_REGIONS).mapToObj(i -> new MapWorldRegion("region_" + i, i, 0, 0, i + 1, 1, 1, 0)).toList();
-        assertTrue(has(withPage(CartographyEdits.regions(page, regions)), "regions"));
     }
     @Test void namesDimensionsLabelsAndCoordinatesAreBounded() {
         var page = CartographyFixtures.page("base");

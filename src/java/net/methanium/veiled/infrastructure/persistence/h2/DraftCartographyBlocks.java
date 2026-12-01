@@ -4,6 +4,7 @@ import static net.methanium.veiled.infrastructure.persistence.h2.DraftCartograph
 import static net.methanium.veiled.infrastructure.persistence.h2.DraftCartographyIndex.*;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.AbstractList;
@@ -19,6 +20,8 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyPages;
+import net.methanium.veiled.map.cartography.model.CartographyPageSection;
 import net.methanium.veiled.map.cartography.model.CartographyRows;
 import net.methanium.veiled.map.cartography.model.MapDrawing;
 import net.methanium.veiled.map.cartography.model.MapElement;
@@ -27,99 +30,152 @@ import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.model.MapWorldRegion;
 import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
+import net.methanium.veiled.map.cartography.raster.TileAddress;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 import net.methanium.veiled.network.codec.cartography.CartographyFrameStore;
 
 final class DraftCartographyBlocks {
-    record Page(String id, String index) {
+    record Page(String id, String index, int layout) {
         Page {
-            if (!CartographyValidator.validId(id) || !validDigest(index)) throw new IllegalArgumentException("Invalid cartography page index");
+            if (!CartographyValidator.validId(id) || !validDigest(index) || layout != HISTORICAL && layout != SPARSE) throw new IllegalArgumentException("Invalid cartography page index");
         }
     }
 
     private record Source(Block block, DraftCartographySpool.Slice slice, Header header) {}
+    private record PageData(Page page, List<Source> sources) {}
     private record RasterSummary(int mask, int bytes) {}
 
     private DraftCartographyBlocks() {}
 
-    static List<MapPage> open(Connection connection, UUID map, List<Page> pages) throws SQLException, IOException {
+    record Opened(List<MapPage> pages, Runnable close) {}
+
+    static Opened open(Connection connection, UUID map, List<Page> pages) throws SQLException, IOException {
         var store = new CartographyFrameStore();
         var spool = new DraftCartographySpool(store);
-        boolean opened = false;
         try {
-            var result = new ArrayList<MapPage>(pages.size());
+            var sources = new ArrayList<PageData>(pages.size());
+            var ordinals = new HashMap<String, Integer>();
+            long[] weights = new long[pages.size() + 1];
             for (var page : pages) {
-                var blocks = DraftCartographyIndex.open(connection, map, page.id(), loaded -> {
+                var blocks = DraftCartographyIndex.open(connection, map, page.id(), page.layout(), loaded -> {
                     var block = loaded.block();
-                    if (block.kind() == HEADER) return new Source(block, null, header(loaded.payload()));
-                    return new Source(block, spool.slice(loaded.payload()), null);
+                    var slice = spool.slice(loaded.payload());
+                    return new Source(block, slice, block.kind() == HEADER ? header(loaded.payload()) : null);
                 });
-                if (blocks.isEmpty() || !page.index().equals(digest(blocks.stream().map(Source::block).toList()))) {
+                if (blocks.isEmpty() || !page.index().equals(digest(blocks.stream().map(Source::block).toList(), page.layout()))) {
                     throw new IOException("Cartography page index does not match the draft root");
                 }
                 var header = blocks.getFirst().header();
-                if (header == null || !page.id().equals(header.id())) throw new IOException("Missing cartography page header " + page.id());
-                var raster = new RasterTiles(blocks, spool);
-                var elements = overlay(blocks, spool, ELEMENTS, CartographyLimits.ELEMENTS, MapElement::id);
-                var hotspots = overlay(blocks, spool, HOTSPOTS, CartographyLimits.HOTSPOTS, MapHotspot::id);
-                var regions = overlay(blocks, spool, REGIONS, CartographyLimits.WORLD_REGIONS, MapWorldRegion::id);
-                result.add(new MapPage(header.id(), header.name(), header.width(), header.height(), header.projection(),
-                    new MapDrawing(raster.layer(), elements), hotspots, regions));
+                int ordinal = sources.size();
+                if (header == null || !page.id().equals(header.id()) || ordinals.put(page.id(), ordinal) != null)
+                    throw new IOException("Invalid cartography page header " + page.id());
+
+                long bytes = 1024;
+                for (var block : blocks) {
+                    bytes = Math.addExact(bytes, block.block().bytes() + 512L * block.block().count());
+                }
+                weights[ordinal + 1] = Math.addExact(weights[ordinal], bytes);
+                sources.add(new PageData(page, blocks));
             }
-            opened = true;
-            return result;
-        } finally {
-            if (!opened) store.close();
+            var directory = new CartographyPageSection.PageSource() {
+                @Override public MapPage page(int ordinal) {
+                    var entry = sources.get(ordinal);
+                    long offset = entry.sources().getFirst().slice().offset();
+                    return store.cached(offset, 1024, () -> {
+                        try { return List.of(decodePage(entry, spool)); }
+                        catch (IOException failure) { throw new UncheckedIOException(failure); }
+                    }).getFirst();
+                }
+
+                @Override public long admissionBytes(int first, int count) {
+                    return weights[first + count] - weights[first];
+                }
+            };
+            var indexed = CartographyPages.indexed(sources.size(), directory, id -> ordinals.getOrDefault(id, -1));
+            return new Opened(indexed, store::close);
+        } catch (SQLException | IOException | RuntimeException | Error failure) {
+            net.methanium.veiled.server.lifecycle.DetachedStorageDrain.releaseAfterRetrying(
+                "unopened draft cartography " + map, java.util.concurrent.CompletableFuture.completedFuture(null), store);
+            throw failure;
         }
     }
 
+    private static MapPage decodePage(PageData entry, DraftCartographySpool spool) throws IOException {
+        var blocks = entry.sources();
+        var header = blocks.getFirst().header();
+        var raster = new RasterTiles(blocks, spool);
+        boolean historical = entry.page().layout() == HISTORICAL;
+        var elements = overlay(blocks, spool, ELEMENTS, historical ? CartographyLimits.ELEMENTS : Integer.MAX_VALUE, MapElement::id);
+        var hotspots = overlay(blocks, spool, HOTSPOTS, historical ? CartographyLimits.HOTSPOTS : Integer.MAX_VALUE, MapHotspot::id);
+        var regions = overlay(blocks, spool, REGIONS, historical ? CartographyLimits.WORLD_REGIONS : Integer.MAX_VALUE, MapWorldRegion::id);
+        return new MapPage(header.id(), header.name(), header.width(), header.height(), header.projection(),
+            new MapDrawing(raster.layer(), elements), hotspots, regions);
+    }
+
     static List<Page> checkpoint(Connection connection, UUID map, CartographyDefinition book,
-            CartographyDefinition previous, List<Page> priorIndex) throws SQLException, IOException {
+            CartographyDefinition previous, List<Page> priorIndex, boolean persist, int layout) throws SQLException, IOException {
         var indexes = new HashMap<String, Page>();
         for (var page : priorIndex) indexes.put(page.id(), page);
         var retained = new HashSet<String>();
         var result = new ArrayList<Page>();
         if (book != null) {
-            for (var page : book.pages()) {
-                retained.add(page.id());
-                var prior = indexes.get(page.id());
-                var old = previous == null || prior == null ? null : previous.page(page.id());
-                if (old == page) {
-                    result.add(prior);
-                    continue;
+            var changed = previous == null ? null : book.indexedPages().changedOrdinals(previous.indexedPages()).orElse(null);
+            if (changed != null && priorIndex.size() == book.pages().size()) {
+                result.addAll(priorIndex);
+                for (int ordinal : changed) {
+                    result.set(ordinal, checkpointPage(connection, map, book.pages().get(ordinal),
+                        previous.pages().get(ordinal), priorIndex.get(ordinal), persist, layout));
                 }
-
-                var before = prior == null ? Map.<Integer, Block>of() : entries(connection, map, page.id());
-                if (prior != null && !prior.index().equals(digest(before.values()))) {
-                    throw new IOException("Stored cartography page index differs from the previous draft");
+                retained.addAll(indexes.keySet());
+            } else {
+                for (var page : book.pages()) {
+                    retained.add(page.id());
+                    var prior = indexes.get(page.id());
+                    var old = previous == null || prior == null ? null : previous.page(page.id());
+                    result.add(checkpointPage(connection, map, page, old, prior, persist, layout));
                 }
-                var next = new TreeMap<Integer, Block>();
-                next.put(HEADER, store(connection, map, HEADER, header(page), 1, 0, 0));
-                raster(connection, map, before, next, page.drawing().pixels(), old == null ? null : old.drawing().pixels());
-                overlay(connection, map, before, next, ELEMENTS, page.drawing().elements(),
-                    old == null ? null : old.drawing().elements());
-                overlay(connection, map, before, next, HOTSPOTS, page.hotspots(), old == null ? null : old.hotspots());
-                overlay(connection, map, before, next, REGIONS, page.worldRegions(), old == null ? null : old.worldRegions());
-                replace(connection, map, page.id(), before, next);
-                result.add(new Page(page.id(), digest(next.values())));
             }
         }
-        prune(connection, map, retained, indexes.keySet());
+        if (persist) prune(connection, map, retained, indexes.keySet());
         return result;
     }
 
-    private static void raster(Connection connection, UUID map, Map<Integer, Block> before, Map<Integer, Block> next,
-            PixelLayer current, PixelLayer previous) throws SQLException, IOException {
+    private static Page checkpointPage(Connection connection, UUID map, MapPage page, MapPage old, Page prior,
+            boolean persist, int layout) throws SQLException, IOException {
+        if (old == page) return prior;
+        int previousLayout = prior == null ? layout : prior.layout();
+        var before = prior == null ? Map.<Slot, Block>of() : entries(connection, map, page.id(), previousLayout);
+        if (prior != null && !prior.index().equals(digest(before.values(), previousLayout))) {
+            throw new IOException("Stored cartography page index differs from the previous draft");
+        }
+        var next = new TreeMap<Slot, Block>();
+        var header = slot(HEADER, 0);
+        next.put(header, store(connection, map, header, header(page), 1, 0, 0, persist));
+        raster(connection, map, before, next, page.drawing().pixels(), old == null ? null : old.drawing().pixels(), persist);
+        overlay(connection, map, before, next, ELEMENTS, page.drawing().elements(),
+            old == null ? null : old.drawing().elements(), persist);
+        overlay(connection, map, before, next, HOTSPOTS, page.hotspots(), old == null ? null : old.hotspots(), persist);
+        overlay(connection, map, before, next, REGIONS, page.worldRegions(), old == null ? null : old.worldRegions(), persist);
+        if (persist) replace(connection, map, page.id(), before, next, previousLayout, layout);
+        return new Page(page.id(), digest(next.values(), layout), layout);
+    }
+
+    private static void raster(Connection connection, UUID map, Map<Slot, Block> before, Map<Slot, Block> next,
+            PixelLayer current, PixelLayer previous, boolean persist) throws SQLException, IOException {
         if (previous == null) {
-            var stripes = new TreeMap<Integer, List<PixelTile>>();
+            var tiles = new ArrayList<PixelTile>(STRIPE_TILES);
+            Slot currentSlot = null;
             for (var tile : current.tiles()) {
-                stripes.computeIfAbsent(rasterSlot(tile), ignored -> new ArrayList<>()).add(tile);
+                var slot = rasterSlot(tile);
+                if (currentSlot != null && !currentSlot.equals(slot)) {
+                    next.put(currentSlot, storeStripe(connection, map, currentSlot, tiles, persist));
+                    tiles.clear();
+                }
+                currentSlot = slot;
+                tiles.add(tile);
             }
-            for (var stripe : stripes.entrySet()) {
-                var block = storeStripe(connection, map, stripe.getKey(), stripe.getValue());
-                next.put(block.slot(), block);
-            }
+            if (currentSlot != null) next.put(currentSlot, storeStripe(connection, map, currentSlot, tiles, persist));
             return;
         }
 
@@ -128,30 +184,29 @@ final class DraftCartographyBlocks {
         }
         if (current == previous) return;
 
-        var changed = new HashSet<Integer>();
+        var changed = new HashSet<Slot>();
         for (var tile : current.difference(previous).tiles()) changed.add(rasterSlot(tile));
-        for (int slot : changed) {
-            int stripe = slot - slot(RASTER.type(), 0);
-            int row = stripe / STRIPES_PER_ROW;
-            int start = stripe % STRIPES_PER_ROW * STRIPE_TILES;
+        for (var slot : changed) {
+            int row = Math.toIntExact(slot.row());
+            int start = Math.toIntExact(Math.multiplyExact(slot.column(), STRIPE_TILES));
             var tiles = new ArrayList<PixelTile>(STRIPE_TILES);
             for (int x = start; x < start + STRIPE_TILES; x++) {
                 var tile = current.tile(x, row);
                 if (tile != null) tiles.add(tile);
             }
             if (tiles.isEmpty()) next.remove(slot);
-            else next.put(slot, storeStripe(connection, map, slot, tiles));
+            else next.put(slot, storeStripe(connection, map, slot, tiles, persist));
         }
     }
 
-    private static int rasterSlot(PixelTile tile) {
-        return slot(RASTER.type(), tile.tileY() * STRIPES_PER_ROW + tile.tileX() / STRIPE_TILES);
+    private static Slot rasterSlot(PixelTile tile) {
+        return new Slot(RASTER.type(), tile.tileY(), tile.tileX() / STRIPE_TILES);
     }
 
-    private static Block storeStripe(Connection connection, UUID map, int slot, List<PixelTile> tiles)
+    private static Block storeStripe(Connection connection, UUID map, Slot slot, List<PixelTile> tiles, boolean persist)
             throws SQLException, IOException {
         var summary = summarize(tiles);
-        return store(connection, map, slot, RASTER.encode(tiles), tiles.size(), summary.mask(), summary.bytes());
+        return store(connection, map, slot, RASTER.encode(tiles), tiles.size(), summary.mask(), summary.bytes(), persist);
     }
 
     private static RasterSummary summarize(List<PixelTile> tiles) {
@@ -164,8 +219,8 @@ final class DraftCartographyBlocks {
         return new RasterSummary(mask, bytes);
     }
 
-    private static <T> void overlay(Connection connection, UUID map, Map<Integer, Block> before, Map<Integer, Block> next,
-            Rows<T> codec, List<T> current, List<T> previous) throws SQLException, IOException {
+    private static <T> void overlay(Connection connection, UUID map, Map<Slot, Block> before, Map<Slot, Block> next,
+            Rows<T> codec, List<T> current, List<T> previous, boolean persist) throws SQLException, IOException {
         var retained = new IdentityHashMap<List<T>, Block>();
         if (previous != null) {
             var blocks = CartographyRows.freeze(previous).storageBlocks();
@@ -178,10 +233,10 @@ final class DraftCartographyBlocks {
 
         var blocks = CartographyRows.freeze(current).storageBlocks();
         for (int ordinal = 0; ordinal < blocks.size(); ordinal++) {
-            int slot = slot(codec.type(), ordinal);
+            var slot = slot(codec.type(), ordinal);
             var rows = blocks.get(ordinal);
             var reused = retained.get(rows);
-            var block = reused == null ? store(connection, map, slot, codec.encode(rows), rows.size(), 0, 0) : reused.at(slot);
+            var block = reused == null ? store(connection, map, slot, codec.encode(rows), rows.size(), 0, 0, persist) : reused.at(slot);
             next.put(slot, block);
         }
     }
@@ -193,8 +248,8 @@ final class DraftCartographyBlocks {
         for (var item : source) {
             var block = item.block();
             if (block.kind() != codec.type()) continue;
+            if (block.slot().row() != blocks.size() || block.count() > maximum - count) throw new IOException("Invalid cartography overlay order");
             count += block.count();
-            if (block.ordinal() != blocks.size() || count > maximum) throw new IOException("Invalid cartography overlay order");
             blocks.add(spool.rows(item.slice(), block.count(), codec, rows -> true));
         }
         return CartographyRows.fromStorageBlocks(blocks, identity);
@@ -205,7 +260,6 @@ final class DraftCartographyBlocks {
 
         private final List<Stripe> stripes;
         private final int[] stripeStarts;
-        private final int[] rowStarts = new int[TILE_SIDE + 1];
         private final long bytes;
 
         private RasterTiles(List<Source> blocks, DraftCartographySpool spool) {
@@ -214,21 +268,19 @@ final class DraftCartographyBlocks {
             for (var entry : blocks) {
                 var block = entry.block();
                 if (block.kind() != RASTER.type()) continue;
-                rowStarts[block.ordinal() / STRIPES_PER_ROW + 1] += block.count();
-                encoded += block.tileBytes();
+                encoded = Math.addExact(encoded, block.tileBytes());
                 var tiles = spool.rows(entry.slice(), block.count(), RASTER, rows -> validStripe(block, rows));
                 stripes.add(new Stripe(block, tiles));
             }
             stripeStarts = new int[stripes.size() + 1];
             for (int ordinal = 0; ordinal < stripes.size(); ordinal++) {
-                stripeStarts[ordinal + 1] = stripeStarts[ordinal] + stripes.get(ordinal).block().count();
+                stripeStarts[ordinal + 1] = Math.addExact(stripeStarts[ordinal], stripes.get(ordinal).block().count());
             }
-            for (int row = 1; row < rowStarts.length; row++) rowStarts[row] += rowStarts[row - 1];
             bytes = encoded;
         }
 
         PixelLayer layer() {
-            return PixelLayer.indexed(this, rowStarts, this::key, bytes);
+            return PixelLayer.indexed(this, this::key, bytes, null);
         }
 
         @Override
@@ -248,18 +300,19 @@ final class DraftCartographyBlocks {
             return match < 0 ? -match - 2 : match;
         }
 
-        private int key(int index) {
+        private TileAddress key(int index) {
             int stripe = stripe(index);
             var block = stripes.get(stripe).block();
             int mask = block.mask();
             for (int skip = index - stripeStarts[stripe]; skip > 0; skip--) mask &= mask - 1;
-            return block.ordinal() * STRIPE_TILES + Integer.numberOfTrailingZeros(mask);
+            return new TileAddress(Math.addExact(Math.multiplyExact(block.slot().column(), STRIPE_TILES),
+                Integer.numberOfTrailingZeros(mask)), block.slot().row());
         }
 
         private static boolean validStripe(Block block, List<PixelTile> tiles) {
             var summary = summarize(tiles);
             return summary.mask() == block.mask() && summary.bytes() == block.tileBytes()
-                && tiles.stream().allMatch(tile -> rasterSlot(tile) == block.slot());
+                && tiles.stream().allMatch(tile -> rasterSlot(tile).equals(block.slot()));
         }
     }
 }

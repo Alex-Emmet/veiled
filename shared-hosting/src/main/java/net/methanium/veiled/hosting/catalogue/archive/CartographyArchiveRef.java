@@ -11,7 +11,9 @@ public record CartographyArchiveRef(int format, long bytes, String sha256) {
     public static final int MAP_SCHEMA = 12;
     public static final int MAGIC = 0x56434150;
     public static final int LEGACY_FORMAT = 1;
-    public static final int FORMAT = 2;
+    public static final int INDEXED_FORMAT = 2;
+    public static final int SPARSE_FORMAT = 3;
+    public static final int FORMAT = SPARSE_FORMAT;
     public static final String FIELD = "cartographyArchive";
     private static final String DIRECTORY = "cartography/";
 
@@ -21,7 +23,7 @@ public record CartographyArchiveRef(int format, long bytes, String sha256) {
     }
 
     public static boolean supports(int format) {
-        return format == LEGACY_FORMAT || format == FORMAT;
+        return format == LEGACY_FORMAT || format == INDEXED_FORMAT || format == SPARSE_FORMAT;
     }
 
     public static int encodedFormat(Path path) throws IOException {

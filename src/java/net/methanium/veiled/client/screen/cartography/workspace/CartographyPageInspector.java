@@ -126,7 +126,7 @@ final class CartographyPageInspector {
         int pageIndex = ui.pageIndex(page);
         if (pageIndex > 0) ui.action("screen.veiled.cartography.page_earlier",
             () -> ui.submit(new MapEditorAction.MoveMapPage(page.id(), pageIndex - 1)));
-        if (pageIndex + 1 < ui.definition().pages().size()) ui.action("screen.veiled.cartography.page_later",
+        if (pageIndex + 1 < ui.pageCount()) ui.action("screen.veiled.cartography.page_later",
             () -> ui.submit(new MapEditorAction.MoveMapPage(page.id(), pageIndex + 1)));
         ui.action("screen.veiled.cartography.copy_drawing", ui::startCopy);
         ui.action("screen.veiled.cartography.remove_page", () -> ui.removePage(page));

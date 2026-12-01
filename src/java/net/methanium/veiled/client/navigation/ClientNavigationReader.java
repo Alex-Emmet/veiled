@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.navigation;
 
+import java.io.Closeable;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;
@@ -10,9 +11,9 @@ final class ClientNavigationReader {
     private final ClientNavigationRetirement.CleanupReceipt cleanup;
     private boolean retiring;
 
-    ClientNavigationReader(PagedNavigationFile file) {
+    ClientNavigationReader(PagedNavigationFile file, Closeable owned) {
         this.file = file;
-        reads = new NavigationWorkLeases(file::close);
+        reads = new NavigationWorkLeases(owned::close);
         cleanup = new ClientNavigationRetirement.CleanupReceipt("Navigation reader", reads::retire);
     }
 

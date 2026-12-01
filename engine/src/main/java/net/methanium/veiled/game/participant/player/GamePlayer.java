@@ -3,12 +3,15 @@ package net.methanium.veiled.game.participant.player;
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.knowledge.information.delivery.PlayerKnowledge;
 import net.methanium.veiled.game.content.role.definition.RoleInstance;
+import net.methanium.veiled.game.content.role.definition.Team;
 import net.methanium.veiled.game.mechanics.status.StatusInstance;
 import net.methanium.veiled.game.mechanics.status.StatusService.PlayerStatuses;
 
@@ -24,10 +27,11 @@ public final class GamePlayer {
     private boolean connected = true;
 
     private RoleInstance role;
-    private net.methanium.veiled.game.content.role.definition.Team teamOverride;
+    private Team teamOverride;
 
     private final List<AbilityInstance> abilities =
         new ArrayList<>();
+    private final List<AbilityInstance> abilityView = Collections.unmodifiableList(abilities);
 
     private final PlayerKnowledge knowledge =
         new PlayerKnowledge();
@@ -86,17 +90,9 @@ public final class GamePlayer {
     public RoleInstance role() {
         return role;
     }
-    public net.methanium.veiled.game.content.role.definition.Team effectiveTeam() { return teamOverride == null ? role.definition().team() : teamOverride; }
-    public void setTeamOverride(net.methanium.veiled.game.content.role.definition.Team team) { teamOverride = team; }
-    public net.methanium.veiled.game.content.role.definition.Team teamOverride() { return teamOverride; }
-
-    public void setRole(RoleInstance role) {
-        this.role = role;
-    }
-
-    public List<AbilityInstance> abilities() {
-        return abilities;
-    }
+    public Team effectiveTeam() { return teamOverride == null ? role.definition().team() : teamOverride; }
+    public Team teamOverride() { return teamOverride; }
+    public List<AbilityInstance> abilities() { return abilityView; }
 
     public PlayerKnowledge knowledge() {
         return knowledge;
@@ -128,6 +124,45 @@ public final class GamePlayer {
 
     public int roleGeneration() { return roleGeneration; }
 
-    public int nextRoleGeneration() { return ++roleGeneration; }
+    public static final class RoleMutation {
+        private RoleMutation() {}
+
+        public static void initialize(GamePlayer player, RoleInstance role, Team team, List<AbilityInstance> newAbilities) {
+            var prepared = List.copyOf(newAbilities);
+            player.role = Objects.requireNonNull(role);
+            player.teamOverride = team;
+            player.abilities.addAll(prepared);
+        }
+
+        public static void install(GamePlayer player, int expectedGeneration, RoleInstance role, Team team,
+                List<AbilityInstance> replacement) {
+            if (player.roleGeneration != expectedGeneration) throw new IllegalStateException("Role generation changed");
+            var checkedRole = Objects.requireNonNull(role);
+            var checkedAbilities = List.copyOf(replacement);
+            int nextGeneration = Math.incrementExact(expectedGeneration);
+
+            player.role = checkedRole;
+            player.teamOverride = team;
+            player.abilities.clear();
+            player.abilities.addAll(checkedAbilities);
+            player.roleGeneration = nextGeneration;
+        }
+
+        public static void refreshApparentAbilities(GamePlayer player, List<AbilityInstance> replacement) {
+            var prepared = List.copyOf(replacement);
+            player.abilities.clear();
+            player.abilities.addAll(prepared);
+        }
+
+        public static void grant(GamePlayer player, AbilityInstance ability) {
+            player.abilities.add(Objects.requireNonNull(ability));
+        }
+
+        public static void revoke(GamePlayer player, UUID ability) {
+            player.abilities.removeIf(value -> value.instanceId().equals(ability));
+        }
+
+        public static void changeTeam(GamePlayer player, Team team) { player.teamOverride = team; }
+    }
 
 }

@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.content;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -59,7 +60,7 @@ class ProposedRoleCompletionTest {
         SessionTestAccess.beginLaterNight(session, 0);
         var actor = session.players().getFirst();
         var original = session.newAbilityInstance(actor, session.content().ability("monk_protect"));
-        actor.abilities().add(original);
+        PlayerTestAccess.addAbility(actor, original);
         var triggers = new java.util.HashSet<AbilityTrigger>();
         var stages = new java.util.HashSet<ResolutionStep>();
         for (int attempt = 0; attempt < 80; attempt++) {
@@ -135,7 +136,7 @@ class ProposedRoleCompletionTest {
         for (String role : List.of("goon", "goon_burdener")) {
             for (Team team : Team.values()) {
                 var session = session(role, "dreamer", "imp", "soldier");
-                session.players().getFirst().setTeamOverride(team);
+                PlayerTestAccess.setTeamOverride(session.players().getFirst(), team);
                 var result = resolve(session, 1, "dreamer_info", target(session, 0));
                 assertTrue(result.successful());
                 var reading = result.effects().observations().getFirst();
@@ -290,9 +291,9 @@ class ProposedRoleCompletionTest {
             mummer.role().setFunctionalDefinition(session.content().role(copied));
             mummer.role().setApparentDefinition(session.content().role(copied));
             session.content().role(copied).setupHook().initialSetup(session, mummer, mummer.role());
-            mummer.abilities().clear();
+            PlayerTestAccess.clearAbilities(mummer);
             for (String id : session.content().role(copied).abilityIds())
-                mummer.abilities().add(session.newAbilityInstance(mummer, session.content().ability(id)));
+                PlayerTestAccess.addAbility(mummer, session.newAbilityInstance(mummer, session.content().ability(id)));
             if (!copied.equals("mayor"))
                 session.applyAbilityResolutions(List.of(trigger(session, 0, copied + "_setup", new GameEvent.GameStarted())));
             assertEquals("mummer", mummer.role().definition().id());

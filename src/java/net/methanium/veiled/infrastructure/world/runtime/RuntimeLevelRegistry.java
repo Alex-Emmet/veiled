@@ -177,8 +177,10 @@ final class RuntimeLevelRegistry {
             return;
         }
         net.methanium.veiled.map.runtime.EditorWorldMutationTracker.protect(level);
-        try { level.save(null, true, false); }
-        catch (RuntimeException | Error failure) {
+        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_SNAPSHOT_FLUSH)) {
+            level.save(null, true, false);
+        } catch (RuntimeException | Error failure) {
             net.methanium.veiled.map.runtime.EditorWorldMutationTracker.unprotect(level);
             throw failure;
         }
@@ -201,8 +203,11 @@ final class RuntimeLevelRegistry {
             RuntimeServerThread.require(server);
             RuntimeLevel runtime = requireRuntime(id);
             if (sourceSnapshots.containsKey(runtime.level())) throw new IllegalStateException("Runtime is being copied: " + id);
-            runtime.level().save(null, true, false);
-            runtime.storage().saveDataTag(server.getWorldData());
+            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                    net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_EXPLICIT_SAVE)) {
+                runtime.level().save(null, true, false);
+                runtime.storage().saveDataTag(server.getWorldData());
+            }
         } catch (Throwable failure) {
             if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
             if (failure instanceof Error error) throw error;

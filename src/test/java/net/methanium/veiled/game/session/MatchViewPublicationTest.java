@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.session;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.SessionTestAccess;
@@ -59,7 +60,7 @@ class MatchViewPublicationTest {
         var session = TestSessionFactory.createConfiguredRoles("assassin", "imp", "saint");
         var actor = session.players().getFirst();
         var ability = new AbilityInstance(AbilityRegistry.get("assassin_kill"));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         SessionTestAccess.beginLaterNight(session, 0);
         var host = (EngineTestHost) session.host();
         host.publications.clear();
@@ -83,7 +84,7 @@ class MatchViewPublicationTest {
     void publicImmediateConsequencesCoalesceIntoOnePublication() {
         var session = TestSessionFactory.createConfiguredRoles("slayer", "imp", "saint");
         var actor = session.players().getFirst();
-        actor.abilities().add(new AbilityInstance(AbilityRegistry.get("slayer_shot")));
+        PlayerTestAccess.addAbility(actor, new AbilityInstance(AbilityRegistry.get("slayer_shot")));
         SessionTestAccess.beginFreeDay(session, 0);
         var host = (EngineTestHost) session.host();
         host.publications.clear();
@@ -99,7 +100,7 @@ class MatchViewPublicationTest {
     void splitSnapshotsRoundTripAndWaitForMatchingRevisions() {
         var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
         var viewer = session.players().getFirst();
-        viewer.abilities().add(new AbilityInstance(AbilityRegistry.get("monk_protect")));
+        PlayerTestAccess.addAbility(viewer, new AbilityInstance(AbilityRegistry.get("monk_protect")));
         SessionTestAccess.beginLaterNight(session, 0);
         session.selectAbility(viewer.id(), viewer.abilities().getFirst().instanceId(),
             new AbilityTarget.PlayerTarget(session.players().get(1).id()));

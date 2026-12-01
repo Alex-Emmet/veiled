@@ -29,46 +29,79 @@ final class DraftCartographyIndex {
             CONSTRAINT cartography_block_map FOREIGN KEY (map_id) REFERENCES public.map_catalog(map_id)
         )
         """;
-    static final String SLOT_TABLE = """
-        CREATE CACHED TABLE IF NOT EXISTS map_storage.cartography_slot (
-            map_id UUID NOT NULL,
-            page_id VARCHAR(80) NOT NULL,
-            slot INTEGER NOT NULL,
-            block_hash CHAR(64) NOT NULL,
-            byte_count INTEGER NOT NULL,
-            record_count INTEGER NOT NULL,
-            tile_mask INTEGER NOT NULL,
-            tile_bytes INTEGER NOT NULL,
-            CONSTRAINT cartography_slot_key PRIMARY KEY (map_id, page_id, slot),
-            CONSTRAINT cartography_slot_block FOREIGN KEY (map_id, block_hash)
-                REFERENCES map_storage.cartography_block(map_id, block_hash)
-        )
-        """;
+    static final String SLOT_TABLE = slotTable("cartography_slot", "slot INTEGER NOT NULL,", "slot");
+    static final String INDEXED_SLOT_TABLE = slotTable("cartography_slot_indexed", """
+        kind INTEGER NOT NULL,
+        row_index BIGINT NOT NULL,
+        column_index BIGINT NOT NULL,
+        """, "kind, row_index, column_index");
 
-    static final int TILE_SIDE = CartographyLimits.PAGE_DIMENSION / PixelTile.SIZE;
+    private static String slotTable(String table, String coordinates, String key) {
+        return """
+            CREATE CACHED TABLE IF NOT EXISTS map_storage.%1$s (
+                map_id UUID NOT NULL,
+                page_id VARCHAR(80) NOT NULL,
+                %2$s
+                block_hash CHAR(64) NOT NULL,
+                byte_count INTEGER NOT NULL,
+                record_count INTEGER NOT NULL,
+                tile_mask INTEGER NOT NULL,
+                tile_bytes INTEGER NOT NULL,
+                CONSTRAINT %1$s_key PRIMARY KEY (map_id, page_id, %3$s),
+                CONSTRAINT %1$s_block FOREIGN KEY (map_id, block_hash)
+                    REFERENCES map_storage.cartography_block(map_id, block_hash)
+            )
+            """.formatted(table, coordinates, key);
+    }
+
     static final int STRIPE_TILES = 16;
-    static final int STRIPES_PER_ROW = TILE_SIDE / STRIPE_TILES;
+    static final int HISTORICAL = 0;
+    static final int SPARSE = 1;
+    private static final int HISTORICAL_STRIPES_PER_ROW = 16;
     private static final int KIND_SHIFT = 16;
     private static final int ORDINAL_MASK = (1 << KIND_SHIFT) - 1;
     private static final Pattern HASH = Pattern.compile("[0-9a-f]{64}");
-    private static final String DESCRIPTORS = """
-        SELECT s.slot, s.block_hash, s.byte_count, s.record_count, s.tile_mask, s.tile_bytes
-        FROM map_storage.cartography_slot s WHERE s.map_id = ? AND s.page_id = ? ORDER BY s.slot
-        """;
 
-    record Block(int slot, String hash, int bytes, int count, int mask, int tileBytes) {
-        Block {
-            int kind = slot >> KIND_SHIFT;
-            int ordinal = slot & ORDINAL_MASK;
+    record Slot(int kind, long row, long column) implements Comparable<Slot> {
+        Slot {
+            if (kind < 0 || kind > 4 || row < 0 || column < 0 || kind != 1 && column != 0
+                    || kind == 0 && row != 0) throw new IllegalArgumentException("Invalid cartography index slot");
+        }
+
+        static Slot historical(int key) {
+            int kind = key >> KIND_SHIFT, ordinal = key & ORDINAL_MASK;
             int maximum = switch (kind) {
                 case 0 -> 1;
-                case 1 -> TILE_SIDE * STRIPES_PER_ROW;
+                case 1 -> 256 * HISTORICAL_STRIPES_PER_ROW;
                 case 2 -> CartographyLimits.ELEMENTS;
                 case 3 -> CartographyLimits.HOTSPOTS;
                 case 4 -> CartographyLimits.WORLD_REGIONS;
                 default -> 0;
             };
-            if (ordinal >= maximum || !validDigest(hash) || bytes < 2 || bytes > DraftCartographyCodec.MAX_BLOCK_BYTES
+            if (ordinal >= maximum) throw new IllegalArgumentException("Invalid historical cartography slot");
+            return kind == 1 ? new Slot(kind, ordinal / HISTORICAL_STRIPES_PER_ROW, ordinal % HISTORICAL_STRIPES_PER_ROW)
+                : new Slot(kind, ordinal, 0);
+        }
+
+        int historical() {
+            long ordinal = kind == 1 ? Math.addExact(Math.multiplyExact(row, HISTORICAL_STRIPES_PER_ROW), column) : row;
+            int key = (kind << KIND_SHIFT) | Math.toIntExact(ordinal);
+            if (!equals(historical(key))) throw new IllegalArgumentException("Cartography slot exceeds historical layout");
+            return key;
+        }
+
+        @Override public int compareTo(Slot other) {
+            int type = Integer.compare(kind, other.kind);
+            if (type != 0) return type;
+            int line = Long.compare(row, other.row);
+            return line == 0 ? Long.compare(column, other.column) : line;
+        }
+    }
+
+    record Block(Slot slot, String hash, int bytes, int count, int mask, int tileBytes) {
+        Block {
+            int kind = slot.kind();
+            if (!validDigest(hash) || bytes < 2 || bytes > DraftCartographyCodec.MAX_BLOCK_BYTES
                     || count < 1 || count > CartographyRows.ROWS_PER_BLOCK) {
                 throw new IllegalArgumentException("Invalid cartography block index");
             }
@@ -82,16 +115,10 @@ final class DraftCartographyIndex {
             }
         }
 
-        int kind() {
-            return slot >> KIND_SHIFT;
-        }
+        int kind() { return slot.kind(); }
 
-        int ordinal() {
-            return slot & ORDINAL_MASK;
-        }
-
-        Block at(int slot) {
-            return new Block(slot, hash, bytes, count, mask, tileBytes);
+        Block at(Slot next) {
+            return new Block(next, hash, bytes, count, mask, tileBytes);
         }
     }
 
@@ -108,40 +135,50 @@ final class DraftCartographyIndex {
         return hash != null && HASH.matcher(hash).matches();
     }
 
-    static int slot(int kind, int ordinal) {
-        return (kind << KIND_SHIFT) | ordinal;
+    static Slot slot(int kind, long ordinal) {
+        return new Slot(kind, ordinal, 0);
     }
 
-    static Map<Integer, Block> entries(Connection connection, UUID map, String page) throws SQLException {
-        var entries = new TreeMap<Integer, Block>();
-        for (var block : Jdbc.rows(connection, DESCRIPTORS, DraftCartographyIndex::header, map, page)) {
+    private static String table(int layout) {
+        return layout == HISTORICAL ? "map_storage.cartography_slot" : "map_storage.cartography_slot_indexed";
+    }
+
+    private static String select(int layout, boolean content) {
+        String keys = layout == HISTORICAL ? "s.slot, 0, 0" : "s.kind, s.row_index, s.column_index";
+        String join = content ? " JOIN map_storage.cartography_block b ON s.map_id = b.map_id AND s.block_hash = b.block_hash" : "";
+        return "SELECT " + keys + ", s.block_hash, s.byte_count, s.record_count, s.tile_mask, s.tile_bytes"
+            + (content ? ", b.content" : "") + " FROM " + table(layout) + " s" + join
+            + " WHERE s.map_id = ? AND s.page_id = ? ORDER BY " + (layout == HISTORICAL ? "s.slot" : keys);
+    }
+
+    static Map<Slot, Block> entries(Connection connection, UUID map, String page, int layout) throws SQLException {
+        var entries = new TreeMap<Slot, Block>();
+        for (var block : Jdbc.rows(connection, select(layout, false), result -> header(result, layout), map, page)) {
             entries.put(block.slot(), block);
         }
         return entries;
     }
 
-    static <T> List<T> open(Connection connection, UUID map, String page, BlockLoader<T> loader) throws SQLException {
-        return Jdbc.rows(connection, """
-            SELECT s.slot, s.block_hash, s.byte_count, s.record_count, s.tile_mask, s.tile_bytes, b.content
-            FROM map_storage.cartography_slot s JOIN map_storage.cartography_block b
-                ON s.map_id = b.map_id AND s.block_hash = b.block_hash
-            WHERE s.map_id = ? AND s.page_id = ? ORDER BY s.slot
-            """, row -> {
-                var block = header(row);
-                try (var content = row.getBinaryStream(7)) {
-                    byte[] raw = content.readNBytes(block.bytes() + 1);
-                    if (raw.length != block.bytes() || !PackageHashes.sha256(raw).equals(block.hash())) {
-                        throw new IOException("Corrupt cartography block " + block.hash());
-                    }
-                    return loader.load(new Loaded(block, raw));
-                } catch (IOException invalid) {
-                    throw new SQLException("Could not read cartography block", invalid);
+    static <T> List<T> open(Connection connection, UUID map, String page, int layout, BlockLoader<T> loader)
+            throws SQLException {
+        return Jdbc.rows(connection, select(layout, true), row -> {
+            var block = header(row, layout);
+            try (var content = row.getBinaryStream(9)) {
+                byte[] raw = content.readNBytes(block.bytes() + 1);
+                if (raw.length != block.bytes() || !PackageHashes.sha256(raw).equals(block.hash())) {
+                    throw new IOException("Corrupt cartography block " + block.hash());
                 }
-            }, map, page);
+                return loader.load(new Loaded(block, raw));
+            } catch (IOException invalid) {
+                throw new SQLException("Could not read cartography block", invalid);
+            }
+        }, map, page);
     }
 
-    static Block store(Connection connection, UUID map, int slot, byte[] raw, int count, int mask, int tileBytes) throws SQLException {
+    static Block store(Connection connection, UUID map, Slot slot, byte[] raw, int count, int mask, int tileBytes,
+            boolean persist) throws SQLException {
         var block = new Block(slot, PackageHashes.sha256(raw), raw.length, count, mask, tileBytes);
+        if (!persist) return block;
         Jdbc.update(connection, """
             INSERT INTO map_storage.cartography_block (map_id, block_hash, content)
             SELECT ?, ?, ? WHERE NOT EXISTS (
@@ -151,39 +188,74 @@ final class DraftCartographyIndex {
         return block;
     }
 
-    static void replace(Connection connection, UUID map, String page, Map<Integer, Block> previous,
-            Map<Integer, Block> next) throws SQLException {
+    static void replace(Connection connection, UUID map, String page, Map<Slot, Block> previous,
+            Map<Slot, Block> next, int before, int layout) throws SQLException {
+        if (before != layout) {
+            clearPage(connection, map, page, before);
+            previous = Map.of();
+        }
         for (var block : next.values()) {
-            if (block.equals(previous.get(block.slot()))) continue;
-            Jdbc.update(connection, """
-                MERGE INTO map_storage.cartography_slot (map_id, page_id, slot, block_hash, byte_count, record_count, tile_mask, tile_bytes)
-                KEY (map_id, page_id, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, map, page, block.slot(), block.hash(), block.bytes(), block.count(), block.mask(), block.tileBytes());
+            var slot = block.slot();
+            if (block.equals(previous.get(slot))) continue;
+            if (layout == HISTORICAL) {
+                Jdbc.update(connection, """
+                    MERGE INTO map_storage.cartography_slot (map_id, page_id, slot, block_hash, byte_count, record_count, tile_mask, tile_bytes)
+                    KEY (map_id, page_id, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, map, page, slot.historical(), block.hash(), block.bytes(), block.count(), block.mask(), block.tileBytes());
+            } else {
+                Jdbc.update(connection, """
+                    MERGE INTO map_storage.cartography_slot_indexed
+                        (map_id, page_id, kind, row_index, column_index, block_hash, byte_count, record_count, tile_mask, tile_bytes)
+                    KEY (map_id, page_id, kind, row_index, column_index) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, map, page, slot.kind(), slot.row(), slot.column(), block.hash(), block.bytes(), block.count(),
+                    block.mask(), block.tileBytes());
+            }
         }
-        for (int slot : previous.keySet()) {
+        for (var slot : previous.keySet()) {
             if (next.containsKey(slot)) continue;
-            Jdbc.update(connection, "DELETE FROM map_storage.cartography_slot WHERE map_id = ? AND page_id = ? AND slot = ?", map, page, slot);
+            if (layout == HISTORICAL) {
+                Jdbc.update(connection, "DELETE FROM map_storage.cartography_slot WHERE map_id = ? AND page_id = ? AND slot = ?",
+                    map, page, slot.historical());
+            } else {
+                Jdbc.update(connection, """
+                    DELETE FROM map_storage.cartography_slot_indexed
+                    WHERE map_id = ? AND page_id = ? AND kind = ? AND row_index = ? AND column_index = ?
+                    """, map, page, slot.kind(), slot.row(), slot.column());
+            }
         }
+    }
+
+    private static void clearPage(Connection connection, UUID map, String page, int layout) throws SQLException {
+        Jdbc.update(connection, "DELETE FROM " + table(layout) + " WHERE map_id = ? AND page_id = ?", map, page);
     }
 
     static void prune(Connection connection, UUID map, Collection<String> retained, Collection<String> previous) throws SQLException {
         for (String page : previous) {
             if (!retained.contains(page)) {
-                Jdbc.update(connection, "DELETE FROM map_storage.cartography_slot WHERE map_id = ? AND page_id = ?", map, page);
+                clearPage(connection, map, page, HISTORICAL);
+                clearPage(connection, map, page, SPARSE);
             }
         }
         Jdbc.update(connection, """
             DELETE FROM map_storage.cartography_block b WHERE b.map_id = ? AND NOT EXISTS (
                 SELECT 1 FROM map_storage.cartography_slot s WHERE s.map_id = b.map_id AND s.block_hash = b.block_hash
+            ) AND NOT EXISTS (
+                SELECT 1 FROM map_storage.cartography_slot_indexed s WHERE s.map_id = b.map_id AND s.block_hash = b.block_hash
             )
             """, map);
     }
 
-    static String digest(Collection<Block> blocks) throws IOException {
+    static String digest(Collection<Block> blocks, int layout) throws IOException {
         var digest = PackageHashes.sha256Digest();
         try (var out = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
             for (var block : blocks) {
-                out.writeInt(block.slot());
+                var slot = block.slot();
+                if (layout == HISTORICAL) out.writeInt(slot.historical());
+                else {
+                    out.writeInt(slot.kind());
+                    out.writeLong(slot.row());
+                    out.writeLong(slot.column());
+                }
                 out.writeUTF(block.hash());
                 out.writeInt(block.bytes());
                 out.writeInt(block.count());
@@ -194,7 +266,8 @@ final class DraftCartographyIndex {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static Block header(ResultSet row) throws SQLException {
-        return new Block(row.getInt(1), row.getString(2), row.getInt(3), row.getInt(4), row.getInt(5), row.getInt(6));
+    private static Block header(ResultSet row, int layout) throws SQLException {
+        var slot = layout == HISTORICAL ? Slot.historical(row.getInt(1)) : new Slot(row.getInt(1), row.getLong(2), row.getLong(3));
+        return new Block(slot, row.getString(4), row.getInt(5), row.getInt(6), row.getInt(7), row.getInt(8));
     }
 }

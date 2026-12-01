@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.attack;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.error.GameRuleException;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -90,7 +91,7 @@ class HunterTest {
         var hunter = session.players().getFirst();
         var ability = ExpandedRoleTestSupport.ability(hunter, "hunter_guess");
         // Isolate the Hunter's required decision from other night abilities.
-        session.players().stream().skip(1).forEach(player -> player.abilities().clear());
+        session.players().stream().skip(1).forEach(player -> PlayerTestAccess.clearAbilities(player));
         SessionTestAccess.beginLaterNight(session, 0L);
         assertFalse(session.actions().allNightDecisionsResolved());
         session.players().get(1).markDead();

@@ -8,10 +8,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.map.authoring.MapDraft;
@@ -21,16 +25,20 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticBounds;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticValidationReceipt;
+import net.methanium.veiled.infrastructure.persistence.DraftCheckpointStaging;
+import net.methanium.veiled.infrastructure.persistence.h2.SourceEdits.PreparedDraftCheckpoint;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.TemplateManifest;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
-import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.persistence.MapSaveRecovery;
+import net.methanium.veiled.map.persistence.MapSaveTransaction;
+import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.persistence.MapStorageException;
 import net.methanium.veiled.map.publication.MapValidationService;
@@ -219,7 +227,10 @@ class PathSourceStorageTest {
             assertNull(maps.get("village"));
             assertNull(maps.getDraft("village"));
             assertTrue(maps.pathSourceHead("village").isEmpty());
-            assertEquals(List.of(definition, draftDefinition), maps.persistedDefinitions("village"));
+            assertEquals(definition, source.persistedPublication("village").orElseThrow());
+            try (var persisted = source.openPersistedDraft("village").orElseThrow()) {
+                assertEquals(draftDefinition, persisted.definition());
+            }
             assertTrue(source.publications().manifest(publication).orElseThrow().unavailableReason().isEmpty());
             try (var pin = source.pin(committed)) {
                 assertFalse(pin.points(-1, new Allowance(10, 8192, 100)).values().isEmpty());
@@ -357,6 +368,161 @@ class PathSourceStorageTest {
     }
 
     @Test
+    void largeCheckpointRollsBackPartialRowsThenCommitsOneRevision() throws Exception {
+        var storagePath = root.resolve("path-source");
+        var actor = UUID.randomUUID();
+        var initial = MapDraft.from(map("large_draft", 1)).build(1);
+        var edited = MapDraft.from(initial);
+        edited.clearExecutionPositions();
+        for (int i = 0; i <= 1024; i++) {
+            edited.addExecutionPosition(new PositionRegion(i, 64, 0, 0, 0, 1));
+        }
+        var changed = edited.build(2);
+        var expectedDestinations = LegacySourceReader.destinations(changed);
+        var operation = UUID.randomUUID();
+        var storage = PathSourceStorage.open(storagePath, 2, 4);
+        Revision committed;
+        try {
+            storage.persistDraft(initial, null, UUID.randomUUID(), actor);
+            var prior = storage.head(initial.id()).orElseThrow();
+            var cancelled = new AtomicBoolean();
+            var cancellation = new IoCancellation(cancelled::get, progress -> {
+                if (progress.completed() == PreparedDraftCheckpoint.PAGE_ROWS) cancelled.set(true);
+            });
+            assertThrows(CancellationException.class,
+                () -> storage.persistDraft(changed, prior, operation, actor, cancellation, ignored -> {}));
+            assertTrue(cancelled.get());
+            try (var persisted = storage.openPersistedDraft(initial.id()).orElseThrow()) {
+                assertEquals(initial.revision(), persisted.definition().revision());
+            }
+            assertEquals(prior, storage.head(initial.id()).orElseThrow());
+            try (var source = storage.pin(prior)) {
+                var newlyAdded = LegacySourceReader.destinationId(initial.id(), "execution/1024",
+                    changed.executionPositions().getLast());
+                assertTrue(source.destination(newlyAdded).isEmpty());
+            }
+
+            storage.persistDraft(changed, prior, operation, actor);
+            committed = storage.head(initial.id()).orElseThrow();
+            assertEquals(prior.ordinal() + 1, committed.ordinal());
+        } finally {
+            storage.close().join();
+        }
+
+        var reopened = PathSourceStorage.open(storagePath, 2, 4);
+        try (var source = reopened.pin(committed)) {
+            try (var persisted = reopened.openPersistedDraft(initial.id()).orElseThrow()) {
+                assertEquals(changed.executionPositions(), persisted.definition().executionPositions());
+            }
+            var actual = new java.util.ArrayList<Destination>();
+            PathSourceImportVerification.visit(committed, source::destinations, actual::addAll);
+            assertEquals(expectedDestinations, actual.stream().sorted(java.util.Comparator.comparing(Destination::id)).toList());
+        } finally {
+            reopened.close().join();
+        }
+        try (var staging = Files.list(storagePath.resolve("draft-checkpoints"))) {
+            assertEquals(0, staging.count());
+        }
+    }
+
+    @Test
+    void restartRecoversNativeCheckpointAfterLostCommitAcknowledgement() throws Exception {
+        var storagePath = root.resolve("path-source");
+        var initial = MapDraft.from(map("checkpoint_recovery", 1)).build(1);
+        var edited = MapDraft.from(initial);
+        edited.setDaySpawn(new PositionRegion(12, 64, 0, 0, 0, 1));
+        var checkpoint = edited.build(2);
+        var actor = UUID.randomUUID();
+        var operation = UUID.randomUUID();
+        var storage = PathSourceStorage.open(storagePath, 2, 4);
+        Revision prior;
+        try {
+            storage.persistDraft(initial, null, UUID.randomUUID(), actor);
+            prior = storage.head(initial.id()).orElseThrow();
+        } finally {
+            storage.close().join();
+        }
+
+        var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
+        var stageOwner = new DraftCheckpointStaging(storagePath.resolve("draft-checkpoints"));
+        var staging = stageOwner.begin(initial.id(), prior, operation);
+        var markerless = Files.createTempDirectory(storagePath.resolve("draft-checkpoints"), "checkpoint-");
+        var unrecognized = Files.createTempDirectory(storagePath.resolve("draft-checkpoints"), "checkpoint-");
+        Files.writeString(unrecognized.resolve("unrecognized"), "evidence");
+        var unsealed = stageOwner.begin(initial.id(), prior, UUID.randomUUID());
+        var orphanOperation = UUID.randomUUID();
+        var sealedOrphan = stageOwner.begin(initial.id(), prior, orphanOperation);
+        var orphan = new MapSaveTransaction.NativeCheckpoint(prior, orphanOperation, actor, 2, "0".repeat(64),
+            sealedOrphan.getFileName().toString());
+        stageOwner.seal(sealedOrphan, orphan);
+        var foreign = stageOwner.begin("other", prior, UUID.randomUUID());
+        var templates = new WorldTemplateStore(root.resolve("templates"));
+        var world = Files.createDirectories(root.resolve("world/region"));
+        Files.writeString(world.resolve("r.0.0.mca"), "region data");
+        templates.publish(initial.id(), 2, world.getParent(), "minecraft:overworld");
+
+        MapSaveTransaction.NativeCheckpoint durableCheckpoint;
+        try (var db = H2SourceDatabase.open(storagePath.resolve("database"), 2);
+                var source = db.repository().pin(prior);
+                var prepared = PreparedDraftCheckpoint.prepare(db, staging, checkpoint, initial, source, operation, actor, new IoCancellation())) {
+            durableCheckpoint = prepared.evidence();
+            stageOwner.seal(staging, durableCheckpoint);
+            var journal = new MapSaveTransaction(initial.id(), initial.worldTemplateId(), 2, checkpoint,
+                MapSaveTransaction.SaveKind.DRAFT, MapSaveTransaction.Stage.TEMPLATE_PUBLISHED, false,
+                null, null, operation, null, durableCheckpoint);
+            transactions.write(journal);
+            db.repository().retain(prior, H2PathSourceRepository.RetentionKind.RECOVERY, orphanOperation);
+            db.repository().retain(prior, H2PathSourceRepository.RetentionKind.RECOVERY, operation);
+            var connection = db.acquire(false);
+            try {
+                var result = H2Transactions.settle(H2PathSourceRepositoryTest.failAfter(connection, "commit"), prepared::write);
+                assertNotNull(result.uncertainty());
+                assertNull(result.outcome());
+            } finally {
+                db.release(false);
+            }
+        }
+
+        try (var payload = Files.newDirectoryStream(staging,
+                path -> !path.getFileName().toString().equals("owner.json"))) {
+            for (var entry : payload) Files.delete(entry);
+        }
+        var leftover = Files.writeString(staging.resolve("unrecognized"), "evidence");
+        assertThrows(IOException.class, () -> stageOwner.requireOwner(initial.id(), durableCheckpoint));
+        Files.delete(leftover);
+
+        var reopened = PathSourceStorage.open(storagePath, 2, 4);
+        try {
+            var maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService(), reopened);
+            var recovery = new MapSaveRecovery(maps, templates, new AcousticArtifactStore(root.resolve("acoustics")), transactions);
+            var unreadable = Files.writeString(root.resolve("transactions/unknown.json"), "{");
+            assertTrue(recovery.recover().blockedMaps().containsKey("unknown"));
+            assertTrue(Files.isDirectory(markerless));
+            assertTrue(Files.isDirectory(unsealed));
+            assertTrue(Files.isDirectory(sealedOrphan));
+            Files.delete(unreadable);
+
+            assertFalse(recovery.recover().blockedMaps().containsKey(initial.id()));
+            assertTrue(recovery.evidence(checkpoint).finalized());
+            assertEquals(checkpoint, recovery.evidence(checkpoint).receipt().definition());
+            assertTrue(templates.exists(initial.id(), 2));
+            assertTrue(transactions.loadAll().isEmpty());
+            assertEquals(prior.ordinal() + 1, reopened.head(initial.id()).orElseThrow().ordinal());
+        } finally {
+            reopened.close().join();
+        }
+        assertFalse(Files.exists(staging));
+        assertFalse(Files.exists(markerless));
+        assertTrue(Files.isDirectory(unrecognized));
+        assertFalse(Files.exists(unsealed));
+        assertFalse(Files.exists(sealedOrphan));
+        assertTrue(Files.isDirectory(foreign));
+        try (var db = H2SourceDatabase.open(storagePath.resolve("database"), 1)) {
+            assertFalse(db.repository().release(prior.mapId(), H2PathSourceRepository.RetentionKind.RECOVERY, orphanOperation));
+        }
+    }
+
+    @Test
     void destinationDraftCheckpointSettlesMetadataAndSourceTogether() throws Exception {
         var actor = UUID.randomUUID();
         var initial = MapDraft.from(map("draft_geometry", 1)).build(1);
@@ -366,24 +532,44 @@ class PathSourceStorageTest {
         var moved = draft.build(2);
         var storage = PathSourceStorage.open(root.resolve("path-source"), 2, 4);
         try {
-            storage.persistDraft(initial, null, null, UUID.randomUUID(), actor);
+            storage.persistDraft(initial, null, UUID.randomUUID(), actor);
             var base = storage.head(initial.id()).orElseThrow();
-            UUID point = UUID.randomUUID();
+            var incompatible = MapDraft.from(initial);
+            incompatible.setDaySpawn(null);
+            incompatible.setDaySpawn(new PositionRegion(5, 64, 0, 0, 0, 1));
+            UUID point = incompatible.daySpawn().objectId();
             var path = new PathCommand(base, UUID.randomUUID(), actor, new CreatePathPoint(point, 0, 64, 0));
             var committed = assertInstanceOf(Confirmed.class, storage.edit(initial.id(), path, 16).completion().join());
             var withPoint = committed.outcome().committed().orElseThrow();
 
-            assertThrows(IOException.class, () -> storage.persistDraft(moved, initial, base, UUID.randomUUID(), actor));
-            assertEquals(initial.revision(), storage.persistedDraft(initial.id()).orElseThrow().revision());
+            assertThrows(IOException.class, () -> storage.persistDraft(moved, base, UUID.randomUUID(), actor));
+            var staleMetadata = MapDraft.from(initial);
+            staleMetadata.setDisplayName("Stale settings");
+            assertInstanceOf(HeadConflict.class,
+                assertThrows(IOException.class, () -> storage.persistDraft(staleMetadata.build(2), base, UUID.randomUUID(), actor)).getCause());
+            var rejected = new AtomicReference<MapSaveTransaction.NativeCheckpoint>();
+            assertThrows(IOException.class, () -> storage.persistDraft(incompatible.build(2), withPoint, UUID.randomUUID(), actor,
+                new IoCancellation(), rejected::set));
+            assertEquals(OutcomeKind.INVALID_EDIT, storage.resolveDraftCheckpoint(initial.id(), rejected.get()).orElseThrow().kind());
+            try (var persisted = storage.openPersistedDraft(initial.id()).orElseThrow()) {
+                assertEquals(initial.revision(), persisted.definition().revision());
+            }
             var operation = UUID.randomUUID();
-            storage.persistDraft(moved, initial, withPoint, operation, actor);
+            storage.persistDraft(moved, withPoint, operation, actor);
             var updated = storage.head(initial.id()).orElseThrow();
             assertEquals(withPoint.ordinal() + 1, updated.ordinal());
-            storage.persistDraft(moved, initial, withPoint, operation, actor);
+            storage.persistDraft(moved, withPoint, operation, actor);
             assertEquals(updated, storage.head(initial.id()).orElseThrow());
+            var changedMetadata = MapDraft.from(moved);
+            changedMetadata.setDisplayName("Different settings");
+            assertInstanceOf(OperationIdConflict.class,
+                assertThrows(IOException.class, () -> storage.persistDraft(changedMetadata.build(2), withPoint, operation, actor)).getCause());
+            assertInstanceOf(OperationIdConflict.class,
+                assertThrows(IOException.class, () -> storage.persistDraft(moved, withPoint, operation, UUID.randomUUID())).getCause());
 
             draft.setDaySpawn(new PositionRegion(3, 64, 0, 0, 0, 1));
-            assertThrows(IOException.class, () -> storage.persistDraft(draft.build(2), moved, updated, UUID.randomUUID(), actor));
+            assertThrows(IOException.class, () -> storage.persistDraft(draft.build(2), updated, UUID.randomUUID(), actor));
+            storage.persistDraft(changedMetadata.build(3), updated, UUID.randomUUID(), actor);
             assertEquals(updated, storage.head(initial.id()).orElseThrow());
         } finally {
             storage.close().join();
@@ -391,8 +577,11 @@ class PathSourceStorageTest {
 
         var reopened = PathSourceStorage.open(root.resolve("path-source"), 2, 4);
         try {
-            var stored = reopened.persistedDraft(initial.id()).orElseThrow();
-            assertEquals(moved.daySpawn(), stored.daySpawn());
+            try (var persisted = reopened.openPersistedDraft(initial.id()).orElseThrow()) {
+                var stored = persisted.definition();
+                assertEquals(3L, stored.revision());
+                assertEquals(moved.daySpawn(), stored.daySpawn());
+            }
             try (var pinned = reopened.pin(reopened.head(initial.id()).orElseThrow())) {
                 var target = pinned.destination(destination).orElseThrow();
                 assertEquals(2.0, target.target().x());

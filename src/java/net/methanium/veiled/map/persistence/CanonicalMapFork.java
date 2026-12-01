@@ -101,7 +101,11 @@ public final class CanonicalMapFork implements AutoCloseable {
             try {
                 if (source != null) source.close();
             } finally {
-                if (publication != null) publication.close();
+                try {
+                    if (publication != null) publication.close();
+                } finally {
+                    if (receipt != null) receipt.close();
+                }
             }
             return null;
         })).whenComplete((ignored, failure) -> {

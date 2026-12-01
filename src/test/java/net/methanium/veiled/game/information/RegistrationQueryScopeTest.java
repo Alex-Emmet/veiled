@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -48,7 +49,7 @@ class RegistrationQueryScopeTest {
         GameSession session = TestSessionFactory.create(5);
         var observer = session.players().getFirst();
         var subject = session.players().get(1);
-        subject.setRole(new RoleInstance(roleRegisteredAsScarletWoman()));
+        PlayerTestAccess.setRole(subject, new RoleInstance(roleRegisteredAsScarletWoman()));
 
         var scope = session.registration().beginQuery(observer.id());
         var first = scope.resolve(subject.id());

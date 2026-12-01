@@ -18,7 +18,8 @@ public sealed interface MapEditorAction {
     record RemoveLocation(String id) implements MapEditorAction {}
     record PutTriggerVolume(net.methanium.veiled.map.spatial.TriggerVolume volume) implements MapEditorAction {}
     record RemoveTriggerVolume(String id) implements MapEditorAction {}
-    record CreateMap() implements MapEditorAction {}
+    sealed interface CartographyEdit extends MapEditorAction {}
+    record CreateMap() implements CartographyEdit {}
     record StartWorldBrush(String pageId, int color, int diameter, boolean outline, boolean restrictY, int minY, int maxY,
             CartographyPaintSource source) implements MapEditorAction {
         public StartWorldBrush { java.util.Objects.requireNonNull(source); }
@@ -29,26 +30,26 @@ public sealed interface MapEditorAction {
     record ControlWorldBrush(Command command) implements MapEditorAction {
         public enum Command { PAUSE, CONTINUE, FINISH, CLOSE, DISCARD }
     }
-    record DisableMap() implements MapEditorAction {}
-    record AddPage(String pageId, String displayName, int width, int height, MapProjection projection) implements MapEditorAction {
+    record DisableMap() implements CartographyEdit {}
+    record AddPage(String pageId, String displayName, int width, int height, MapProjection projection) implements CartographyEdit {
         public AddPage(String pageId, String displayName) { this(pageId, displayName, 0, 0, null); }
     }
-    record RemovePage(String pageId) implements MapEditorAction {}
-    record RedirectRemovePage(String pageId, String destinationPageId) implements MapEditorAction {}
-    record MoveMapPage(String pageId, int index) implements MapEditorAction {}
-    record DuplicateMapPage(String sourcePageId, String pageId, String name) implements MapEditorAction {}
-    record RenamePage(String pageId, String name) implements MapEditorAction {}
-    record SetBasePage(String pageId) implements MapEditorAction {}
-    record SetMapSettings(boolean automaticSelection, CartographyDefinition.PageFallback fallback) implements MapEditorAction {}
-    record SetMapPalette(java.util.Map<String, Integer> colors) implements MapEditorAction {
+    record RemovePage(String pageId) implements CartographyEdit {}
+    record RedirectRemovePage(String pageId, String destinationPageId) implements CartographyEdit {}
+    record MoveMapPage(String pageId, int index) implements CartographyEdit {}
+    record DuplicateMapPage(String sourcePageId, String pageId, String name) implements CartographyEdit {}
+    record RenamePage(String pageId, String name) implements CartographyEdit {}
+    record SetBasePage(String pageId) implements CartographyEdit {}
+    record SetMapSettings(boolean automaticSelection, CartographyDefinition.PageFallback fallback) implements CartographyEdit {}
+    record SetMapPalette(java.util.Map<String, Integer> colors) implements CartographyEdit {
         public SetMapPalette { colors = java.util.Map.copyOf(colors); }
     }
-    record SetPageProjection(String pageId, MapProjection projection) implements MapEditorAction {}
-    record SetPageDimensions(String pageId, int width, int height, Mode mode) implements MapEditorAction {
+    record SetPageProjection(String pageId, MapProjection projection) implements CartographyEdit {}
+    record SetPageDimensions(String pageId, int width, int height, Mode mode) implements CartographyEdit {
         public enum Mode { PRESERVE, CROP, RESAMPLE }
         public SetPageDimensions(String pageId, int width, int height) { this(pageId, width, height, Mode.PRESERVE); }
     }
-    record PaintMapPixels(String pageId, List<PixelSpan> spans) implements MapEditorAction {
+    record PaintMapPixels(String pageId, List<PixelSpan> spans) implements CartographyEdit {
         public PaintMapPixels {
             spans = List.copyOf(spans);
             if (spans.size() > CartographyLimits.PIXEL_SPANS
@@ -56,7 +57,7 @@ public sealed interface MapEditorAction {
                 throw new IllegalArgumentException("Pixel gesture is too large");
         }
     }
-    record PaintMapTerrain(String pageId, List<PixelSpan> coverage) implements MapEditorAction {
+    record PaintMapTerrain(String pageId, List<PixelSpan> coverage) implements CartographyEdit {
         public PaintMapTerrain {
             coverage = List.copyOf(coverage);
             long cells = coverage.stream().mapToLong(PixelSpan::length).sum();
@@ -66,22 +67,22 @@ public sealed interface MapEditorAction {
                 throw new IllegalArgumentException("Invalid terrain coverage mask");
         }
     }
-    record EditPageWindow(String pageId, MapPageWindow window, boolean discardOutside) implements MapEditorAction {
+    record EditPageWindow(String pageId, MapPageWindow window, boolean discardOutside) implements CartographyEdit {
         public EditPageWindow { java.util.Objects.requireNonNull(window); }
     }
-    record AddMapElement(String pageId, MapElement element) implements MapEditorAction {}
-    record ReplaceMapElement(String pageId, MapElement element) implements MapEditorAction {}
-    record RemoveMapElement(String pageId, String elementId) implements MapEditorAction {}
-    record AddMapHotspot(String pageId, MapHotspot hotspot) implements MapEditorAction {}
-    record AddReciprocalMapHotspot(String pageId, MapHotspot hotspot, MapHotspot reverse) implements MapEditorAction {}
-    record ReplaceMapHotspot(String pageId, MapHotspot hotspot) implements MapEditorAction {}
-    record RemoveMapHotspot(String pageId, String hotspotId) implements MapEditorAction {}
-    record SetPageWorldRegions(String pageId, List<MapWorldRegion> regions) implements MapEditorAction {
+    record AddMapElement(String pageId, MapElement element) implements CartographyEdit {}
+    record ReplaceMapElement(String pageId, MapElement element) implements CartographyEdit {}
+    record RemoveMapElement(String pageId, String elementId) implements CartographyEdit {}
+    record AddMapHotspot(String pageId, MapHotspot hotspot) implements CartographyEdit {}
+    record AddReciprocalMapHotspot(String pageId, MapHotspot hotspot, MapHotspot reverse) implements CartographyEdit {}
+    record ReplaceMapHotspot(String pageId, MapHotspot hotspot) implements CartographyEdit {}
+    record RemoveMapHotspot(String pageId, String hotspotId) implements CartographyEdit {}
+    record SetPageWorldRegions(String pageId, List<MapWorldRegion> regions) implements CartographyEdit {
         public SetPageWorldRegions { regions = List.copyOf(regions); }
     }
-    record PutMapWorldRegion(String pageId, MapWorldRegion region) implements MapEditorAction {}
-    record RemoveMapWorldRegion(String pageId, String regionId) implements MapEditorAction {}
-    record CopyMapDrawing(String pageId, String sourcePageId) implements MapEditorAction {}
+    record PutMapWorldRegion(String pageId, MapWorldRegion region) implements CartographyEdit {}
+    record RemoveMapWorldRegion(String pageId, String regionId) implements CartographyEdit {}
+    record CopyMapDrawing(String pageId, String sourcePageId) implements CartographyEdit {}
     record CaptureMapCorner(String pageId, String regionId, boolean first, int priority, String name) implements MapEditorAction {
         public CaptureMapCorner(String pageId, String regionId, boolean first, int priority) { this(pageId, regionId, first, priority, regionId); }
     }
@@ -119,10 +120,11 @@ public sealed interface MapEditorAction {
     record Resize(EditorTarget target, double radius) implements MapEditorAction {}
     record SetVerticalTolerance(EditorTarget target, double tolerance) implements MapEditorAction {}
     record Rotate(EditorTarget target, float yaw, float pitch) implements MapEditorAction {}
-    record Undo() implements MapEditorAction {}
-    record Redo() implements MapEditorAction {}
-    record UndoCartography() implements MapEditorAction {}
-    record RedoCartography() implements MapEditorAction {}
+    sealed interface HistoryEdit extends MapEditorAction {}
+    record Undo() implements HistoryEdit {}
+    record Redo() implements HistoryEdit {}
+    record UndoCartography() implements HistoryEdit {}
+    record RedoCartography() implements HistoryEdit {}
     record AddSlot() implements MapEditorAction {}
     record InsertSlot(int index) implements MapEditorAction {}
     record RemoveSlot(int index) implements MapEditorAction {}

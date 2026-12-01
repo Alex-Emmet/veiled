@@ -5,31 +5,53 @@ import net.methanium.veiled.map.cartography.model.*;
 import net.methanium.veiled.server.runtime.*;
 
 import java.util.*;
+import java.util.function.Consumer;
+import java.util.stream.IntStream;
 import net.methanium.veiled.map.validation.*;
 import net.methanium.veiled.map.validation.MapCompilationException;
 
 public final class CartographyValidator {
     public ValidationReport validate(CartographyDefinition book) {
-        return validate(book, null, true);
+        return validate(book, null, true, null, () -> {});
     }
 
-    private ValidationReport validate(CartographyDefinition book, CartographyDefinition previous, boolean publication) {
-        List<ValidationIssue> issues = new ArrayList<>();
-        if (book == null) return new ValidationReport(issues);
-        if (book.pages().isEmpty() || book.pages().size() > CartographyLimits.PAGES)
-            error(issues, "pages", "cartography.pages");
+    private ValidationReport validate(CartographyDefinition book, CartographyDefinition previous, boolean publication,
+            List<Integer> changed, Runnable checkpoint) {
+        var summary = new ArrayList<ValidationIssue>();
+        validate(book, previous, publication, changed, checkpoint, issue -> {
+            if (summary.size() == 128) {
+                if (issue.severity() == IssueSeverity.WARNING) return;
+                summary.removeLast();
+            }
+            summary.add(issue);
+        });
+        return new ValidationReport(summary);
+    }
+
+    public void validateTo(CartographyDefinition book, Runnable checkpoint, Consumer<ValidationIssue> issues) {
+        validate(book, null, true, null, checkpoint, issues);
+    }
+
+    private void validate(CartographyDefinition book, CartographyDefinition previous, boolean publication,
+            List<Integer> changed, Runnable checkpoint, Consumer<ValidationIssue> issues) {
+        if (book == null) return;
+        if (book.pages().isEmpty()) error(issues, "pages", "cartography.pages");
         if (book.fallback() == null) error(issues, "settings", "cartography.fallback");
         if (book.palette().size() > 64 || book.palette().entrySet().stream().anyMatch(entry -> !text(entry.getKey(), CartographyLimits.NAME_LENGTH) || entry.getValue() >>> 24 != 255))
             error(issues, "settings", "cartography.palette");
-        var pages = indexPages(book);
-        var links = publication ? indexLinks(pages.values()) : Map.<String, Set<String>>of();
+        var links = publication ? indexLinks(book.pages(), checkpoint) : Map.<String, Set<String>>of();
         var overlaps = publication ? new RegionOverlapIndex() : null;
-        var pageIds = new HashSet<String>();
-        for (int i = 0; i < book.pages().size(); i++) {
+        var warnedOverlaps = publication ? new HashSet<String>() : null;
+        var pageIds = changed == null ? new HashSet<String>() : null;
+        var ordinals = changed == null ? IntStream.range(0, book.pages().size()).iterator()
+            : changed.stream().mapToInt(Integer::intValue).iterator();
+        while (ordinals.hasNext()) {
+            checkpoint.run();
+            int i = ordinals.nextInt();
             MapPage page = book.pages().get(i);
             String path = "cartography.pages[" + i + "]";
             if (page == null) { error(issues, "pages", path); continue; }
-            if (!validId(page.id()) || !pageIds.add(page.id())) error(issues, "id", path + ".id");
+            if (!validId(page.id()) || pageIds != null && !pageIds.add(page.id())) error(issues, "id", path + ".id");
             if (!publication && previous != null && previous.page(page.id()) == page) continue;
             MapPage old = previous == null ? null : previous.page(page.id());
             boolean sameBounds = old != null && old.width() == page.width() && old.height() == page.height();
@@ -49,9 +71,9 @@ public final class CartographyValidator {
             var unchangedElements = unchangedRows(elements, oldElements);
             var oldHotspots = sameBounds ? old.hotspots() : null;
             var unchangedHotspots = unchangedRows(page.hotspots(), oldHotspots);
-            if (elements.size() > CartographyLimits.ELEMENTS) error(issues, "elements", path + ".drawing.elements");
             Set<String> ids = new HashSet<>();
             for (int j = 0; j < elements.size(); j++) {
+                checkpoint.run();
                 MapElement element = elements.get(j);
                 String elementPath = path + ".drawing.elements[" + j + "]";
                 boolean valid = elements == oldElements || unchangedElements.contains(element) || validElement(page, element);
@@ -61,8 +83,8 @@ public final class CartographyValidator {
                 if (publication && valid && points(element).stream().anyMatch(point -> !inside(page, point)))
                     warning(issues, "clipped", elementPath);
             }
-            if (page.hotspots().size() > CartographyLimits.HOTSPOTS) error(issues, "hotspots", path + ".hotspots");
             for (int j = 0; j < page.hotspots().size(); j++) {
+                checkpoint.run();
                 MapHotspot hotspot = page.hotspots().get(j);
                 String hotspotPath = path + ".hotspots[" + j + "]";
                 if (page.hotspots() != oldHotspots && !unchangedHotspots.contains(hotspot)
@@ -70,7 +92,7 @@ public final class CartographyValidator {
                 if (hotspot == null) continue;
                 if (!ids.add(hotspot.id())) error(issues, "id", hotspotPath + ".id");
                 if (hotspot.action() instanceof MapHotspotAction.OpenPage action) {
-                    MapPage target = pages.get(action.pageId());
+                    MapPage target = book.page(action.pageId());
                     if (target == null) error(issues, "link", hotspotPath + ".action.pageId");
                     else {
                         if (!inside(target, action.focus())) error(issues, "focus", hotspotPath + ".action.focus");
@@ -79,8 +101,8 @@ public final class CartographyValidator {
                     }
                 } else error(issues, "action", hotspotPath + ".action");
             }
-            if (page.worldRegions().size() > CartographyLimits.WORLD_REGIONS) error(issues, "regions", path + ".worldRegions");
             for (int j = 0; j < page.worldRegions().size(); j++) {
+                checkpoint.run();
                 MapWorldRegion region = page.worldRegions().get(j);
                 String regionPath = path + ".worldRegions[" + j + "]";
                 if (!validRegion(region)) error(issues, "region", regionPath);
@@ -90,23 +112,23 @@ public final class CartographyValidator {
                     var other = overlaps.first(region, book.pages());
                     if (other != null) {
                         String otherPath = "cartography.pages[" + other.page() + "].worldRegions[" + other.row() + "]";
-                        if (issues.stream().noneMatch(issue -> issue.code().equals("cartography.overlap") && issue.path().equals(otherPath)))
-                            warning(issues, "overlap", otherPath);
+                        if (warnedOverlaps.add(otherPath)) warning(issues, "overlap", otherPath);
+                        warnedOverlaps.add(regionPath);
                         warning(issues, "overlap", regionPath);
                     }
                     overlaps.add(region, i, j);
                 }
             }
         }
-        if (!pageIds.contains(book.basePageId())) error(issues, "base", "cartography.basePageId");
+        boolean hasBase = pageIds == null ? book.page(book.basePageId()) != null : pageIds.contains(book.basePageId());
+        if (!hasBase) error(issues, "base", "cartography.basePageId");
         else if (publication) {
             Set<String> reachable = reachablePages(links, book.basePageId());
             for (int i = 0; i < book.pages().size(); i++) if (!reachable.contains(book.pages().get(i).id()))
                 warning(issues, "unreachable", "cartography.pages[" + i + "]");
         }
-        if (book.automaticPageSelection() && book.pages().stream().allMatch(page -> page.worldRegions().isEmpty()))
+        if (publication && book.automaticPageSelection() && book.pages().stream().allMatch(page -> page.worldRegions().isEmpty()))
             warning(issues, "no_regions", "cartography.automaticPageSelection");
-        return new ValidationReport(issues);
     }
 
     public static boolean validId(String id) {
@@ -156,20 +178,20 @@ public final class CartographyValidator {
 
     public static Set<String> reachablePages(CartographyDefinition book) {
         if (book == null || book.page(book.basePageId()) == null || book.basePageId() == null) return Set.of();
-        return reachablePages(indexLinks(indexPages(book).values()), book.basePageId());
+        return reachablePages(indexLinks(book.pages(), () -> {}), book.basePageId());
     }
 
-    private static Map<String, MapPage> indexPages(CartographyDefinition book) {
-        var pages = new HashMap<String, MapPage>();
-        for (var page : book.pages()) if (page != null) pages.putIfAbsent(page.id(), page);
-        return pages;
-    }
-
-    private static Map<String, Set<String>> indexLinks(Collection<MapPage> pages) {
+    private static Map<String, Set<String>> indexLinks(List<MapPage> pages, Runnable checkpoint) {
+        var visited = new HashSet<String>();
         var links = new HashMap<String, Set<String>>();
-        for (var page : pages) for (var hotspot : page.hotspots()) {
-            if (hotspot != null && hotspot.action() instanceof MapHotspotAction.OpenPage action && action.pageId() != null)
-                links.computeIfAbsent(page.id(), ignored -> new HashSet<>()).add(action.pageId());
+        for (var page : pages) {
+            checkpoint.run();
+            if (page == null || !visited.add(page.id())) continue;
+            for (var hotspot : page.hotspots()) {
+                checkpoint.run();
+                if (hotspot != null && hotspot.action() instanceof MapHotspotAction.OpenPage action && action.pageId() != null)
+                    links.computeIfAbsent(page.id(), ignored -> new HashSet<>()).add(action.pageId());
+            }
         }
         return links;
     }
@@ -241,16 +263,27 @@ public final class CartographyValidator {
     }
 
     public static void requireValidMutation(CartographyDefinition previous, CartographyDefinition book) {
-        var report = new CartographyValidator().validate(book, previous, false);
+        requireValidMutation(previous, book, () -> {});
+    }
+
+    public static void requireValidMutation(CartographyDefinition previous, CartographyDefinition book, Runnable checkpoint) {
+        var changed = previous == null || book == null ? null
+            : book.indexedPages().changedOrdinals(previous.indexedPages()).orElse(null);
+        var report = new CartographyValidator().validate(book, previous, false, changed, checkpoint);
         if (!report.valid()) throw new MapCompilationException(report.issues());
+        if (book == null || previous == null) return;
+
         var resizedTargets = new HashMap<String, MapPage>();
-        for (var target : book.pages()) {
+        var candidates = changed == null ? book.pages() : changed.stream().map(book.pages()::get).toList();
+        for (var target : candidates) {
+            checkpoint.run();
             var old = previous.page(target.id());
             if (old != null && (old.width() != target.width() || old.height() != target.height()))
                 resizedTargets.put(target.id(), target);
         }
         if (resizedTargets.isEmpty()) return;
         for (var source : book.pages()) for (var hotspot : source.hotspots()) {
+            checkpoint.run();
             if (hotspot.action() instanceof MapHotspotAction.OpenPage link) {
                 var target = resizedTargets.get(link.pageId());
                 if (target != null && !inside(target, link.focus())) throw invalid("focus");
@@ -271,11 +304,11 @@ public final class CartographyValidator {
     }
 
     private static boolean text(String value, int max) { return value != null && !value.isBlank() && value.length() <= max; }
-    private static void error(List<ValidationIssue> issues, String code, String path) {
-        if (issues.size() >= 128) issues.removeLast();
-        issues.add(new ValidationIssue(IssueSeverity.ERROR, "cartography." + code, path));
+    private static void error(Consumer<ValidationIssue> issues, String code, String path) {
+        issues.accept(new ValidationIssue(IssueSeverity.ERROR, "cartography." + code, path));
     }
-    private static void warning(List<ValidationIssue> issues, String code, String path) {
-        if (issues.size() < 128) issues.add(new ValidationIssue(IssueSeverity.WARNING, "cartography." + code, path));
+
+    private static void warning(Consumer<ValidationIssue> issues, String code, String path) {
+        issues.accept(new ValidationIssue(IssueSeverity.WARNING, "cartography." + code, path));
     }
 }

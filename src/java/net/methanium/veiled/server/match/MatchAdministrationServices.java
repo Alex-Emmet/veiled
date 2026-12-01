@@ -1,6 +1,7 @@
 package net.methanium.veiled.server.match;
 
-import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.participant.admin.AdminActor;
+import net.methanium.veiled.game.participant.admin.AdminResult;
 
 import net.methanium.veiled.server.item.physical.*;
 
@@ -13,6 +14,7 @@ import net.methanium.veiled.server.*;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.methanium.veiled.game.session.state.GameSession;
@@ -98,7 +100,7 @@ public final class MatchAdministrationServices {
         if (!healthyMatch.test(active) || active.paused()) return false;
         return switch (active.phase()) {
             case NIGHT_SELECTION -> active.resolution().stable() && !active.actions().inputsFrozen();
-            case NIGHT_RESOLUTION -> active.prompts().hasPending();
+            case NIGHT_RESOLUTION -> active.resolution().acceptsPromptInput() && active.prompts().hasPending();
             default -> false;
         };
     }
@@ -116,33 +118,25 @@ public final class MatchAdministrationServices {
     public List<net.methanium.veiled.debug.AuditEntry> auditEntries() {
         return session.get() == null ? List.of() : session.get().auditEntries();
     }
-    public void skipPhase() {
-        var active = requireSession.get();
-        if (!healthyMatch.test(active)) throw new GameRuleException("MATCH_FAULTED");
-        if (active.paused()) throw new GameRuleException("MATCH_PAUSED");
-        if (!active.resolution().stable()) throw new GameRuleException("RESOLUTION_UNSETTLED");
-        active.skipPhase();
+    public AdminResult skipPhase(AdminActor actor) {
+        return withHealthyMatch(active -> {
+            if (active.paused()) return AdminResult.rejected(AdminResult.Code.LOCKED, "match_paused");
+            if (!active.resolution().stable() && !(active.phase() == MatchPhase.NIGHT_RESOLUTION
+                    && active.resolution().acceptsPromptInput() && active.prompts().hasPending()))
+                return AdminResult.rejected(AdminResult.Code.LOCKED, "resolution_unsettled");
+            return active.skipPhase(actor);
+        });
     }
 
-    public void forceNightProgress() {
-        GameSession active = requireSession.get();
-        if (!healthyMatch.test(active)) throw new GameRuleException("MATCH_FAULTED");
-        if (active.paused()) throw new GameRuleException("MATCH_PAUSED");
-        switch (active.phase()) {
-            case NIGHT_SELECTION -> {
-                active.forceCloseNightSelection();
-            }
-            case NIGHT_RESOLUTION -> {
-                if (!active.prompts().hasPending()) {
-                    throw VeiledOperationException.translated("error.veiled.game.night_not_awaiting_prompt");
-                }
-                int forced = active.prompts().forceResolveAccordingToPolicy();
-                if (forced == 0) throw VeiledOperationException.translated("error.veiled.game.prompt_recovery_requires_choice");
-                active.audit("admin_force_night_prompts", Integer.toString(forced));
-            }
-            default -> throw VeiledOperationException.translated("error.veiled.game.not_waiting_for_night_input");
-        }
-        active.views().publishAll();
+    public AdminResult forceNightProgress(AdminActor actor) {
+        return withHealthyMatch(active -> active.adminDecisions().forceNightProgress(actor));
+    }
+
+    private AdminResult withHealthyMatch(Function<GameSession, AdminResult> action) {
+        usingServerThread.run();
+        var active = requireSession.get();
+        if (!healthyMatch.test(active)) return AdminResult.rejected(AdminResult.Code.FAILED, "match_faulted");
+        return action.apply(active);
     }
 
     public net.methanium.veiled.game.participant.admin.AdminResult forceNightPlayer(UUID playerId,

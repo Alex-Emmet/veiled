@@ -67,4 +67,15 @@ class MapEditorWorkspaceTest {
         workspace.endSave();
         workspace.requireEditable();
     }
+
+    @Test void adoptingCapturedRevisionDoesNotClearLaterWorldChanges() {
+        var workspace = readyWorkspace();
+        workspace.beginSave();
+        workspace.markSaved(1, 4);
+        workspace.endSave();
+
+        assertFalse(workspace.document().dirty());
+        assertFalse(workspace.hasUnsavedChanges(4));
+        assertTrue(workspace.hasUnsavedChanges(5));
+    }
 }

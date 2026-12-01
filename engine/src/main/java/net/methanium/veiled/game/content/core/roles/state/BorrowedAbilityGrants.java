@@ -9,6 +9,7 @@ import java.util.UUID;
 import net.methanium.veiled.game.content.core.roles.policies.BorrowableAbilities;
 import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 import net.methanium.veiled.game.session.state.GameSession;
 
 final class BorrowedAbilityGrants {
@@ -25,7 +26,7 @@ final class BorrowedAbilityGrants {
         var owner = session.player(grant.owner());
         if (!owner.alive() || !owner.role().definition().id().equals("grave_robber")) return;
         var ability = session.newAbilityInstance(owner, session.content().ability(grant.ability()));
-        owner.abilities().add(ability);
+        RoleMutation.grant(owner, ability);
         grants.put(ability.instanceId(), grant);
     }
 
@@ -35,7 +36,7 @@ final class BorrowedAbilityGrants {
             var owner = session.player(grant.owner());
             if (grant.round() < session.round() || !owner.alive() || !owner.role().definition().id().equals("grave_robber")) {
                 session.actions().invalidateAbility(entry.getKey());
-                owner.abilities().removeIf(ability -> ability.instanceId().equals(entry.getKey()));
+                RoleMutation.revoke(owner, entry.getKey());
                 grants.remove(entry.getKey());
                 expired.add(entry.getKey());
             }

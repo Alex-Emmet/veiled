@@ -2,92 +2,65 @@ package net.methanium.veiled.map.cartography.raster;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.BitSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Objects;
-import java.util.function.Predicate;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
-import java.util.stream.StreamSupport;
+import java.util.function.Predicate;
 
 final class PixelTileStore extends AbstractList<PixelTile> {
-    private static final int SIDE = 256;
+    private static final int HISTORICAL_SIDE = 256;
 
-    private interface Row extends Iterable<PixelTile> {
-        PixelTile tile(int x);
-        int size();
-        PixelTile get(int index);
-    }
-
-    private record ResidentRow(PixelTile[] tiles, int size) implements Row {
-        @Override
-        public PixelTile tile(int x) {
-            return tiles[x];
-        }
-
-        @Override
-        public PixelTile get(int index) {
-            for (var tile : tiles) {
-                if (tile != null && index-- == 0) return tile;
+    private record Backing(List<PixelTile> tiles, IntFunction<TileAddress> coordinates, boolean resident) {
+        int lowerBound(TileAddress address) {
+            int first = 0, end = tiles.size();
+            while (first < end) {
+                int middle = first + (end - first) / 2;
+                if (coordinates.apply(middle).compareTo(address) < 0) first = middle + 1;
+                else end = middle;
             }
-            throw new IndexOutOfBoundsException();
+            return first;
         }
 
-        @Override
-        public Iterator<PixelTile> iterator() {
-            return Arrays.stream(tiles).filter(Objects::nonNull).iterator();
-        }
-    }
-
-    private record IndexedRow(List<PixelTile> tiles, IntUnaryOperator keys, int y, int start, int end) implements Row {
-        @Override
-        public PixelTile tile(int x) {
-            int key = y * SIDE + x;
-            int first = start;
-            int last = end - 1;
-            while (first <= last) {
-                int middle = (first + last) >>> 1;
-                int current = keys.applyAsInt(middle);
-                if (current < key) first = middle + 1;
-                else if (current > key) last = middle - 1;
-                else return tiles.get(middle);
-            }
-            return null;
+        boolean matches(int index, TileAddress address) {
+            return index < tiles.size() && address.equals(coordinates.apply(index));
         }
 
-        @Override public int size() { return end - start; }
-        @Override public PixelTile get(int index) { return tiles.get(start + index); }
-
-        @Override
-        public Iterator<PixelTile> iterator() {
-            return tiles.subList(start, end).iterator();
+        PixelTile tile(TileAddress address) {
+            int index = lowerBound(address);
+            return matches(index, address) ? tiles.get(index) : null;
         }
     }
 
-    private final Row[] rows;
+    private record Segment(int first, List<PixelTile> tiles) {}
+
+    private final Backing backing;
+    private final NavigableMap<TileAddress, PixelTile> changes;
+    private final List<Segment> segments;
     private final int size;
     private final long encodedBytes;
     private final PixelLayer.DetailIndex details;
 
     PixelTileStore(List<PixelTile> tiles) {
-        var resident = new PixelTile[SIDE][];
-        var counts = new int[SIDE];
+        var sorted = new ArrayList<>(tiles);
+        sorted.sort(java.util.Comparator.comparing(PixelTile::address));
         long bytes = 0;
-        for (var tile : tiles) {
-            int x = tile.tileX(), y = tile.tileY();
-            if (resident[y] == null) resident[y] = new PixelTile[SIDE];
-            if (resident[y][x] != null) throw new IllegalArgumentException("Duplicate pixel tile");
-            resident[y][x] = tile;
-            counts[y]++;
-            bytes += tile.encodedBytes();
+        TileAddress previous = null;
+        for (var tile : sorted) {
+            if (tile.address().equals(previous)) throw new IllegalArgumentException("Duplicate pixel tile");
+            previous = tile.address();
+            bytes = Math.addExact(bytes, tile.encodedBytes());
         }
-        rows = new Row[SIDE];
-        for (int y = 0; y < SIDE; y++) {
-            if (resident[y] != null) rows[y] = new ResidentRow(resident[y], counts[y]);
-        }
-        size = tiles.size();
+        var values = List.copyOf(sorted);
+        backing = new Backing(values, index -> values.get(index).address(), true);
+        changes = java.util.Collections.emptyNavigableMap();
+        segments = List.of();
+        size = values.size();
         encodedBytes = bytes;
         details = null;
     }
@@ -95,162 +68,178 @@ final class PixelTileStore extends AbstractList<PixelTile> {
     static PixelTileStore indexed(List<PixelTile> tiles, int[] keys, long encodedBytes) {
         if (tiles.size() != keys.length) throw new IllegalArgumentException("Cartography tile index size mismatch");
         int[] coordinates = keys.clone();
-        var rows = new Row[SIDE];
         int previous = -1;
-        for (int start = 0; start < coordinates.length;) {
-            int y = coordinates[start] / SIDE;
-            int end = start;
-            do {
-                int key = coordinates[end++];
-                if (key <= previous || key >= SIDE * SIDE) throw new IllegalArgumentException("Invalid cartography tile index");
-                previous = key;
-            } while (end < coordinates.length && coordinates[end] / SIDE == y);
-            rows[y] = new IndexedRow(tiles, index -> coordinates[index], y, start, end);
-            start = end;
+        for (int key : coordinates) {
+            if (key <= previous || key >= HISTORICAL_SIDE * HISTORICAL_SIDE)
+                throw new IllegalArgumentException("Invalid cartography tile index");
+            previous = key;
         }
-        return new PixelTileStore(rows, tiles.size(), encodedBytes, null);
+        return indexed(tiles, index -> historicalAddress(coordinates[index]), encodedBytes, null);
     }
 
     static PixelTileStore indexed(List<PixelTile> tiles, int[] starts, IntUnaryOperator coordinates, long encodedBytes,
             PixelLayer.DetailIndex details) {
-        if (starts.length != SIDE + 1 || starts[0] != 0 || starts[SIDE] != tiles.size() || encodedBytes < 0) {
+        if (starts.length != HISTORICAL_SIDE + 1 || starts[0] != 0 || starts[HISTORICAL_SIDE] != tiles.size())
             throw new IllegalArgumentException("Invalid cartography tile index");
+        for (int y = 0; y < HISTORICAL_SIDE; y++) {
+            if (starts[y + 1] < starts[y] || starts[y + 1] - starts[y] > HISTORICAL_SIDE)
+                throw new IllegalArgumentException("Invalid cartography tile row");
         }
-        var rows = new Row[SIDE];
-        for (int y = 0; y < SIDE; y++) {
-            int start = starts[y], end = starts[y + 1];
-            if (end < start || end - start > SIDE) throw new IllegalArgumentException("Invalid cartography tile row");
-            if (start != end) rows[y] = new IndexedRow(tiles, coordinates, y, start, end);
-        }
-        return new PixelTileStore(rows, tiles.size(), encodedBytes, details);
+        return indexed(tiles, index -> historicalAddress(coordinates.applyAsInt(index)), encodedBytes, details);
     }
 
-    private PixelTileStore(Row[] rows, int size, long encodedBytes, PixelLayer.DetailIndex details) {
-        this.rows = rows;
+    static PixelTileStore indexed(List<PixelTile> tiles, IntFunction<TileAddress> coordinates, long encodedBytes,
+            PixelLayer.DetailIndex details) {
+        if (encodedBytes < 0) throw new IllegalArgumentException("Invalid cartography raster size");
+        return new PixelTileStore(new Backing(tiles, coordinates, false), java.util.Collections.emptyNavigableMap(),
+            tiles.size(), encodedBytes, details);
+    }
+
+    private static TileAddress historicalAddress(int key) {
+        if (key < 0 || key >= HISTORICAL_SIDE * HISTORICAL_SIDE)
+            throw new IllegalArgumentException("Invalid cartography tile key");
+        return new TileAddress(key % HISTORICAL_SIDE, key / HISTORICAL_SIDE);
+    }
+
+    private PixelTileStore(Backing backing, NavigableMap<TileAddress, PixelTile> changes, int size, long encodedBytes,
+            PixelLayer.DetailIndex details) {
+        this.backing = backing;
+        this.changes = changes;
         this.size = size;
         this.encodedBytes = encodedBytes;
         this.details = details;
+        segments = changes.isEmpty() ? List.of() : segments(backing, changes);
+    }
+
+    private static List<Segment> segments(Backing backing, NavigableMap<TileAddress, PixelTile> changes) {
+        var segments = new ArrayList<Segment>();
+        int from = 0, first = 0;
+        for (var change : changes.entrySet()) {
+            int index = backing.lowerBound(change.getKey());
+            if (index > from) {
+                segments.add(new Segment(first, backing.tiles().subList(from, index)));
+                first += index - from;
+            }
+            if (change.getValue() != null) segments.add(new Segment(first++, List.of(change.getValue())));
+            from = backing.matches(index, change.getKey()) ? index + 1 : index;
+        }
+        if (from < backing.tiles().size()) segments.add(new Segment(first, backing.tiles().subList(from, backing.tiles().size())));
+        return List.copyOf(segments);
     }
 
     PixelLayer.DetailIndex details() { return details; }
-
-    boolean resident() {
-        return Arrays.stream(rows).noneMatch(IndexedRow.class::isInstance);
-    }
-
-    long encodedBytes() {
-        return encodedBytes;
-    }
+    boolean resident() { return backing.resident() || backing.tiles().isEmpty(); }
+    long encodedBytes() { return encodedBytes; }
 
     PixelTile tile(int x, int y) {
-        return x < 0 || x >= SIDE || y < 0 || y >= SIDE || rows[y] == null ? null : rows[y].tile(x);
+        return x < 0 || y < 0 ? null : tile(new TileAddress(x, y));
     }
 
-    PixelTileStore patch(Map<Integer, PixelTile> changes) {
-        if (changes.isEmpty()) return this;
-        var next = rows.clone();
-        var copied = new BitSet(SIDE);
-        var changedRows = new PixelTile[SIDE][];
-        var counts = new int[SIDE];
+    private PixelTile tile(TileAddress key) {
+        return changes.containsKey(key) ? changes.get(key) : backing.tile(key);
+    }
+
+    PixelTileStore patch(Map<TileAddress, PixelTile> updates) {
+        var next = new TreeMap<>(changes);
         int count = size;
         long bytes = encodedBytes;
+        boolean changed = false;
+        for (var update : updates.entrySet()) {
+            var key = update.getKey();
+            var value = update.getValue();
+            var original = backing.tile(key);
+            var prior = changes.getOrDefault(key, original);
+            if (Objects.equals(prior, value)) continue;
 
-        for (var change : changes.entrySet()) {
-            int x = change.getKey() % SIDE, y = change.getKey() / SIDE;
-            if (!copied.get(y)) {
-                var tiles = new PixelTile[SIDE];
-                if (rows[y] != null) {
-                    for (var tile : rows[y]) tiles[tile.tileX()] = tile;
-                    counts[y] = rows[y].size();
-                }
-                changedRows[y] = tiles;
-                copied.set(y);
-            }
-
-            var tiles = changedRows[y];
-            if (tiles[x] != null) {
+            changed = true;
+            if (prior != null) {
                 count--;
-                counts[y]--;
-                bytes -= tiles[x].encodedBytes();
+                bytes -= prior.encodedBytes();
             }
-            tiles[x] = change.getValue();
-            if (tiles[x] != null) {
-                count++;
-                counts[y]++;
-                bytes += tiles[x].encodedBytes();
+            if (value != null) {
+                count = Math.incrementExact(count);
+                bytes = Math.addExact(bytes, value.encodedBytes());
             }
+            if (Objects.equals(original, value)) next.remove(key);
+            else next.put(key, value);
         }
-
-        for (int y = copied.nextSetBit(0); y >= 0; y = copied.nextSetBit(y + 1)) {
-            next[y] = counts[y] == 0 ? null : new ResidentRow(changedRows[y], counts[y]);
-        }
-        return new PixelTileStore(next, count, bytes, null);
+        return changed ? new PixelTileStore(backing, next, count, bytes, null) : this;
     }
 
     List<PixelTile> difference(PixelTileStore previous) {
-        var changes = new ArrayList<PixelTile>();
-        for (int y = 0; y < rows.length; y++) {
-            if (rows[y] == previous.rows[y]) continue;
-            for (int x = 0; x < SIDE; x++) {
-                var current = tile(x, y);
-                var old = previous.tile(x, y);
-                if (!Objects.equals(current, old)) {
-                    changes.add(current == null ? PixelTile.encode(x, y, new int[PixelTile.CELLS]) : current);
+        var difference = new ArrayList<PixelTile>();
+        if (backing == previous.backing) {
+            for (var key : changedKeys(previous)) {
+                var current = tile(key);
+                appendDifference(difference, current, previous.tile(key));
+            }
+        } else {
+            var prior = previous.iterator();
+            var old = prior.hasNext() ? prior.next() : null;
+            for (var current : this) {
+                while (old != null && old.address().compareTo(current.address()) < 0) {
+                    appendDifference(difference, null, old);
+                    old = prior.hasNext() ? prior.next() : null;
                 }
+                boolean matched = old != null && old.address().equals(current.address());
+                appendDifference(difference, current, matched ? old : null);
+                if (matched) old = prior.hasNext() ? prior.next() : null;
+            }
+            if (old != null) {
+                appendDifference(difference, null, old);
+                prior.forEachRemaining(tile -> appendDifference(difference, null, tile));
             }
         }
-        return changes;
+        return difference;
+    }
+
+    private static void appendDifference(List<PixelTile> result, PixelTile current, PixelTile old) {
+        if (Objects.equals(current, old)) return;
+        result.add(current == null ? PixelTile.encode(old.tileX(), old.tileY(), new int[PixelTile.CELLS]) : current);
     }
 
     boolean changedTilesMatch(PixelTileStore previous, Predicate<PixelTile> valid) {
-        for (int y = 0; y < rows.length; y++) {
-            var row = rows[y];
-            var old = previous == null ? null : previous.rows[y];
-            if (row == null || row == old) continue;
-            for (var tile : row) {
-                if ((old == null || tile != old.tile(tile.tileX())) && !valid.test(tile)) return false;
+        if (previous != null && backing == previous.backing) {
+            for (var key : changedKeys(previous)) {
+                var current = tile(key);
+                if (current != null && current != previous.tile(key) && !valid.test(current)) return false;
             }
+            return true;
         }
+        for (var tile : this) if (!valid.test(tile)) return false;
         return true;
     }
 
-    @Override
-    public boolean equals(Object other) {
+    private TreeSet<TileAddress> changedKeys(PixelTileStore previous) {
+        var touched = new TreeSet<>(changes.navigableKeySet());
+        touched.addAll(previous.changes.navigableKeySet());
+        return touched;
+    }
+
+    @Override public boolean equals(Object other) {
         if (this == other) return true;
         if (!(other instanceof PixelTileStore store)) return super.equals(other);
         if (size != store.size || encodedBytes != store.encodedBytes) return false;
-        for (int y = 0; y < rows.length; y++) {
-            if (rows[y] == store.rows[y]) continue;
-            if (rows[y] == null || store.rows[y] == null) return false;
-            var a = rows[y].iterator();
-            var b = store.rows[y].iterator();
-            while (a.hasNext()) {
-                if (!b.hasNext() || !a.next().equals(b.next())) return false;
-            }
-            if (b.hasNext()) return false;
-        }
-        return true;
+        return backing == store.backing ? changes.equals(store.changes) : super.equals(other);
     }
 
-    @Override
-    public int size() {
-        return size;
-    }
+    @Override public int size() { return size; }
 
-    @Override
-    public PixelTile get(int index) {
+    @Override public PixelTile get(int index) {
         Objects.checkIndex(index, size);
-        for (var row : rows) {
-            if (row == null) continue;
-            if (index < row.size()) return row.get(index);
-            index -= row.size();
+        if (changes.isEmpty()) return backing.tiles().get(index);
+        int first = 0, end = segments.size();
+        while (first < end) {
+            int middle = first + (end - first) / 2;
+            if (segments.get(middle).first() <= index) first = middle + 1;
+            else end = middle;
         }
-        throw new IndexOutOfBoundsException();
+        var segment = segments.get(first - 1);
+        return segment.tiles().get(index - segment.first());
     }
 
-    @Override
-    public Iterator<PixelTile> iterator() {
-        return Arrays.stream(rows).filter(Objects::nonNull)
-            .flatMap(row -> StreamSupport.stream(row.spliterator(), false)).iterator();
+    @Override public Iterator<PixelTile> iterator() {
+        return changes.isEmpty() ? backing.tiles().iterator()
+            : segments.stream().flatMap(segment -> segment.tiles().stream()).iterator();
     }
 }

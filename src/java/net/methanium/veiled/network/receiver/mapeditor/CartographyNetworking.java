@@ -9,6 +9,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.map.cartography.editing.CartographyDiagnosticPages;
 import net.methanium.veiled.map.authoring.MapEditorStatus;
 import net.methanium.veiled.map.cartography.editing.EditorOperationHistory;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
@@ -39,6 +41,7 @@ public final class CartographyNetworking {
         final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Editor-Cartography", 16);
         final Map<UUID, Read> reads = new HashMap<>();
         final EditorCartographyQueryCodec.DocumentReads queries = new EditorCartographyQueryCodec.DocumentReads();
+        final CartographyDiagnosticPages diagnostics = new CartographyDiagnosticPages();
     }
 
     private static final Map<MinecraftServer, EditorPages> servers = new IdentityHashMap<>();
@@ -55,7 +58,7 @@ public final class CartographyNetworking {
         return entry.history();
     }
 
-    static WorldIoExecutor worker(MinecraftServer server) {
+    public static WorldIoExecutor worker(MinecraftServer server) {
         return servers.computeIfAbsent(server, ignored -> new EditorPages()).worker;
     }
 
@@ -85,7 +88,8 @@ public final class CartographyNetworking {
         ServerTickEvents.END_SERVER_TICK.register(CartographyNetworking::publish);
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             var pages = servers.remove(server);
-            if (pages != null) pages.worker.terminate();
+            if (pages != null) net.methanium.veiled.server.lifecycle.DetachedStorageDrain.releaseAfterRetrying(
+                "Editor cartography diagnostics", pages.worker.terminate(), pages.diagnostics);
             CartographyEncoding.stop(server);
             operations.clear();
         });
@@ -111,8 +115,6 @@ public final class CartographyNetworking {
             case EditorCartographyPages.Request ignored -> EditorCartographyPages.Reply.TYPE;
             case EditorCartographyQueries.Request ignored -> EditorCartographyQueries.Reply.TYPE;
         })) return;
-        if (!request.page().isEmpty() && book.page(request.page()) == null) return;
-
         var pages = servers.computeIfAbsent(server, ignored -> new EditorPages());
         var id = player.getUUID();
         var previous = pages.reads.get(id);
@@ -121,14 +123,20 @@ public final class CartographyNetworking {
             pages.reads.remove(id);
             cancel(server, previous);
         }
-        var work = pages.worker.submitCancellable(() -> encode(pages, book, request), () -> {});
+        var workspace = ServerRuntime.get(server).mapAdmin().workspaceFor(player.getUUID());
+        var document = workspace.document();
+        var backing = document.retainCartographyBacking();
+        var cancellation = new IoCancellation();
+        var work = pages.worker.submitCancellable(() -> encode(pages, book, request, cancellation), cancellation::request);
+        document.releaseCartographyAfter(backing, work.workerFinished());
         if (work.admitted()) pages.reads.put(id, new Read(player, request, work));
     }
 
-    private static byte[] encode(EditorPages owner, CartographyDefinition book, ScopedRequest request) {
+    private static byte[] encode(EditorPages owner, CartographyDefinition book, ScopedRequest request, IoCancellation cancellation) {
+        cancellation.check();
         return switch (request) {
             case EditorCartographyPages.Request pages -> pages.layer() == EditorCartographyPages.Layer.METADATA
-                ? EditorCartographyPagesCodec.metadata(book)
+                ? EditorCartographyPagesCodec.metadata(book, pages, scope -> owner.diagnostics.invalid(book, scope, cancellation::check))
                 : EditorCartographyPagesCodec.write(book, pages);
             case EditorCartographyQueries.Request query -> EditorCartographyQueryCodec.write(owner.queries, book, query.page(), query.query());
         };
