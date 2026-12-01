@@ -37,7 +37,23 @@ final class CorePublicNightHistory {
             if (requireGood && chosen.stream().noneMatch(contribution -> contribution.role().team() == Team.GOOD)) return false;
             var world = new PublicWorldQuery(session, observer);
             for (var contribution : chosen) {
-                world.role(contribution.source(), role -> role.id().equals(contribution.role().id()));
+                world.roleBeforeNight(contribution.source(), role -> role.id().equals(contribution.role().id()));
+                if (contribution.role().abilityIds().contains("plaguebearer_infect")) {
+                    for (UUID victim : contribution.victims()) world.roleBeforeNight(victim, role ->
+                        role.archetype() == net.methanium.veiled.game.role.RoleArchetype.BURDENER
+                            || role.archetype() == net.methanium.veiled.game.role.RoleArchetype.ACCOMPLICE);
+                }
+                if (contribution.role().abilityIds().contains("hunter_guess")) {
+                    for (UUID victim : contribution.victims()) world.roleBeforeNight(victim, role -> role.team() != Team.BAD);
+                }
+                if (contribution.role().abilityIds().contains("tinkerer_death_check") && chosen.size() == 1) {
+                    world.somePlayerBeforeNight(session.playersBySeat().stream()
+                        .filter(player -> !player.id().equals(contribution.source()) && aliveBeforeNight(session, player.id(), session.round()))
+                        .map(net.methanium.veiled.game.player.GamePlayer::id).toList(), role -> role.abilityIds().stream()
+                            .map(session.content()::ability).anyMatch(ability ->
+                                ability.trigger() == net.methanium.veiled.game.ability.AbilityTrigger.ACTIVE_NIGHT
+                                    && ability.targetSpec().maximumPlayers() > 0));
+                }
                 if (contribution.role().abilityIds().contains("godfather_kill")) world.somePlayer(
                     session.ledger().deathsToday(session.round()).stream()
                         .filter(death -> death.phase() != net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION)
@@ -80,21 +96,30 @@ final class CorePublicNightHistory {
             var role = session.content().role(roleId);
             var abilities = role.abilityIds();
             int attacks = 0;
-            boolean aliveBeforeNight = aliveBeforeNight(session, source.id());
+            boolean aliveBeforeNight = aliveBeforeNight(session, source.id(), session.round());
             if (aliveBeforeNight && abilities.contains("assassin_kill")) attacks = 1;
+            if (aliveBeforeNight && abilities.contains("scythe_anchor")) attacks = 1;
+            // A committed Adder attack survives its source's death.
+            if (session.round() > 0 && abilities.contains("adder_poison")
+                    && aliveBeforeNight(session, source.id(), session.round() - 1)) attacks = 1;
             if (aliveBeforeNight && session.round() > 0) {
-                if (abilities.contains("imp_kill") || abilities.contains("fang_gu_kill")) attacks = 1;
+                if (abilities.contains("imp_kill") || abilities.contains("fang_gu_kill")
+                        || abilities.contains("hitman_kill") || abilities.contains("hunter_guess")) attacks = 1;
                 if (abilities.contains("shabaloth_kill")) attacks = 2;
                 if (abilities.contains("greater_imp_kill")) attacks = 2;
                 if (abilities.contains("hydra_resolve")) attacks = 2;
                 if (abilities.contains("po_kill")) attacks = session.round() > 1 ? 3 : 1;
                 if (abilities.contains("godfather_kill") && !session.ledger().deathsToday(session.round()).isEmpty()) attacks = 1;
             }
+            if (aliveBeforeNight && abilities.contains("plaguebearer_infect")
+                    && net.methanium.veiled.game.information.PublicNightActionDomains.infectionNight(session, source.id())) attacks = 1;
             if (attacks > 0) {
                 for (int amount = 1; amount <= Math.min(attacks, deaths.size()); amount++)
                     groups(source.id(), role, List.copyOf(deaths), amount, 0, new LinkedHashSet<>(), result);
             }
             if (aliveBeforeNight && deaths.contains(source.id()) && session.round() > 0 && abilities.contains("gambler_guess"))
+                result.add(new Contribution(source.id(), role, Set.of(source.id()), null, false));
+            if (aliveBeforeNight && deaths.contains(source.id()) && abilities.contains("tinkerer_death_check"))
                 result.add(new Contribution(source.id(), role, Set.of(source.id()), null, false));
             if (aliveBeforeNight && deaths.contains(source.id()) && abilities.contains("grandmother_death")) {
                 for (UUID linked : deaths) if (!linked.equals(source.id()))
@@ -111,10 +136,11 @@ final class CorePublicNightHistory {
         return result;
     }
 
-    private static boolean aliveBeforeNight(GameSession session, UUID player) {
+    private static boolean aliveBeforeNight(GameSession session, UUID player, int round) {
         boolean alive = true;
         for (var fact : session.ledger().timeline()) {
-            if (fact.context().round() == session.round() && fact.context().phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
+            if (fact.context().round() > round || fact.context().round() == round
+                    && fact.context().phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
             if (fact.value() instanceof net.methanium.veiled.game.death.DeathRecord death && death.victim().equals(player)) alive = false;
             if (fact.value() instanceof net.methanium.veiled.game.history.RevivalRecord revival && revival.target().equals(player)) alive = true;
         }
@@ -125,6 +151,9 @@ final class CorePublicNightHistory {
             LinkedHashSet<UUID> group, List<Contribution> result) {
         if (group.size() == amount) {
             if (group.contains(source) && (role.abilityIds().contains("assassin_kill") || role.abilityIds().contains("godfather_kill")
+                    || role.abilityIds().contains("hitman_kill") || role.abilityIds().contains("hunter_guess")
+                    || role.abilityIds().contains("scythe_anchor") || role.abilityIds().contains("adder_poison")
+                    || role.abilityIds().contains("plaguebearer_infect")
                     || role.abilityIds().contains("greater_imp_kill") && group.size() > 1)) return;
             result.add(new Contribution(source, role, Set.copyOf(group), null, false));
             return;

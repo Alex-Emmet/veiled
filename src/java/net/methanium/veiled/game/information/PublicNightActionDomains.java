@@ -36,10 +36,27 @@ public final class PublicNightActionDomains {
         UUID target = targets.get(index);
         boolean selected = (mask & 1 << index) != 0;
         constraints.add(world -> world.roleBeforeNight(target, role -> !role.abilityIds().contains("godfather_kill")
-            && selectionPossible(session, role, selected)));
+            && !role.abilityIds().contains("turncoat_choose") && selectionPossible(session, target, role, selected)));
         boolean possible = possible(session, observer, targets, mask, index + 1, constraints);
         constraints.removeLast();
         if (possible) return true;
+        var currentExecutions = session.ledger().executions().stream()
+            .filter(execution -> execution.died() && !execution.player().equals(target)
+                && execution.round() >= holderStartRound(session, target, "turncoat")
+                && execution.round() == session.round())
+            .map(net.methanium.veiled.game.history.ExecutionRecord::player).toList();
+        if (!selected || !currentExecutions.isEmpty()) {
+            constraints.add(world -> {
+                world.roleBeforeNight(target, role -> role.abilityIds().contains("turncoat_choose"));
+                if (selected) {
+                    // Earlier executions may have failed to arm a dysfunctional Turncoat. Its memory is private.
+                    world.somePlayerBeforeNight(currentExecutions, role -> role.team() == net.methanium.veiled.game.role.Team.BAD);
+                }
+            });
+            possible = possible(session, observer, targets, mask, index + 1, constraints);
+            constraints.removeLast();
+            if (possible) return true;
+        }
         if (selected && session.round() > 0) {
             var living = session.playersBySeat().stream()
                 .filter(player -> PublicInformationDomains.aliveBeforeNight(session, player.id()))
@@ -47,18 +64,6 @@ public final class PublicNightActionDomains {
             constraints.add(world -> world.roleBeforeNight(target,
                 role -> role.id().equals("hydra") || role.archetype() == RoleArchetype.ACCOMPLICE)
                 .somePlayerBeforeNight(living, role -> role.id().equals("hydra")));
-            possible = possible(session, observer, targets, mask, index + 1, constraints);
-            constraints.removeLast();
-            if (possible) return true;
-        }
-        if (selected && session.round() > 0) {
-            constraints.add(world -> {
-                world.roleBeforeNight(target, role -> role.id().equals("hydra")
-                    || role.archetype() == RoleArchetype.ACCOMPLICE);
-                world.somePlayerBeforeNight(session.playersBySeat().stream()
-                    .filter(player -> PublicInformationDomains.aliveBeforeNight(session, player.id()))
-                    .map(player -> player.id()).toList(), role -> role.id().equals("hydra"));
-            });
             possible = possible(session, observer, targets, mask, index + 1, constraints);
             constraints.removeLast();
             if (possible) return true;
@@ -78,22 +83,55 @@ public final class PublicNightActionDomains {
         return possible;
     }
 
-    private static boolean selectionPossible(GameSession session, RoleDefinition role, boolean selected) {
+    private static boolean selectionPossible(GameSession session, UUID player, RoleDefinition role, boolean selected) {
         var actions = role.abilityIds().stream().map(session.content()::ability)
             .filter(ability -> ability.trigger() == AbilityTrigger.ACTIVE_NIGHT)
-            .filter(ability -> available(session, ability)).toList();
+            .filter(ability -> availability(session, player, role, ability) != Availability.NEVER).toList();
         if (selected) return !actions.isEmpty();
         return actions.stream().noneMatch(ability -> ability.choiceRequirement() == ChoiceRequirement.REQUIRED
-            && (session.round() == 0 || ability.resetPolicy() == UseResetPolicy.EACH_NIGHT || ability.maximumUses() < 0));
+            && availability(session, player, role, ability) == Availability.ALWAYS
+            && (session.round() == holderStartRound(session, player, role.id())
+                || ability.resetPolicy() == UseResetPolicy.EACH_NIGHT || ability.maximumUses() < 0));
     }
 
-    private static boolean available(GameSession session, AbilityDefinition ability) {
-        if (ability.availabilityRule() == AbilityAvailability.NOT_FIRST_NIGHT) return session.round() > 0;
-        if (ability.availabilityRule() == AbilityAvailability.EVERY_SECOND_NIGHT) return session.round() % 2 == 1;
-        if (ability.id().equals("professor_revive")) return session.round() > 0
-            && session.players().stream().anyMatch(player -> !PublicInformationDomains.aliveBeforeNight(session, player.id()));
-        if (ability.id().equals("witch_curse")) return session.players().stream()
-            .filter(player -> PublicInformationDomains.aliveBeforeNight(session, player.id())).count() > 3;
-        return true;
+    private enum Availability { NEVER, MAYBE, ALWAYS }
+
+    private static Availability availability(GameSession session, UUID player, RoleDefinition role, AbilityDefinition ability) {
+        boolean available;
+        if (ability.id().equals("scythe_anchor")) {
+            // A previous successful anchor selection is private. Never force a new selection on an established route.
+            return session.round() == holderStartRound(session, player, role.id()) ? Availability.ALWAYS : Availability.MAYBE;
+        } else if (ability.id().equals("plaguebearer_infect")) available = infectionNight(session, player);
+        else if (ability.id().equals("professor_revive")) available = session.round() > 0
+            && session.players().stream().anyMatch(target -> !PublicInformationDomains.aliveBeforeNight(session, target.id()));
+        else if (ability.id().equals("witch_curse")) available = session.players().stream()
+            .filter(target -> PublicInformationDomains.aliveBeforeNight(session, target.id())).count() > 3;
+        else if (ability.availabilityRule() == AbilityAvailability.NOT_FIRST_NIGHT) available = session.round() > 0;
+        else if (ability.availabilityRule() == AbilityAvailability.EVERY_SECOND_NIGHT) available = session.round() % 2 == 1;
+        else if (ability.availabilityRule() == AbilityAvailability.ALWAYS) available = true;
+        // Custom rules may depend on private role or match memory, not public certainty.
+        else return Availability.MAYBE;
+        return available ? Availability.ALWAYS : Availability.NEVER;
+    }
+
+    /** Reconstructs the configured schedule without reading the holder's private memory. */
+    public static boolean infectionNight(GameSession session, UUID player) {
+        int offset = session.round() - holderStartRound(session, player, "plaguebearer");
+        int interval = session.matchParameters().roleRules().get(
+            net.methanium.veiled.config.role.CoreRoleRuleSettings.PLAGUE_INFECTION_INTERVAL);
+        return offset >= 0 && (interval == 0 ? offset == 0 : offset % interval == 0);
+    }
+
+    private static int holderStartRound(GameSession session, UUID player, String roleId) {
+        int start = 0;
+        for (var fact : session.ledger().timeline()) {
+            if (fact.context().round() == session.round()
+                    && fact.context().phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION) continue;
+            if (fact.value() instanceof net.methanium.veiled.game.history.RoleChangeRecord change
+                    && change.player().equals(player) && change.newRole().equals(roleId)) {
+                start = change.round() + (fact.context().phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION ? 1 : 0);
+            }
+        }
+        return start;
     }
 }
