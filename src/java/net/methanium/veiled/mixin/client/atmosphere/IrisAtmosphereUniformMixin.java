@@ -13,6 +13,7 @@ import net.methanium.veiled.client.atmosphere.ClientLanternProxy;
 import net.methanium.veiled.client.atmosphere.ClientShaderAtmosphere;
 import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
 import net.methanium.veiled.client.atmosphere.RendererContract;
+import net.methanium.veiled.client.atmosphere.reflection.ReflectionControlAtlas;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.HandTemporalFrame;
@@ -34,6 +35,8 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform1i("veiledForwardPass", () ->
             Iris.getPipelineManager().getPipelineNullable() instanceof IrisRenderingPipeline pipeline
                 && !pipeline.isBeforeTranslucent ? 1 : 0, listener -> {});
+        uniforms.uniform1i("veiledReflectionBlockAtlas", ReflectionControlAtlas::boundBlockAtlas,
+            ReflectionControlAtlas::onAlbedoChanged);
     }
 
     @Inject(method = "generalCommonUniforms(Lnet/irisshaders/iris/gl/uniform/UniformHolder;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;)V",

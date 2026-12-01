@@ -11,8 +11,8 @@ float encodeHandNormal(vec3 normal) {
 }
 
 vec3 decodeHandNormal(float metadata) {
-    uint packed = uint(handPolicy - metadata);
-    return decodeOctNormal(vec2(packed & 1023u, packed >> 10u) / 1023.0);
+    uint bits = uint(handPolicy - metadata);
+    return decodeOctNormal(vec2(bits & 1023u, bits >> 10u) / 1023.0);
 }
 
 #endif

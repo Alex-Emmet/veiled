@@ -34,6 +34,7 @@ uniform mat4 gbufferModelView;
 uniform mat4 gbufferPreviousModelView;
 uniform vec4 veiledCameraDelta;
 #include "/lib/lighting/contact_metadata.glsl"
+#include "/lib/temporal/actor.glsl"
 uniform float frameTime;
 #endif
 uniform float nightVision;
@@ -155,7 +156,6 @@ void main() {
 #endif
 
 #ifdef VEILED_PERSISTENCE_ACTIVE
-    // Skip persistence when the previous pixel can belong to another surface.
     float cameraMotion = length(veiledCameraDelta.xyz)
         + length(gbufferModelView[2].xyz - gbufferPreviousModelView[2].xyz)
         + length(gbufferModelView[1].xyz - gbufferPreviousModelView[1].xyz);
@@ -163,8 +163,9 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 owner = handDepthGuide(pixel);
     float rawDepth = texelFetch(depthtex0, pixel, 0).r;
-    bool staticSurface = owner.w == staticSurfacePolicy && rawDepth < 1.0
+    bool depthMatches = rawDepth < 1.0
         && abs(owner.z - rawDepth) <= surfaceDepthIdentityTolerance;
+    bool staticSurface = owner.w == staticSurfacePolicy && depthMatches;
     bool projectionStable =
         all(equal(gbufferProjection[0], gbufferPreviousProjection[0]))
         && all(equal(gbufferProjection[1], gbufferPreviousProjection[1]))
@@ -173,21 +174,37 @@ void main() {
 
     vec4 jitter = texelFetch(colortex4, ivec2(2, 0), 0);
     vec2 previousUv = uv + jitter.zw - jitter.xy;
-    float retained = staticSurface ? persistenceSignal : 0.0;
-    if (historyValid && staticSurface && veiledCameraDelta.w == 1.0
-            && all(greaterThan(previousUv, vec2(0.0)))
-            && all(lessThan(previousUv, vec2(1.0)))
-            && projectionStable
-            && cameraMotion < 0.001) {
+    float previousDepth = depth;
+    vec3 previousNormal = vec3(0.0);
+    bool supported = staticSurface;
+    bool projected = staticSurface && veiledCameraDelta.w == 1.0 && cameraMotion < 0.001 && projectionStable;
+    float normalCode = 0.0;
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+    bool actor = actorTemporalPolicy(owner.w) && depthMatches;
+    if (actor) {
+        supported = true;
+        normalCode = packActorNormal(decodeOctNormal(owner.xy));
+        float linearDepth;
+        projected = reprojectActor(pixel, jitter.zw, previousUv, linearDepth, previousNormal);
+        if (projected) previousDepth = log2(1.0 + linearDepth);
+    }
+#endif
+    float retained = supported ? persistenceSignal : 0.0;
+    if (historyValid && projected && all(greaterThanEqual(previousUv, vec2(0.0)))
+            && all(lessThan(previousUv, vec2(1.0)))) {
         ivec2 previousPixel = ivec2(previousUv * vec2(textureSize(colortex6, 0)));
-        vec2 previous = texelFetch(colortex6, previousPixel, 0).rg;
-        float agreement = 1.0 - smoothstep(0.003, 0.015, abs(previous.y - depth));
+        vec4 previous = texelFetch(colortex6, previousPixel, 0);
+        float agreement = 1.0 - smoothstep(0.003, 0.015, abs(previous.y - previousDepth));
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+        if (previous.z != owner.w || (actor && (previous.w < 1.0
+                || dot(unpackActorNormal(previous.w), previousNormal) < 0.92))) agreement = 0.0;
+#endif
         float decayed = previous.x * agreement * exp(-max(frameTime, 0.0) / 0.085);
         retained = max(retained, decayed);
         response += vec3(max(0.0, retained - persistenceSignal) * rods * 0.065);
     }
     persistenceHistory = vec4(retained >= 0.00001 ? retained : 0.0,
-        staticSurface ? depth : 0.0, 0.0, 0.0);
+        supported ? depth : 0.0, supported ? owner.w : 0.0, normalCode);
 #endif
 
     perception = vec4(max(response, vec3(0.0)), light);

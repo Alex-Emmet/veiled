@@ -46,6 +46,13 @@ uniform float viewHeight;
 #include "/lib/temporal/hand.glsl"
 uniform bool veiledBareHand;
 #endif
+#if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(ENTITY) && !defined(VEILED_FORWARD_ALPHA) && !defined(VEILED_FORWARD_ADDITIVE)
+#include "/lib/temporal/actor.glsl"
+flat in float actorOwner;
+in vec4 actorPreviousClip;
+in float actorPreviousDepth;
+in vec3 actorPreviousNormal;
+#endif
 #include "/lib/pipeline/geometry_outputs.glsl"
 
 #if defined(VEILED_REFLECTIONS_ACTIVE) && defined(LIT) && defined(TEXTURED) && defined(HAS_SURFACE_NORMAL) && !defined(VEILED_SURFACE_DEBUG)
@@ -157,7 +164,7 @@ void main() {
     vec3 radiance = albedo;
     vec3 contactDirect = vec3(0.0);
     bool reflectiveReceiver = false;
-    uint reflectionHistory = 0u;
+    vec4 reflectionHistory = vec4(0.0);
     uint reflectionStatus = VEILED_TRACE_CLEAR_SEGMENT;
     bool reflectionTerminal = false;
 
@@ -259,8 +266,8 @@ void main() {
 #endif
 #ifdef VEILED_REFLECTION_RECEIVER
 #ifdef VEILED_ITEM_SURFACE
-    // An item material ID does not identify which atlas supplied the quad.
-    bool hasReflectionMaterial = surfaceMaterial != 0 && veiledReflectionSprites(surfaceMaterial).y == 0;
+    bool hasReflectionMaterial = surfaceMaterial != 0
+        && (veiledReflectionSprites(surfaceMaterial).y == 0 || veiledReflectionBlockAtlas != 0);
 #else
     const bool hasReflectionMaterial = true;
 #endif
@@ -378,6 +385,7 @@ void main() {
 
     vec4 metadata = vec4(0.0);
     vec4 direct = vec4(0.0);
+    vec4 motion = vec4(0.0);
     float reactive = 1.0;
 #if defined(VEILED_HAND) && defined(METADATA_OUTPUT)
     metadata = vec4(viewPosition, -1.0);
@@ -398,9 +406,24 @@ void main() {
         reactive = 0.0;
     }
 #endif
+#if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(ENTITY) && !defined(VEILED_FORWARD_ALPHA) && !defined(VEILED_FORWARD_ADDITIVE)
+    if (actorTemporalPolicy(actorOwner) && hasNormal && surface.a >= 1.0 && !reflectiveReceiver) {
+        metadata = vec4(encodeOctNormal(normalWorld), gl_FragCoord.z, actorOwner);
+        reactive = 0.0;
+        if (actorPreviousClip.w > 0.0 && actorPreviousDepth > 0.0 && dot(actorPreviousNormal, actorPreviousNormal) > 1e-8) {
+            motion = vec4(actorPreviousClip.xy / actorPreviousClip.w * 0.5 + 0.5, actorPreviousDepth,
+                packActorNormal(normalize(actorPreviousNormal)));
+        }
+    }
+#endif
     if (reflectiveReceiver) {
-        if (metadata.w == 1.0 && reflectionHistory != 0u) metadata.w = float(reflectionHistory);
-        else reactive = 1.0;
+#if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(VEILED_REFLECTION_RECEIVER)
+        if (metadata.w == staticSurfacePolicy && reflectionHistory.w != 0.0) {
+            metadata.w = reflectionHistory.w;
+            motion = vec4(reflectionHistory.xyz, dot(normalWorld, playerPosition));
+        } else
+#endif
+            reactive = 1.0;
     }
 #ifdef VEILED_ACTOR_BLOCKERS
     if (veiledActorShadowReactive) reactive = 1.0;
@@ -416,5 +439,5 @@ void main() {
 #endif
     }
 #endif
-    writeGeometryOutputs(vec4(radiance, surface.a), direct, metadata, reactive);
+    writeGeometryOutputs(vec4(radiance, surface.a), direct, metadata, reactive, motion);
 }

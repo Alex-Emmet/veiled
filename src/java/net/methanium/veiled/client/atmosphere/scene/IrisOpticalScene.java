@@ -89,7 +89,7 @@ public final class IrisOpticalScene {
             tiles.clear();
             dirtySlots.clear();
             faces.reset();
-            if (actors != null) actors.resetTextures();
+            if (actors != null) actors.reset();
             reset = true;
         }
         var center = CameraUniforms.getCameraPositionInt(CameraUniforms.getUnshiftedCameraPosition());

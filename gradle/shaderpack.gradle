@@ -23,6 +23,7 @@ def capabilityContact = veiledAll(veiledOption('VEILED_CONTACT_SHADOWS'), blendi
 def filteredBloom = veiledAll(glare, veiledOption('VEILED_FILTERED_BLOOM'), veiledMinimum('MAX_COLOR_BUFFERS', 24))
 def layeredAtmosphere = veiledAll(host, veiledOption('VEILED_LAYERED_ATMOSPHERE'), blending)
 def persistenceGuide = veiledAll(host, veiledOption('VISUAL_PERSISTENCE'), blending)
+def temporalMotion = veiledAll(veiledAny(capabilityTaa, persistenceGuide), veiledMinimum('MAX_COLOR_BUFFERS', 25))
 def handGuide = veiledAny(capabilityContact, capabilityTaa, layeredAtmosphere, persistenceGuide)
 def bloomSizes = [18: '512 256', 19: '256 128', 20: '128 64', 21: '64 32', 22: '32 16', 23: '16 8']
 def clouds = veiledAny(visibleClouds, cloudShadows)
@@ -41,7 +42,8 @@ def predicates = [
     VEILED_LAYERED_ATMOSPHERE_ACTIVE: ['VEILED_LAYERED_ATMOSPHERE', layeredAtmosphere]
 ]
 def derivedPredicates = [
-    VEILED_ACTOR_SCENE_ACTIVE: 'defined(VEILED_ACTOR_SHADOWS_ACTIVE) || defined(VEILED_REFLECTIONS_ACTIVE)'
+    VEILED_ACTOR_SCENE_ACTIVE: 'defined(VEILED_ACTOR_SHADOWS_ACTIVE) || defined(VEILED_REFLECTIONS_ACTIVE)',
+    VEILED_TEMPORAL_MOTION_ACTIVE: temporalMotion.expression
 ]
 def frameState = veiledAny(veiledOption('DARK_ADAPTATION'), persistenceGuide)
 def localLpvFog = veiledAll(capabilityLpv, veiledOption('VEILED_LOCAL_FOG'))
@@ -68,7 +70,12 @@ def opticalCodec = [
     SCENE_ID_MASK: 65535, SCENE_EMISSION_SHIFT: 16,
     SCENE_ACTOR_LIMIT: 64, SCENE_ACTOR_BOUNDS: 128, SCENE_ACTOR_TRIANGLES: 4096,
     SCENE_ACTOR_ROW_WIDTH: 7, SCENE_ACTOR_ATLAS_SIZE: 2048,
+    SCENE_ACTOR_PARTS: 1024, SCENE_ACTOR_RIGID_ROW_WIDTH: 8,
     SCENE_ACTOR_NODE_WORDS: 8, SCENE_ACTOR_TREE_STACK: 9
+]
+def shaderCodec = opticalCodec + [
+    TEMPORAL_ACTOR_FIRST_OWNER: 1 << 22, TEMPORAL_ACTOR_LAST_OWNER: (1 << 24) - 1,
+    TEMPORAL_ACTOR_VERTEX_TAG: 0x8000, TEMPORAL_ACTOR_CAPACITY: 4096
 ]
 def shadowTranslucency = veiledAny(capabilityLpv, coloredCelestial)
 def celestialLayers = "image.veiledCelestialLayers=veiledCelestialLayersTex red_integer r32ui unsigned_int true false " +
@@ -136,7 +143,7 @@ def passes = [
         [[0, 1], [0, 1, 11]]) + [sceneAlpha: [layered: 'preserve opacity during blending']],
     fragment('composite', 'fog_integrate', legacyFog, ['depthtex0', 8, 9, 'currentLight'], [[14, 15]]),
     forwardShaftPacking,
-    fragment('composite2', 'taa_resolve', capabilityTaa, [0, 2, 3, 9, 11, 16], [[0, 2, 3]]),
+    fragment('composite2', 'taa_resolve', capabilityTaa, [0, 2, 3, 9, 11, 16, 24], [[0, 2, 3]]),
     fragment('composite3', 'taa_state', capabilityTaa, [0], [[16]]),
     fragment('composite4', 'glare_extract', legacyGlare, [0], [[5]]),
     fragment('composite5', 'bloom_extract', filteredBloom, [0], [[18]])
@@ -168,7 +175,7 @@ passes.addAll(passes.findIndexOf { it.name == 'prepare' }, secondaryPasses)
 }
 passes.addAll([
     fragment('composite16', 'frame_state', frameState, [0, 4], [[4]]),
-    fragment('composite17', 'perception', null, [0, 4, 5, 6, 9, 18], [[0], [0, 6]])
+    fragment('composite17', 'perception', null, [0, 4, 5, 6, 9, 18, 24], [[0], [0, 6]])
 ])
 
 def resourceReads = [
@@ -180,8 +187,9 @@ def resourceReads = [
     composite: [(8): cloudShadows, (9): handGuide, currentLight: localLpvFog],
     composite1: [(1): layeredAtmosphere, (9): veiledAll(legacyFog, handGuide), (11): veiledAll(legacyFog, capabilityTaa),
         (14): legacyFog, (15): legacyFog, currentLight: veiledAll(legacyFog, localLpvFog)],
+    composite2: [(24): temporalMotion],
     composite17: [(4): frameState, (5): legacyGlare, (6): persistenceGuide,
-        (9): handGuide, (18): filteredBloom]
+        (9): handGuide, (18): filteredBloom, (24): veiledAll(persistenceGuide, temporalMotion)]
 ]
 def resourceInputs = [
     'depthtex0': 'engine scene depth',
@@ -200,6 +208,7 @@ def resourceInputs = [
     (13): 'prior low-resolution cloud guide guarded by TAA descriptor',
     (16): 'initialized TAA frame descriptor with epoch and extent validation',
     (17): 'initialized cloud cache descriptor',
+    (24): 'geometry correspondence with a zero clear each frame',
     previousLight: 'setup-initialized light volume with LPV publication validation',
     previousLpvState: 'setup-initialized LPV frame descriptor',
     opticalBaseline: 'external baseline with origin, schema and frame validation',
@@ -259,6 +268,7 @@ def geometryPrograms = [
     'spidereyes', 'beaconbeam', 'lightning', 'entities_translucent', 'block_translucent',
     'entities_glowing', 'item'
 ]
+def reactiveBlend = 'ONE ONE_MINUS_SRC_ALPHA ONE ONE_MINUS_SRC_ALPHA'
 def forwardAlphaFallbacks = [
     block_translucent: 'block', entities_translucent: 'entities',
     particles_translucent: 'textured_lit', hand_water: 'hand', beaconbeam: 'textured'
@@ -314,7 +324,7 @@ def generate = tasks.register('generateVeiledShaderEntries') {
 #ifndef VEILED_GENERATED_CONTRACT_GLSL
 #define VEILED_GENERATED_CONTRACT_GLSL
 #define VEILED_EXPECTED_RENDERER_ABI ${contract.abi}
-${opticalCodec.collect { name, value -> "#define VEILED_${name} ${value}u" }.join('\n')}
+${shaderCodec.collect { name, value -> "#define VEILED_${name} ${value}u" }.join('\n')}
 ${hostBuild}
 #endif
 """, 'UTF-8')
@@ -334,7 +344,7 @@ ${hostBuild}
 import java.util.Set;
 
 public final class RendererContract {
-    ${opticalCodec.collect { name, value -> "public static final int ${name} = ${value};" }.join('\n    ')}
+    ${shaderCodec.collect { name, value -> "public static final int ${name} = ${value};" }.join('\n    ')}
     public static final int SCHEMA = ${contract.schema};
     public static final int ABI = ${contract.abi};
     public static final Set<Integer> LPV_SIZES = Set.of(${sizes.join(', ')});
@@ -409,7 +419,12 @@ public final class RendererContract {
         geometryPrograms.each { program ->
             properties.add(shaftBlend(program))
             properties.add("blend.gbuffers_${program}.colortex9=off".toString())
-            properties.add("blend.gbuffers_${program}.colortex11=ONE ONE ONE ONE".toString())
+            properties.add("blend.gbuffers_${program}.colortex11=${reactiveBlend}".toString())
+        }
+        properties.add('#endif')
+        properties.add("#if ${propertyPredicate(temporalMotion)}".toString())
+        geometryPrograms.each { program ->
+            properties.add("blend.gbuffers_${program}.colortex24=off".toString())
         }
         properties.add('#endif')
         new File(shaders, 'shaders.properties').setText(properties.join('\n') + '\n', 'UTF-8')
@@ -519,8 +534,8 @@ def verify = tasks.register('verifyVeiledShaderpack') {
                     !profileLines.every { properties.readLines().contains(it.toString()) }) {
                 throw new GradleException('Packaged renderer marker or profiles do not match the renderer contract')
             }
-            [1, 9, 11].each { target ->
-                String blend = target == 11 ? 'ONE ONE ONE ONE' : 'off'
+            [1, 9, 11, 24].each { target ->
+                String blend = target == 11 ? reactiveBlend : 'off'
                 geometryPrograms.each { program ->
                     String rule = target == 1 ? shaftBlend(program) : "blend.gbuffers_${program}.colortex${target}=${blend}".toString()
                     if (!properties.contains(rule + '\n')) {

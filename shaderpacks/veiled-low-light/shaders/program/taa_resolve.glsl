@@ -2,7 +2,11 @@
 #include "/lib/temporal/reprojection.glsl"
 #include "/lib/temporal/clip.glsl"
 #include "/lib/temporal/hand.glsl"
+#include "/lib/temporal/actor.glsl"
 #include "/lib/atmosphere/environment.glsl"
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+#include "/lib/reflection/history.glsl"
+#endif
 
 /* RENDERTARGETS: 0,2,3 */
 layout(location = 0) out vec4 sceneOut;
@@ -19,6 +23,9 @@ uniform vec4 veiledTaaLocalLightMax;
 uniform bool veiledHandMotionValid;
 uniform mat4 veiledHandPreviousView;
 uniform mat4 veiledHandPreviousProjection;
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+uniform mat4 gbufferModelView;
+#endif
 
 const float skyPolicy = -1.0;
 
@@ -65,7 +72,7 @@ bool loadSurfaceGuide(ivec2 pixel, ivec2 extent, out vec3 position, out vec3 nor
     return true;
 }
 
-bool gatherHistory(vec2 previousUv, float previousDepth, vec3 normal, float policy,
+bool gatherHistory(vec2 previousUv, float previousDepth, vec2 previousReflection, vec3 normal, float policy,
         ivec2 extent, out vec4 history) {
     vec2 footprint = previousUv * vec2(extent) - 0.5;
     ivec2 first = ivec2(floor(footprint));
@@ -83,9 +90,11 @@ bool gatherHistory(vec2 previousUv, float previousDepth, vec3 normal, float poli
             if (weight <= 0.0 || !insideImage(pixel, extent)) continue;
 
             vec4 guide = texelFetch(colortex3, pixel, 0);
-            if (guide.w != policy || !finiteVector(guide)
-                    || abs(guide.z - previousDepth) > depthTolerance
-                    || dot(decodeOctNormal(guide.xy), normal) < normalAgreement) continue;
+            if (guide.w != policy || !finiteVector(guide) || abs(guide.z - previousDepth) > depthTolerance) continue;
+            if (previousReflection.x > 0.0) {
+                if (abs(guide.x - previousReflection.x) > max(0.02, 0.005 * previousReflection.x)
+                        || abs(guide.y - previousReflection.y) > 0.002) continue;
+            } else if (dot(decodeOctNormal(guide.xy), normal) < normalAgreement) continue;
 
             vec4 tap = texelFetch(colortex2, pixel, 0);
             if (!finiteVector(tap) || tap.a < 1.0) continue;
@@ -150,18 +159,32 @@ void main() {
         && loadSurfaceGuide(pixel, extent, position, normal, policy);
     bool sky = canSeed && policy == skyPolicy;
     bool hand = canSeed && policy == handPolicy;
+    bool reflection = canSeed && policy > staticSurfacePolicy && !actorTemporalPolicy(policy);
     if (canSeed && !sky && !hand && (lightingChangedAt(position)
-            || (policy > staticSurfacePolicy && veiledTaaLocalLightMin.w >= 0.5))) {
+            || (reflection && veiledTaaLocalLightMin.w >= 0.5))) {
         reactive = 1.0;
         canSeed = false;
     }
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+    vec4 reflectedPath;
+    float virtualDepth = 0.0;
+    if (canSeed && reflection) {
+        reflectedPath = texelFetch(colortex24, pixel, 0);
+        virtualDepth = -(gbufferModelView * vec4(reflectedPath.xyz, 1.0)).z;
+        canSeed = finiteVector(reflectedPath) && virtualDepth > -position.z;
+    }
+#endif
     if (canSeed) {
         guideOut = vec4(encodeOctNormal(normal), sky ? 0.0 : -position.z, policy);
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+        if (reflection) guideOut.xy = vec2(virtualDepth, reflectedPath.w);
+#endif
     }
 
     vec2 jitter;
     vec2 previousUv;
     float previousDepth = 0.0;
+    vec2 previousReflection = vec2(0.0);
     vec4 history;
     bool descriptorValid = taaPreviousDescriptor(extent, jitter);
     bool projected = false;
@@ -177,11 +200,19 @@ void main() {
                 projected = previousDepth > 0.0
                     && historyUv(veiledHandPreviousProjection * previousView, jitter, previousUv);
             }
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+        } else if (actorTemporalPolicy(policy)) {
+            projected = reprojectActor(pixel, jitter, previousUv, previousDepth, previousNormal);
+        } else if (reflection) {
+            projected = reprojectPlanarReflection(normal, reflectedPath, jitter,
+                previousUv, previousDepth, previousReflection.x, previousReflection.y);
+#endif
         } else {
             projected = reprojectStaticSurface(position, jitter, previousUv, previousDepth);
         }
     }
-    bool reuse = projected && gatherHistory(previousUv, previousDepth, previousNormal, policy, extent, history);
+    bool reuse = projected && gatherHistory(previousUv, previousDepth, previousReflection, previousNormal,
+        policy, extent, history);
     if (reuse) {
         vec3 clipped = clipToNeighborhood(pixel, extent, position, normal, policy, current.rgb, history.rgb);
         float disagreement = length(history.rgb - current.rgb) / max(max(length(current.rgb), length(history.rgb)), 0.002);

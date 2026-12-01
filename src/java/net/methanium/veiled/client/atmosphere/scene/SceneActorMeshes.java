@@ -1,5 +1,7 @@
 package net.methanium.veiled.client.atmosphere.scene;
 
+import static net.methanium.veiled.client.atmosphere.scene.SceneActorGeometry.store;
+
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -7,15 +9,21 @@ import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.backend.opengl.GlTextureView;
-import it.unimi.dsi.fastutil.ints.IntArrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.irisshaders.iris.mixinterface.ModelStorage;
+import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.methanium.veiled.client.atmosphere.RendererContract;
+import net.methanium.veiled.client.atmosphere.reflection.ReflectionControlAtlas;
 import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.mixin.client.atmosphere.SceneModelPartAccess;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.BlockModelFeatureRenderer;
 import net.minecraft.client.renderer.feature.CustomFeatureRenderer;
@@ -31,40 +39,42 @@ import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.util.ARGB;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL45C;
 
 final class SceneActorMeshes {
-    private static final int WIDTH = RendererContract.SCENE_ACTOR_ROW_WIDTH;
-    private static final int HEIGHT = 1 + RendererContract.SCENE_ACTOR_BOUNDS + RendererContract.SCENE_ACTOR_TRIANGLES;
-    private static final int ATLAS_SIZE = RendererContract.SCENE_ACTOR_ATLAS_SIZE;
+    private static final int WIDTH = SceneActorGeometry.WIDTH;
     private static final int TRIANGLE_START = 1 + RendererContract.SCENE_ACTOR_BOUNDS;
-    private static final int INTS_PER_ROW = WIDTH * 4;
-    private static final int NODE_WORDS = RendererContract.SCENE_ACTOR_NODE_WORDS;
-    private static final int LEAF_TRIANGLES = 16;
-
-    private static final int TRIANGLES = RendererContract.SCENE_ACTOR_TRIANGLES;
+    private static final int HEIGHT = TRIANGLE_START + SceneActorGeometry.CAPACITY;
+    private static final int ATLAS_SIZE = RendererContract.SCENE_ACTOR_ATLAS_SIZE;
+    private static final int INTS_PER_ROW = SceneActorGeometry.STRIDE;
+    private static final int PART_WIDTH = RendererContract.SCENE_ACTOR_RIGID_ROW_WIDTH;
+    private static final int PART_STRIDE = PART_WIDTH * 4;
+    private static final int PART_CAPACITY = RendererContract.SCENE_ACTOR_PARTS;
 
     private final int mesh, atlas;
-    private final int[] rows = new int[INTS_PER_ROW * HEIGHT];
-    private final int[] triangleOrder = new int[TRIANGLES];
-    private final float[] triangleBounds = new float[TRIANGLES * 6];
-    private final int[] triangleReorder = new int[TRIANGLES * INTS_PER_ROW];
-
-    // Every non-root leaf covers at least eight triangles, leaving at most two node words per triangle.
-    private final int[] tree = new int[TRIANGLES * 2];
+    private final int[] rows = new int[INTS_PER_ROW * TRIANGLE_START];
+    private final int[] parts = new int[PART_STRIDE * PART_CAPACITY];
+    private final SceneActorGeometry dynamic = new SceneActorGeometry();
+    private final SceneActorGeometry rigid = new SceneActorGeometry();
+    private final Map<Object, RigidAsset> assets = new IdentityHashMap<>();
+    private final Matrix4f inverse = new Matrix4f();
+    private final Vector3f partLower = new Vector3f(), partUpper = new Vector3f();
     private final SubmitNodeStorage storage = new SubmitNodeStorage();
-    private final PoseStack modelPose = new PoseStack();
+    private PoseStack modelPose = new PoseStack();
     private final QuadInstance quadInstance = new QuadInstance();
     private final Vertices vertices = new Vertices();
     private final Map<RenderType, GlTextureView> textures = new IdentityHashMap<>();
     private final Map<TextureRegion, AtlasPosition> regions = new HashMap<>();
     private final Set<TextureRegion> refreshed = new HashSet<>();
     private final Vector3f lower = new Vector3f(), upper = new Vector3f();
-    private int actorCount, triangleCount, nodeCount, atlasX, atlasY, shelfHeight;
-    private boolean boundsOnly, unsupported, overflow, atlasFull;
+    private int actorCount, partCount, atlasX, atlasY, shelfHeight, frame;
+    private boolean boundsOnly, unsupported, overflow, atlasFull, geometryFull;
 
     private SceneActorMeshes(int mesh, int atlas) {
         this.mesh = mesh;
@@ -74,7 +84,7 @@ final class SceneActorMeshes {
     static SceneActorMeshes allocate() {
         int capacity = GL45C.glGetInteger(GL45C.GL_MAX_TEXTURE_SIZE);
         if (capacity < HEIGHT || capacity < ATLAS_SIZE) return null;
-        int mesh = texture(WIDTH, HEIGHT, GL45C.GL_RGBA32UI);
+        int mesh = texture(2 * WIDTH + PART_WIDTH, HEIGHT, GL45C.GL_RGBA32UI);
         int atlas = texture(ATLAS_SIZE, ATLAS_SIZE, GL45C.GL_RGBA8);
         if (mesh != 0 && atlas != 0) return new SceneActorMeshes(mesh, atlas);
         GL45C.glDeleteTextures(mesh);
@@ -101,14 +111,30 @@ final class SceneActorMeshes {
         GL45C.glDeleteTextures(atlas);
     }
 
-    void resetTextures() {
+    void reset() {
+        resetTextures();
+        resetGeometry();
+    }
+
+    private void resetGeometry() {
+        rigid.clear();
+        assets.clear();
+        geometryFull = false;
+    }
+
+    private void resetTextures() {
         atlasX = atlasY = shelfHeight = 0;
         atlasFull = false;
         regions.clear();
     }
 
     void capture(Minecraft client, CameraRenderState camera, int extent) {
-        actorCount = triangleCount = nodeCount = 0;
+        actorCount = partCount = 0;
+        dynamic.clear();
+        if (geometryFull && assets.values().stream().anyMatch(asset -> frame - asset.lastUsed >= 2)) {
+            resetGeometry();
+        }
+        frame++;
         overflow = false;
         textures.clear();
         refreshed.clear();
@@ -127,7 +153,8 @@ final class SceneActorMeshes {
                 break;
             }
 
-            int first = triangleCount;
+            int firstTriangle = dynamic.count;
+            int firstPart = partCount;
             boundsOnly = actorCount >= RendererContract.SCENE_ACTOR_LIMIT;
             unsupported = false;
             lower.set(Float.POSITIVE_INFINITY);
@@ -145,87 +172,37 @@ final class SceneActorMeshes {
             } catch (RuntimeException failure) {
                 unsupported = true;
                 storage.getSubmitsPerOrder().clear();
+                modelPose = new PoseStack();
             }
 
-            int count = triangleCount - first;
+            boolean hasDynamic = dynamic.count > firstTriangle;
             if (unsupported) {
                 // A custom submission can extend beyond the entity's bounding box.
                 overflow = true;
                 break;
             }
-            if (boundsOnly ? !lower.isFinite() || !upper.isFinite() : count == 0) continue;
+            if (!lower.isFinite() || !upper.isFinite() || (!boundsOnly && !hasDynamic && partCount == firstPart)) continue;
             int row = ++actorCount * INTS_PER_ROW;
             store(rows, row, Math.nextDown(lower.x), Math.nextDown(lower.y), Math.nextDown(lower.z), 0);
             store(rows, row + 4, Math.nextUp(upper.x), Math.nextUp(upper.y), Math.nextUp(upper.z), 0);
             rows[row + 8] = boundsOnly ? 1 : 0;
-            if (boundsOnly) triangleCount = first;
-            else buildActorTree(first, triangleCount, row);
+            if (boundsOnly) {
+                partCount = firstPart;
+                dynamic.count = firstTriangle;
+            } else {
+                if (hasDynamic) {
+                    var root = dynamic.finish(firstTriangle);
+                    rows[row + 9] = root.left();
+                    rows[row + 10] = root.right();
+                }
+                rows[row + 11] = hasDynamic ? 1 : 0;
+                rows[row + 12] = firstPart;
+                rows[row + 13] = partCount;
+            }
         }
         rows[0] = actorCount;
         rows[1] = overflow ? 1 : 0;
-
-        // Triangle texels 1, 3 and 5 reserve their final word for tree data.
-        for (int word = 0; word < nodeCount * NODE_WORDS; word++) {
-            int triangle = TRIANGLE_START + word / 3;
-            rows[triangle * INTS_PER_ROW + 7 + (word % 3) * 8] = tree[word];
-        }
-    }
-
-    private void buildActorTree(int first, int end, int actorRow) {
-        if (end - first <= LEAF_TRIANGLES) {
-            rows[actorRow + 9] = first;
-            rows[actorRow + 10] = first - end;
-            return;
-        }
-
-        for (int triangle = first; triangle < end; triangle++) {
-            triangleOrder[triangle] = triangle;
-        }
-        int middle = splitTriangles(first, end, upper.x - lower.x, upper.y - lower.y, upper.z - lower.z);
-        rows[actorRow + 9] = buildActorNode(first, middle);
-        rows[actorRow + 10] = buildActorNode(middle, end);
-
-        for (int triangle = first; triangle < end; triangle++) {
-            System.arraycopy(rows, (TRIANGLE_START + triangleOrder[triangle]) * INTS_PER_ROW,
-                triangleReorder, (triangle - first) * INTS_PER_ROW, INTS_PER_ROW);
-        }
-        System.arraycopy(triangleReorder, 0, rows, (TRIANGLE_START + first) * INTS_PER_ROW,
-            (end - first) * INTS_PER_ROW);
-    }
-
-    private int buildActorNode(int first, int end) {
-        int node = nodeCount++;
-        float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY, minZ = Float.POSITIVE_INFINITY;
-        float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
-        for (int i = first; i < end; i++) {
-            int bounds = triangleOrder[i] * 6;
-            minX = Math.min(minX, triangleBounds[bounds]);
-            minY = Math.min(minY, triangleBounds[bounds + 1]);
-            minZ = Math.min(minZ, triangleBounds[bounds + 2]);
-            maxX = Math.max(maxX, triangleBounds[bounds + 3]);
-            maxY = Math.max(maxY, triangleBounds[bounds + 4]);
-            maxZ = Math.max(maxZ, triangleBounds[bounds + 5]);
-        }
-
-        // A negative second word encodes a leaf's triangle count.
-        int left = first, right = first - end;
-        if (end - first > LEAF_TRIANGLES) {
-            int middle = splitTriangles(first, end, maxX - minX, maxY - minY, maxZ - minZ);
-            left = buildActorNode(first, middle);
-            right = buildActorNode(middle, end);
-        }
-        int offset = node * NODE_WORDS;
-        store(tree, offset, Math.nextDown(minX), Math.nextDown(minY), Math.nextDown(minZ), left);
-        store(tree, offset + 4, Math.nextUp(maxX), Math.nextUp(maxY), Math.nextUp(maxZ), right);
-        return node;
-    }
-
-    private int splitTriangles(int first, int end, float extentX, float extentY, float extentZ) {
-        int axis = extentX >= Math.max(extentY, extentZ) ? 0 : extentY >= extentZ ? 1 : 2;
-        IntArrays.quickSort(triangleOrder, first, end, (a, b) ->
-            Float.compare(triangleBounds[a * 6 + axis] + triangleBounds[a * 6 + axis + 3],
-                triangleBounds[b * 6 + axis] + triangleBounds[b * 6 + axis + 3]));
-        return (first + end) / 2;
+        rows[2] = partCount;
     }
 
     private static boolean visibleToViewer(Minecraft client, Entity entity) {
@@ -237,8 +214,14 @@ final class SceneActorMeshes {
     }
 
     void upload() {
-        GL45C.glTextureSubImage2D(mesh, 0, 0, 0, WIDTH, TRIANGLE_START + triangleCount,
+        GL45C.glTextureSubImage2D(mesh, 0, 0, 0, WIDTH, actorCount + 1,
             GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, rows);
+        dynamic.upload(mesh, 0, TRIANGLE_START);
+        rigid.upload(mesh, WIDTH, 0);
+        if (partCount > 0) {
+            GL45C.glTextureSubImage2D(mesh, 0, 2 * WIDTH, 0, PART_WIDTH, partCount,
+                GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, parts);
+        }
     }
 
     private void capture(SubmitNode node) {
@@ -260,21 +243,190 @@ final class SceneActorMeshes {
     }
 
     private <S> void captureModel(ModelFeatureRenderer.Submit<S> submit) {
-        if (!vertices.begin(submit.renderType(), null)) return;
+        if (submit.renderType().isOutline()) return;
         modelPose.last().set(submit.pose());
         var model = submit.model();
         model.setupAnim(submit.state());
+        var mapping = submit.uvMapping();
+        if (submit.renderType().primitiveTopology() == PrimitiveTopology.QUADS
+                && submit.sheetedDecalPose() == null && (mapping == null || mapping instanceof TextureAtlasSprite)) {
+            var sprite = (TextureAtlasSprite) mapping;
+            var texture = boundsOnly ? null : textureRegion(submit.renderType(), sprite);
+            capturePart(model.root(), submit, texture, sprite != null);
+            return;
+        }
+
+        if (!vertices.begin(submit.renderType(), null)) return;
         VertexConsumer consumer = submit.uvMapping() == null ? vertices : submit.uvMapping().wrap(vertices);
         model.renderToBuffer(modelPose, consumer, submit.lightCoords(), submit.overlayCoords(), submit.tintedColor());
         vertices.end();
     }
 
+    private <S> void capturePart(ModelPart part, ModelFeatureRenderer.Submit<S> submit, AtlasPosition texture,
+            boolean spriteMapped) {
+        if (!part.visible) return;
+        var geometry = (SceneModelPartAccess) (Object) part;
+        modelPose.pushPose();
+        part.translateAndRotate(modelPose);
+        if (!part.skipDraw && !part.isEmpty()) {
+            var asset = assets.get(part);
+            var cubes = geometry.veiled$cubes();
+            if (asset == null && !boundsOnly && partCount < PART_CAPACITY) {
+                asset = buildPart(part, cubes);
+            }
+            if (asset == null || !place(asset, modelPose.last().pose(), submit.renderType(), texture, spriteMapped,
+                    submit.tintedColor(), submit.lightCoords(), 0)) {
+                var sprite = (TextureAtlasSprite) submit.uvMapping();
+                if (vertices.begin(submit.renderType(), sprite)) {
+                    VertexConsumer consumer = sprite == null ? vertices : sprite.wrap(vertices);
+                    for (var cube : cubes) {
+                        cube.compile(modelPose.last(), consumer, submit.lightCoords(), submit.overlayCoords(), submit.tintedColor());
+                    }
+                    vertices.end();
+                }
+            }
+        }
+        for (var child : geometry.veiled$children().values()) {
+            capturePart(child, submit, texture, spriteMapped);
+        }
+        modelPose.popPose();
+    }
+
+    private RigidAsset buildPart(ModelPart part, List<ModelPart.Cube> cubes) {
+        int triangleCount = 0;
+        for (var cube : cubes) {
+            if (cube.getClass() != ModelPart.Cube.class) return null;
+            triangleCount += cube.polygons.length * 2;
+        }
+        if (triangleCount == 0 || !reserveGeometry(triangleCount)) return null;
+
+        int first = rigid.count;
+        for (var cube : cubes) {
+            for (var polygon : cube.polygons) {
+                var quad = polygon.vertices();
+                modelTriangle(quad[0], quad[1], quad[2]);
+                modelTriangle(quad[2], quad[3], quad[0]);
+            }
+        }
+        var asset = new RigidAsset(rigid.finish(first));
+        assets.put(part, asset);
+        return asset;
+    }
+
+    private void modelTriangle(ModelPart.Vertex a, ModelPart.Vertex b, ModelPart.Vertex c) {
+        int offset = rigid.append(a.worldX(), a.worldY(), a.worldZ(), b.worldX(), b.worldY(), b.worldZ(),
+            c.worldX(), c.worldY(), c.worldZ());
+        store(rigid.rows, offset, a.worldX(), a.worldY(), a.worldZ(), Float.floatToRawIntBits(a.u()));
+        store(rigid.rows, offset + 8, b.worldX(), b.worldY(), b.worldZ(), Float.floatToRawIntBits(b.u()));
+        store(rigid.rows, offset + 16, c.worldX(), c.worldY(), c.worldZ(), Float.floatToRawIntBits(c.u()));
+        rigid.rows[offset + 4] = Float.floatToRawIntBits(a.v());
+        rigid.rows[offset + 12] = Float.floatToRawIntBits(b.v());
+        rigid.rows[offset + 20] = Float.floatToRawIntBits(c.v());
+    }
+
     private void captureItem(ItemFeatureRenderer.Submit submit) {
+        int itemMaterial = itemMaterial(submit);
         quadInstance.setLightCoords(submit.lightCoords());
         quadInstance.setOverlayCoords(submit.overlayCoords());
         for (var quad : submit.quads()) {
-            captureQuad(quad, quad.materialInfo().itemRenderType(), submit.pose(), submit.tintLayers(), -1);
+            var material = quad.materialInfo();
+            var type = material.itemRenderType();
+            int tint = material.tintIndex();
+            int color = tint >= 0 && tint < submit.tintLayers().length ? submit.tintLayers()[tint] : -1;
+            int emission = material.lightEmission();
+            var asset = assets.get(quad);
+            if (asset == null && !boundsOnly && partCount < PART_CAPACITY && reserveGeometry(2)) {
+                int first = rigid.count;
+                itemTriangle(quad, 0, 1, 2);
+                itemTriangle(quad, 2, 3, 0);
+                asset = new RigidAsset(rigid.finish(first));
+                assets.put(quad, asset);
+            }
+            var texture = asset == null || boundsOnly ? null : textureRegion(type, material.sprite());
+            if (asset == null || !place(asset, submit.pose().pose(), type, texture, false, color,
+                    LightCoordsUtil.lightCoordsWithEmission(submit.lightCoords(), emission),
+                    quadFlags(texture, itemMaterial, emission))) {
+                captureQuad(quad, type, submit.pose(), submit.tintLayers(), -1, itemMaterial);
+            }
         }
+    }
+
+    private static int itemMaterial(ItemFeatureRenderer.Submit submit) {
+        if (!((Object) submit instanceof ModelStorage stored)) return 0;
+        var state = CapturedRenderingState.INSTANCE;
+        int entity = state.getCurrentRenderedEntity();
+        int blockEntity = state.getCurrentRenderedBlockEntity();
+        int item = state.getCurrentRenderedItem();
+        try {
+            stored.iris$set();
+            return state.getCurrentRenderedItem();
+        } finally {
+            state.setCurrentRenderedItem(item);
+            state.setCurrentEntity(entity);
+            state.setCurrentBlockEntity(blockEntity);
+        }
+    }
+
+    private void itemTriangle(BakedQuad quad, int a, int b, int c) {
+        var pa = quad.position(a);
+        var pb = quad.position(b);
+        var pc = quad.position(c);
+        int offset = rigid.append(pa.x(), pa.y(), pa.z(), pb.x(), pb.y(), pb.z(), pc.x(), pc.y(), pc.z());
+        long uvA = quad.packedUV(a), uvB = quad.packedUV(b), uvC = quad.packedUV(c);
+        store(rigid.rows, offset, pa.x(), pa.y(), pa.z(), Float.floatToRawIntBits(UVPair.unpackU(uvA)));
+        store(rigid.rows, offset + 8, pb.x(), pb.y(), pb.z(), Float.floatToRawIntBits(UVPair.unpackU(uvB)));
+        store(rigid.rows, offset + 16, pc.x(), pc.y(), pc.z(), Float.floatToRawIntBits(UVPair.unpackU(uvC)));
+        rigid.rows[offset + 4] = Float.floatToRawIntBits(UVPair.unpackV(uvA));
+        rigid.rows[offset + 12] = Float.floatToRawIntBits(UVPair.unpackV(uvB));
+        rigid.rows[offset + 20] = Float.floatToRawIntBits(UVPair.unpackV(uvC));
+    }
+
+    private boolean reserveGeometry(int count) {
+        if (count <= SceneActorGeometry.CAPACITY - rigid.count) return true;
+        if (count <= SceneActorGeometry.CAPACITY) geometryFull = true;
+        return false;
+    }
+
+    private boolean place(RigidAsset asset, Matrix4fc pose, RenderType type, AtlasPosition texture, boolean spriteMapped,
+            int color, int light, int materialFlags) {
+        var extent = asset.root.bounds();
+        pose.transformAab(extent.minX(), extent.minY(), extent.minZ(), extent.maxX(), extent.maxY(), extent.maxZ(),
+            partLower, partUpper);
+        if (!partLower.isFinite() || !partUpper.isFinite()) {
+            unsupported = true;
+            return true;
+        }
+        lower.min(partLower);
+        upper.max(partUpper);
+        if (boundsOnly) return true;
+        if (partCount == PART_CAPACITY) return false;
+        float determinant = pose.determinant3x3();
+        if (determinant == 0 || !pose.invertAffine(inverse).isFinite()) return false;
+
+        asset.lastUsed = frame;
+        int offset = partCount++ * PART_STRIDE;
+        store(parts, offset, Math.nextDown(partLower.x), Math.nextDown(partLower.y), Math.nextDown(partLower.z),
+            asset.root.left());
+        store(parts, offset + 4, Math.nextUp(partUpper.x), Math.nextUp(partUpper.y), Math.nextUp(partUpper.z),
+            asset.root.right());
+        store(parts, offset + 8, inverse.m00(), inverse.m10(), inverse.m20(), Float.floatToRawIntBits(inverse.m30()));
+        store(parts, offset + 12, inverse.m01(), inverse.m11(), inverse.m21(), Float.floatToRawIntBits(inverse.m31()));
+        store(parts, offset + 16, inverse.m02(), inverse.m12(), inverse.m22(), Float.floatToRawIntBits(inverse.m32()));
+        if (texture != null) {
+            int minX = texture.min & 65535, minY = texture.min >>> 16;
+            int width = spriteMapped ? (texture.max & 65535) - minX + 1 : texture.width;
+            int height = spriteMapped ? (texture.max >>> 16) - minY + 1 : texture.height;
+            store(parts, offset + 20, width, height, spriteMapped ? minX : texture.offsetX,
+                Float.floatToRawIntBits(spriteMapped ? minY : texture.offsetY));
+            parts[offset + 26] = texture.min;
+            parts[offset + 27] = texture.max;
+        }
+        parts[offset + 24] = surfaceFlags(type, texture) | materialFlags;
+        parts[offset + 25] = Float.floatToRawIntBits(alphaThreshold(type));
+        parts[offset + 28] = color;
+        parts[offset + 29] = light;
+        parts[offset + 30] = determinant < 0 ? 1 : 0;
+        return true;
     }
 
     private void captureBlock(BlockModelFeatureRenderer.Submit submit) {
@@ -283,18 +435,18 @@ final class SceneActorMeshes {
         for (var part : submit.modelParts()) {
             for (var direction : Direction.values()) {
                 for (var quad : part.getQuads(direction)) {
-                    captureQuad(quad, submit.renderType(), submit.pose(), submit.tintLayers(), submit.tintColor());
+                    captureQuad(quad, submit.renderType(), submit.pose(), submit.tintLayers(), submit.tintColor(), 0);
                 }
             }
             for (var quad : part.getQuads(null)) {
-                captureQuad(quad, submit.renderType(), submit.pose(), submit.tintLayers(), submit.tintColor());
+                captureQuad(quad, submit.renderType(), submit.pose(), submit.tintLayers(), submit.tintColor(), 0);
             }
         }
     }
 
-    private void captureQuad(BakedQuad quad, RenderType type, PoseStack.Pose pose, int[] tints, int baseColor) {
+    private void captureQuad(BakedQuad quad, RenderType type, PoseStack.Pose pose, int[] tints, int baseColor, int itemMaterial) {
         if (!vertices.begin(type, quad.materialInfo().sprite())) return;
-        vertices.flags |= (quad.materialInfo().lightEmission() & 15) << 4;
+        vertices.flags |= quadFlags(vertices.texture, itemMaterial, quad.materialInfo().lightEmission());
         int tint = quad.materialInfo().tintIndex();
         quadInstance.setColor(tint >= 0 && tint < tints.length ? ARGB.multiply(baseColor, tints[tint]) : baseColor);
         vertices.putBakedQuad(pose, quad, quadInstance);
@@ -317,9 +469,10 @@ final class SceneActorMeshes {
         if (view == null || view.isClosed()) return null;
         int mip = view.baseMipLevel();
         int width = view.texture().getWidth(mip), height = view.texture().getHeight(mip);
-        int x = sprite == null ? 0 : sprite.getX(), y = sprite == null ? 0 : sprite.getY();
-        int regionWidth = sprite == null ? width : sprite.contents().width();
-        int regionHeight = sprite == null ? height : sprite.contents().height();
+        int x = sprite == null ? 0 : Math.round(sprite.getU0() * width);
+        int y = sprite == null ? 0 : Math.round(sprite.getV0() * height);
+        int regionWidth = sprite == null ? width : Math.max(1, sprite.contents().width() >> mip);
+        int regionHeight = sprite == null ? height : Math.max(1, sprite.contents().height() >> mip);
         var region = new TextureRegion(view.texture(), sprite, mip, x, y, regionWidth, regionHeight);
         AtlasPosition position = regions.get(region);
         boolean dynamic = sprite == null || sprite.contents().isAnimated();
@@ -339,7 +492,8 @@ final class SceneActorMeshes {
             }
             if (atlasY + regionHeight <= ATLAS_SIZE) {
                 position = new AtlasPosition(width, height, atlasX - x, atlasY - y,
-                    atlasX | atlasY << 16, (atlasX + regionWidth - 1) | (atlasY + regionHeight - 1) << 16);
+                    atlasX | atlasY << 16, (atlasX + regionWidth - 1) | (atlasY + regionHeight - 1) << 16,
+                    ReflectionControlAtlas.controlSlot(sprite, view.texture()));
                 copyRegion(view, region, position);
                 regions.put(region, position);
                 refreshed.add(region);
@@ -358,15 +512,42 @@ final class SceneActorMeshes {
             0, region.width, region.height, 1);
     }
 
-    private static void store(int[] data, int offset, float x, float y, float z, int w) {
-        data[offset] = Float.floatToRawIntBits(x);
-        data[offset + 1] = Float.floatToRawIntBits(y);
-        data[offset + 2] = Float.floatToRawIntBits(z);
-        data[offset + 3] = w;
+    private record TextureRegion(GpuTexture texture, TextureAtlasSprite sprite, int level, int x, int y, int width, int height) {}
+    private record AtlasPosition(int width, int height, int offsetX, int offsetY, int min, int max, int controlSlot) {}
+
+    private static final class RigidAsset {
+        private final SceneActorGeometry.Root root;
+        private int lastUsed;
+
+        private RigidAsset(SceneActorGeometry.Root root) {
+            this.root = root;
+        }
     }
 
-    private record TextureRegion(GpuTexture texture, TextureAtlasSprite sprite, int level, int x, int y, int width, int height) {}
-    private record AtlasPosition(int width, int height, int offsetX, int offsetY, int min, int max) {}
+    private static int surfaceFlags(RenderType type, AtlasPosition texture) {
+        int flags = (type.pipeline().isCull() ? 1 : 0) | (type.hasBlending() ? 2 : 0)
+            | (texture == null ? 4 : 0);
+        var targets = type.pipeline().getColorTargetStates();
+        var target = targets.isEmpty() ? null : targets.getFirst();
+        if (target != null) {
+            var blend = target.blendFunction().orElse(null);
+            if (blend != null && !blend.color().equals(BlendFunction.TRANSLUCENT.color())
+                    && !blend.color().equals(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA.color())) flags |= 8;
+        }
+        return flags;
+    }
+
+    private static int quadFlags(AtlasPosition texture, int itemMaterial, int emission) {
+        int flags = (emission & 15) << 4;
+        if (texture == null || texture.controlSlot < 0 || itemMaterial <= 0 || itemMaterial > RendererContract.SCENE_ID_MASK) {
+            return flags;
+        }
+        return flags | (texture.controlSlot + 1) << 8 | itemMaterial << 16;
+    }
+
+    private static float alphaThreshold(RenderType type) {
+        return Float.parseFloat(type.pipeline().getShaderDefines().values().getOrDefault("ALPHA_CUTOUT", "0"));
+    }
 
     private final class Vertices implements VertexConsumer {
         private final float[] x = new float[4], y = new float[4], z = new float[4];
@@ -387,15 +568,8 @@ final class SceneActorMeshes {
             index = -1;
             size = topology.primitiveLength;
             texture = boundsOnly ? null : textureRegion(type, sprite);
-            flags = (type.pipeline().isCull() ? 1 : 0) | (type.hasBlending() ? 2 : 0) | (texture == null ? 4 : 0);
-            var targets = type.pipeline().getColorTargetStates();
-            var target = targets.isEmpty() ? null : targets.getFirst();
-            if (target != null) {
-                var blend = target.blendFunction().orElse(null);
-                if (blend != null && !blend.color().equals(BlendFunction.TRANSLUCENT.color())
-                        && !blend.color().equals(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA.color())) flags |= 8;
-            }
-            alphaThreshold = Float.parseFloat(type.pipeline().getShaderDefines().values().getOrDefault("ALPHA_CUTOUT", "0"));
+            flags = surfaceFlags(type, texture);
+            alphaThreshold = alphaThreshold(type);
             return true;
         }
 
@@ -412,35 +586,27 @@ final class SceneActorMeshes {
 
         private void triangle(int a, int b, int c) {
             if (boundsOnly) return;
-            if (triangleCount == TRIANGLES) {
+            if (dynamic.count == SceneActorGeometry.CAPACITY) {
                 boundsOnly = true;
                 return;
             }
-            int bounds = triangleCount * 6;
-            triangleBounds[bounds] = Math.min(x[a], Math.min(x[b], x[c]));
-            triangleBounds[bounds + 1] = Math.min(y[a], Math.min(y[b], y[c]));
-            triangleBounds[bounds + 2] = Math.min(z[a], Math.min(z[b], z[c]));
-            triangleBounds[bounds + 3] = Math.max(x[a], Math.max(x[b], x[c]));
-            triangleBounds[bounds + 4] = Math.max(y[a], Math.max(y[b], y[c]));
-            triangleBounds[bounds + 5] = Math.max(z[a], Math.max(z[b], z[c]));
-
-            int offset = (TRIANGLE_START + triangleCount++) * INTS_PER_ROW;
+            int offset = dynamic.append(x[a], y[a], z[a], x[b], y[b], z[b], x[c], y[c], z[c]);
             vertex(offset, a);
             vertex(offset + 8, b);
             vertex(offset + 16, c);
-            rows[offset + 24] = flags;
-            rows[offset + 25] = Float.floatToRawIntBits(alphaThreshold);
-            rows[offset + 26] = texture == null ? 0 : texture.min;
-            rows[offset + 27] = texture == null ? 0 : texture.max;
+            dynamic.rows[offset + 24] = flags;
+            dynamic.rows[offset + 25] = Float.floatToRawIntBits(alphaThreshold);
+            dynamic.rows[offset + 26] = texture == null ? 0 : texture.min;
+            dynamic.rows[offset + 27] = texture == null ? 0 : texture.max;
         }
 
         private void vertex(int offset, int vertex) {
             float s = texture == null ? 0 : u[vertex] * texture.width + texture.offsetX;
             float t = texture == null ? 0 : v[vertex] * texture.height + texture.offsetY;
-            store(rows, offset, x[vertex], y[vertex], z[vertex], Float.floatToRawIntBits(s));
-            rows[offset + 4] = Float.floatToRawIntBits(t);
-            rows[offset + 5] = color[vertex];
-            rows[offset + 6] = light[vertex];
+            store(dynamic.rows, offset, x[vertex], y[vertex], z[vertex], Float.floatToRawIntBits(s));
+            dynamic.rows[offset + 4] = Float.floatToRawIntBits(t);
+            dynamic.rows[offset + 5] = color[vertex];
+            dynamic.rows[offset + 6] = light[vertex];
         }
 
         @Override

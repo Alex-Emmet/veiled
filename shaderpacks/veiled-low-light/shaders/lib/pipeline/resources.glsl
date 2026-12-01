@@ -23,7 +23,11 @@ const int colortex23Format = RGBA16F;
 #endif
 #endif
 #ifdef VEILED_PERSISTENCE_ACTIVE
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+const int colortex6Format = RGBA32F;
+#else
 const int colortex6Format = RG16F;
+#endif
 const bool colortex6Clear = false;
 #endif
 
@@ -66,6 +70,10 @@ const int colortex11Format = R16F;
 const vec4 colortex11ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 const int colortex16Format = RGBA32F;
 const bool colortex16Clear = false;
+#endif
+#ifdef VEILED_TEMPORAL_MOTION_ACTIVE
+const int colortex24Format = RGBA32F;
+const vec4 colortex24ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
 
 #endif

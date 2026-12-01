@@ -23,6 +23,8 @@ abstract class ReflectionTextureAtlasMixin {
 
     @Inject(method = "upload", at = @At("RETURN"))
     private void veiled$publishControlSprites(SpriteLoader.Preparations preparations, CallbackInfo callback) {
-        if (TextureAtlas.LOCATION_BLOCKS.equals(location)) ReflectionControlAtlas.publish(preparations);
+        if (TextureAtlas.LOCATION_BLOCKS.equals(location)) {
+            ReflectionControlAtlas.publish(preparations, ((TextureAtlas) (Object) this).getTexture());
+        }
     }
 }

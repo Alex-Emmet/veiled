@@ -212,7 +212,7 @@ DirectResult sampleFiniteEmitter(vec3 origin, vec3 normal, ivec3 cell, uint rece
                 return DirectResult(vec3(0.0), false, directActorUnavailable);
             }
             VeiledSceneHit actor = veiledTraceActors(playerFromLpv(origin), direction, 0.002,
-                sqrt(distanceSquared), veiledActorShadowWork);
+                sqrt(distanceSquared), 0.0, 0.0, veiledActorShadowWork);
             if (actor.status != VEILED_TRACE_CLEAR_SEGMENT) veiledActorShadowReactive = true;
             if (actor.status == VEILED_TRACE_HIT) continue;
             if (actor.status != VEILED_TRACE_CLEAR_SEGMENT) {

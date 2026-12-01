@@ -1,9 +1,14 @@
 package net.methanium.veiled.mixin.client.temporal;
 
+import com.google.common.collect.ImmutableSet;
 import com.mojang.logging.LogUtils;
 import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.backend.opengl.GlTexture;
+import java.util.function.Supplier;
 import net.irisshaders.iris.features.FeatureFlags;
 import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
+import net.irisshaders.iris.gl.image.ImageHolder;
+import net.irisshaders.iris.gl.sampler.SamplerHolder;
 import net.irisshaders.iris.gl.texture.InternalTextureFormat;
 import net.irisshaders.iris.gui.option.IrisVideoSettings;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
@@ -14,10 +19,12 @@ import net.irisshaders.iris.targets.RenderTarget;
 import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
+import net.methanium.veiled.client.atmosphere.temporal.ActorTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.GuidanceTemporalUniform;
 import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -33,6 +40,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
     @Shadow @Final private ShaderPack pack;
     @Shadow @Final private RenderTargets renderTargets;
     @Shadow @Final private PackShadowDirectives shadowDirectives;
+    @Shadow public abstract AbstractTexture getWhitePixel();
     @Unique private Boolean veiled$requestsTaa;
     @Unique private boolean veiled$usesLpv;
     @Unique private boolean veiled$reportedTaaTargetFailure;
@@ -41,6 +49,25 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
     @Unique private int veiled$maskTexture;
     @Unique private int veiled$maskWidth;
     @Unique private int veiled$maskHeight;
+    @Unique private ActorTemporalFrame veiled$actorMotion;
+
+    @Inject(method = "addGbufferOrShadowSamplers", at = @At("RETURN"))
+    private void veiled$attachActorMotion(SamplerHolder samplers, ImageHolder images,
+            Supplier<ImmutableSet<Integer>> flipped, boolean fullscreen, boolean shadow, boolean hasTerrain,
+            boolean hasLightmap, CallbackInfo callback) {
+        if (!samplers.hasSampler("veiledActorMotion")) return;
+
+        if (veiled$actorMotion == null) veiled$actorMotion = new ActorTemporalFrame();
+        samplers.addDynamicSampler(() -> {
+            int texture = veiled$actorMotion.textureId();
+            return texture != 0 ? texture : ((GlTexture) getWhitePixel().getTexture()).glId();
+        }, null, "veiledActorMotion");
+    }
+
+    @Override
+    public ActorTemporalFrame veiled$actorMotion() {
+        return veiled$actorMotion;
+    }
 
     @Inject(method = "beginLevelRendering", at = @At("HEAD"))
     private void veiled$freezeFrame(CallbackInfo callback) {
@@ -72,7 +99,9 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
             && veiled$targetMatches(renderTargets.get(3), InternalTextureFormat.RGBA32F, width, height)
             && veiled$targetMatches(renderTargets.get(9), InternalTextureFormat.RGBA32F, width, height)
             && veiled$targetMatches(renderTargets.get(11), InternalTextureFormat.R16F, width, height)
-            && veiled$targetMatches(renderTargets.get(16), InternalTextureFormat.RGBA32F, 3, 1);
+            && veiled$targetMatches(renderTargets.get(16), InternalTextureFormat.RGBA32F, 3, 1)
+            && (renderTargets.getRenderTargetCount() <= 24
+                || veiled$targetMatches(renderTargets.get(24), InternalTextureFormat.RGBA32F, width, height));
     }
 
     @Unique
@@ -121,6 +150,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
     @Inject(method = "destroy", at = @At("HEAD"))
     private void veiled$dispose(CallbackInfo callback) {
         veiled$destroyMask();
+        if (veiled$actorMotion != null) veiled$actorMotion.close();
     }
 
     @Unique

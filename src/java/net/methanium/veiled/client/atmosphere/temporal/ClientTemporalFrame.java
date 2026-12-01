@@ -17,8 +17,8 @@ import org.joml.Vector2f;
 import org.joml.Vector4f;
 
 public final class ClientTemporalFrame {
-    private static final Frame INACTIVE = new Frame(false, false, false, new Vector4f(), new Vector2f(), 0, 0, 0.0f,
-        new LightingInvalidationPlan(false, List.of(), null), new Vector4f(), new Vector4f(), new Vector4f());
+    private static final Frame INACTIVE = new Frame(false, false, false, new Vector4f(0.0f), new Vector2f(), 0, 0, 0.0f,
+        new LightingInvalidationPlan(false, List.of(), null), new Vector4f(0.0f), new Vector4f(0.0f), new Vector4f(0.0f));
     private static final ClientLightingChanges LIGHTING_CHANGES = new ClientLightingChanges(256);
     private static final ArrayDeque<View> VIEWS = new ArrayDeque<>();
     private static Frame primaryFrame = INACTIVE;
@@ -75,7 +75,7 @@ public final class ClientTemporalFrame {
             HandTemporalFrame.reset();
         }
 
-        Vector4f jitter = new Vector4f();
+        Vector4f jitter = new Vector4f(0.0f);
         if (active) {
             int sample = (frameIndex & 7) + 1;
             jitter.set((halton(sample, 2) - 0.5f) / width, (halton(sample, 3) - 0.5f) / height,
@@ -85,7 +85,7 @@ public final class ClientTemporalFrame {
             previousYaw = camera.yRot;
         }
 
-        var cameraDelta = new Vector4f();
+        var cameraDelta = new Vector4f(0.0f);
         if (cameraContinuous) {
             cameraDelta.set((float) displacement.x, (float) displacement.y, (float) displacement.z, 1.0f);
         }
@@ -95,8 +95,8 @@ public final class ClientTemporalFrame {
         previousFrame = frameIndex;
         previousRenderEpoch = renderEpoch;
         previousLightingRevision = lightingRevision;
-        var min = new Vector4f();
-        var max = new Vector4f();
+        var min = new Vector4f(0.0f);
+        var max = new Vector4f(0.0f);
         var region = lighting.region();
         if (consecutive && region != null) {
             min.set((float) (region.minX() - camera.pos.x), (float) (region.minY() - camera.pos.y),

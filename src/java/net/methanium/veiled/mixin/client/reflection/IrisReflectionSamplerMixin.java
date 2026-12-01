@@ -1,6 +1,7 @@
 package net.methanium.veiled.mixin.client.reflection;
 
 import com.google.common.collect.ImmutableSet;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import java.util.function.Supplier;
 import net.irisshaders.iris.gl.image.ImageHolder;
@@ -37,5 +38,10 @@ abstract class IrisReflectionSamplerMixin {
     @Inject(method = "beginLevelRendering", at = @At("HEAD"))
     private void veiled$uploadControlSprites(CallbackInfo callback) {
         if (veiled$usesControls) ReflectionControlAtlas.uploadIfNeeded();
+    }
+
+    @Inject(method = "onSetAlbedoTex", at = @At("TAIL"))
+    private void veiled$trackAlbedoAtlas(GpuTextureView view, CallbackInfo callback) {
+        if (veiled$usesControls) ReflectionControlAtlas.bindAlbedo(view == null ? null : view.texture());
     }
 }

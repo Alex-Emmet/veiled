@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "rendererAbi": 3,
+  "rendererAbi": 4,
   "booleanDefaults": {
     "VEILED_LPV": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,

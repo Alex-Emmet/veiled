@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.methanium.veiled.Veiled;
@@ -26,11 +27,14 @@ public final class ReflectionControlAtlas {
     private static final Map<SpriteLoader.Preparations, Pixels> PREPARED = Collections.synchronizedMap(new WeakHashMap<>());
     private static Pixels current;
     private static GlTexture texture;
+    private static GpuTexture blockAtlas;
+    private static Runnable albedoListener;
+    private static boolean boundBlockAtlas;
     private static boolean uploadFailed;
 
     private ReflectionControlAtlas() {}
 
-    private record Pixels(int width, int height, float[] values) {}
+    private record Pixels(int width, int height, float[] values, Map<TextureAtlasSprite, Integer> slots) {}
     private record Control(int slot, TextureAtlasSprite placement, int[] base, int[] pixels) {}
 
     public static void prepare(SpriteLoader.Preparations atlas, ResourceManager manager) {
@@ -69,10 +73,13 @@ public final class ReflectionControlAtlas {
             }
             var data = new float[width * height * 4];
             System.arraycopy(catalogue.stamp(), 0, data, 0, 4);
+            data[4] = atlas.mipLevel();
 
             int y = 1 + catalogue.sprites().size();
+            var slots = new IdentityHashMap<TextureAtlasSprite, Integer>();
             for (var control : controls) {
                 var sprite = control.placement();
+                slots.putIfAbsent(sprite, control.slot());
                 int offset = (control.slot() + 1) * width * 4;
                 data[offset] = sprite.getU0();
                 data[offset + 1] = sprite.getV0();
@@ -86,7 +93,7 @@ public final class ReflectionControlAtlas {
                 ReflectionControlPixels.writeMips(spriteWidth, spriteHeight, control.pixels(), control.base(), data, width, y);
                 y += spriteHeight;
             }
-            PREPARED.put(atlas, new Pixels(width, height, data));
+            PREPARED.put(atlas, new Pixels(width, height, data, Map.copyOf(slots)));
         } catch (IOException | RuntimeException | OutOfMemoryError failure) {
             Veiled.LOGGER.warn("Could not prepare Veiled reflection controls", failure);
         }
@@ -112,13 +119,36 @@ public final class ReflectionControlAtlas {
         var previous = texture;
         texture = null;
         current = null;
+        blockAtlas = null;
+        boundBlockAtlas = false;
         uploadFailed = false;
         if (previous != null) RenderSystem.queueFencedTask(previous::close);
         ClientShaderHistory.invalidate();
     }
 
-    public static void publish(SpriteLoader.Preparations atlas) {
+    public static void publish(SpriteLoader.Preparations atlas, GpuTexture baseTexture) {
         current = PREPARED.remove(atlas);
+        blockAtlas = baseTexture;
+    }
+
+    public static int controlSlot(TextureAtlasSprite sprite, GpuTexture baseTexture) {
+        return sprite != null && current != null && baseTexture == blockAtlas
+            ? current.slots().getOrDefault(sprite, -1) : -1;
+    }
+
+    public static int boundBlockAtlas() {
+        return boundBlockAtlas ? 1 : 0;
+    }
+
+    public static void onAlbedoChanged(Runnable listener) {
+        albedoListener = listener;
+    }
+
+    public static void bindAlbedo(GpuTexture albedo) {
+        boolean matches = blockAtlas != null && albedo == blockAtlas;
+        if (boundBlockAtlas == matches) return;
+        boundBlockAtlas = matches;
+        if (albedoListener != null) albedoListener.run();
     }
 
     public static int textureId() {

@@ -86,7 +86,7 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
     actor.distance = maxDistance;
 #ifdef VEILED_ACTOR_SCENE_ACTIVE
     if (!veiledTraceSceneReady) return result;
-    actor = veiledTraceActors(origin, direction, minDistance, maxDistance, actorBudget);
+    actor = veiledTraceActors(origin, direction, minDistance, maxDistance, footprint, spread, actorBudget);
 #endif
     maxDistance = actor.distance;
 
@@ -177,7 +177,7 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
 vec3 veiledSceneAlbedo(VeiledSceneHit hit, float lod) {
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
 #ifdef VEILED_ACTOR_SCENE_ACTIVE
-    if (hit.material == VEILED_SCENE_ACTOR_MATERIAL) return hit.tint.rgb;
+    if (veiledIsActorMaterial(hit.material)) return hit.tint.rgb;
 #endif
     return textureLod(veiledBlockAtlas, hit.uv, lod).rgb * hit.tint.rgb;
 #else
