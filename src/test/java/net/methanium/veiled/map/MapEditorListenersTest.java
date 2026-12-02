@@ -1,5 +1,9 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.authoring.MapEditorListener;
+import net.methanium.veiled.map.authoring.MapEditorListeners;
+import net.methanium.veiled.map.authoring.MapEditorStatus;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 

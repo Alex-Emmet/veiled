@@ -1,18 +1,36 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
+import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
+
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCompiler;
+import net.methanium.veiled.infrastructure.acoustic.runtime.TrapdoorGeometry;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.methanium.veiled.acoustic.*;
-import net.methanium.veiled.acoustic.access.MatchPortalAccessService;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.game.role.*;
-import net.methanium.veiled.map.*;
+import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalAccessService;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.game.content.role.definition.*;
+import net.methanium.veiled.game.content.role.transition.*;
+import net.methanium.veiled.game.content.role.setup.*;
+import net.methanium.veiled.game.content.role.roster.model.*;
+import net.methanium.veiled.game.content.role.roster.search.*;
+import net.methanium.veiled.game.content.role.roster.calibration.*;
 import net.methanium.veiled.position.RuntimePositionPlan;
-import net.methanium.veiled.world.*;
+import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -27,10 +45,18 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 public final class PortalAccessGameTests {
-    @GameTest public void horizontalAndVerticalTrapdoorsUseOwnershipAndStrictInsideOccupancy(GameTestHelper helper) {
+    private record Context(net.minecraft.server.level.ServerLevel level, GameManager manager,
+            net.methanium.veiled.server.lifecycle.ActiveMatch original) {}
+    private static Context context(GameTestHelper helper) {
         var level = helper.getLevel();
         var manager = ServerRuntime.get(level.getServer());
-        var original = manager.startup.activeMatch;
+        return new Context(level, manager, manager.matchRuntime.active());
+    }
+    @GameTest public void horizontalAndVerticalTrapdoorsUseOwnershipAndStrictInsideOccupancy(GameTestHelper helper) {
+        var context = context(helper);
+        var level = context.level();
+        var manager = context.manager();
+        var original = context.original();
         var owner = helper.makeMockServerPlayerInLevel();
         var guest = helper.makeMockServerPlayerInLevel();
         var pos = helper.absolutePos(new BlockPos(1, 3, 1));
@@ -58,17 +84,17 @@ public final class PortalAccessGameTests {
                 var session = manager.sessions.create(MatchId.create(), GameConfigs.standard(),
                     new RosterConfiguration(counts, Set.of("soldier")), List.of(owner.getUUID()), Set.of(owner.getUUID()),
                     Map.of(owner.getUUID(), "Owner"), prepared, new RoleRoster(Map.of(), List.of(), counts),
-                    net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+                    net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
                 session.player(owner.getUUID()).setSeatIndex(0);
-                net.methanium.veiled.game.AcousticSessionFixture.phase(session, net.methanium.veiled.game.MatchPhase.FREE_DAY);
+                net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
                 var access = new MatchPortalAccessService(session, topology, level);
                 level.setBlock(pos, published, 2);
                 var houseRooms = Set.of(topology.nightRooms().roomAt(inside));
-                new net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
-                var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
+                new net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
+                var states = new net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
                 try {
-                    states.synchronize(net.methanium.veiled.game.MatchPhase.FREE_DAY);
-                    manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared, access, states);
+                    states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
+                    manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared, access, states));
                     owner.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
                     owner.setYRot(90);
                     guest.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
@@ -98,16 +124,17 @@ public final class PortalAccessGameTests {
                 }
             }
         } finally {
-            manager.startup.activeMatch = original;
+            manager.matchRuntime.replaceForFixture(original);
             owner.discard(); guest.discard();
         }
         helper.succeed();
     }
 
     @GameTest public void manualAccessUsesAssignedOwnersAndStrictGuestOccupancy(GameTestHelper helper) {
-        var level = helper.getLevel();
-        var manager = ServerRuntime.get(level.getServer());
-        var original = manager.startup.activeMatch;
+        var context = context(helper);
+        var level = context.level();
+        var manager = context.manager();
+        var original = context.original();
         var alice = helper.makeMockServerPlayerInLevel();
         var bob = helper.makeMockServerPlayerInLevel();
         var guest = helper.makeMockServerPlayerInLevel();
@@ -135,19 +162,19 @@ public final class PortalAccessGameTests {
         var session = manager.sessions.create(MatchId.create(), GameConfigs.standard(),
             new RosterConfiguration(counts, Set.of("soldier", "washerwoman")), List.of(alice.getUUID(), bob.getUUID()),
             Set.of(alice.getUUID(), bob.getUUID()), Map.of(alice.getUUID(), "Alice", bob.getUUID(), "Bob"), prepared,
-            new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
+            new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
         session.player(alice.getUUID()).setSeatIndex(0);
         session.player(bob.getUUID()).setSeatIndex(1);
-        net.methanium.veiled.game.AcousticSessionFixture.phase(session, net.methanium.veiled.game.MatchPhase.FREE_DAY);
+        net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
         var access = new MatchPortalAccessService(session, topology, level);
-        net.methanium.veiled.acoustic.access.MatchPortalStateController states = null;
+        net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController states = null;
         try {
-            manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared, access, null);
+            manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared, access, null));
             level.setBlockAndUpdate(door.below(), Blocks.STONE.defaultBlockState());
             level.setBlock(door, lower, 2);
             level.setBlock(door.above(), upper, 2);
             var houseRooms = Set.copyOf(prepared.positions().houseRooms().values());
-            new net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
+            new net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
             for (var player : List.of(alice, bob, guest)) player.setPos(right.getX() + 2.5, right.getY(), right.getZ() + 0.5);
             for (var pos : List.of(door, door.above())) {
                 var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.EAST, pos, false);
@@ -164,9 +191,14 @@ public final class PortalAccessGameTests {
                     "Current guest occupancy must not authorize a future outside approach");
                 helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
                     == InteractionResult.PASS, "Physical guest may leave");
-                guest.setPos(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
+                guest.setPos(door.getX() + 0.85, door.getY(), door.getZ() + 0.5);
+                helper.assertFalse(access.mayOperate(guest, pos, guest.position()),
+                    "Pushing against the published threshold must not grant room access");
                 helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
-                    == InteractionResult.PASS, "Guest inside doorway keeps the house room and may leave");
+                    == InteractionResult.FAIL, "Threshold overlap is denied before vanilla interaction");
+                guest.setPos(door.getX() - 0.5, door.getY(), door.getZ() + 0.5);
+                helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
+                    == InteractionResult.PASS, "Guest fully inside the owned room may leave");
                 guest.setPos(right.getX() + 2.5, right.getY(), right.getZ() + 0.5);
             }
             var hit = new BlockHitResult(Vec3.atCenterOf(door), Direction.EAST, door, false);
@@ -226,19 +258,19 @@ public final class PortalAccessGameTests {
                 "Knock sound must use the sound-event registry");
             level.setBlock(door, lower.setValue(BlockStateProperties.OPEN, true), 2);
             level.setBlock(door.above(), upper.setValue(BlockStateProperties.OPEN, true), 2);
-            new net.methanium.veiled.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
-            states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
-            manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared, access, states);
-            states.synchronize(net.methanium.veiled.game.MatchPhase.FREE_DAY);
+            new net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
+            states = new net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
+            manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared, access, states));
+            states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
             var beforeRedstone = level.getBlockState(door);
             level.setBlockAndUpdate(door.north(), Blocks.REDSTONE_BLOCK.defaultBlockState());
             helper.assertTrue(level.getBlockState(door).equals(beforeRedstone), "Untrusted daytime redstone cannot operate the entrance");
-            guest.setPos(door.getX() + 0.5, door.getY(), door.getZ() + 0.5);
+            guest.setPos(door.getX() - 0.5, door.getY(), door.getZ() + 0.5);
             guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
-            helper.assertFalse(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Authorized doorway guest can close the entrance under day protection");
+            helper.assertFalse(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Guest fully inside the owned room can close the entrance under day protection");
             guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
             helper.assertTrue(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Authorized doorway guest can reopen under day protection");
-            states.synchronize(net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION);
+            states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION);
             for (var pos : List.of(door, door.above())) {
                 helper.assertFalse(level.getBlockState(pos).getValue(BlockStateProperties.OPEN), "Night entry closes both halves");
                 var nightHit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.EAST, pos, false);
@@ -249,39 +281,39 @@ public final class PortalAccessGameTests {
             helper.assertFalse(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Redstone cannot open a locked door");
             helper.assertFalse(level.setBlock(door, lower.setValue(BlockStateProperties.OPEN, true), 2),
                 "External state writes are rejected before changing locked geometry");
-            states.synchronize(net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION);
+            states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION);
             helper.assertTrue(states.isNightLocked(door.above()), "Resolution retains upper-half lock");
-            states.synchronize(net.methanium.veiled.game.MatchPhase.FREE_DAY);
-            net.methanium.veiled.game.AcousticSessionFixture.phase(session, net.methanium.veiled.game.MatchPhase.FREE_DAY);
+            states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
+            net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
             helper.assertFalse(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Morning leaves the last night state");
             alice.gameMode.useItemOn(alice, level, alice.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
             helper.assertTrue(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Morning restores ordinary owner operation");
-            net.methanium.veiled.game.AcousticSessionFixture.phase(session, net.methanium.veiled.game.MatchPhase.MEETING);
+            net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, net.methanium.veiled.game.session.state.MatchPhase.MEETING);
             states.synchronize(session.phase());
             helper.assertTrue(UseBlockCallback.EVENT.invoker().interact(guest, level, InteractionHand.MAIN_HAND, hit)
                 == InteractionResult.PASS, "Meeting must not restrict entrances");
-            var graph = new net.methanium.veiled.navigation.NavigationGraph(1,
-                net.methanium.veiled.navigation.NavigationGraph.STANDARD_PLAYER, List.of(), List.of(), List.of(door, door.above()));
+            var graph = new net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph(1,
+                net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph.STANDARD_PLAYER, List.of(), List.of(), List.of(door, door.above()));
             var projector = new net.methanium.veiled.server.match.NavigationAccessProjector(states::isNightLocked);
-            for (var phase : List.of(net.methanium.veiled.game.MatchPhase.MEETING, net.methanium.veiled.game.MatchPhase.RETURN_HOME)) {
-                net.methanium.veiled.game.AcousticSessionFixture.phase(session, phase);
+            for (var phase : List.of(net.methanium.veiled.game.session.state.MatchPhase.MEETING, net.methanium.veiled.game.session.state.MatchPhase.RETURN_HOME)) {
+                net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, phase);
                 states.synchronize(phase);
-                var projection = projector.forPlayer(session, bob.getUUID(), graph, 1);
+                var projection = projector.forPlayer(session, bob.getUUID(), graph.portals(), 1);
                 helper.assertTrue(projection.permitted(), "Guidance is permitted during " + phase);
                 for (int i = 0; i < graph.portals().size(); i++) helper.assertTrue(
-                    !projection.blockedPortals().contains(i) == manager.mayUseMatchPortal(bob, level, graph.portals().get(i)),
+                    !projection.blockedPortals().contains(i) == manager.matchPortals().mayUseMatchPortal(bob, level, graph.portals().get(i)),
                     "Guidance projection agrees with authoritative interaction permissions");
             }
-            states.synchronize(net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION);
-            helper.assertTrue(projector.forPlayer(session, bob.getUUID(), graph, 2).blockedPortals().size() == 2,
+            states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION);
+            helper.assertTrue(projector.forPlayer(session, bob.getUUID(), graph.portals(), 2).blockedPortals().size() == 2,
                 "Physical night locks remain blocked even before the phase projection changes");
-            net.methanium.veiled.game.AcousticSessionFixture.phase(session, net.methanium.veiled.game.MatchPhase.FREE_DAY);
-            helper.assertFalse(projector.forPlayer(session, bob.getUUID(), graph, 3).permitted(),
+            net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
+            helper.assertFalse(projector.forPlayer(session, bob.getUUID(), graph.portals(), 3).permitted(),
                 "Ownership-restricted free day does not enable guidance");
         } finally {
             if (states != null) states.release();
             access.release();
-            manager.startup.activeMatch = original;
+            manager.matchRuntime.replaceForFixture(original);
             alice.discard(); bob.discard(); guest.discard();
         }
         helper.succeed();

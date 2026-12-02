@@ -15,7 +15,7 @@ public final class EditorOnlyBlockItem extends BlockItem {
         if (!context.getLevel().isClientSide()) {
             if (!(context.getPlayer() instanceof ServerPlayer player)) return InteractionResult.FAIL;
             var manager = ServerRuntime.find(player.level().getServer());
-            if (manager == null || !manager.canModifyEditorWorld(player)) return InteractionResult.FAIL;
+            if (manager == null || !manager.worldAccess().canModifyEditorWorld(player)) return InteractionResult.FAIL;
         }
         return super.place(context);
     }

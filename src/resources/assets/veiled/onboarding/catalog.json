@@ -1,0 +1,354 @@
+{
+  "schemaVersion": 1,
+  "topics": {
+    "room.readiness": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "room.start_blocker": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "voice.audience": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "host.sharing": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "host.admission": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.pending": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.locked": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "meeting.board_rules": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "error.inbox": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "shop.delivery": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.seal": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.mail": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.will": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.contract": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "item.fingerprints": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.equipment": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.capture": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.development": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "camera.view": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.draft": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.publication": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.validation": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "editor.shared_changes": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "book.open": {
+      "version": 1,
+      "practicePolicy": "LOCAL_NAVIGATION_MAY_SUPPRESS"
+    },
+    "role.read": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "role.details": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "team.good": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "team.evil": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "team.neutral": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "goal.special": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "letter.team": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "letter.safe_claims": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "book.roster": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "book.links": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "inventory.open": {
+      "version": 1,
+      "practicePolicy": "LOCAL_NAVIGATION_MAY_SUPPRESS"
+    },
+    "inventory.seats": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.find": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.player": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.list": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.list_auto": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.ordered": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.player_role": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.role": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.guesses": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.guesses_auto": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "target.direction": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.immediate": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.skip": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.charge": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.limited": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.selected": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "prompt.new": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.day": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "night.complete": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "night.none": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "information.read": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "deduction.morning": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "information.uncertainty": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "information.neighbors": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "chat.audience": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "voice.setup": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "map.read": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "meeting.arrive": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "meeting.nominate": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "meeting.nominated": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "vote.basics": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "vote.turn": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "meeting.board": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "meeting.early_end": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "night.return_home": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "life.death": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "vote.dead": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "life.revival": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "role.changed": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "observer.enter": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "observer.portal": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "match.recap": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "item.actions": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "item.pickup": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "item.throw": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "shop.open": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "shop.cancel": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "notebook.write": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "document.read": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "ability.agreement": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    },
+    "vote.modified": {
+      "version": 1,
+      "practicePolicy": "PRESENTATION_OR_DISMISSAL"
+    }
+  },
+  "clips": {
+    "night.open_inventory": {
+      "coverage": "inventory.open"
+    }
+  }
+}

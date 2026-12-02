@@ -1,5 +1,10 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.connection.JoinState;
+
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.server.setup.*;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.file.Path;

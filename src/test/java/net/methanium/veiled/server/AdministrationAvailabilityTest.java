@@ -1,5 +1,7 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.server.runtime.*;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,7 +33,7 @@ class AdministrationAvailabilityTest {
     void savingAllowsInspectionButNeitherMutationNorCancellation() {
         var availability = new AdministrationAvailability(true, false, false, false,
             true, false, false, false, false,
-            net.methanium.veiled.map.MapEditorWorkspace.State.SAVING, false, false);
+            net.methanium.veiled.map.authoring.MapEditorWorkspace.State.SAVING, false, false);
         assertTrue(availability.canInspectEditor());
         assertFalse(availability.canModifyEditor());
         assertFalse(availability.canCancelEditor());

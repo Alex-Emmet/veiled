@@ -9,18 +9,18 @@ import java.util.stream.Stream;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 
-final class CommandSuggestions {
+public final class CommandSuggestions {
     private CommandSuggestions() {}
 
-    static boolean matches(SuggestionsBuilder builder, String candidate) {
+    public static boolean matches(SuggestionsBuilder builder, String candidate) {
         return matches(builder.getRemaining(), candidate);
     }
 
-    static boolean matches(String remaining, String candidate) {
+    public static boolean matches(String remaining, String candidate) {
         return candidate.toLowerCase(Locale.ROOT).startsWith(remaining.toLowerCase(Locale.ROOT));
     }
 
-    static CompletableFuture<Suggestions> suggest(
+    public static CompletableFuture<Suggestions> suggest(
             SuggestionsBuilder builder,
             Stream<String> values) {
         values.distinct().sorted().filter(value -> matches(builder, value))
@@ -28,7 +28,7 @@ final class CommandSuggestions {
         return builder.buildFuture();
     }
 
-    static java.util.List<String> idsNotIn(Collection<String> candidates, Collection<String> excluded) {
+    public static java.util.List<String> idsNotIn(Collection<String> candidates, Collection<String> excluded) {
         Set<String> excludedIds = Set.copyOf(excluded);
         return candidates.stream().filter(id -> !excludedIds.contains(id)).distinct().sorted().toList();
     }

@@ -1,5 +1,10 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.map.cartography.model.*;
+
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.editor.navigation.PathEditorTool;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -9,9 +14,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.network.view.MapEditorView;
-import net.methanium.veiled.map.EditorTarget;
-import net.methanium.veiled.map.EditorTargetKind;
+import net.methanium.veiled.network.view.cartography.MapEditorView;
+import net.methanium.veiled.map.authoring.target.EditorTarget;
+import net.methanium.veiled.map.authoring.target.EditorTargetKind;
 
 class ClientMapEditorStateTest {
     @AfterEach
@@ -40,34 +45,40 @@ class ClientMapEditorStateTest {
         ClientMapEditorState.close(session);
         assertNull(ClientMapEditorState.view());
         assertNull(ClientMapEditorState.selectedTarget());
-        org.junit.jupiter.api.Assertions.assertFalse(ClientMapEditorState.pointing());
+        org.junit.jupiter.api.Assertions.assertFalse(PathEditorTool.enabled());
     }
 
     @Test
-    void aNewSessionClearsSelectionAndPointing() {
+    void aNewSessionClearsSelectionAndPathTool() {
         UUID first = UUID.randomUUID();
         ClientMapEditorState.update(view(first, 0));
         ClientMapEditorState.select(EditorTarget.daySpawn());
-        ClientMapEditorState.togglePointing();
+        PathEditorTool.setEnabled(true);
+        ClientMapEditorState.cartographyPage("bridge");
+        ClientMapEditorState.pendingStroke(List.of(new net.methanium.veiled.map.cartography.model.MapPoint(1, 2)));
+        ClientMapEditorState.capturedRegion("region", "bridge", 1);
 
         UUID next = UUID.randomUUID();
         ClientMapEditorState.update(view(next, 0));
 
         assertNull(ClientMapEditorState.selectedTarget());
-        org.junit.jupiter.api.Assertions.assertFalse(ClientMapEditorState.pointing());
+        assertNull(ClientMapEditorState.cartographyPage());
+        assertNull(ClientMapEditorState.capturedRegionId());
+        org.junit.jupiter.api.Assertions.assertTrue(ClientMapEditorState.pendingStroke().isEmpty());
+        org.junit.jupiter.api.Assertions.assertFalse(PathEditorTool.enabled());
     }
 
     @Test
-    void aRemovedSelectedSlotDisablesPointing() {
+    void aRemovedSelectedSlotLeavesTheIndependentPathToolEnabled() {
         UUID session = UUID.randomUUID();
         ClientMapEditorState.update(view(session, 0));
         ClientMapEditorState.select(new EditorTarget(EditorTargetKind.HOUSE, 1));
-        ClientMapEditorState.setPointing(true);
+        PathEditorTool.setEnabled(true);
 
         ClientMapEditorState.update(view(session, 1));
 
         assertNull(ClientMapEditorState.selectedTarget());
-        org.junit.jupiter.api.Assertions.assertFalse(ClientMapEditorState.pointing());
+        org.junit.jupiter.api.Assertions.assertTrue(PathEditorTool.enabled());
     }
 
     private static MapEditorView view(UUID session, long revision) {

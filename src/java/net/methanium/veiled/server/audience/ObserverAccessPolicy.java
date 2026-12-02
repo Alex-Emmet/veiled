@@ -1,8 +1,14 @@
 package net.methanium.veiled.server.audience;
 
+import net.methanium.veiled.audience.ObserverMode;
+
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.runtime.*;
+
 import java.util.UUID;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.server.VeiledOperationException;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
 
 public final class ObserverAccessPolicy {
     private ObserverAccessPolicy() {}

@@ -1,8 +1,13 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.server.connection.*;
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+
 import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.methanium.veiled.map.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
@@ -38,7 +43,7 @@ public final class CollaborativeEditorGameTests {
                     long revision = manager.editorRuntimes.worldRevision(second.getUUID());
                     runtime.level().setBlockAndUpdate(marker, Blocks.GOLD_BLOCK.defaultBlockState());
                     helper.assertTrue(manager.editorRuntimes.worldRevision(first.getUUID()) > revision, "Actual block writes must increment the shared revision");
-                    var saving = manager.saveDraftAndExitMapEditor(first);
+                    var saving = manager.mapOperations().saveDraftAndExitMapEditor(first);
                     helper.assertFalse(runtime.level().setBlockAndUpdate(marker, Blocks.DIAMOND_BLOCK.defaultBlockState()), "Snapshot lock must reject block changes");
                     saving.whenCompleteAsync((ignored, saveFailure) -> {
                         try {
@@ -51,17 +56,23 @@ public final class CollaborativeEditorGameTests {
                             helper.assertTrue(definition != null && manager.maps.get(id) == null, "Incomplete draft must remain unpublished");
                             manager.editorWorlds.cancel(second);
                             helper.assertTrue(manager.editorRuntimes.get(second.getUUID()) == null, "Final departure must detach the runtime");
-                            manager.worldHost.createEditorWorldAsync(definition, UUID.randomUUID()).whenCompleteAsync((restored, restoreFailure) -> {
-                                if (restoreFailure != null) { helper.fail("Reopen failed: " + restoreFailure); return; }
-                                try {
-                                    helper.assertTrue(restored.level().getBlockState(marker).is(Blocks.GOLD_BLOCK), "Reopened draft must restore checkpoint blocks");
-                                    helper.assertTrue(definition.displayName().equals("Shared checkpoint"), "Reopened draft must restore metadata");
-                                    helper.succeed();
-                                } finally {
-                                    manager.worldHost.release(restored);
-                                    first.discard(); second.discard();
-                                }
-                            }, helper.getLevel().getServer());
+                            helper.startSequence()
+                                .thenWaitUntil(() -> helper.assertFalse(manager.editorWorlds.hasDeferredCleanup(), "Editor retirement is pending"))
+                                .thenExecute(() -> manager.worldHost.createEditorWorldAsync(definition, UUID.randomUUID())
+                                    .whenCompleteAsync((restored, restoreFailure) -> helper.runAfterDelay(1, () -> {
+                                        if (restoreFailure != null) { helper.fail("Reopen failed: " + restoreFailure); return; }
+                                        var retired = manager.worldHost.retire(restored);
+                                        try {
+                                            helper.assertTrue(restored.level().getBlockState(marker).is(Blocks.GOLD_BLOCK),
+                                                "Reopened draft must restore checkpoint blocks");
+                                            helper.assertTrue(definition.displayName().equals("Shared checkpoint"), "Reopened draft must restore metadata");
+                                            helper.startSequence().thenWaitUntil(() -> helper.assertTrue(retired.isDone(),
+                                                "Reopened editor retirement is pending")).thenSucceed();
+                                        } finally {
+                                            first.discard();
+                                            second.discard();
+                                        }
+                                    }), helper.getLevel().getServer()));
                         } catch (Throwable error) { helper.fail(String.valueOf(error)); }
                     }, helper.getLevel().getServer());
                 } catch (Throwable error) { helper.fail(String.valueOf(error)); }

@@ -1,5 +1,12 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.model.LocatorBarMode;
+import net.methanium.veiled.config.settings.GameSettingCatalog;
+import net.methanium.veiled.config.validation.GameConfigValidator;
+import net.methanium.veiled.config.validation.MatchGameConfigValidator;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -8,8 +15,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.game.role.RosterConfiguration;
-import net.methanium.veiled.game.role.RosterCounts;
+import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
+import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
 
 class MatchGameConfigValidatorTest {
     private static final GameConfig CONFIG = GameConfigs.standard();
@@ -58,7 +65,7 @@ class MatchGameConfigValidatorTest {
     @Test void matchFeasibilityDoesNotRepeatConfiguredRoleIssues() {
         // Deliberately invalid role rule; the canonical constructor performs no validation.
         var invalid = new GameConfig(1, 1, 1, 1, 1, 20, 1, 1, 5, 1, 5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            3, 3, 1, 5, 1.0, new net.methanium.veiled.config.role.RoleRuleConfig(
+            3, 3, 1, 5, 1.0, LocatorBarMode.DOTS, new net.methanium.veiled.config.role.RoleRuleConfig(
                 java.util.Map.of("plagueInfectionInterval", "-1")));
         var configured = GameConfigValidator.issues(invalid).stream()
             .filter(issue -> issue.code().equals("plague_interval_negative")).toList();

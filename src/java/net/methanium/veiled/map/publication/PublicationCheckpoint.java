@@ -1,0 +1,5 @@
+package net.methanium.veiled.map.publication;
+
+public enum PublicationCheckpoint {
+    TRANSACTION_PREPARED, TEMPLATE_PUBLISHED, ACOUSTICS_PUBLISHED, NAVIGATION_PUBLISHED, MAP_METADATA_COMMITTED, TRANSACTION_REMOVED
+}

@@ -1,47 +1,118 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.state.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.lang.reflect.Proxy;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.map.RuntimeMap;
-import net.methanium.veiled.world.WorldHost;
-import net.methanium.veiled.world.WorldPurpose;
-import net.methanium.veiled.world.PreparedMatchRuntime;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.infrastructure.world.WorldHost;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
+import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress;
+import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage;
+import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
 import net.methanium.veiled.position.RuntimePositionPlan;
-import net.methanium.veiled.acoustic.AcousticRuntime;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 
 class AcousticMatchStartupTest {
-    @Test void preparationTimeoutUsesMonotonicWallClockInsteadOfTicks() {
+    @Test void drainsOnlyTheLatestProgressAndIgnoresReportsFromAnEarlierStage() {
+        var fixture = pendingFixture("progress");
+        var reports = new AtomicReference<Consumer<MatchPreparationProgress>>();
+        fixture.pending().prepare(worlds(fixture.runtime(), fixture.preparation(), reports), null,
+            () -> false, Runnable::run, ignored -> null);
+
+        for (int completed = 1; completed <= 100; completed++) {
+            reports.get().accept(new MatchPreparationProgress(MatchPreparationStage.LOADING_CHUNKS, completed, 100, ""));
+        }
+        assertEquals(0, fixture.pending().progress().completed());
+        fixture.pending().drainProgress(1);
+        assertEquals(100, fixture.pending().progress().completed());
+
+        reports.get().accept(MatchPreparationProgress.stage(MatchPreparationStage.LOADING_ACOUSTICS));
+        reports.get().accept(MatchPreparationProgress.stage(MatchPreparationStage.LOADING_CHUNKS));
+        fixture.pending().drainProgress(2);
+        assertEquals(MatchPreparationStage.LOADING_ACOUSTICS, fixture.pending().progress().stage());
+    }
+
+    @Test void preparationStallUsesMonotonicTimeAndAdvancingCompletedWork() {
         var clock = new java.util.concurrent.atomic.AtomicLong(100);
         var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, 0, clock::get);
-        pending.updateProgress(net.methanium.veiled.world.MatchPreparationProgress.stage(
-            net.methanium.veiled.world.MatchPreparationStage.LOADING_CHUNKS), Long.MAX_VALUE);
+        pending.updateProgress(net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress.stage(
+            net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.LOADING_CHUNKS), Long.MAX_VALUE);
         assertFalse(pending.timedOut(1000));
         clock.addAndGet(1_000_000_000L);
         assertTrue(pending.timedOut(1000));
-        pending.updateProgress(new net.methanium.veiled.world.MatchPreparationProgress(
-            net.methanium.veiled.world.MatchPreparationStage.LOADING_CHUNKS, 1, 10, ""), 1);
-        assertTrue(pending.timedOut(1000), "Progress within a stage must not reset its deadline");
-        pending.updateProgress(net.methanium.veiled.world.MatchPreparationProgress.stage(
-            net.methanium.veiled.world.MatchPreparationStage.LOADING_ACOUSTICS), 1);
+        pending.updateProgress(new net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress(
+            net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.LOADING_CHUNKS, 1, 10, ""), 1);
+        assertFalse(pending.timedOut(1000));
+        clock.addAndGet(1_000_000_000L);
+        pending.updateProgress(new net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress(
+            net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.LOADING_CHUNKS, 1, 10, "heartbeat"), 2);
+        assertTrue(pending.timedOut(1000));
+        pending.updateProgress(net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress.stage(
+            net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage.LOADING_ACOUSTICS), 1);
         assertFalse(pending.timedOut(1000));
     }
+    @Test void runtimeProgressSeparatesUnitsAndQueueDelayFromInactivity() {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, 0, clock::get);
+        var state = net.methanium.veiled.infrastructure.world.storage.IoProgress.State.QUEUED;
+        var unit = net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.NONE;
+        pending.updateProgress(MatchPreparationProgress.creation(
+            new net.methanium.veiled.infrastructure.world.storage.IoProgress("runtime", unit, 0, 0, state)), 0);
+        clock.set(10_000_000_000L);
+        assertFalse(pending.timedOut(1000));
+        state = net.methanium.veiled.infrastructure.world.storage.IoProgress.State.RUNNING;
+        pending.updateProgress(MatchPreparationProgress.creation(
+            new net.methanium.veiled.infrastructure.world.storage.IoProgress("runtime", unit, 0, 0, state)), 0);
+        clock.addAndGet(900_000_000L);
+        pending.updateProgress(MatchPreparationProgress.creation(new net.methanium.veiled.infrastructure.world.storage.IoProgress(
+            "copy", net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.BYTES, 65_536, 0, state)), 0);
+        clock.addAndGet(900_000_000L);
+        pending.updateProgress(MatchPreparationProgress.creation(new net.methanium.veiled.infrastructure.world.storage.IoProgress(
+            "verify", net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.BLOCKS, 1, 0, state)), 0);
+        assertFalse(pending.timedOut(1000));
+        clock.addAndGet(1_000_000_000L);
+        pending.updateProgress(MatchPreparationProgress.creation(new net.methanium.veiled.infrastructure.world.storage.IoProgress(
+            "verify", net.methanium.veiled.infrastructure.world.storage.IoProgress.Unit.BLOCKS, 1, 0, state)), 0);
+        assertTrue(pending.timedOut(1000));
+    }
+
     private static WorldHost worlds(RuntimeMap runtime, CompletableFuture<PreparedMatchRuntime> preparation) {
+        return worlds(runtime, preparation, new AtomicReference<>());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static WorldHost worlds(RuntimeMap runtime, CompletableFuture<PreparedMatchRuntime> preparation,
+            AtomicReference<Consumer<MatchPreparationProgress>> reports) {
         return (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
                 case "createMatchWorldAsync" -> CompletableFuture.completedFuture(runtime);
-                case "prepareMatchWorld" -> preparation;
+                case "prepareMatchWorld" -> {
+                    reports.set((Consumer<MatchPreparationProgress>) arguments[1]);
+                    yield preparation;
+                }
                 default -> throw new UnsupportedOperationException(method.getName());
             });
     }
+    private record PendingFixture(RuntimeMap runtime, MatchStartupCoordinator.PendingMatchStart pending,
+            CompletableFuture<PreparedMatchRuntime> preparation, int[] constructions) {}
+
+    private static PendingFixture pendingFixture(String id) {
+        return new PendingFixture(new RuntimeMap(null, id, null, WorldPurpose.MATCH),
+            new MatchStartupCoordinator.PendingMatchStart(MatchId.create()), new CompletableFuture<>(), new int[]{0});
+    }
     @Test void failedAcousticsNeverConstructASessionAndRetainRuntimeForCleanup() {
-        var runtime = new RuntimeMap(null, "failed", null, WorldPurpose.MATCH);
-        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create());
-        var preparation = new CompletableFuture<PreparedMatchRuntime>();
-        int[] constructions = {0};
+        var fixture = pendingFixture("failed");
+        var runtime = fixture.runtime();
+        var pending = fixture.pending();
+        var preparation = fixture.preparation();
+        int[] constructions = fixture.constructions();
         pending.prepare(worlds(runtime, preparation), null, () -> false, Runnable::run, prepared -> { constructions[0]++; return null; });
         preparation.completeExceptionally(new IllegalStateException("House has no valid room"));
         assertThrows(java.util.concurrent.CompletionException.class, () -> pending.ready().join());
@@ -50,12 +121,12 @@ class AcousticMatchStartupTest {
         assertEquals(0, constructions[0]);
     }
     @Test void sessionFactoryOnlyReceivesCompletedPreparedRuntime() {
-        var runtime = new RuntimeMap(null, "ready", null, WorldPurpose.MATCH);
-        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create());
-        var preparation = new CompletableFuture<PreparedMatchRuntime>();
-        int[] constructions = {0};
-        var prepared = new PreparedMatchRuntime(runtime, new AcousticRuntime(null, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
-            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0))),
+        var fixture = pendingFixture("ready");
+        var runtime = fixture.runtime();
+        var pending = fixture.pending();
+        var preparation = fixture.preparation();
+        int[] constructions = fixture.constructions();
+        var prepared = new PreparedMatchRuntime(runtime, detachedAcoustics(),
             new RuntimePositionPlan(Map.of()));
         pending.prepare(worlds(runtime, preparation), null, () -> false, Runnable::run, result -> {
             assertSame(prepared, result);
@@ -77,11 +148,21 @@ class AcousticMatchStartupTest {
             fail("Cancelled startup constructed a session"); return null;
         });
         cancelled[0] = true;
-        preparation.complete(new PreparedMatchRuntime(runtime, new AcousticRuntime(null, net.methanium.veiled.acoustic.AcousticTestGrid.topology(
-            new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0))),
+        preparation.complete(new PreparedMatchRuntime(runtime, detachedAcoustics(),
             new RuntimePositionPlan(Map.of())));
         pending.ready().join();
         assertSame(runtime, pending.runtime());
         assertNull(pending.session());
+    }
+    private static AcousticRuntime detachedAcoustics() {
+        return new AcousticRuntime(null, net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTestGrid.topology(
+            new net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid(0, 0, 0, 0, 0, 0)),
+            net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run,
+            net.methanium.veiled.spatial.SpatialContextId.create(), new net.methanium.veiled.server.spatial.VoiceContributionSink() {
+                @Override public void replace(net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceSnapshot snapshot, Map<java.util.UUID, Long> epochs) {
+                    fail("Startup model must not publish voice");
+                }
+                @Override public void close() { fail("Startup model must not release acoustics"); }
+            });
     }
 }

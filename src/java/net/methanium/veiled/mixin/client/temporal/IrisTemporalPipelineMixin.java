@@ -1,0 +1,163 @@
+package net.methanium.veiled.mixin.client.temporal;
+
+import com.google.common.collect.ImmutableSet;
+import com.mojang.logging.LogUtils;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.backend.opengl.GlTexture;
+import java.util.function.Supplier;
+import net.irisshaders.iris.features.FeatureFlags;
+import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
+import net.irisshaders.iris.gl.image.ImageHolder;
+import net.irisshaders.iris.gl.sampler.SamplerHolder;
+import net.irisshaders.iris.gl.texture.InternalTextureFormat;
+import net.irisshaders.iris.gui.option.IrisVideoSettings;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
+import net.irisshaders.iris.shaderpack.ShaderPack;
+import net.irisshaders.iris.shaderpack.properties.PackShadowDirectives;
+import net.irisshaders.iris.shaderpack.properties.ShadowCullState;
+import net.irisshaders.iris.targets.RenderTarget;
+import net.irisshaders.iris.targets.RenderTargets;
+import net.irisshaders.iris.uniforms.SystemTimeUniforms;
+import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
+import net.methanium.veiled.client.atmosphere.temporal.ActorTemporalFrame;
+import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
+import net.methanium.veiled.client.atmosphere.temporal.GuidanceTemporalUniform;
+import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Pseudo
+@Mixin(targets = "net.irisshaders.iris.pipeline.IrisRenderingPipeline", remap = false)
+abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
+    @Shadow @Final private ShaderPack pack;
+    @Shadow @Final private RenderTargets renderTargets;
+    @Shadow @Final private PackShadowDirectives shadowDirectives;
+    @Shadow public abstract AbstractTexture getWhitePixel();
+    @Unique private Boolean veiled$requestsTaa;
+    @Unique private boolean veiled$usesLpv;
+    @Unique private boolean veiled$reportedTaaTargetFailure;
+    @Unique private GlFramebuffer veiled$mask;
+    @Unique private GpuTexture veiled$maskDepth;
+    @Unique private int veiled$maskTexture;
+    @Unique private int veiled$maskWidth;
+    @Unique private int veiled$maskHeight;
+    @Unique private ActorTemporalFrame veiled$actorMotion;
+
+    @Inject(method = "addGbufferOrShadowSamplers", at = @At("RETURN"))
+    private void veiled$attachActorMotion(SamplerHolder samplers, ImageHolder images,
+            Supplier<ImmutableSet<Integer>> flipped, boolean fullscreen, boolean shadow, boolean hasTerrain,
+            boolean hasLightmap, CallbackInfo callback) {
+        if (!samplers.hasSampler("veiledActorMotion")) return;
+
+        if (veiled$actorMotion == null) veiled$actorMotion = new ActorTemporalFrame();
+        samplers.addDynamicSampler(() -> {
+            int texture = veiled$actorMotion.textureId();
+            return texture != 0 ? texture : ((GlTexture) getWhitePixel().getTexture()).glId();
+        }, null, "veiledActorMotion");
+    }
+
+    @Override
+    public ActorTemporalFrame veiled$actorMotion() {
+        return veiled$actorMotion;
+    }
+
+    @Inject(method = "beginLevelRendering", at = @At("HEAD"))
+    private void veiled$freezeFrame(CallbackInfo callback) {
+        if (veiled$requestsTaa == null) {
+            var options = pack.getShaderPackOptions();
+            veiled$requestsTaa = options.getOptionSet().isBooleanOption("VEILED_TAA")
+                && VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST
+                && pack.hasFeature(FeatureFlags.PER_BUFFER_BLENDING) && FeatureFlags.PER_BUFFER_BLENDING.isUsable()
+                && options.getOptionValues().getBooleanValueOrDefault("VEILED_TAA");
+            veiled$usesLpv = options.getOptionSet().isBooleanOption("VEILED_LPV")
+                && options.getOptionValues().getBooleanValueOrDefault("VEILED_LPV");
+        }
+
+        var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+        boolean contract = veiled$requestsTaa && veiled$taaTargetsMatch(target.width, target.height);
+        if (veiled$requestsTaa && !contract && !veiled$reportedTaaTargetFailure) {
+            veiled$reportedTaaTargetFailure = true;
+            LogUtils.getLogger().warn("Veiled TAA disabled because the allocated Iris targets do not match the pack contract");
+        }
+        ClientTemporalFrame.freeze(this, contract, contract && !veiled$usesLpv, SystemTimeUniforms.COUNTER.getAsInt(),
+            target.width, target.height, veiled$shadowCoverage());
+        var frame = ClientTemporalFrame.current();
+        if (frame.active()) GuidanceTemporalUniform.prepare(frame);
+    }
+
+    @Unique
+    private boolean veiled$taaTargetsMatch(int width, int height) {
+        return veiled$targetMatches(renderTargets.get(2), InternalTextureFormat.RGBA16F, width, height)
+            && veiled$targetMatches(renderTargets.get(3), InternalTextureFormat.RGBA32F, width, height)
+            && veiled$targetMatches(renderTargets.get(9), InternalTextureFormat.RGBA32F, width, height)
+            && veiled$targetMatches(renderTargets.get(11), InternalTextureFormat.R16F, width, height)
+            && veiled$targetMatches(renderTargets.get(16), InternalTextureFormat.RGBA32F, 3, 1)
+            && (renderTargets.getRenderTargetCount() <= 24
+                || veiled$targetMatches(renderTargets.get(24), InternalTextureFormat.RGBA32F, width, height));
+    }
+
+    @Unique
+    private static boolean veiled$targetMatches(RenderTarget target, InternalTextureFormat format, int width, int height) {
+        return target != null && target.getInternalFormat() == format
+            && target.getWidth() == width && target.getHeight() == height;
+    }
+
+    @Unique
+    private float veiled$shadowCoverage() {
+        int chunks = IrisVideoSettings.getOverriddenShadowDistance(IrisVideoSettings.shadowDistance);
+        if (chunks == 0 || !shadowDirectives.isShadowEnabled().orElse(true)) return -1.0f;
+
+        float terrain = Minecraft.getInstance().options.getEffectiveRenderDistance() * 16.0f;
+        float multiplier = shadowDirectives.getDistanceRenderMul();
+        var culling = shadowDirectives.getCullingState();
+        float distance = culling == ShadowCullState.SAFE_ZONE
+            ? shadowDirectives.getVoxelDistance() * (multiplier < 0.0f ? 1.0f : multiplier)
+            : (multiplier >= 0.0f ? shadowDirectives.getDistance() * multiplier
+                : (culling == ShadowCullState.DISTANCE ? terrain : chunks * 16.0f));
+        return Math.max(-1.0f, Math.min(terrain, distance) - 2.0f);
+    }
+
+    @Override
+    public GlFramebuffer veiled$guidanceMask() {
+        var pipeline = (IrisRenderingPipeline) (Object) this;
+        var flipped = pipeline.getFlippedAfterTranslucent();
+        var target = renderTargets.get(11);
+        int maskTexture = flipped.contains(11) ? target.getAltTexture() : target.getMainTexture();
+        var depth = renderTargets.getDepthTexture();
+        int width = renderTargets.getCurrentWidth();
+        int height = renderTargets.getCurrentHeight();
+
+        if (veiled$mask == null || depth != veiled$maskDepth || maskTexture != veiled$maskTexture
+                || width != veiled$maskWidth || height != veiled$maskHeight) {
+            veiled$destroyMask();
+            veiled$mask = renderTargets.createGbufferFramebuffer(flipped, new int[]{11});
+            veiled$maskDepth = depth;
+            veiled$maskTexture = maskTexture;
+            veiled$maskWidth = width;
+            veiled$maskHeight = height;
+        }
+        return veiled$mask;
+    }
+
+    @Inject(method = "destroy", at = @At("HEAD"))
+    private void veiled$dispose(CallbackInfo callback) {
+        veiled$destroyMask();
+        if (veiled$actorMotion != null) veiled$actorMotion.close();
+    }
+
+    @Unique
+    private void veiled$destroyMask() {
+        if (veiled$mask != null) {
+            renderTargets.destroyFramebuffer(veiled$mask);
+            veiled$mask = null;
+        }
+    }
+}

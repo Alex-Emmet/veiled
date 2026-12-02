@@ -1,13 +1,19 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.client.session.*;
+
+import net.methanium.veiled.server.observer.*;
+
+import net.methanium.veiled.game.knowledge.information.delivery.Observation;
+
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.network.view.PlayerPresence;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.network.view.gameplay.publicview.PlayerPresence;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.server.level.ServerPlayer;
@@ -22,7 +28,7 @@ public final class ObserverVisibilityClientGameTest implements FabricClientGameT
         var subject = new ServerPlayer[1];
         UUID[] ids = new UUID[2];
         var spawn = new PositionRegion(.5, -60, .5, 0, 0, 1);
-        try (var world = context.worldBuilder().createServer(); var connection = world.connect()) {
+        try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort()); var connection = world.connect()) {
             context.waitFor(client -> client.player != null && client.gui.screen() == null);
             context.waitTicks(5);
             ids[0] = context.computeOnClient(client -> client.player.getUUID());
@@ -34,7 +40,7 @@ public final class ObserverVisibilityClientGameTest implements FabricClientGameT
                     ids[1] = subject[0].getUUID();
                     match[0] = new ObserverTestMatch(manager, server.overworld(), spawn, List.of(ids[0]));
                     viewer.connection.teleport(spawn.x(), spawn.y(), spawn.z(), 0, 0);
-                    manager.observe(subject[0], ObserverMode.NORMAL);
+                    manager.observerLifecycle().observe(subject[0], ObserverMode.NORMAL);
                     subject[0].setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new ItemStack(Items.DIAMOND_CHESTPLATE));
                     subject[0].setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND, new ItemStack(Items.TORCH));
                     manager.tabs.publish(true);
@@ -70,8 +76,8 @@ public final class ObserverVisibilityClientGameTest implements FabricClientGameT
                         throw new AssertionError("Observation changed the ghost's game mode");
                     match[0].close();
                     match[0] = new ObserverTestMatch(manager, server.overworld(), spawn, List.of(UUID.randomUUID()));
-                    manager.observe(subject[0], ObserverMode.NORMAL);
-                    manager.observe(viewer, ObserverMode.NORMAL);
+                    manager.observerLifecycle().observe(subject[0], ObserverMode.NORMAL);
+                    manager.observerLifecycle().observe(viewer, ObserverMode.NORMAL);
                     subject[0].connection.teleport(2.5, -60, .5, 0, 0);
                     ObserverTrackingRefresher.refreshViewer(viewer);
                 });
@@ -90,15 +96,15 @@ public final class ObserverVisibilityClientGameTest implements FabricClientGameT
                     if (state.isInvisible || state.isInvisibleToPlayer) throw new AssertionError("Observer rendering must be opaque");
                     if (state.nameTag == null) throw new AssertionError("Observers must see one another's name tags");
                 });
-                world.runOnServer(server -> ServerRuntime.get(server).leaveObservation(server.getPlayerList().getPlayer(ids[0])));
+                world.runOnServer(server -> ServerRuntime.get(server).observerLifecycle().leave(server.getPlayerList().getPlayer(ids[0])));
                 context.waitFor(client -> !ClientAudienceState.observing() && client.level.getPlayerByUUID(ids[1]) == null);
                 world.runOnServer(server -> {
                     var identity = new net.minecraft.server.players.NameAndId(subject[0].getGameProfile());
                     server.getPlayerList().op(identity, java.util.Optional.of(net.minecraft.server.permissions.LevelBasedPermissionSet.MODERATOR), java.util.Optional.empty());
-                    ServerRuntime.get(server).observe(subject[0], ObserverMode.ADMIN);
+                    ServerRuntime.get(server).observerLifecycle().observe(subject[0], ObserverMode.ADMIN);
                 });
                 context.waitFor(client -> ClientAudienceState.presence(ids[1]) == PlayerPresence.ADMIN_OBSERVER && client.level.getPlayerByUUID(ids[1]) != null);
-                world.runOnServer(server -> ServerRuntime.get(server).observe(subject[0], ObserverMode.NORMAL));
+                world.runOnServer(server -> ServerRuntime.get(server).observerLifecycle().observe(subject[0], ObserverMode.NORMAL));
                 context.waitFor(client -> ClientAudienceState.presence(ids[1]) == PlayerPresence.OBSERVER && client.level.getPlayerByUUID(ids[1]) == null);
             } finally {
                 world.runOnServer(server -> {

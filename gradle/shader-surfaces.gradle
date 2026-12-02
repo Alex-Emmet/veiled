@@ -1,0 +1,217 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import javax.imageio.ImageIO
+
+ext.readVeiledSurfaces = { File assets ->
+    File catalogue = new File(assets, 'veiled/surfaces/catalogue.json')
+    byte[] bytes = catalogue.bytes
+    def input = new JsonSlurper().parse(bytes, 'UTF-8')
+    if (input.schema != 'veiled:surface-materials/v1' || !(input.materials instanceof List)) {
+        throw new GradleException('Unsupported Veiled surface catalogue')
+    }
+
+    def names = [] as Set
+    Map authors = [:]
+    Map bindings = [:]
+    Map slotsByBase = [:]
+    int slots = 0
+    def assetSources = new File(assets, 'resources.tsv').readLines('UTF-8').findAll { it && !it.startsWith('#') }
+        .collectEntries { row -> def columns = row.split('\t'); [(columns[1]): new File(assets, columns[0])] }
+    def identifier = { value -> value instanceof String && value.matches('[a-z0-9_.-]+:[a-z0-9_./-]+') && !value.contains('..') }
+    def powerOfTwo = { value -> value instanceof Integer && value >= 1 && value <= 128 && (value & (value - 1)) == 0 }
+    def channel = { value -> value instanceof Number && Double.isFinite(value.doubleValue()) && value >= 0 && value <= 1 }
+
+    def rgb = { value -> value instanceof List && value.size() == 3 && value.every(channel) }
+
+    input.materials.each { item ->
+        if (!identifier(item.id) || !names.add(item.id) || !(item.blocks instanceof List) || !item.blocks
+                || !item.blocks.every { selector -> selector instanceof String && !bindings.containsKey(selector) }) {
+            throw new GradleException("Invalid or conflicting authored surface selector for ${item.id}")
+        }
+        def reflection = item.reflection
+        switch (reflection?.mode) {
+            case 'physical':
+                if (!(reflection.model in ['dielectric', 'conductor']) || !rgb(reflection.baseColor)
+                        || !channel(reflection.roughness) || !channel(reflection.coverage)
+                        || !(reflection.emission instanceof List) || reflection.emission.size() != 3
+                        || !reflection.emission.every { value -> value instanceof Number && Double.isFinite(value.doubleValue()) && value >= 0 }) {
+                    throw new GradleException("Invalid physical surface parameters for ${item.id}")
+                }
+                List f0
+                if (reflection.model == 'dielectric') {
+                    if (!(reflection.ior instanceof Number) || !Double.isFinite(reflection.ior.doubleValue())
+                            || reflection.ior < 1 || reflection.ior > 4) {
+                        throw new GradleException("Invalid dielectric IOR for ${item.id}")
+                    }
+                    double ratio = (reflection.ior - 1.0) / (reflection.ior + 1.0)
+                    f0 = [ratio * ratio] * 3
+                } else {
+                    if (!rgb(reflection.f0)) throw new GradleException("Invalid conductor reflectance for ${item.id}")
+                    f0 = reflection.f0
+                }
+                authors[item.id] = [kind: reflection.model == 'dielectric' ? 1 : 2, baseColor: reflection.baseColor,
+                    f0: f0, alpha: (float) Math.pow(reflection.roughness.doubleValue(), 2.0), coverage: reflection.coverage,
+                    emission: reflection.emission]
+                break
+            case 'whole_block':
+                if (!channel(reflection.strength) || !channel(reflection.blur)) {
+                    throw new GradleException("Invalid reflection controls for ${item.id}")
+                }
+                authors[item.id] = [strength: reflection.strength, blur: reflection.blur]
+                break
+            case 'control_sprite':
+                if (reflection.format != 'veiled:reflection-strength-blur/v1' || !(reflection.sprites instanceof List)
+                        || !reflection.sprites || reflection.sprites.size() > 8 || slots + reflection.sprites.size() > 32) {
+                    throw new GradleException("Invalid reflection control sprites for ${item.id}")
+                }
+                authors[item.id] = [first: slots, count: reflection.sprites.size()]
+                reflection.sprites.each { sprite ->
+                    if (!identifier(sprite.base) || !identifier(sprite.control) || !sprite.control.startsWith('veiled:')
+                            || !powerOfTwo(sprite.width) || !powerOfTwo(sprite.height)
+                            || !(sprite.baseSha256 ==~ /[0-9a-f]{64}/)
+                            || (slotsByBase.containsKey(sprite.base) && slotsByBase[sprite.base] != sprite)) {
+                        throw new GradleException("Invalid or conflicting reflection sprite ${sprite.base} in ${item.id}")
+                    }
+                    slotsByBase[sprite.base] = sprite
+                    String target = 'assets/veiled/textures/' + sprite.control.substring('veiled:'.length()) + '.png'
+                    File control = assetSources[target]
+                    def pixels = control?.isFile() ? ImageIO.read(control) : null
+                    if (pixels == null || pixels.width != sprite.width || pixels.height != sprite.height) {
+                        throw new GradleException("Missing or incompatible authored reflection control ${target}")
+                    }
+                }
+                slots += reflection.sprites.size()
+                break
+            default:
+                throw new GradleException("Unsupported reflection mode for ${item.id}")
+        }
+        item.blocks.each { selector -> bindings[selector] = item.id }
+        if (item.blocks.toSet().size() != item.blocks.size()) throw new GradleException("Duplicate surface selector in ${item.id}")
+    }
+    String fingerprint = MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+    [authors: authors, bindings: bindings, fingerprint: fingerprint]
+}
+
+List integrateVeiledGgx(double alpha, double nv) {
+    double vx = Math.sqrt(1.0 - nv * nv)
+    double viewLength = Math.sqrt(alpha * alpha * vx * vx + nv * nv)
+    double hx = alpha * vx / viewLength
+    double hz = nv / viewLength
+    double a2 = alpha * alpha
+    double fresnelZero = 0.0, fresnelOne = 0.0
+    int samples = 2048
+    for (int i = 0; i < samples; i++) {
+        double phi = 2.0 * Math.PI * (i + 0.5) / samples
+        double z = (1.0 + hz) * Integer.toUnsignedLong(Integer.reverse(i)) / 4294967296.0 - hz
+        double radius = Math.sqrt(Math.max(0.0, 1.0 - z * z))
+        double mx = alpha * (radius * Math.cos(phi) + hx)
+        double my = alpha * radius * Math.sin(phi)
+        double mz = Math.max(0.0, z + hz)
+        double normalLength = Math.sqrt(mx * mx + my * my + mz * mz)
+        if (normalLength == 0.0) continue
+        mx /= normalLength
+        mz /= normalLength
+        double vh = Math.max(0.0, Math.min(1.0, vx * mx + nv * mz))
+        double nl = 2.0 * vh * mz - nv
+        if (nl <= 0.0) continue
+        double sv = Math.sqrt(a2 + (1.0 - a2) * nv * nv)
+        double sl = Math.sqrt(a2 + (1.0 - a2) * nl * nl)
+        double weight = nl * (nv + sv) / (nl * sv + nv * sl)
+        fresnelOne += weight
+        fresnelZero += weight * Math.pow(1.0 - vh, 5)
+    }
+    return [fresnelZero / samples, fresnelOne / samples]
+}
+
+ext.writeVeiledSurfaceLookup = { File shaders, Map surfaces, Map materials ->
+    def constants = []
+    def sprites = []
+    def physical = []
+    def lookupByAlpha = [:]
+    int intervals = 64
+    def scalar = { value -> String.format(Locale.ROOT, '%.9f', value.doubleValue()) }
+    def vector = { values -> "vec3(${values.collect(scalar).join(', ')})" }
+    materials.each { key, surface ->
+        if (surface == null) return
+        int id = 11000 + key
+        if (surface.containsKey('kind')) {
+            int lookup = -1
+            if (surface.alpha >= 1.0 / 4096.0) {
+                if (!lookupByAlpha.containsKey(surface.alpha)) {
+                    lookupByAlpha[surface.alpha] = (0..intervals).collect { sample ->
+                        integrateVeiledGgx(surface.alpha, Math.max(1.0 / 65536.0, Math.pow(sample / (double) intervals, 3.0)))
+                    }
+                }
+                lookup = lookupByAlpha.keySet().toList().indexOf(surface.alpha)
+            }
+            physical.add("        case ${id}: return VeiledPhysicalMaterial(${surface.kind}, ${lookup}, "
+                + "${vector(surface.baseColor)}, ${vector(surface.f0)}, ${Float.toString(surface.alpha)}, "
+                + "${scalar(surface.coverage)}, ${vector(surface.emission)});")
+        } else if (surface.containsKey('first')) {
+            sprites.add("        case ${id}: return ivec2(${surface.first}, ${surface.count});")
+        } else {
+            double strength = surface.strength
+            double blur = surface.blur
+            def moments = blur == 0.0 ? [strength, 0.0, 0.0] : [0.0, strength, strength * blur * blur]
+            constants.add("        case ${id}: return vec3(${moments.join(', ')});")
+        }
+    }
+    def basis = lookupByAlpha.values().withIndex().collect { entries, index ->
+        String samples = entries.collect { values -> "vec2(${values.collect(scalar).join(', ')})" }.join(', ')
+        "const vec2 veiledGgxBasis${index}[${intervals + 1}] = vec2[${intervals + 1}](${samples});"
+    }
+    def basisCases = (0..<basis.size()).collect { index -> "        case ${index}: return veiledGgxBasis${index}[sampleIndex];" }
+    def tag = (0..<4).collect { index ->
+        Integer.parseInt(surfaces.fingerprint.substring(index * 4, index * 4 + 4), 16)
+    }.join(', ')
+    File target = new File(shaders, 'lib/reflection/surface_catalogue.glsl')
+    target.parentFile.mkdirs()
+    target.setText("""#ifndef VEILED_SURFACE_CATALOGUE_GLSL
+#define VEILED_SURFACE_CATALOGUE_GLSL
+
+const vec4 veiledSurfaceCatalogueStamp = vec4(${tag});
+
+struct VeiledPhysicalMaterial {
+    int kind;
+    int lookup;
+    vec3 baseColor;
+    vec3 f0;
+    float alpha;
+    float coverage;
+    vec3 emission;
+};
+
+VeiledPhysicalMaterial veiledPhysicalMaterial(int materialId) {
+    switch (materialId) {
+${physical.join('\n')}
+        default: return VeiledPhysicalMaterial(0, -1, vec3(1.0), vec3(0.0), 0.0, 1.0, vec3(0.0));
+    }
+}
+
+const int veiledGgxBasisIntervals = ${intervals};
+${basis.join('\n')}
+
+vec2 veiledGgxBasis(int lookup, int sampleIndex) {
+    switch (lookup) {
+${basisCases.join('\n')}
+        default: return vec2(0.0);
+    }
+}
+
+vec3 veiledConstantReflection(int materialId) {
+    switch (materialId) {
+${constants.join('\n')}
+        default: return vec3(0.0);
+    }
+}
+
+ivec2 veiledReflectionSprites(int materialId) {
+    switch (materialId) {
+${sprites.join('\n')}
+        default: return ivec2(0);
+    }
+}
+
+#endif
+""", 'UTF-8')
+}

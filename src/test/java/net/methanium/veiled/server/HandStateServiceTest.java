@@ -1,5 +1,9 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.mechanics.meeting.HandStateService;
+
+import net.methanium.veiled.server.match.*;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,7 +12,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.game.meeting.HandState;
+import net.methanium.veiled.game.mechanics.meeting.HandState;
 
 class HandStateServiceTest {
     @Test

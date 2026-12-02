@@ -1,5 +1,11 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.presentation.*;
+
+import net.methanium.veiled.server.runtime.*;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -11,13 +17,13 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import net.methanium.veiled.command.CommandAccess;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.map.CircularPlayArea;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.MapEditorWorkspace;
-import net.methanium.veiled.map.PlayerSlot;
-import net.methanium.veiled.map.RuntimeMap;
-import net.methanium.veiled.world.WorldPurpose;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.authoring.MapEditorWorkspace;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.minecraft.commands.Commands;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ClientboundCommandsPacket;
@@ -41,9 +47,10 @@ public final class CommandVisibilityScenarios {
                 }
             };
         var synchronizer = new CommandVisibilitySynchronizer();
-        var originalPending = manager.startup.pendingMatchStart;
-        var originalActive = manager.startup.activeMatch;
+        var originalPending = manager.matchRuntime.pending();
+        var originalActive = manager.matchRuntime.active();
         MapEditorWorkspace workspace = null;
+        Runnable releasePreviewFixture = () -> {};
         try {
             helper.assertFalse(CommandAccess.canOpenEditor(player.createCommandSourceStack()),
                 "Specialized predicates must deny non-administrators");
@@ -56,6 +63,13 @@ public final class CommandVisibilityScenarios {
             absent(waiting, "match", "stop");
             absent(waiting, "map", "editor");
             absent(waiting, "editor", "save");
+            present(waiting, "role", "next", "set");
+            present(waiting, "role", "next", "list");
+            absent(waiting, "role", "set");
+            absent(waiting, "match", "pause");
+            absent(waiting, "match", "resume");
+            absent(waiting, "match", "phase", "skip");
+            absent(waiting, "match", "time", "add");
             int sent = packets.size();
             synchronizer.synchronize(player);
             helper.assertTrue(packets.size() == sent, "Unchanged capabilities must not resend the tree");
@@ -97,7 +111,7 @@ public final class CommandVisibilityScenarios {
                 throw new AssertionError(failure);
             }
             try {
-                manager.cancelMapEditor(player);
+                manager.mapOperations().cancelMapEditor(player);
                 throw new AssertionError("Cancellation must reject a saving workspace");
             } catch (VeiledOperationException expected) {
                 helper.assertTrue(workspace.state() == MapEditorWorkspace.State.SAVING,
@@ -107,29 +121,37 @@ public final class CommandVisibilityScenarios {
             manager.mapAdmin.cancel(player);
             manager.editorRuntimes.remove(player.getUUID());
 
-            manager.startup.pendingMatchStart = new MatchStartupCoordinator.PendingMatchStart(
-                net.methanium.veiled.game.MatchId.create());
+            var staleReservation = dispatcher.parse("veiled role next set CommandAdmin soldier", source);
+            manager.matchRuntime.replacePendingForFixture(new MatchStartupCoordinator.PendingMatchStart(
+                net.methanium.veiled.game.session.state.MatchId.create()));
             synchronizer.synchronize(player);
             var preparing = tree(packets.getLast(), server);
             present(preparing, "match", "stop");
             absent(preparing, "map", "create");
             absent(preparing, "settings", "set");
-            manager.startup.pendingMatchStart = originalPending;
+            absent(preparing, "role", "next", "set");
+            absent(preparing, "role", "next", "clear");
+            present(preparing, "role", "next", "list");
+            present(preparing, "role", "next", "validate");
+            try {
+                helper.assertTrue(dispatcher.execute(staleReservation) == 0,
+                    "A reservation parsed before startup must recheck the allocation lock");
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException failure) {
+                throw new AssertionError(failure);
+            }
+            manager.matchRuntime.replacePendingForFixture(originalPending);
 
-            var grid = new net.methanium.veiled.acoustic.AcousticGrid(0, 0, 0, 0, 0, 0);
-            var rooms = new net.methanium.veiled.acoustic.NightRoomIndexBuilder(grid);
-            rooms.step(1);
-            var topology = new net.methanium.veiled.acoustic.AcousticTopology(grid, rooms.finish(), List.of(), List.of());
-            var prepared = new net.methanium.veiled.world.PreparedMatchRuntime(runtime,
-                new net.methanium.veiled.acoustic.AcousticRuntime(helper.getLevel(), topology),
+            var topology = net.methanium.veiled.game.session.state.AcousticSessionFixture.emptyTopology();
+            var prepared = new net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime(runtime,
+                new net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime(helper.getLevel(), topology),
                 new net.methanium.veiled.position.RuntimePositionPlan(Map.of()));
-            var counts = new net.methanium.veiled.game.role.RosterCounts(1, 0, 0, 0);
-            var roster = new net.methanium.veiled.game.role.RosterConfiguration(counts, Set.of("soldier"));
-            var session = manager.sessions.create(net.methanium.veiled.game.MatchId.create(), GameConfigs.standard(), roster,
+            var counts = new net.methanium.veiled.game.content.role.roster.model.RosterCounts(1, 0, 0, 0);
+            var roster = new net.methanium.veiled.game.content.role.roster.model.RosterConfiguration(counts, Set.of("soldier"));
+            var session = manager.sessions.create(net.methanium.veiled.game.session.state.MatchId.create(), GameConfigs.standard(), roster,
                 List.of(player.getUUID()), Set.of(player.getUUID()), Map.of(player.getUUID(), "CommandAdmin"), prepared,
-                new net.methanium.veiled.game.role.RoleRoster(Map.of(), List.of(), counts),
-                net.methanium.veiled.game.setup.MatchSetupPlan.empty(), 1);
-            manager.startup.activeMatch = new MatchStartupCoordinator.ActiveMatch(session, prepared);
+                new net.methanium.veiled.game.content.role.roster.model.RoleRoster(Map.of(), List.of(), counts),
+                net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
+            manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared));
             synchronizer.synchronize(player);
             var playing = tree(packets.getLast(), server);
             absent(playing, "map", "edit");
@@ -139,13 +161,16 @@ public final class CommandVisibilityScenarios {
             absent(playing, "config", "reload");
             present(playing, "match", "status");
             present(playing, "map", "list");
-            manager.startup.activeMatch = originalActive;
+            present(playing, "role", "next", "set");
+            absent(playing, "role", "set");
+            absent(playing, "match", "pause");
+            manager.matchRuntime.replaceForFixture(originalActive);
 
-            manager.previews.deferredPreviewCleanup.put(id, runtime);
+            releasePreviewFixture = manager.previews.retainDeferredFixture(player, runtime);
             synchronizer.synchronize(player);
             absent(tree(packets.getLast(), server), "map", "reload");
             present(tree(packets.getLast(), server), "maintenance", "cleanup", "retry");
-            manager.previews.deferredPreviewCleanup.remove(id);
+            releasePreviewFixture.run();
             synchronizer.synchronize(player);
             var cleaned = tree(packets.getLast(), server);
             present(cleaned, "map", "reload");
@@ -153,12 +178,12 @@ public final class CommandVisibilityScenarios {
             present(cleaned, "settings", "set");
             absent(cleaned, "maintenance", "cleanup", "retry");
         } finally {
-            manager.startup.pendingMatchStart = originalPending;
-            manager.startup.activeMatch = originalActive;
+            manager.matchRuntime.replacePendingForFixture(originalPending);
+            manager.matchRuntime.replaceForFixture(originalActive);
             if (workspace != null) {
                 if (workspace.state() == MapEditorWorkspace.State.SAVING) workspace.endSave();
-                manager.previews.deferredPreviewCleanup.remove(workspace.mapId());
             }
+            releasePreviewFixture.run();
             manager.mapAdmin.cancel(player);
             manager.editorRuntimes.remove(player.getUUID());
             server.getPlayerList().deop(identity);

@@ -1,0 +1,84 @@
+import groovy.json.JsonSlurper
+
+def contractFile = file('shaderpacks/veiled-low-light/renderer-contract.json')
+def contract = new JsonSlurper().parse(contractFile)
+def flavor = providers.gradleProperty('veiledShaderTarget').getOrElse('veiled')
+if (!(flavor in ['veiled', 'standalone'])) {
+    throw new GradleException('veiledShaderTarget must be veiled or standalone')
+}
+if (!(contract.schemaVersion instanceof Integer) || contract.schemaVersion != 1 ||
+        !(contract.rendererAbi instanceof Integer) || contract.rendererAbi <= 0) {
+    throw new GradleException('Unsupported renderer contract schema or ABI')
+}
+if (!(contract.sourceBinSize instanceof Integer)) {
+    throw new GradleException('Missing or invalid LPV source bin size')
+}
+int binSize = contract.sourceBinSize
+if (binSize <= 0 || (binSize & (binSize - 1)) != 0 || (binSize * binSize * binSize) % 32 != 0) {
+    throw new GradleException('Invalid LPV source bin size')
+}
+if (!(contract.volumeSizes instanceof List) || !contract.volumeSizes ||
+        contract.volumeSizes.any { !(it instanceof Integer) || it <= 0 || it % binSize != 0 } ||
+        contract.volumeSizes.toSet().size() != contract.volumeSizes.size()) {
+    throw new GradleException('Invalid LPV volume sizes')
+}
+if (contract.shadowFilterQualities != [0, 1, 2]) {
+    throw new GradleException('Unsupported shadow filter quality tiers')
+}
+['reflectionDepth': (0..4).toList(), 'reflectionWork': [32, 64, 96, 128, 192],
+    'actorShadowWork': [32, 64, 96, 128, 192]].each { option, ceiling ->
+    Map settings = contract[option]
+    if (settings == null || settings.allowed != ceiling || !ceiling.contains(settings.value)) {
+        throw new GradleException("Invalid trace limits: ${option}")
+    }
+}
+if (!(contract.booleanDefaults instanceof Map) || !contract.booleanDefaults ||
+        contract.booleanDefaults.any { name, value ->
+            !(name ==~ /VEILED_[A-Z0-9_]+/) || !(value instanceof Boolean)
+        }) {
+    throw new GradleException('Invalid renderer boolean defaults')
+}
+if (!(contract.profiles instanceof Map) || !contract.profiles) {
+    throw new GradleException('Missing renderer profiles')
+}
+
+ext.veiledRendererContract = [
+    file: contractFile, flavor: flavor, schema: contract.schemaVersion, abi: contract.rendererAbi,
+    defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes, sourceBinSize: binSize,
+    numericOptions: [
+        LPV_SIZE: [value: contract.volumeSizes.first(), allowed: contract.volumeSizes],
+        SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities],
+        REFLECTION_DEPTH: contract.reflectionDepth,
+        REFLECTION_WORK: contract.reflectionWork,
+        ACTOR_SHADOW_WORK: contract.actorShadowWork
+    ],
+    profiles: contract.profiles.collectEntries { name, overrides ->
+        if (!(name ==~ /[A-Z][A-Z0-9_]*/) || !(overrides instanceof Map) ||
+                !contract.booleanDefaults.keySet().containsAll(overrides.keySet()) ||
+                overrides.values().any { !(it instanceof Boolean) }) {
+            throw new GradleException("Invalid renderer profile ${name}")
+        }
+        [(name): contract.booleanDefaults + overrides]
+    }
+]
+
+ext.veiledOptionHeader = { Map values, Map numeric ->
+    '#ifndef VEILED_GENERATED_OPTIONS_GLSL\n#define VEILED_GENERATED_OPTIONS_GLSL\n\n' +
+    values.collect { name, enabled -> (enabled ? '#define ' : '//#define ') + name }.join('\n') +
+    '\n\n' + numeric.collect { name, entry ->
+        "#define ${name} ${entry.value} // [${entry.allowed.join(' ')}]"
+    }.join('\n') + '\n\n#endif\n'
+}
+
+ext.veiledOption = { String name -> [expression: "defined(${name})".toString(), test: { it.containsKey(name) }] }
+ext.veiledFeature = { String name -> veiledOption("IRIS_FEATURE_${name}") }
+ext.veiledMinimum = { String name, int minimum ->
+    [expression: "${name} >= ${minimum}".toString(), test: { (it[name] ?: 0) >= minimum }]
+}
+ext.veiledAll = { Object... conditions ->
+    [expression: conditions*.expression.join(' && '), test: { env -> conditions.every { it.test(env) } }]
+}
+ext.veiledAny = { Object... conditions ->
+    [expression: '(' + conditions*.expression.join(' || ') + ')', test: { env -> conditions.any { it.test(env) } }]
+}
+ext.veiledNot = { condition -> [expression: "!(${condition.expression})".toString(), test: { !condition.test(it) }] }

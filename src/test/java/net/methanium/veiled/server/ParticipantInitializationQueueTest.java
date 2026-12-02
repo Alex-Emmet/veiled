@@ -1,5 +1,7 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.server.connection.*;
+
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;

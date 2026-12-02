@@ -1,0 +1,38 @@
+package net.methanium.veiled.infrastructure.navigation.storage;
+
+import java.util.List;
+import java.util.Objects;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.minecraft.core.BlockPos;
+
+public record NavigationMetadata(long artifactRevision, int formatVersion, String movementProfile,
+        String contentHash, long encodedBytes, List<BlockPos> portals) {
+    public static final String ROUTED_OVERLAY_SEMANTICS = "navigation-authored-paths-routed-overlay-v1";
+    public static final String AUTHORED_PATH_SEMANTICS = "navigation-authored-paths-v1";
+    public static final String SHARDED_ROUTED_SEMANTICS = "navigation-authored-paths-v3";
+
+    public static final String STABLE_DESTINATION_SEMANTICS = "navigation-authored-paths-v4";
+
+    public String compilationSemantics() {
+        return compilationSemantics(formatVersion);
+    }
+
+    public static String compilationSemantics(int format) {
+        return switch (format) {
+            case PagedNavigationFile.STRAIGHT_PATH_FORMAT -> AUTHORED_PATH_SEMANTICS;
+            case PagedNavigationFile.ROUTED_OVERLAY_FORMAT -> ROUTED_OVERLAY_SEMANTICS;
+            case PagedNavigationFile.SHARDED_ROUTED_FORMAT -> SHARDED_ROUTED_SEMANTICS;
+            case PagedNavigationFile.STABLE_DESTINATION_FORMAT, PagedNavigationFile.DESTINATION_HINTS_FORMAT,
+                PagedNavigationFile.ROUTING_HIERARCHY_FORMAT, PagedNavigationFile.CROSSING_HIERARCHY_FORMAT -> STABLE_DESTINATION_SEMANTICS;
+            case NavigationArtifactCodec.FORMAT_VERSION, PagedNavigationFile.HISTORICAL_FORMAT -> NavigationArtifactCodec.SEMANTICS;
+            default -> throw new IllegalArgumentException("Unsupported navigation format " + format);
+        };
+    }
+
+    public NavigationMetadata {
+        if (artifactRevision < 0 || formatVersion <= 0 || encodedBytes <= 0 || !contentHash.matches("[0-9a-f]{64}"))
+            throw new IllegalArgumentException("Invalid navigation metadata");
+        Objects.requireNonNull(movementProfile);
+        portals = portals.stream().map(BlockPos::immutable).toList();
+    }
+}

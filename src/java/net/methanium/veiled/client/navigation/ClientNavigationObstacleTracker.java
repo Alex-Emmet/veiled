@@ -2,78 +2,130 @@ package net.methanium.veiled.client.navigation;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.*;
-import net.methanium.veiled.navigation.*;
+import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.debug.client.DiagnosticStage;
+import net.methanium.veiled.infrastructure.navigation.geometry.*;
+import net.methanium.veiled.infrastructure.navigation.compilation.*;
+import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.search.*;
+import net.methanium.veiled.infrastructure.navigation.runtime.*;
+import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Tracks normalized local block snapshots and only revalidates edges near changed cells. */
 final class ClientNavigationObstacleTracker {
     record Update(NavigationObstacles obstacles, Map<NavigationEdge, Boolean> edgeChanges) {}
+    private record Snapshot(Long2ObjectOpenHashMap<BlockState> states, Map<Long, List<AABB>> shapes, NavigationObstacles obstacles) {}
+    private static final Comparator<AABB> BOX_ORDER = Comparator.comparingDouble((AABB box) -> box.minX)
+        .thenComparingDouble(box -> box.minY).thenComparingDouble(box -> box.minZ)
+        .thenComparingDouble(box -> box.maxX).thenComparingDouble(box -> box.maxY).thenComparingDouble(box -> box.maxZ);
     private final Long2ObjectOpenHashMap<BlockState> previous = new Long2ObjectOpenHashMap<>();
     private final Map<NavigationEdge, Boolean> blocked = new IdentityHashMap<>();
     Update update(ClientLevel level, BlockPos center, PreparedNavigationGraph prepared) {
-        NavigationGraph graph = prepared.graph();
+        long started = ClientDiagnostics.start();
+        long sampledCells = 0;
+        try {
+            NavigationGraph graph = prepared.graph();
+            var snapshot = capture(level, center);
+            var current = snapshot.states();
+            sampledCells = current.size();
+            var changed = new HashSet<Long>();
+            for (var entry : current.long2ObjectEntrySet()) {
+                long key = entry.getLongKey();
+                if (!Objects.equals(previous.get(key), entry.getValue())) changed.add(key);
+            }
+            var candidates = Collections.newSetFromMap(new IdentityHashMap<NavigationEdge, Boolean>());
+            Vec3 centerPosition = Vec3.atCenterOf(center);
+            for (int node : prepared.spatialIndex().within(graph, centerPosition, 7)) {
+                for (var edge : graph.adjacency().get(node)) {
+                    if (!insideObservedVolume(level, graph, edge, center)) continue;
+                    if (!blocked.containsKey(edge) || changed.stream().anyMatch(key -> intersects(edge, graph,
+                            BlockPos.of(key)))) candidates.add(edge);
+                }
+            }
+            var overlay = snapshot.obstacles();
+            var evaluator = new WalkabilityEvaluator(new WorldCollisionAdapter() {
+                @Override public boolean loaded(net.minecraft.world.phys.AABB bounds) { return true; }
+                @Override public List<net.minecraft.world.phys.AABB> collisions(net.minecraft.world.phys.AABB bounds) {
+                    return overlay.boxes().stream().filter(shape -> shape.intersects(bounds)).toList();
+                }
+                @Override public boolean climbable(Vec3 feet) {
+                    for (var pos : BlockPos.betweenClosed(BlockPos.containing(feet.x - .00001, feet.y - .00001, feet.z - .00001),
+                            BlockPos.containing(feet))) {
+                        var state = current.get(pos.asLong());
+                        if (state != null && NavigationBlockPolicy.climbable(state, current.get(pos.below().asLong()))) return true;
+                    }
+                    return false;
+                }
+            }, .6, 1.8);
+            var updates = new IdentityHashMap<NavigationEdge, Boolean>();
+            for (var edge : candidates) {
+                Vec3 from = graph.nodes().get(edge.from()).position();
+                boolean nextBlocked = !overlay.allows(from, edge.passage());
+                if (!nextBlocked && edge.traversal() == TraversalType.CLIMB) {
+                    Vec3 previous = from;
+                    for (var point : edge.passage()) {
+                        if (!evaluator.climbSegment(previous, point)) { nextBlocked = true; break; }
+                        previous = point;
+                    }
+                }
+                Boolean old = blocked.put(edge, nextBlocked);
+                if (old == null || old != nextBlocked) updates.put(edge, nextBlocked);
+            }
+            previous.clear(); previous.putAll(current);
+            return new Update(overlay, Collections.unmodifiableMap(updates));
+        } finally {
+            ClientDiagnostics.finish(DiagnosticStage.NAVIGATION_OBSTACLES, started, sampledCells);
+        }
+    }
+
+    static NavigationSeedGeometry seedGeometry(ClientLevel level, BlockPos center) {
+        var snapshot = capture(level, center);
+        var climbable = new HashSet<BlockPos>();
+        var portals = new HashSet<BlockPos>();
+        var hazards = new HashSet<BlockPos>();
+        var chunks = new HashSet<Long>();
+        for (var entry : snapshot.states().long2ObjectEntrySet()) {
+            var pos = BlockPos.of(entry.getLongKey());
+            var state = entry.getValue();
+            chunks.add(ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4));
+            if (NavigationBlockPolicy.climbable(state, snapshot.states().get(pos.below().asLong()))) climbable.add(pos);
+            if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock door && door.type().canOpenByHand()
+                    || state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS)) portals.add(pos);
+            if (!state.getFluidState().isEmpty() || NavigationHazards.isHazard(state)) hazards.add(pos);
+        }
+        return new NavigationSeedGeometry(snapshot.obstacles(), climbable, portals, hazards, chunks, snapshot.shapes());
+    }
+
+    private static Snapshot capture(ClientLevel level, BlockPos center) {
         var current = new Long2ObjectOpenHashMap<BlockState>();
-        var obstacles = new ArrayList<net.minecraft.world.phys.AABB>();
-        var changed = new HashSet<Long>();
+        var shapes = new TreeMap<Long, List<AABB>>();
         for (BlockPos pos : BlockPos.betweenClosed(center.offset(-3, -2, -3), center.offset(3, 4, 3))) {
             if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
             BlockState state = level.getBlockState(pos);
             current.put(pos.asLong(), state);
-            if (!previous.containsKey(pos.asLong()) || !Objects.equals(previous.get(pos.asLong()), state)) changed.add(pos.asLong());
             var kind = NavigationBlockPolicy.classify(level, pos, state);
-            if (kind == NavigationBlockPolicy.Kind.AIR || kind == NavigationBlockPolicy.Kind.CARPET
-                    || kind == NavigationBlockPolicy.Kind.LADDER) continue;
-            if (kind == NavigationBlockPolicy.Kind.HAZARD) { obstacles.add(new net.minecraft.world.phys.AABB(pos)); continue; }
-            if (kind == NavigationBlockPolicy.Kind.DOOR) state = state.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true);
-            if (kind == NavigationBlockPolicy.Kind.TRAPDOOR
-                    && state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS))
-                state = state.setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, true);
-            for (var shape : state.getCollisionShape(level, pos, net.minecraft.world.phys.shapes.CollisionContext.empty()).toAabbs())
-                obstacles.add(shape.move(pos));
-        }
-        var candidates = Collections.newSetFromMap(new IdentityHashMap<NavigationEdge, Boolean>());
-        Vec3 centerPosition = Vec3.atCenterOf(center);
-        for (int node : prepared.spatialIndex().within(graph, centerPosition, 7)) {
-            for (var edge : graph.adjacency().get(node)) {
-                if (!insideObservedVolume(level, graph, edge, center)) continue;
-                if (!blocked.containsKey(edge) || changed.stream().anyMatch(key -> intersects(edge, graph,
-                        BlockPos.of(key)))) candidates.add(edge);
-            }
-        }
-        var overlay = new NavigationObstacles(obstacles);
-        var evaluator = new WalkabilityEvaluator(new WorldCollisionAdapter() {
-            @Override public boolean loaded(net.minecraft.world.phys.AABB bounds) { return true; }
-            @Override public List<net.minecraft.world.phys.AABB> collisions(net.minecraft.world.phys.AABB bounds) {
-                return overlay.boxes().stream().filter(shape -> shape.intersects(bounds)).toList();
-            }
-            @Override public boolean climbable(Vec3 feet) {
-                for (var pos : BlockPos.betweenClosed(BlockPos.containing(feet.x - .00001, feet.y - .00001, feet.z - .00001),
-                        BlockPos.containing(feet))) {
-                    var state = current.get(pos.asLong());
-                    if (state != null && NavigationBlockPolicy.climbable(state, current.get(pos.below().asLong()))) return true;
+            List<AABB> boxes = switch (kind) {
+                case AIR, CARPET, LADDER -> List.of();
+                case HAZARD -> List.of(new AABB(pos));
+                default -> {
+                    if (kind == NavigationBlockPolicy.Kind.DOOR)
+                        state = state.setValue(net.minecraft.world.level.block.DoorBlock.OPEN, true);
+                    if (kind == NavigationBlockPolicy.Kind.TRAPDOOR && state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS))
+                        state = state.setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, true);
+                    var at = pos.immutable();
+                    yield state.getCollisionShape(level, pos, net.minecraft.world.phys.shapes.CollisionContext.empty())
+                        .toAabbs().stream().map(box -> box.move(at)).distinct().sorted(BOX_ORDER).toList();
                 }
-                return false;
-            }
-        }, .6, 1.8);
-        var updates = new IdentityHashMap<NavigationEdge, Boolean>();
-        for (var edge : candidates) {
-            Vec3 from = graph.nodes().get(edge.from()).position();
-            boolean nextBlocked = !overlay.allows(from, edge.passage());
-            if (!nextBlocked && edge.traversal() == TraversalType.CLIMB) {
-                Vec3 previous = from;
-                for (var point : edge.passage()) {
-                    if (!evaluator.climbSegment(previous, point)) { nextBlocked = true; break; }
-                    previous = point;
-                }
-            }
-            Boolean old = blocked.put(edge, nextBlocked);
-            if (old == null || old != nextBlocked) updates.put(edge, nextBlocked);
+            };
+            shapes.put(pos.asLong(), boxes);
         }
-        previous.clear(); previous.putAll(current);
-        return new Update(overlay, Collections.unmodifiableMap(updates));
+        return new Snapshot(current, shapes, new NavigationObstacles(shapes.values().stream().flatMap(List::stream).toList()));
     }
 
     private static boolean insideObservedVolume(ClientLevel level, NavigationGraph graph, NavigationEdge edge, BlockPos center) {

@@ -1,0 +1,501 @@
+{
+  "releaseId": "legacy-prices",
+  "format": 2,
+  "movementProfile": "standing-player-0.6x1.8-v5",
+  "definition": {
+    "schemaVersion": 9,
+    "id": "lobby",
+    "displayName": "Lobby",
+    "worldTemplateId": "lobby",
+    "playArea": {
+      "centerX": 0.0,
+      "centerZ": 0.0,
+      "radius": 2.0,
+      "shape": "circle"
+    },
+    "verticalBounds": {
+      "minY": -3,
+      "maxY": 4
+    },
+    "daySpawn": {
+      "x": 0.5,
+      "y": 1.0,
+      "z": 0.5,
+      "yaw": 0.0,
+      "pitch": 0.0,
+      "radius": 0.1,
+      "verticalTolerance": 3.0
+    },
+    "playerSlots": [],
+    "executionPositions": [],
+    "gameDefaults": {
+      "morningTicks": 40,
+      "freeDayTicks": 7800,
+      "meetingPositioningTicks": 600,
+      "meetingTicks": 4200,
+      "postNominationMinimumTicks": 200,
+      "nominationReturnToSeatsTicks": 400,
+      "voterTurnMinTicks": 40,
+      "voterTurnMaxTicks": 80,
+      "voterTurnStepTicks": 5,
+      "returnHomeTicks": 600,
+      "nightMinimumTicks": 200,
+      "positionCorrectionGraceTicks": 100,
+      "configuredExecutionSlots": 1,
+      "deadYesVoteLimit": 2,
+      "gameEndTicks": 40,
+      "nominationDelayTicks": 400,
+      "executionPositioningTicks": 100,
+      "executionIntervalTicks": 100,
+      "triggeredPromptTimeoutTicks": 100,
+      "eventSplashTicks": 60,
+      "votingPopupTicks": 20,
+      "maxNominationsByPlayer": 3,
+      "maxNominationsOfPlayer": 3,
+      "maxEarlyEndCallsByPlayer": 1,
+      "earlyEndVoteTicks": 100,
+      "defenderVoiceGain": 1.0,
+      "locatorBarMode": "DOTS",
+      "roleRules": {
+        "generalDayNumber": "0",
+        "hitmanTargetListLength": "0",
+        "hitmanPublicTargetList": "false",
+        "hitmanShowProgress": "true",
+        "hunterTrophyThreshold": "0",
+        "devourerWinThreshold": "0",
+        "plagueInfectionInterval": "0",
+        "plagueSpreadBothDirections": "false",
+        "martyrStartDay": "0",
+        "demagogueExecutionThreshold": "0",
+        "provocateurCopiesNightInformation": "true",
+        "potentialActualActionDenominator": "3",
+        "potentialAccuracyDenominator": "3",
+        "potentialMutationDenominator": "3"
+      },
+      "economy": {
+        "startingCoins": 500,
+        "income": {
+          "minimumDailyIncome": 10,
+          "supplements": [
+            0,
+            2,
+            4,
+            6,
+            8
+          ],
+          "normalWeights": [
+            6,
+            5,
+            4,
+            3,
+            2
+          ],
+          "bonusWeights": [
+            2,
+            3,
+            4,
+            5,
+            6
+          ]
+        },
+        "catalog": {
+          "specialistGroupCount": 3,
+          "groupWeights": {
+            "lenses": 1,
+            "camera_accessories": 1,
+            "tools": 1,
+            "investigation": 1,
+            "lighting": 1
+          }
+        },
+        "maximumPendingOrders": 8,
+        "products": {
+          "notebook": {
+            "id": "notebook",
+            "definitionId": "veiled:notebook",
+            "kind": "NOTEBOOK",
+            "pricePolicy": {
+              "amount": 25,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 2,
+              "extraPerPlayerBlock": 0,
+              "playersPerBlock": 5,
+              "maximumStock": 8,
+              "minimumRestock": 1,
+              "maximumRestock": 3,
+              "restockEveryDays": 1
+            },
+            "offerGroup": "documents",
+            "alwaysOffered": true,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "seal": {
+            "id": "seal",
+            "definitionId": "veiled:seal",
+            "kind": "SEAL",
+            "pricePolicy": {
+              "amount": 10,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 2,
+              "extraPerPlayerBlock": 0,
+              "playersPerBlock": 5,
+              "maximumStock": 8,
+              "minimumRestock": 1,
+              "maximumRestock": 3,
+              "restockEveryDays": 1
+            },
+            "offerGroup": "documents",
+            "alwaysOffered": true,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "document_folder": {
+            "id": "document_folder",
+            "definitionId": "veiled:document_folder",
+            "kind": "DOCUMENT_FOLDER",
+            "pricePolicy": {
+              "amount": 45,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 2,
+              "extraPerPlayerBlock": 0,
+              "playersPerBlock": 5,
+              "maximumStock": 8,
+              "minimumRestock": 1,
+              "maximumRestock": 3,
+              "restockEveryDays": 1
+            },
+            "offerGroup": "documents",
+            "alwaysOffered": true,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "camera": {
+            "id": "camera",
+            "definitionId": "veiled:camera",
+            "kind": "CAMERA",
+            "pricePolicy": {
+              "base": 350,
+              "minimumOffset": -40,
+              "maximumOffset": 40,
+              "step": 10,
+              "type": "daily_range"
+            },
+            "stockPolicy": {
+              "baseInitial": 1,
+              "extraPerPlayerBlock": 1,
+              "playersPerBlock": 5,
+              "maximumStock": 4,
+              "minimumRestock": 0,
+              "maximumRestock": 1,
+              "restockEveryDays": 3
+            },
+            "offerGroup": "photography",
+            "alwaysOffered": true,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "camera_case": {
+            "id": "camera_case",
+            "definitionId": "veiled:camera_case",
+            "kind": "CAMERA_CASE",
+            "pricePolicy": {
+              "amount": 120,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 1,
+              "extraPerPlayerBlock": 1,
+              "playersPerBlock": 5,
+              "maximumStock": 4,
+              "minimumRestock": 0,
+              "maximumRestock": 1,
+              "restockEveryDays": 3
+            },
+            "offerGroup": "camera_accessories",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "film_bw": {
+            "id": "film_bw",
+            "definitionId": "veiled:film_bw",
+            "kind": "FILM_BW",
+            "pricePolicy": {
+              "amount": 30,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 3,
+              "extraPerPlayerBlock": 1,
+              "playersPerBlock": 5,
+              "maximumStock": 12,
+              "minimumRestock": 2,
+              "maximumRestock": 5,
+              "restockEveryDays": 1
+            },
+            "offerGroup": "photography",
+            "alwaysOffered": true,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "film_color": {
+            "id": "film_color",
+            "definitionId": "veiled:film_color",
+            "kind": "FILM_COLOR",
+            "pricePolicy": {
+              "amount": 40,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 3,
+              "extraPerPlayerBlock": 1,
+              "playersPerBlock": 5,
+              "maximumStock": 12,
+              "minimumRestock": 2,
+              "maximumRestock": 5,
+              "restockEveryDays": 1
+            },
+            "offerGroup": "photography",
+            "alwaysOffered": true,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "flashbulb": {
+            "id": "flashbulb",
+            "definitionId": "veiled:flashbulb",
+            "kind": "FLASHBULB",
+            "pricePolicy": {
+              "amount": 15,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 3,
+              "extraPerPlayerBlock": 1,
+              "playersPerBlock": 5,
+              "maximumStock": 12,
+              "minimumRestock": 2,
+              "maximumRestock": 5,
+              "restockEveryDays": 1
+            },
+            "offerGroup": "investigation",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "crowbar": {
+            "id": "crowbar",
+            "definitionId": "veiled:crowbar",
+            "kind": "CROWBAR",
+            "pricePolicy": {
+              "amount": 140,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 1,
+              "extraPerPlayerBlock": 0,
+              "playersPerBlock": 5,
+              "maximumStock": 2,
+              "minimumRestock": 0,
+              "maximumRestock": 1,
+              "restockEveryDays": 4
+            },
+            "offerGroup": "tools",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "lockpick": {
+            "id": "lockpick",
+            "definitionId": "veiled:lockpick",
+            "kind": "LOCKPICK",
+            "pricePolicy": {
+              "amount": 75,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 1,
+              "extraPerPlayerBlock": 0,
+              "playersPerBlock": 5,
+              "maximumStock": 2,
+              "minimumRestock": 0,
+              "maximumRestock": 1,
+              "restockEveryDays": 4
+            },
+            "offerGroup": "tools",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "fingerprint_powder": {
+            "id": "fingerprint_powder",
+            "definitionId": "veiled:fingerprint_powder",
+            "kind": "FINGERPRINT_POWDER",
+            "pricePolicy": {
+              "amount": 35,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 3,
+              "extraPerPlayerBlock": 1,
+              "playersPerBlock": 5,
+              "maximumStock": 12,
+              "minimumRestock": 2,
+              "maximumRestock": 5,
+              "restockEveryDays": 1
+            },
+            "offerGroup": "investigation",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "lantern": {
+            "id": "lantern",
+            "definitionId": "veiled:lantern",
+            "kind": "LANTERN",
+            "pricePolicy": {
+              "amount": 80,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 1,
+              "extraPerPlayerBlock": 1,
+              "playersPerBlock": 5,
+              "maximumStock": 4,
+              "minimumRestock": 0,
+              "maximumRestock": 1,
+              "restockEveryDays": 3
+            },
+            "offerGroup": "lighting",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "telephoto": {
+            "id": "telephoto",
+            "definitionId": "veiled:lens_telephoto",
+            "kind": "LENS",
+            "pricePolicy": {
+              "amount": 65,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 1,
+              "extraPerPlayerBlock": 0,
+              "playersPerBlock": 5,
+              "maximumStock": 2,
+              "minimumRestock": 0,
+              "maximumRestock": 1,
+              "restockEveryDays": 4
+            },
+            "offerGroup": "lenses",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          },
+          "long": {
+            "id": "long",
+            "definitionId": "veiled:lens_long",
+            "kind": "LENS",
+            "pricePolicy": {
+              "amount": 100,
+              "type": "fixed"
+            },
+            "stockPolicy": {
+              "baseInitial": 1,
+              "extraPerPlayerBlock": 0,
+              "playersPerBlock": 5,
+              "maximumStock": 2,
+              "minimumRestock": 0,
+              "maximumRestock": 1,
+              "restockEveryDays": 4
+            },
+            "offerGroup": "lenses",
+            "alwaysOffered": false,
+            "variantWeight": 1,
+            "maxPerBuyerPerDay": 1
+          }
+        }
+      },
+      "matchEnd": {
+        "resultHoldTicks": 20,
+        "titleLeadTicks": 20,
+        "entryGapTicks": 20,
+        "finalHoldTicks": 40
+      },
+      "matchEndAudio": {
+        "clearCost": 10,
+        "outerCost": 50,
+        "farLowPassAlpha": 0.3
+      }
+    },
+    "revision": 1,
+    "artifactRevision": 1,
+    "kind": "LOBBY",
+    "spatial": {
+      "locations": [],
+      "triggerVolumes": []
+    }
+  },
+  "artifacts": [
+    {
+      "path": "acoustics/bG9iYnk/1.bin",
+      "length": 23,
+      "sha256": "65d7b22cd2695f6ae30c6568ceea913cffb3bd60a7d8039551b70283769672e4"
+    },
+    {
+      "path": "navigation/bG9iYnk/1.bin",
+      "length": 24,
+      "sha256": "70b00ecddd02daf98b737424d1db225a9a42646ddc4f22c9a6c070597101fffa"
+    },
+    {
+      "path": "match-templates/bG9iYnk/revisions/1/dimension/region/r.0.0.mca",
+      "length": 62,
+      "sha256": "0dd1b4e036d9f997405efe26f3a34f004d8f861e95b014f29411fcfaaa80c573"
+    },
+    {
+      "path": "match-templates/bG9iYnk/revisions/1/manifest.json",
+      "length": 49,
+      "sha256": "68cb4be12f830622ebfd218be247bd6704d4b6a59f235efd264d600875be5b3b"
+    },
+    {
+      "path": "match-templates/bG9iYnk/revisions/1/stem",
+      "length": 40,
+      "sha256": "0318f5a0c6eec3c3f58a686474975c37b612b41135502ae9989c38c622ad9c2b"
+    },
+    {
+      "path": "templates/bG9iYnk/revisions/1/dimension/region/r.0.0.mca",
+      "length": 56,
+      "sha256": "069f9020447d27e023dee31047f242a24a168e7e3c189877f6fb6b0bfaf0334d"
+    },
+    {
+      "path": "templates/bG9iYnk/revisions/1/manifest.json",
+      "length": 43,
+      "sha256": "be05a82c60cbf94ea1001dd4b01f7073d462025b87dc05e21eb3d0710d4f8009"
+    },
+    {
+      "path": "templates/bG9iYnk/revisions/1/stem",
+      "length": 34,
+      "sha256": "4ca9555163de00a378558834abec3d8ad6df0111d3d04514357c0c795ce60528"
+    }
+  ],
+  "compatibility": {
+    "minecraftVersion": "26.3",
+    "mapSchema": 9,
+    "acousticFormat": 10,
+    "navigationFormat": 3,
+    "movementProfile": "standing-player-0.6x1.8-v5",
+    "veiledBuildFingerprint": "test-build",
+    "registryProfileFingerprint": "test-content-profile",
+    "requiredStemIds": [
+      "minecraft:overworld"
+    ]
+  },
+  "primaryAdapterPolicy": "minecraft263-primary-overworld-v1"
+}

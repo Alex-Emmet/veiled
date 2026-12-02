@@ -1,13 +1,16 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
-import net.methanium.veiled.client.screen.VeiledScreen;
-import net.methanium.veiled.client.ClientInventoryPolicyState;
-import net.methanium.veiled.client.ClientMapEditorState;
+import net.methanium.veiled.client.session.ClientVeiledInventory;
+import net.methanium.veiled.client.session.ClientInventoryPolicyState;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 import java.util.Set;
@@ -49,7 +52,10 @@ public final class PauseMenuTweaks {
             } else if (client.player != null && ClientInventoryPolicyState.restricted()) {
                 Screens.getWidgets(screen).add(
                     Button.builder(Component.translatable("screen.veiled.main"),
-                        ignored -> client.gui.setScreen(new VeiledScreen(client.player)))
+                        ignored -> {
+                            client.gui.setScreen(null);
+                            ClientVeiledInventory.request(client);
+                        })
                         .bounds(left, top, right - left, 20)
                         .build()
                 );

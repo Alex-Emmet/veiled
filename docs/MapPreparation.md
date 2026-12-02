@@ -1,16 +1,30 @@
 # Map preparation and compiled acoustics
 
-Full editor saves compile and validate acoustics and navigation before publishing a revision. New published revisions have editor and marker-free match templates, a map definition, and binary acoustic and navigation artifacts. Draft saves retain their editor template without requiring compiled geometry. Existing published revisions keep their acoustic gameplay semantics and gain client guidance when republished.
+Geometry-changing editor saves compile and validate acoustics and navigation before publishing a revision. New geometry revisions have editor and marker-free match templates, a map definition, and binary acoustic and navigation artifacts. Draft saves retain their editor template without requiring compiled geometry. Existing published revisions keep their acoustic gameplay semantics and gain client guidance when republished.
+
+Republish maps with navigation format 6 in the current editor to regenerate their navigation. Formats 8 through 11 index the witnessed intermediate positions of each directed road. At a matching physical witness, guidance starts with the permitted suffix in that direction. Off-road starts use nearby marker batches. Republish older artifacts with seat terminals to compile approaches to the meeting area and keep seat guidance local. Native H2 publication writes format 11. Formats 9 through 11 preserve separate approach policies for distinct map objects that share the same region. Formats 10 and 11 also store optional shortest remaining road costs and preferred passages for destinations on bounded road networks. Format 11 adds a directed physical routing estimate in a fixed 4 KiB summary. It collapses movement within cells to zero cost and retains the cheapest crossing in each direction. The summary coarsens cells when its size limit fills. Guidance checks current door and movement access before using a passage. A legacy binding that matches several objects needs an explicit destination assignment before publication.
+
+Cartography, display-name, and game-default edits automatically use a metadata-only save when the physical world and gameplay geometry have not changed. The map revision advances, while `artifactRevision` keeps referencing the existing world templates, acoustics, and navigation. No world flush, template copy, or geometry compilation runs. The same optimization applies to draft checkpoints and to publishing a metadata-only draft.
+
+New maps, block changes, play-area or vertical-bound changes, and gameplay-position changes still use full publication. A draft with unpublished geometry also needs compilation before publication. Schema 8 stores the artifact reference separately; older maps default it to their existing revision. Recovery never deletes shared artifacts when a metadata save fails, and history pruning retains referenced artifact revisions.
+
+New match drafts use boundary compiler V2 and require a client that supports its boundary protocol. Existing drafts keep their saved contract. Owners of persisted V1 match drafts with a native source can run `/veiled map editor migrate-boundary-v2` to validate and change the draft. The next publication rebuilds the affected artifacts.
 
 Administrators editing the same map share one workspace, world runtime, document revision, and undo history. Each administrator has a separate attachment token. Stale actions refresh the sender's view and must be retried. Undo reverses the latest shared edit, whose author appears in its tooltip. The template lease belongs to the workspace and survives individual departures.
 
 `save-draft` checkpoints metadata and world contents and keeps the editor open. `save-draft-exit` checkpoints and detaches only the requester. Published `save` and `save-exit` require complete, valid acoustics. `exit` leaves a clean workspace; leaving with uncommitted changes requires confirmation. Only the final departure releases the runtime. Saved draft and published revisions survive leaving.
 
+When a save completes, its captured draft becomes the editor's clean baseline. Edits made during the save remain unsaved. Undo and redo remain available while the workspace is open, including across the saved baseline.
+
+Publication validates the map wall, meeting envelope and active seat or execution boundary together under the map's declared compiler contract. A seat too small for the player body still uses center containment.
+
+The lobby publication content scan uses the deployment's package file and byte limits. Admission errors include scanned file and record counts and the stored and decoded byte totals.
+
 One save may run per workspace. The server blocks document and block writes and pauses the editor world's simulation throughout capture, compilation, flushing, and copying. Sparse section capture copies prepared Minecraft palettes on the server thread using non-loading lookups. Classification, room construction, and navigation compilation consume detached inputs. Unchanged palettes may be reused, but connected components are rebuilt in full. World flushing runs on the server thread, then template directory copying runs on `Veiled-World-IO`. A disposable clone supplies the marker-free match variant. Source snapshot leases disable saving until copying completes. Editing remains blocked through copying because live region files are not an independent filesystem snapshot. No hard links are used.
 
 The transaction commits metadata only after both templates and both compiled artifacts are available. Artifact encoding uses a separate owned I/O worker. Failures use the same recovery rules as startup, scoped to the failed map, and preserve committed revisions. Startup removes abandoned template staging directories. A disconnect does not cancel workspace publication. Shutdown drains publication before unloading the runtime.
 
-Match startup clones the match variant, loads every required chunk through a prioritized bounded queue, and loads immutable artifacts on an I/O worker. Old revisions use bounded border cleanup as a compatibility path. The server caches topology by template ID and revision between matches. Participant initialization is tick-budgeted. Connected clients acknowledge their expected dimension and destination chunk before activation starts the initial-night clock. `/veiled match check` rejects revisions without compiled acoustics. Open and fully save older maps to generate navigation and match variants.
+Match startup clones the match variant, loads every required chunk through a prioritized bounded queue, and loads immutable artifacts on an I/O worker. Old revisions use bounded border cleanup as a compatibility path. The server groups immutable artifacts by source namespace, template ID, and artifact revision. Participant initialization is tick-budgeted. Connected clients acknowledge their expected dimension and destination chunk before activation starts the initial-night clock. `/veiled match check` rejects revisions without compiled acoustics. Open and fully save older maps to generate navigation and match variants.
 
 Artifacts live at `veiled-worlds/acoustics/<base64url-template-id>/revisions/<revision>.bin` and the corresponding `navigation/` path. Match variants live under `veiled-worlds/match-templates/`. Save transactions cover all required artifacts before committing the map definition. Recovery removes orphan artifacts and rejects committed transactions whose required artifacts are missing.
 
@@ -24,14 +38,16 @@ Failed compilation also adds structured issues to the editor's Validation tab. E
 
 Cancellation releases pending chunk tickets and cancels acoustic work. Cancelling world creation stops copying between files and prevents attaching the cancelled runtime.
 
+Background match markers come from the captured map metadata and are deduplicated on the geometry worker. Sorted runs contain up to 1,024 coordinates and merge two inputs at a time. The resulting disk index excludes marker coordinates from the geometry pass. Cancellation retains the spool until its worker and reader settle.
+
 The following `config/veiled/world.properties` settings are positive values. These defaults are starting allowances. Profile actual maps before tuning a production server.
 
 | Property | Default | Meaning |
 | --- | ---: | --- |
-| `preparationCreateWorldMillis` | 120000 | Wall-clock runtime creation deadline |
-| `preparationChunkLoadMillis` | 120000 | Wall-clock required-chunk deadline |
-| `preparationAcousticMillis` | 600000 | Wall-clock acoustic stage and editor compilation deadline |
-| `preparationSessionMillis` | 60000 | Wall-clock session, participant, and client-readiness stage deadline |
+| `preparationCreateWorldMillis` | 120000 | Match startup runtime creation stall allowance |
+| `preparationChunkLoadMillis` | 120000 | Required-chunk loading stall allowance |
+| `preparationAcousticMillis` | 600000 | Editor section capture stall allowance |
+| `preparationSessionMillis` | 60000 | Match startup stall allowance for participant initialization, client readiness, border cleanup, portal validation, and voice handoff |
 | `acousticScanCellsPerTick` | 10000 | Shared capture allowance per tick, rounded up to whole 4096-cell sections |
 | `acousticScanNanosPerTick` | 10000000 | Shared capture execution-time allowance per tick |
 | `acousticScanMode` | `BUDGETED` | `FAST_BLOCKING` captures without a tick budget for development benchmarks |
@@ -40,7 +56,7 @@ Classification and room construction run on a bounded compilation worker. World 
 
 Memory diagnostics include workspace save stage, document revision, world revision and compilation progress. Logs time section capture, classification, room construction, validation, flushing, copying and metadata commitment separately. Compare the same map at the same tick rate when benchmarking. Real microphone playback and multi-client responsiveness still require live integration checks.
 
-Chunk loading and acoustic capture/compilation have separate stage deadlines. Template copying has a ten-minute wall-clock deadline and checks cancellation between files and before final publication. The snapshot lease and write restriction remain held until the copy worker acknowledges success or failure. Closing containers and rejecting item, entity and command interactions protects block-entity state; block-entity dirty notifications also invalidate revisions conservatively.
+Chunk loading and editor section capture measure stalls from the last completed work. Editor capture pauses its stall clock while waiting for resource admission. Accepted compilation and template copying have no total content deadline. The snapshot lease and write restriction remain held until the copy worker finishes. Closing containers and rejecting item, entity and command interactions protects block-entity state. Block-entity dirty notifications also invalidate revisions conservatively.
 
 ## Editor tools
 
@@ -61,4 +77,16 @@ The publication fault-injection checkpoints are `TRANSACTION_PREPARED`, `TEMPLAT
 
 `RecoveryReport` distinguishes recovered maps, abandoned artifacts and blocked maps. Administrator memory diagnostics include this report, the backend recovery state and rule-resolution counters. A blocked record names the revision or artifact path. Server exceptions provide the detailed cause in the log.
 
-Runtime recovery deletes stale disposable directories and quarantine data before allowing new clones. Failure leaves the readiness future exceptional and rejects allocation. Cancellation also covers clones waiting for readiness. Shutdown prevents new clones, cancels preparation, pumps Minecraft continuations until snapshots settle, then drains world I/O. Emergency executor termination explicitly settles queued futures. Normal shutdown does not interrupt publication workers.
+Runtime retirement unregisters and closes each level on the server thread. A separate I/O worker releases the storage lock, writes a recovery receipt, quarantines the disposable directory and deletes it. The receipt remains until deletion is durable. Startup resumes these receipts before clearing stale disposable storage and allowing new clones. Failed recovery rejects allocation.
+
+Cancelled starts and publication previews queue retirement for server ticks. Publication waits for its temporary runtime to retire before removing staging. Shutdown prevents new clones and continues advancing release while preparation, snapshots and workers settle. Primary lobby retirement releases its Veiled bindings and keeps the server's Overworld mounted.
+
+Newly sealed lobby releases use format 8. Their manifests carry a bounded inventory root, and each inventory page authenticates the next. Sealing, verification and retained copying stream those pages. Older releases keep their original manifest bytes and identities, and existing lists remain readable. Inventory pages are retained with their release and bundle metadata.
+
+Match startup captures protected portal state in bounded steps. The pending match owns the physical pre-write guard and publishes a restrictive projection for the required room boundaries. The client acknowledges the spawn chunk, boundary revision and installed portal pages for its current loading request. Startup then checks the projection against the session's committed phase before admitting gameplay.
+
+During active matches, clients request authenticated geometry, policy and overlay pages around their position. They deny local interaction while a required page is missing and acknowledge installation separately from transport delivery. The server authorizes every interaction.
+
+`artifactRetentionBytes` in the world configuration bounds optional artifact retention. Its default is zero, so operators can measure their maps before enabling retention. Active preparations, runtimes, and queued navigation transfers hold independent leases. Eviction and invalidation do not release another consumer's lease. This is a retention budget, not a hard limit on resident memory or decoding allocations.
+
+Artifact diagnostics separate exact encoded bytes from estimated decoded bytes. The estimate charges grid and room-index primitive payloads, then estimates navigation nodes, edges, portals, and object overhead. A bundle charges its shared navigation graph once. Compilation caches, pending decoded loads, runtime geometry copies, and pathfinding scratch allocations remain outside this optional-retention budget. The diagnostics report compilation-cache entries and pending artifact reads separately.

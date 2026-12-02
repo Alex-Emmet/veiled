@@ -1,14 +1,28 @@
 package net.methanium.veiled.map;
 
+import static net.methanium.veiled.map.fixtures.MapFixtures.map;
+
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
+import net.methanium.veiled.map.model.position.PlayerSlot;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.MapJson;
+import net.methanium.veiled.map.persistence.MapStore;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.config.GameConfigEditor;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.config.GameSettingKey;
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.config.model.GameConfigEditor;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.settings.GameSettingKey;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,6 +39,49 @@ class MapStoreTest {
     private record MapV3(int schemaVersion, String id, String displayName, String worldTemplateId,
             CircularPlayArea playArea, PositionRegion daySpawn, List<PlayerSlot> playerSlots,
             List<PositionRegion> executionPositions, GameConfigV3 gameDefaults, long revision) {}
+
+    @Test
+    void emptySlotIdentityIsStableAcrossLegacyLoadReorderAndSave() throws Exception {
+        var draft = MapDraft.from(map("slot-identity", 1));
+        while (!draft.playerSlots().isEmpty()) draft.removePlayerSlot(0);
+        draft.addPlayerSlot();
+        draft.addPlayerSlot();
+        var store = new MapStore(root);
+        store.saveDraft(draft.build(1));
+        Path metadata = root.resolve("slot-identity/draft.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(metadata)).getAsJsonObject();
+        for (var slot : json.getAsJsonArray("playerSlots")) slot.getAsJsonObject().remove("rowId");
+        Files.writeString(metadata, json.toString());
+        var first = store.loadAll().drafts().getFirst();
+        var second = store.loadAll().drafts().getFirst();
+        var identity = first.playerSlots().getFirst().rowId();
+        assertTrue(identity != null);
+        assertEquals(first.playerSlots(), second.playerSlots());
+        assertTrue(!identity.equals(first.playerSlots().get(1).rowId()));
+        var edited = MapDraft.from(first);
+        edited.moveSlot(0, 1);
+        store.saveDraft(edited.build(2));
+        var reloaded = store.loadAll().drafts().getFirst();
+        assertEquals(identity, reloaded.playerSlots().get(1).rowId());
+        assertNull(reloaded.playerSlots().get(1).house());
+        assertNull(reloaded.playerSlots().get(1).meetingSeat());
+    }
+
+    @Test
+    void recoveryIdentityRequiresExactPositiveNumbersAndTextIdentifiers() throws Exception {
+        MapStore store = new MapStore(root);
+        Path directory = Files.createDirectories(root.resolve("identity"));
+        Path metadata = directory.resolve("map.json");
+        for (String revision : List.of("1.5", "\"1\"", "9223372036854775808", "-1", "null")) {
+            Files.writeString(metadata, "{\"id\":\"identity\",\"worldTemplateId\":\"template\",\"revision\":" + revision + "}");
+            assertThrows(java.io.IOException.class, () -> store.persistedIdentities("identity"), revision);
+        }
+        Files.writeString(metadata, "{\"id\":\"identity\",\"worldTemplateId\":123,\"revision\":2}");
+        assertThrows(java.io.IOException.class, () -> store.persistedIdentities("identity"));
+        Files.writeString(metadata, "{\"id\":\"identity\",\"worldTemplateId\":\"template\",\"revision\":2,\"artifactRevision\":1,\"gameDefaults\":false}");
+        assertEquals(List.of(new MapStore.PersistedMapIdentity("identity", "template", 2, 1, "map.json")),
+            store.persistedIdentities("identity"));
+    }
 
     @Test
     void rejectsMismatchedDirectoryAndBrokenNeighborsWithoutChangingOrder() throws Exception {
@@ -44,6 +101,7 @@ class MapStoreTest {
     void gameDefaultsRoundTrip() throws Exception {
         MapStore store = new MapStore(root);
         GameConfig custom = GameConfigEditor.set(GameConfigs.standard(), GameSettingKey.FREE_DAY_TICKS, "9000");
+        custom = GameConfigEditor.set(custom, GameSettingKey.LOCATOR_BAR_MODE, "HEADS");
         MapDefinition original = withDefaults(map("custom", 1), custom);
         store.save(original);
         MapDefinition loaded = store.loadAll().current().getFirst();
@@ -61,11 +119,11 @@ class MapStoreTest {
             defaults.configuredExecutionSlots(), defaults.deadYesVoteLimit(), defaults.gameEndTicks(),
             defaults.nominationDelayTicks(), defaults.executionPositioningTicks(), defaults.executionIntervalTicks(),
             defaults.triggeredPromptTimeoutTicks(), defaults.eventSplashTicks());
-        MapV3 old = new MapV3(3, current.id(), current.displayName(), current.worldTemplateId(), current.playArea(),
+        MapV3 old = new MapV3(3, current.id(), current.displayName(), current.worldTemplateId(), (CircularPlayArea) current.playArea(),
             current.daySpawn(), current.playerSlots(), current.executionPositions(), legacy, current.revision());
         Path directory = root.resolve("migrated");
         Files.createDirectories(directory);
-        Files.writeString(directory.resolve("map.json"), new com.google.gson.Gson().toJson(old));
+        Files.writeString(directory.resolve("map.json"), net.methanium.veiled.map.persistence.MapJson.create().toJson(old));
 
         MapDefinition migrated = new MapStore(root).loadAll().current().getFirst();
 
@@ -79,7 +137,7 @@ class MapStoreTest {
     @Test
     void existingMapsInheritMissingMeetingLimitsAndKeepSavedTimings() throws Exception {
         MapStore store = new MapStore(root);
-        var defaults = net.methanium.veiled.config.GameConfigBuilder.from(GameConfigs.standard());
+        var defaults = net.methanium.veiled.config.model.GameConfigBuilder.from(GameConfigs.standard());
         defaults.nominationDelayTicks = 600;
         defaults.voterTurnMinTicks = 100;
         defaults.voterTurnMaxTicks = 200;
@@ -88,26 +146,19 @@ class MapStoreTest {
         var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
         var gameDefaults = json.getAsJsonObject("gameDefaults");
         for (String key : List.of("maxNominationsByPlayer", "maxNominationsOfPlayer",
-                "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain")) gameDefaults.remove(key);
+                "maxEarlyEndCallsByPlayer", "earlyEndVoteTicks", "defenderVoiceGain", "locatorBarMode")) gameDefaults.remove(key);
         Files.writeString(path, json.toString());
 
         assertEquals(defaults.build(), store.loadAll().current().getFirst().gameDefaults());
     }
 
-    static MapDefinition map(String id, long revision) {
-        PositionRegion position = new PositionRegion(0, 64, 0, 0, 0, 1);
-        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
-            new CircularPlayArea(0, 0, 32), position,
-            List.of(new PlayerSlot(position, position)), List.of(position), GameConfigs.standard(), revision,
-            new PositionRegion(0, 64, 0, 0, 0, 16));
-    }
 
     @Test void schemaFourDerivesBoundsFromMarkersAndSchemaFivePersistsOverrides() throws Exception {
         var original = map("vertical", 1);
-        var json = new com.google.gson.Gson().toJsonTree(original).getAsJsonObject();
+        var json = MapJson.create().toJsonTree(original).getAsJsonObject();
         json.addProperty("schemaVersion", 4);
         json.remove("verticalBounds");
-        json.getAsJsonObject("meetingArea").addProperty("y", 90.5);
+        json.getAsJsonObject("daySpawn").addProperty("y", 90.5);
         Files.createDirectories(root.resolve("vertical"));
         Files.writeString(root.resolve("vertical/map.json"), json.toString());
         var store = new MapStore(root);
@@ -118,6 +169,70 @@ class MapStoreTest {
         draft.setVerticalBounds(new VerticalPlayBounds(40, 120));
         store.save(draft.build(2));
         assertEquals(draft.build(2), store.loadAll().current().getFirst());
+    }
+
+    @Test
+    void missingSettingsMigrateWithoutDiscardingMap() throws Exception {
+        MapStore store = new MapStore(root);
+        MapDefinition original = map("village", 1);
+        store.save(original);
+        Path path = root.resolve("village/map.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+        var defaults = json.getAsJsonObject("gameDefaults");
+        defaults.remove("voterTurnStepTicks");
+        defaults.remove("nominationReturnToSeatsTicks");
+        Files.writeString(path, json.toString());
+
+        var loaded = store.loadAll();
+        assertEquals(1, loaded.current().size());
+        assertEquals(original.gameDefaults().voterTurnStepTicks(), loaded.current().getFirst()
+            .gameDefaults().voterTurnStepTicks());
+        assertTrue(loaded.problems().isEmpty());
+    }
+
+    @Test
+    void invalidSavedSettingIsNotReplacedByDefault() throws Exception {
+        MapStore store = new MapStore(root);
+        store.save(map("invalid", 1));
+        Path path = root.resolve("invalid/map.json");
+        var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+        json.getAsJsonObject("gameDefaults").addProperty("voterTurnStepTicks", 0);
+        Files.writeString(path, json.toString());
+
+        var result = store.loadAll();
+        assertTrue(result.current().isEmpty());
+        assertEquals(0, result.problems().getFirst().parsed().gameDefaults().voterTurnStepTicks());
+    }
+
+    @Test
+    void malformedMetadataRemainsDiscoverable() throws Exception {
+        Path directory = root.resolve("broken");
+        Files.createDirectories(directory);
+        Path file = directory.resolve("map.json");
+        Files.writeString(file, "{ invalid json");
+
+        var result = new MapStore(root).loadAll();
+        assertTrue(result.current().isEmpty());
+        assertEquals(1, result.problems().size());
+        assertEquals("broken", result.problems().getFirst().id());
+        assertNull(result.problems().getFirst().parsed());
+        assertTrue(Files.exists(file));
+    }
+
+    @Test
+    void deletionQuarantinesPublishedAndDraftMetadataTogether() throws Exception {
+        MapStore store = new MapStore(root.resolve("maps"));
+        store.save(map("village", 1));
+        store.saveDraft(map("village", 2));
+        String quarantineId = "a1b2c3d4-e5f6-7890-abcd-ef0123456789";
+
+        store.quarantineDelete("village", quarantineId);
+
+        assertTrue(Files.notExists(root.resolve("maps/village")));
+        assertTrue(Files.isRegularFile(root.resolve("map-recovery/deletions")
+            .resolve(quarantineId).resolve("village/map.json")));
+        assertTrue(Files.isRegularFile(root.resolve("map-recovery/deletions")
+            .resolve(quarantineId).resolve("village/draft.json")));
     }
 
     private static MapDefinition withDefaults(MapDefinition map, GameConfig defaults) {

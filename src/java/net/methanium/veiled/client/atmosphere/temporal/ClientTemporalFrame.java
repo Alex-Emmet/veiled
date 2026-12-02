@@ -1,0 +1,145 @@
+package net.methanium.veiled.client.atmosphere.temporal;
+
+import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import net.methanium.veiled.client.atmosphere.temporal.ClientLightingChanges.ChangeKind;
+import net.methanium.veiled.client.atmosphere.temporal.ClientLightingChanges.LightingInvalidationPlan;
+import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.joml.Vector2f;
+import org.joml.Vector4f;
+
+public final class ClientTemporalFrame {
+    private static final Frame INACTIVE = new Frame(false, false, false, new Vector4f(0.0f), new Vector2f(), 0, 0, 0.0f,
+        new LightingInvalidationPlan(false, List.of(), null), new Vector4f(0.0f), new Vector4f(0.0f), new Vector4f(0.0f));
+    private static final ClientLightingChanges LIGHTING_CHANGES = new ClientLightingChanges(256);
+    private static final ArrayDeque<View> VIEWS = new ArrayDeque<>();
+    private static Frame primaryFrame = INACTIVE;
+    private static WeakReference<Object> pipeline = new WeakReference<>(null);
+    private static Matrix4f previousProjection = new Matrix4f();
+    private static Vec3 previousCamera = Vec3.ZERO;
+    private static float previousPitch;
+    private static float previousYaw;
+    private static Vector2f previousRenderEpoch = new Vector2f();
+    private static int previousFrame = -1;
+    private static int epoch = 1;
+    private static long previousLightingRevision;
+    private static final AtomicLong LIGHTING_REVISION = new AtomicLong();
+
+    private ClientTemporalFrame() {}
+
+    public static void enter(CameraRenderState state, boolean alternate, boolean classicTransparency) {
+        VIEWS.push(new View(state, alternate, classicTransparency));
+    }
+
+    public static void leave() {
+        VIEWS.pop();
+    }
+
+    public static void freeze(Object currentPipeline, boolean compatible, boolean localEmissionSupported, int frameIndex,
+            int width, int height, float shadowCoverage) {
+        var view = VIEWS.peek();
+        if (view == null || view.alternate()) return;
+
+        var camera = view.camera();
+        Vector2f renderEpoch = ClientShaderHistory.uniform();
+        var client = Minecraft.getInstance();
+        boolean transportPending = client.level instanceof ClientLightingWork work && work.veiled$hasPendingLightWork();
+        var lighting = LIGHTING_CHANGES.freeze(client.level, client.getConnection(), transportPending, localEmissionSupported);
+        long lightingRevision = LIGHTING_REVISION.get();
+        boolean interactive = camera.initialized;
+        boolean active = compatible && interactive && view.classic()
+            && width > 0 && height > 0 && camera.projectionMatrix.isFinite()
+            && Math.abs(camera.projectionMatrix.determinant()) > 1e-8f;
+        Vec3 displacement = camera.pos.subtract(previousCamera);
+        boolean cameraContinuous = interactive && primaryFrame.interactive() && currentPipeline == pipeline.get()
+            && frameIndex == previousFrame + 1 && renderEpoch.equals(previousRenderEpoch)
+            && displacement.lengthSqr() <= 64.0;
+        boolean consecutive = active && primaryFrame.active() && cameraContinuous
+            && width == primaryFrame.width() && height == primaryFrame.height()
+            && !lighting.globalReset() && previousLightingRevision == lightingRevision
+            && shadowCoverage == primaryFrame.shadowCoverage()
+            && previousProjection.equals(camera.projectionMatrix, 1e-5f)
+            && Math.abs(camera.xRot - previousPitch) < 65.0f
+            && Math.abs(Mth.wrapDegrees(camera.yRot - previousYaw)) < 65.0f;
+
+        if (!consecutive) {
+            if (++epoch == 0) epoch = 1;
+            HandTemporalFrame.reset();
+        }
+
+        Vector4f jitter = new Vector4f(0.0f);
+        if (active) {
+            int sample = (frameIndex & 7) + 1;
+            jitter.set((halton(sample, 2) - 0.5f) / width, (halton(sample, 3) - 0.5f) / height,
+                consecutive ? primaryFrame.jitter().x : 0.0f, consecutive ? primaryFrame.jitter().y : 0.0f);
+            previousProjection.set(camera.projectionMatrix);
+            previousPitch = camera.xRot;
+            previousYaw = camera.yRot;
+        }
+
+        var cameraDelta = new Vector4f(0.0f);
+        if (cameraContinuous) {
+            cameraDelta.set((float) displacement.x, (float) displacement.y, (float) displacement.z, 1.0f);
+        }
+        if (interactive) previousCamera = camera.pos;
+
+        pipeline = new WeakReference<>(currentPipeline);
+        previousFrame = frameIndex;
+        previousRenderEpoch = renderEpoch;
+        previousLightingRevision = lightingRevision;
+        var min = new Vector4f(0.0f);
+        var max = new Vector4f(0.0f);
+        var region = lighting.region();
+        if (consecutive && region != null) {
+            min.set((float) (region.minX() - camera.pos.x), (float) (region.minY() - camera.pos.y),
+                (float) (region.minZ() - camera.pos.z), 1.0f);
+            max.set((float) (region.maxX() - camera.pos.x), (float) (region.maxY() - camera.pos.y),
+                (float) (region.maxZ() - camera.pos.z), 1.0f);
+        }
+        primaryFrame = new Frame(active, consecutive, interactive, jitter, new Vector2f(epoch & 0xffff, epoch >>> 16),
+            width, height, shadowCoverage, lighting, min, max, cameraDelta);
+    }
+
+    public static Frame current() {
+        var view = VIEWS.peek();
+        return view != null && !view.alternate() ? primaryFrame : INACTIVE;
+    }
+
+    public static CameraRenderState currentCamera() {
+        var view = VIEWS.peek();
+        return view != null && !view.alternate() ? view.camera() : null;
+    }
+
+    public static void trackLightingChange(ClientLevel level, long position, int previousEmission, int nextEmission,
+            ChangeKind kind) {
+        if (level != Minecraft.getInstance().level) return;
+        LIGHTING_CHANGES.record(level, position, previousEmission, nextEmission, kind);
+    }
+
+    public static void invalidateLighting() { LIGHTING_REVISION.incrementAndGet(); }
+
+    private static float halton(int sample, int base) {
+        float value = 0.0f;
+        float place = 1.0f;
+        while (sample > 0) {
+            place /= base;
+            value += place * (sample % base);
+            sample /= base;
+        }
+        return value;
+    }
+
+    public record Frame(boolean active, boolean consecutive, boolean interactive, Vector4f jitter, Vector2f epoch,
+                        int width, int height, float shadowCoverage, LightingInvalidationPlan lighting,
+                        Vector4f localLightMin, Vector4f localLightMax, Vector4f cameraDelta) {}
+
+    private record View(CameraRenderState camera, boolean alternate, boolean classic) {}
+}

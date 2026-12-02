@@ -1,0 +1,991 @@
+{
+  "schemaVersion": 1,
+  "locale": "de_de",
+  "clips": {
+    "room.readiness": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.room.readiness",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "room.start_blocker": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.room.start_blocker",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "voice.audience": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.voice.audience",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "host.sharing": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.host.sharing",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "host.admission": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.host.admission",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.pending": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.pending",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.locked": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.locked",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "meeting.board_rules": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.meeting.board_rules",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "error.inbox": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.error.inbox",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "shop.delivery": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.shop.delivery",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "document.seal": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.document.seal",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "document.mail": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.document.mail",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "document.will": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.document.will",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "document.contract": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.document.contract",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "item.fingerprints": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.item.fingerprints",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "camera.equipment": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.camera.equipment",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "camera.capture": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.camera.capture",
+          "bindingArguments": [
+            "ATTACK"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "camera.development": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.camera.development",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "camera.view": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.camera.view",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "editor.draft": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.editor.draft",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "editor.publication": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.editor.publication",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "editor.validation": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.editor.validation",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "editor.shared_changes": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.editor.shared_changes",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "book.open": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.book.open",
+          "bindingArguments": [
+            "BOOK"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "role.read": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.role.read",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "role.details": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.role.details",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "team.good": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.team.good",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "team.evil": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.team.evil",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "team.neutral": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.team.neutral",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "goal.special": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.goal.special",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "letter.team": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.letter.team",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "letter.safe_claims": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.letter.safe_claims",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "book.roster": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.book.roster",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "book.links": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.book.links",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "inventory.open": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.inventory.open",
+          "bindingArguments": [
+            "INVENTORY"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "inventory.seats": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.inventory.seats",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.find": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.find",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "night.open_inventory": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.night.open_inventory",
+          "bindingArguments": [
+            "INVENTORY"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "target.player": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.player",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.list": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.list",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.list_auto": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.list_auto",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.ordered": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.ordered",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.player_role": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.player_role",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.role": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.role",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.guesses": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.guesses",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.guesses_auto": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.guesses_auto",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "target.direction": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.target.direction",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.immediate": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.immediate",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.skip": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.skip",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.charge": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.charge",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.limited": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.limited",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.selected": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.selected",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "prompt.new": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.prompt.new",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.day": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.day",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "night.complete": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.night.complete",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "night.none": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.night.none",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "information.read": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.information.read",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "deduction.morning": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.deduction.morning",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "information.uncertainty": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.information.uncertainty",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "information.neighbors": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.information.neighbors",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "chat.audience": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.chat.audience",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "voice.setup": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.voice.setup",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "map.read": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.map.read",
+          "bindingArguments": [
+            "MAP"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "meeting.arrive": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.meeting.arrive",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "meeting.nominate": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.meeting.nominate",
+          "bindingArguments": [
+            "POINT",
+            "ATTACK"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "meeting.nominated": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.meeting.nominated",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "vote.basics": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.vote.basics",
+          "bindingArguments": [
+            "HAND"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "vote.turn": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.vote.turn",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "meeting.board": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.meeting.board",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "meeting.early_end": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.meeting.early_end",
+          "bindingArguments": [
+            "HAND"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "night.return_home": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.night.return_home",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "life.death": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.life.death",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "vote.dead": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.vote.dead",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "life.revival": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.life.revival",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "role.changed": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.role.changed",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "observer.enter": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.observer.enter",
+          "bindingArguments": [
+            "BOOK",
+            "INVENTORY"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "observer.portal": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.observer.portal",
+          "bindingArguments": [
+            "SNEAK"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "match.recap": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.match.recap",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "item.actions": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.item.actions",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "item.pickup": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.item.pickup",
+          "bindingArguments": [
+            "DROP"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "item.throw": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.item.throw",
+          "bindingArguments": [
+            "DROP"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "shop.open": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.shop.open",
+          "bindingArguments": [
+            "SHOP"
+          ],
+          "timing": null
+        }
+      ]
+    },
+    "shop.cancel": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.shop.cancel",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "notebook.write": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.notebook.write",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "document.read": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.document.read",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "ability.agreement": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.ability.agreement",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    },
+    "vote.modified": {
+      "segments": [
+        {
+          "id": "instruction",
+          "sound": null,
+          "textKey": "onboarding.veiled.vote.modified",
+          "bindingArguments": [],
+          "timing": null
+        }
+      ]
+    }
+  }
+}

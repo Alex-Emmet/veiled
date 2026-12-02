@@ -1,0 +1,112 @@
+package net.methanium.veiled.server.lifecycle;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.time.Duration;
+import java.nio.file.Path;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.server.connection.DetachedPlayerTag;
+import net.methanium.veiled.server.connection.MinecraftPlayerDataFiles;
+import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.SavePurpose;
+import net.minecraft.nbt.CompoundTag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ServerShutdownTest {
+    @Test
+    void progressesRetainedActionsWithoutRepeatingSettledActions() {
+        var shutdown = new ServerShutdown();
+        var admissions = new AtomicInteger();
+        var drains = new AtomicInteger();
+        for (int pass = 0; pass < 3; pass++) {
+            var admission = shutdown.run("admission", admissions::incrementAndGet);
+            shutdown.drain("storage", () -> drains.incrementAndGet() == 1
+                ? DrainOutcome.retained("storage", "Worker still running")
+                : DrainOutcome.settled("storage"), admission);
+        }
+
+        assertEquals(1, admissions.get());
+        assertEquals(2, drains.get());
+        assertTrue(shutdown.report().isSettled());
+    }
+
+    @Test
+    void retainedOwnersGateDependentReleaseAndIndependentCleanupContinues() {
+        var cleanup = new ServerShutdown();
+        var clock = new AtomicLong();
+        var deadline = ShutdownDeadline.after(Duration.ofNanos(10), clock::get);
+
+        clock.set(9);
+        assertFalse(deadline.expired());
+        var tutorial = cleanup.drain("tutorial storage", () -> DrainOutcome.settled("tutorial storage"));
+        clock.incrementAndGet();
+        assertTrue(deadline.expired());
+        var lobby = cleanup.drain("lobby", () -> {
+            assertFalse(deadline.await(null, () -> false));
+            return DrainOutcome.retained("lobby", "writer pending");
+        });
+        var worlds = cleanup.drain("world host", () -> fail("World release ran despite retained lobby"), tutorial, lobby);
+        var installer = cleanup.drain("installer", () -> fail("Installer release ran despite retained worlds"), worlds);
+        var voice = cleanup.run("voice", () -> {});
+        var lan = cleanup.run("LAN advertisement", () -> {});
+
+        assertEquals(DrainOutcome.State.RETAINED_PENDING, worlds.state());
+        assertEquals(DrainOutcome.State.RETAINED_PENDING, installer.state());
+        assertTrue(voice.isSettled());
+        assertTrue(lan.isSettled());
+        assertFalse(cleanup.report().isSettled());
+    }
+
+    @Test
+    void detachedApprovalWriterKeepsProfileOwnershipAfterDeadline() throws Exception {
+        var writerEntered = new CountDownLatch(1);
+        var releaseWriter = new CountDownLatch(1);
+        var profileReleased = new AtomicBoolean();
+        try (var writer = new WorldIoExecutor("approved-player-shutdown-fixture", 1)) {
+            writer.run(() -> {
+                writerEntered.countDown();
+                releaseWriter.await();
+            });
+            assertTrue(writerEntered.await(2, TimeUnit.SECONDS));
+            var stopped = new DetachedStorageDrain("approved-player storage", writer.drain());
+            var profile = DetachedStorageDrain.releaseAfter("hosted profile", stopped.settled(), () -> profileReleased.set(true));
+            var expired = new ShutdownDeadline(0, () -> 0);
+
+            assertFalse(expired.await(null, stopped.settled()::isDone));
+            assertFalse(profileReleased.get());
+            assertFalse(writer.submit(() -> fail("Late approval write ran")).admitted());
+            assertFalse(writer.drain().isDone());
+
+            releaseWriter.countDown();
+            profile.settled().get(2, TimeUnit.SECONDS);
+            assertTrue(profileReleased.get());
+        } finally {
+            releaseWriter.countDown();
+        }
+    }
+
+    @Test
+    void failedPlayerCheckpointKeepsSaveOwnership(@TempDir Path directory) throws Exception {
+        var persistence = MinecraftPlayerDataFiles.coordinator(directory.resolve("missing-playerdata"));
+        var id = UUID.randomUUID();
+        var checkpoint = persistence.submit(new DetachedPlayerTag(id, new CompoundTag()), 1, SavePurpose.RELEASE).orElseThrow();
+        var playerData = new DetachedStorageDrain("player data", persistence.drain().toCompletableFuture());
+        var released = new AtomicBoolean();
+        var save = DetachedStorageDrain.releaseAfter("save", playerData.settled(), () -> released.set(true));
+
+        checkpoint.workerFinished().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class,
+            () -> save.settled().get(5, TimeUnit.SECONDS));
+        assertFalse(released.get());
+        assertTrue(persistence.latestForLoad(id).isPresent());
+    }
+}

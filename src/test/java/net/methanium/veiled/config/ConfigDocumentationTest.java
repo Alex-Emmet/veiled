@@ -1,5 +1,9 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.settings.ConfigDocumentation;
+import net.methanium.veiled.config.settings.GameSettingCatalog;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.nio.file.Files;
 import java.nio.file.Path;

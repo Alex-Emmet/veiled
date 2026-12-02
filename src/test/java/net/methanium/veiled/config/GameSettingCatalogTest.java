@@ -1,5 +1,12 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.config.model.GameConfigOverrides;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.settings.GameSettingCatalog;
+import net.methanium.veiled.config.settings.GameSettingDefinition;
+import net.methanium.veiled.config.settings.GameSettingSection;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,16 +43,18 @@ class GameSettingCatalogTest {
 
     @Test
     void roleRulesPersistAsFlatIdKeyedObjects() {
-        var gson = new com.google.gson.Gson();
+        var gson = net.methanium.veiled.map.persistence.MapJson.create();
         var config = GameConfigs.standard();
         String json = gson.toJson(config);
-        assertTrue(json.contains("\"roleRules\":{"));
-        assertTrue(json.contains("\"generalDayNumber\":\"0\""));
+        var roleRules = com.google.gson.JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("roleRules");
+        assertTrue(roleRules.has("generalDayNumber"));
+        assertEquals("0", roleRules.get("generalDayNumber").getAsString());
         assertEquals(config, gson.fromJson(json, GameConfig.class));
         var overrides = GameSettingCatalog.require("devourerWinThreshold")
             .setOverride(GameConfigOverrides.none(), "3");
         String overrideJson = gson.toJson(overrides);
-        assertTrue(overrideJson.contains("\"roleRules\":{\"devourerWinThreshold\":\"3\"}"));
+        var overrideRules = com.google.gson.JsonParser.parseString(overrideJson).getAsJsonObject().getAsJsonObject("roleRules");
+        assertEquals("3", overrideRules.get("devourerWinThreshold").getAsString());
         assertEquals(overrides, gson.fromJson(overrideJson, GameConfigOverrides.class));
     }
 }

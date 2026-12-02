@@ -1,5 +1,10 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.config.model.GameConfigEditor;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.settings.GameSettingKey;
+
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,9 +30,14 @@ class GameSettingKeyTest {
                     case VOTER_TURN_STEP_TICKS -> "10";
                     default -> ((Long) key.value(GameConfigs.standard())) == 40L ? "60" : "40";
                 };
-                case INTEGER -> key == GameSettingKey.CONFIGURED_EXECUTION_SLOTS ? "3" : "4";
+                case INTEGER -> switch (key) {
+                    case CONFIGURED_EXECUTION_SLOTS -> "3";
+                    case END_OUTER_COST -> "60";
+                    default -> "4";
+                };
                 case DECIMAL -> key == GameSettingKey.DEFENDER_VOICE_GAIN ? "1.42" : "0.42";
                 case BOOLEAN -> Boolean.TRUE.equals(oldValue) ? "false" : "true";
+                case CHOICE -> "HEADS";
             };
             GameConfig updated = GameConfigEditor.set(GameConfigs.standard(), key, raw);
             assertNotNull(key.value(updated), key.id());

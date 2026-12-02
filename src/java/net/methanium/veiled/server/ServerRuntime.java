@@ -1,67 +1,179 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.server.assembly.FailedConstructionCleanup;
+import net.methanium.veiled.server.hosting.HostedAdmissions;
+
+import net.methanium.veiled.server.diagnostic.*;
+
+import net.methanium.veiled.server.connection.*;
+
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.methanium.veiled.infrastructure.information.FileInformationCandidateStore;
 import net.minecraft.server.MinecraftServer;
 
 public final class ServerRuntime {
     private static final Map<MinecraftServer, GameManager> MANAGERS =
-        new IdentityHashMap<>();
+        java.util.Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<MinecraftServer, FileInformationCandidateStore> INFORMATION_CANDIDATES =
+        java.util.Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer, Long> tickStarted = new IdentityHashMap<>();
+    private static final Map<MinecraftServer, ServerDiagnostics> DIAGNOSTICS = java.util.Collections.synchronizedMap(new IdentityHashMap<>());
+
+    public static FileInformationCandidateStore informationCandidates(MinecraftServer server) {
+        return INFORMATION_CANDIDATES.computeIfAbsent(server, ignored -> new FileInformationCandidateStore());
+    }
+
+    static ServerDiagnostics diagnostics(MinecraftServer server) { return DIAGNOSTICS.get(server); }
+    public static void recordFailure(MinecraftServer server, net.methanium.veiled.debug.performance.PerformanceStage stage,
+            Throwable failure, java.util.UUID match) {
+        try {
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.failure(stage, failure, match);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+
+    public static void recordResolutionFailure(MinecraftServer server, java.util.UUID match,
+            net.methanium.veiled.game.mechanics.resolution.ResolutionObserver.Failure failure) {
+        try {
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.resolutionFailure(match, failure);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
+
+    public static void recordEditorPreparationFailure(MinecraftServer server, Throwable failure,
+            ServerDiagnostics.EditorPreparation editor) {
+        try {
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.editorPreparationFailure(failure, editor);
+        } catch (RuntimeException | LinkageError ignored) { }
+    }
 
     private ServerRuntime() {}
 
     public static void register() {
+        net.methanium.veiled.server.hosting.HostedAdmissions.register();
+        ServerLifecycleEvents.SERVER_STARTING.register(net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap::beforeLevelsOpen);
+        net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
+            if (!net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
+                    net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE))
+                handler.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.veiled.spatial_protocol"));
+            else if (!net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
+                    net.methanium.veiled.network.payload.spatial.BoundaryProtocolPayload.TYPE)
+                    && !net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
+                        net.methanium.veiled.network.payload.spatial.BoundaryProtocolV2Payload.TYPE))
+                handler.disconnect(net.minecraft.network.chat.Component.translatable("disconnect.veiled.boundary_protocol"));
+        });
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
             var manager = MANAGERS.get(server);
             if (manager != null) manager.worldHost.invalidateEditorGeometry();
         });
         ServerTickEvents.START_SERVER_TICK.register(server -> {
             tickStarted.put(server, System.nanoTime());
+            var diagnostics = DIAGNOSTICS.get(server);
+            if (diagnostics != null) diagnostics.started();
             GameManager manager = MANAGERS.get(server);
             if (manager != null) {
-                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                try (var ignored = diagnostics == null ? null : diagnostics.enter(
                         net.methanium.veiled.debug.performance.PerformanceStage.SERVER_QUEUED_TASKS)) {
                     manager.runNextTickTasks();
                 }
             }
         });
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
+            var manager = MANAGERS.get(destination.getServer());
+            if (manager != null) manager.scenes().changedLevel(player);
+        });
+
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
-            if (manager == null || !manager.restrictedPlayer(newPlayer)) {
-                return;
+            if (manager == null) return;
+            boolean restricted = manager.connections().restrictedPlayer(newPlayer);
+            boolean managedScene = manager.spatialContexts().hasAttachment(oldPlayer)
+                || manager.scenes().hasPendingPlacement(oldPlayer)
+                || manager.scenes().ownsFallbackPlacement(oldPlayer)
+                || manager.previews().owns(oldPlayer)
+                || manager.publicLobby().readyLobby().map(lobby -> lobby.ownsOccupant(oldPlayer)).orElse(false);
+            if (!restricted && !managedScene && !manager.spatialContexts().hasConnection(oldPlayer)) return;
+
+            if (restricted) {
+                net.methanium.veiled.Veiled.LOGGER.error(
+                    "Restricted Veiled player {} unexpectedly respawned",
+                    newPlayer.getGameProfile().name()
+                );
             }
 
-            net.methanium.veiled.Veiled.LOGGER.error(
-                "Restricted Veiled player {} unexpectedly respawned",
-                newPlayer.getGameProfile().name()
-            );
-
-            PlayerSafetyPolicy.enforce(newPlayer);
-            manager.queuePlayerInitialization(newPlayer);
+            if (restricted || managedScene) PlayerSafetyPolicy.enforce(newPlayer);
+            manager.playerReplaced(oldPlayer, newPlayer, restricted || managedScene);
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            MANAGERS.put(server, new GameManager(server));
+            net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.register(server);
+            var diagnostics = new ServerDiagnostics(server);
+            DIAGNOSTICS.put(server, diagnostics);
+            net.methanium.veiled.telemetry.TelemetryHub.registerThread(Thread.currentThread(), "server");
+            telemetryEvent("server.started");
+            try {
+                var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
+                if (context != null) net.methanium.veiled.server.hosting.ManagedHostBootstrap.prepare(server, context);
+                if (net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.find(server) != null)
+                    net.methanium.veiled.infrastructure.world.runtime.Minecraft263PrimaryLobbyAdapter.initializeBeforeAdmission(server);
+                var manager = net.methanium.veiled.server.assembly.GameManagerAssembly.create(server, context);
+                MANAGERS.put(server, manager);
+                manager.atmosphere().bootstrap();
+                manager.startHostedAdvertisement();
+                manager.publicLobby().start();
+                manager.waitingVoice.refresh();
+                manager.bindWaitingVoice(net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.take(server));
+                net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.start(server);
+                diagnostics.running();
+            } catch (RuntimeException failure) {
+                diagnostics.failure(net.methanium.veiled.debug.performance.PerformanceStage.SERVER_MATCH_STARTUP, failure);
+                if (net.methanium.veiled.server.hosting.HostedServerContexts.get(server)==null) throw failure;
+                net.methanium.veiled.server.hosting.HostedServerContexts.failed(server,failure);
+                net.methanium.veiled.server.hosting.HostedAdmissions.locked(server,true);
+            }
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            var manager = MANAGERS.get(server);
+            try {
+                FailedConstructionCleanup.advance(server);
+                net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.tick(server);
+                net.methanium.veiled.server.hosting.HostedAdmissions.tick(server);
+                var manager = MANAGERS.get(server);
 
-            if (manager != null) {
-                try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                        net.methanium.veiled.debug.performance.PerformanceStage.SERVER_VEILED_TICK)) {
-                    manager.tick();
+                if (manager != null) {
+                    try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
+                            net.methanium.veiled.debug.performance.PerformanceStage.SERVER_VEILED_TICK)) {
+                        manager.spatialContexts().publish(server);
+                        manager.boundaries().flush();
+                        manager.tick();
+                        manager.boundaries().refreshAll();
+                        manager.publishLanListing();
+                    }
                 }
+                var candidates = INFORMATION_CANDIDATES.get(server);
+                if (candidates != null) candidates.tickCleanup();
+            } finally {
+                var started = tickStarted.remove(server);
+                if (started != null) {
+                    try {
+                        net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
+                            net.methanium.veiled.debug.performance.PerformanceStage.SERVER_TICK, System.nanoTime() - started);
+                    } catch (RuntimeException | LinkageError ignored) {
+                        // Timing must not replace an application failure.
+                    }
+                }
+                var diagnostics = DIAGNOSTICS.get(server);
+                if (diagnostics != null) diagnostics.completed();
             }
-            var started = tickStarted.remove(server);
-            if (started != null) net.methanium.veiled.debug.performance.PerformanceRegistry.shared.record(
-                net.methanium.veiled.debug.performance.PerformanceStage.SERVER_TICK, System.nanoTime() - started);
         });
 
         ServerPlayConnectionEvents.JOIN.register(
@@ -69,45 +181,134 @@ public final class ServerRuntime {
                 GameManager manager = MANAGERS.get(server);
 
                 if (manager != null) {
-                    manager.queuePlayerInitialization(handler.getPlayer());
+                    manager.participantNetwork().join(handler.getPlayer(), ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) handler).veiled$connection());
+                    manager.atmosphere().sendTo(handler.getPlayer());
+                    manager.connections().queuePlayerInitialization(handler.getPlayer());
                 }
             }
         );
 
         ServerPlayConnectionEvents.DISCONNECT.register(
             (handler, server) -> {
-                GameManager manager = MANAGERS.get(server);
+                var player = handler.getPlayer();
+                var connection = ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) handler).veiled$connection();
+                server.execute(() -> {
+                    var manager = MANAGERS.get(server);
+                    if (manager == null) return;
 
-                if (manager != null) {
-                    manager.onDisconnectEvent(handler.getPlayer());
-                }
+                    var playerId = player.getUUID();
+                    manager.participantNetwork().disconnect(playerId, connection);
+                    var current = server.getPlayerList().getPlayer(playerId);
+                    if (current == null || current == player) manager.onDisconnectEvent(player);
+                });
             }
         );
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-            net.methanium.veiled.voice.VeiledVoiceRouting.clear();
-            GameManager removed = MANAGERS.remove(server);
-            tickStarted.remove(server);
-            if (removed != null && removed.startup.activeMatch != null
-                    && removed.startup.activeMatch.portalStates() != null)
-                removed.startup.activeMatch.portalStates().release();
-            if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
-                net.methanium.veiled.Veiled.LOGGER.info(
-                    "[MEM] server-stopped managerRemoved={} remainingManagers={}", removed != null, MANAGERS.size());
-                net.methanium.veiled.debug.MemoryDiagnostics.logJvm("server-stopped");
+            var manager = MANAGERS.get(server);
+            FailedConstructionCleanup.advance(server);
+            boolean constructionSettled = FailedConstructionCleanup.settled(server);
+            var constructionStorage = FailedConstructionCleanup.detachStorage(server);
+            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
+            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
+            net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.unregister(server);
+            net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
+            var diagnostics = DIAGNOSTICS.remove(server);
+            if (diagnostics != null) diagnostics.close();
+            try {
+                net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
+                net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
+                if (constructionSettled) settleStoppedServer(server, manager, constructionStorage);
+                else {
+                    constructionStorage.whenComplete((ignored, failure) -> {
+                        if (failure != null) net.methanium.veiled.Veiled.LOGGER.error(
+                            "Unable to release failed bootstrap storage", failure);
+                    });
+                    closeInformationCandidates(server, manager);
+                    HostedAdmissions.release(server);
+                }
+                tickStarted.remove(server);
+                if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
+                    net.methanium.veiled.Veiled.LOGGER.info(
+                        "[MEM] server-stopped managerRemoved={} remainingManagers={}", MANAGERS.get(server) != manager, MANAGERS.size());
+                    net.methanium.veiled.debug.MemoryDiagnostics.logJvm("server-stopped");
+                }
+            } finally {
+                telemetryEvent("server.stopped");
+                net.methanium.veiled.telemetry.TelemetryHub.unregisterThread(Thread.currentThread());
+                if (server.isDedicatedServer()) {
+                    var attempt = net.methanium.veiled.telemetry.TelemetryHub.requestClose();
+                    if (attempt.tryBeginOwnerQuiescence()) attempt.completeOwnerQuiescence(net.methanium.veiled.telemetry.OwnerQuiescenceOutcome.COMPLETED);
+                    net.methanium.veiled.telemetry.TelemetryHub.finishClose(attempt);
+                }
             }
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            var diagnostics = DIAGNOSTICS.get(server);
+            net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
+            if (diagnostics != null) diagnostics.stopping();
+            var hosted=net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
+            if (hosted!=null) net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints.close(hosted.session());
+            net.methanium.veiled.server.hosting.HostedAdmissions.stop(server);
+            FailedConstructionCleanup.drain(server);
             GameManager manager = MANAGERS.get(server);
             if (manager == null) return;
             try {
                 manager.shutdown();
             } catch (RuntimeException failure) {
+                if (diagnostics != null) diagnostics.failure(net.methanium.veiled.debug.performance.PerformanceStage.STORAGE_CLOSE, failure);
                 net.methanium.veiled.Veiled.LOGGER.error(
                     "Veiled cleanup failed while the server was stopping", failure);
             }
         });
+    }
+
+    private static void settleStoppedServer(MinecraftServer server, GameManager manager,
+            CompletableFuture<Void> constructionStorage) {
+        var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
+        var playerData = server.getPlayerList() == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null)
+            : net.methanium.veiled.server.connection.MinecraftPlayerDataSave.forServer(server)
+                .veiled$persistence().drain().toCompletableFuture();
+        java.util.concurrent.CompletableFuture<Void> settled;
+        try {
+            settled = manager == null
+                ? net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.releaseAfter(
+                    server, CompletableFuture.allOf(playerData, constructionStorage))
+                : manager.finishShutdown(playerData).settled();
+        } catch (RuntimeException failure) {
+            settled = java.util.concurrent.CompletableFuture.failedFuture(failure);
+        }
+        var candidates = closeInformationCandidates(server, manager);
+        CompletableFuture.allOf(settled, candidates, HostedAdmissions.release(server)).whenComplete((ignored, failure) -> {
+            if (failure != null) {
+                net.methanium.veiled.Veiled.LOGGER.error("Server shutdown retained save ownership", failure);
+                return;
+            }
+            synchronized (MANAGERS) {
+                if (MANAGERS.get(server) != manager) return;
+                if (HostedAdmissions.finishRelease(server, context)) MANAGERS.remove(server, manager);
+            }
+        });
+    }
+
+    private static CompletableFuture<Void> closeInformationCandidates(MinecraftServer server, GameManager manager) {
+        var candidates = INFORMATION_CANDIDATES.remove(server);
+        if (candidates == null) return CompletableFuture.completedFuture(null);
+
+        // Recap archive serialization can still read sealed pages after the match stops.
+        var readers = manager == null ? CompletableFuture.completedFuture(null) : manager.recaps().drain();
+        return candidates.shutdownAfter(readers).handle((ignored, failure) -> {
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.error("Could not clean up candidate spills", failure);
+            return null;
+        });
+    }
+
+    private static void telemetryEvent(String category) {
+        try {
+            var runtime = net.methanium.veiled.telemetry.TelemetryHub.runtime();
+            if (runtime != null) runtime.submit(net.methanium.veiled.telemetry.TelemetryObservation.info(category, Map.of("runtime", "server")));
+        } catch (RuntimeException | LinkageError ignored) { }
     }
 
     public static GameManager get(MinecraftServer server) {

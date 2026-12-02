@@ -1,5 +1,14 @@
 package net.methanium.veiled.config;
 
+import net.methanium.veiled.config.model.GameConfigOverrides;
+import net.methanium.veiled.config.model.GameConfigOverridesEditor;
+import net.methanium.veiled.config.model.GameConfigResolver;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.config.model.LocatorBarMode;
+import net.methanium.veiled.config.settings.GameSettingKey;
+import net.methanium.veiled.config.settings.GameSettingOverrideChange;
+import net.methanium.veiled.config.validation.GameConfigValidator;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -13,6 +22,7 @@ class GameConfigOverridesEditorTest {
                 case TICKS, INTEGER -> "0";
                 case DECIMAL -> "0.0";
                 case BOOLEAN -> "false";
+                case CHOICE -> "OFF";
             };
             GameConfigOverrides updated = GameConfigOverridesEditor.set(GameConfigOverrides.none(), key, zero);
             Object expected = switch (key.type()) {
@@ -20,6 +30,7 @@ class GameConfigOverridesEditorTest {
                 case INTEGER -> 0;
                 case DECIMAL -> 0.0;
                 case BOOLEAN -> false;
+                case CHOICE -> LocatorBarMode.OFF;
             };
             assertEquals(expected, key.overrideValue(updated), key.id());
             for (GameSettingKey other : GameSettingKey.values()) {

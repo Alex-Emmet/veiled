@@ -1,53 +1,56 @@
 package net.methanium.veiled.client.screen;
 
+import net.methanium.veiled.game.content.*;
+import net.methanium.veiled.game.session.state.*;
+
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import net.methanium.veiled.game.ContentCatalog;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.ability.AbilityRegistry;
-import net.methanium.veiled.game.meeting.HandState;
-import net.methanium.veiled.game.role.RoleRegistry;
-import net.methanium.veiled.game.role.RosterConfiguration;
-import net.methanium.veiled.game.role.RosterCounts;
-import net.methanium.veiled.network.BookReferenceProjector;
-import net.methanium.veiled.network.view.BookReferenceView;
-import net.methanium.veiled.network.view.KnowledgeView;
-import net.methanium.veiled.network.view.PlayerGameView;
-import net.methanium.veiled.network.view.PlayerPublicView;
+import net.methanium.veiled.game.content.ContentCatalog;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
+import net.methanium.veiled.game.mechanics.meeting.HandState;
+import net.methanium.veiled.game.content.role.definition.RoleRegistry;
+import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
+import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
+import net.methanium.veiled.network.projection.reference.BookReferenceProjector;
+import net.methanium.veiled.network.view.reference.BookReferenceView;
+import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.publicview.PlayerPublicView;
 
-final class LetterTestViews {
-    static final UUID ALICE = UUID.randomUUID();
-    static final UUID BOB = UUID.randomUUID();
+public final class LetterTestViews {
+    public static final UUID ALICE = UUID.randomUUID();
+    public static final UUID BOB = UUID.randomUUID();
     private LetterTestViews() {}
 
-    static BookReferenceView reference() {
+    public static BookReferenceView reference() {
         AbilityRegistry.initialize();
         RoleRegistry.initialize();
         return BookReferenceProjector.project(1, ContentCatalog.fromRegistries(),
             new RosterConfiguration(new RosterCounts(5, 0, 1, 1), Set.of("chef", "baron", "godfather", "imp")));
     }
 
-    static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge) {
+    public static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge) {
         var apparent = reference.roles().stream().filter(role -> role.id().equals("chef")).findFirst().orElseThrow();
         return game(reference, knowledge, apparent);
     }
 
-    static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
-            net.methanium.veiled.network.view.PublicMatchParametersView publicParameters) {
+    public static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
+            net.methanium.veiled.network.view.gameplay.publicview.PublicMatchParametersView publicParameters) {
         var apparent = reference.roles().stream().filter(role -> role.id().equals("chef")).findFirst().orElseThrow();
         return game(reference, knowledge, apparent, publicParameters);
     }
 
-    static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
-            net.methanium.veiled.network.view.RolePublicView apparent) {
-        return game(reference, knowledge, apparent, new net.methanium.veiled.network.view.PublicMatchParametersView());
+    public static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
+            net.methanium.veiled.network.view.gameplay.publicview.RolePublicView apparent) {
+        return game(reference, knowledge, apparent, new net.methanium.veiled.network.view.gameplay.publicview.PublicMatchParametersView());
     }
 
     private static PlayerGameView game(BookReferenceView reference, List<KnowledgeView> knowledge,
-            net.methanium.veiled.network.view.RolePublicView apparent,
-            net.methanium.veiled.network.view.PublicMatchParametersView publicParameters) {
+            net.methanium.veiled.network.view.gameplay.publicview.RolePublicView apparent,
+            net.methanium.veiled.network.view.gameplay.publicview.PublicMatchParametersView publicParameters) {
         return new PlayerGameView(UUID.randomUUID(), ALICE, MatchPhase.NIGHT_SELECTION, 1, 0L, apparent, List.of(),
             true, false, 0, List.of(), List.of(), knowledge, List.of(),
             List.of(new PlayerPublicView(ALICE, "Alice", true, HandState.DOWN, 0),

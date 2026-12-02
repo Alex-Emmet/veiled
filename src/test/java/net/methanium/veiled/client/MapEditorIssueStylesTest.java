@@ -1,5 +1,7 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.editor.*;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.List;
@@ -8,10 +10,10 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.map.validation.IssueSeverity;
-import net.methanium.veiled.network.view.MapEditorIssueView;
-import net.methanium.veiled.network.view.MapEditorView;
-import net.methanium.veiled.map.EditorTarget;
-import net.methanium.veiled.map.EditorTargetKind;
+import net.methanium.veiled.network.view.cartography.MapEditorIssueView;
+import net.methanium.veiled.network.view.cartography.MapEditorView;
+import net.methanium.veiled.map.authoring.target.EditorTarget;
+import net.methanium.veiled.map.authoring.target.EditorTargetKind;
 
 class MapEditorIssueStylesTest {
     @Test

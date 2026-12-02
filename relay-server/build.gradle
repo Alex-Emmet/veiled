@@ -1,0 +1,36 @@
+plugins {
+    id 'application'
+    id 'com.gradleup.shadow' version '9.6.1'
+}
+
+repositories { mavenCentral() }
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+dependencies {
+    implementation project(':shared-hosting')
+    implementation project(':telemetry')
+    runtimeOnly project(':h2')
+    implementation platform('io.netty:netty-bom:4.1.140.Final')
+    implementation 'io.netty:netty-transport'
+    implementation 'io.netty:netty-handler'
+    implementation 'io.netty:netty-codec-http'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.0'
+}
+
+test { useJUnitPlatform() }
+
+dependencyLocking { lockAllConfigurations() }
+
+application { mainClass = 'net.methanium.veiled.relay.RelayMain' }
+
+tasks.named('shadowJar') {
+    archiveBaseName = 'veiled-relay'
+    archiveClassifier = ''
+    mergeServiceFiles()
+    filesMatching('META-INF/services/**') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+    manifest { attributes 'Main-Class': application.mainClass.get() }
+}

@@ -8,8 +8,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.game.role.RosterConfiguration;
-import net.methanium.veiled.game.role.RosterCounts;
+import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
+import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
 
 class CoreRoleRuleSettingsTest {
     @Test
@@ -33,9 +33,9 @@ class CoreRoleRuleSettingsTest {
 
     @Test
     void zeroAutomaticSemanticsAreExplicit() {
-        var hitman = net.methanium.veiled.config.GameSettingCatalog.require("hitmanTargetListLength");
-        var hunter = net.methanium.veiled.config.GameSettingCatalog.require("hunterTrophyThreshold");
-        var plague = net.methanium.veiled.config.GameSettingCatalog.require("plagueInfectionInterval");
+        var hitman = net.methanium.veiled.config.settings.GameSettingCatalog.require("hitmanTargetListLength");
+        var hunter = net.methanium.veiled.config.settings.GameSettingCatalog.require("hunterTrophyThreshold");
+        var plague = net.methanium.veiled.config.settings.GameSettingCatalog.require("plagueInfectionInterval");
         assertTrue(hitman.isAutomaticValue(hitman.parse("0")));
         assertTrue(hunter.isAutomaticValue(hunter.parse("0")));
         assertFalse(plague.isAutomaticValue(plague.parse("0")));

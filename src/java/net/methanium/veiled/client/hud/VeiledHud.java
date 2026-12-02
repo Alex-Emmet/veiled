@@ -1,12 +1,19 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.presentation.*;
+import net.methanium.veiled.client.session.*;
+
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.game.meeting.MeetingState;
-import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
+import java.util.Comparator;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -26,31 +33,82 @@ public final class VeiledHud {
     }
 
     private static void render(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
+        net.methanium.veiled.client.recap.ending.ClientMatchEndState.render(graphics);
         PlayerGameView view = ClientGameState.view();
-        if (view != null) renderTimer(graphics, view);
+        if (net.methanium.veiled.client.session.ClientMatchLifecycleState.returningToLobby()) {
+            renderLabel(graphics, Component.translatable("hud.veiled.returning_to_lobby"));
+        } else if (view != null) renderTimer(graphics, view);
         if (view != null && view.phase() == MatchPhase.NIGHT_SELECTION) {
-            long remaining = net.methanium.veiled.client.ClientNightInput.from(view).total();
+            long remaining = net.methanium.veiled.client.session.ClientNightInput.from(view).total();
             if (remaining > 0) {
                 var label = Component.translatable("hud.veiled.decisions_remaining", remaining);
                 var font = Minecraft.getInstance().font;
                 graphics.text(font, label, (graphics.guiWidth() - font.width(label)) / 2, 26, 0xFFFFFFAA, true);
             }
         }
-        var observer = net.methanium.veiled.client.ClientAudienceState.view();
+        var observer = net.methanium.veiled.client.session.ClientAudienceState.view();
         if (observer != null) {
-            var label = Component.translatable(observer.mode() == net.methanium.veiled.server.audience.ObserverMode.ADMIN
-                ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(Component.translatable(
-                    "hud.veiled.phase." + net.methanium.veiled.client.screen.ObserverScreen.phaseKey(observer.match())));
-            long remaining = net.methanium.veiled.client.ClientAudienceState.remainingTicks();
-            if (remaining >= 0) label.append("  " + formatTicks(remaining));
+            var match = observer.match();
+            var phase = match.phase() == MatchPhase.GAME_END && match.ticksRemaining() < 0 && match.result() != null
+                ? Component.translatable("result.veiled.preparing")
+                : net.methanium.veiled.client.observer.ObserverPhaseText.label(match);
+            var label = Component.translatable(observer.mode() == net.methanium.veiled.audience.ObserverMode.ADMIN
+                ? "hud.veiled.observe.admin" : "hud.veiled.observe.title").append(" · ").append(phase);
+            long remaining = net.methanium.veiled.client.session.ClientAudienceState.remainingTicks();
+            if (remaining >= 0 && net.methanium.veiled.client.observer.ObserverDisplayPolicy.showPhaseCountdown(observer.match()))
+                label.append("  " + formatTicks(remaining));
             renderText(graphics, label);
-            graphics.text(Minecraft.getInstance().font, Component.translatable("hud.veiled.observe.open",
-                net.methanium.veiled.client.VeiledKeyMappings.OPEN_BOOK_AND_LETTER.getTranslatedKeyMessage()), 8, 26, 0xFFBFC3CA, true);
+        }
+        var client = Minecraft.getInstance();
+        if (observer == null && view == null && client.player != null && client.gui.screen() == null
+                && !ClientMatchLifecycleState.returningToLobby()) {
+            var room = net.methanium.veiled.client.setup.ClientRoomState.view();
+            var player = client.player.getUUID();
+            if (net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.available(room, player)) {
+                var status = net.methanium.veiled.client.screen.setup.room.LobbyStatusPresenter.compact(room, player);
+                if (status != null) renderText(graphics, status);
+            }
         }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
+        renderThrowCharge(graphics);
+    }
+
+    private static void renderThrowCharge(GuiGraphicsExtractor graphics) {
+        if (!net.methanium.veiled.client.item.VeiledItemInputController.charging()) return;
+        Minecraft client = Minecraft.getInstance();
+        if (client.gui.screen() != null) return;
+        int stage = net.methanium.veiled.item.ItemThrowTuning.stageForTicks(
+            net.methanium.veiled.client.item.VeiledItemInputController.chargeTicks());
+        int width = 100, height = 6;
+        int x = (graphics.guiWidth() - width) / 2;
+        int y = graphics.guiHeight() - 65;
+        int filled = width * stage / net.methanium.veiled.item.ItemThrowTuning.MAX_STAGES;
+        graphics.fill(x, y, x + width, y + height, 0x99000000);
+        graphics.fill(x, y, x + filled, y + height, 0xFFE0E0E0);
+        Component label = Component.translatable("hud.veiled.item.charge",
+            stage + "/" + net.methanium.veiled.item.ItemThrowTuning.MAX_STAGES);
+        graphics.text(client.font, label,
+            (graphics.guiWidth() - client.font.width(label)) / 2, y - 12, 0xFFFFFFFF, true);
     }
 
     private static void renderTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
+        boolean answerable = view.prompts().stream().anyMatch(prompt ->
+            prompt.ownerId().equals(view.selfId()) && prompt.canAnswer());
+        switch (NightHudPresentation.mode(view.phase(), view.progress().state(), answerable)) {
+            case FAILURE -> {
+                renderLabel(graphics, Component.translatable("hud.veiled.resolution.failed", view.progress().incidentId().toString()));
+                return;
+            }
+            case PRIVATE_INPUT -> {
+                renderPrivateInputTimer(graphics, view);
+                return;
+            }
+            case PROCESSING -> {
+                renderLabel(graphics, Component.translatable("hud.veiled.resolution.processing"));
+                return;
+            }
+            case NIGHT, PHASE -> { }
+        }
         if (view.phase() == MatchPhase.MEETING
                 && view.meeting().state() == MeetingState.VOTING) {
             renderLabel(graphics, Component.translatable("hud.veiled.phase.voting"));
@@ -65,6 +123,19 @@ public final class VeiledHud {
         Component text = Component.empty().append(timerLabel(view)).append(
             Component.literal("  " + formatTicks(ticks)));
         renderText(graphics, text);
+    }
+
+    private record TimedPrompt(PendingPromptView prompt, long remaining) {}
+
+    private static void renderPrivateInputTimer(GuiGraphicsExtractor graphics, PlayerGameView view) {
+        var next = view.prompts().stream()
+            .filter(prompt -> prompt.ownerId().equals(view.selfId()) && prompt.canAnswer())
+            .map(prompt -> new TimedPrompt(prompt, ClientUiState.promptRemainingTicks(prompt.promptId())))
+            .filter(value -> value.remaining() >= 0)
+            .min(Comparator.comparingLong(TimedPrompt::remaining));
+        renderLabel(graphics, next.<Component>map(value -> Component.translatable("hud.veiled.choice.remaining",
+            Component.translatable(value.prompt().abilityName()), formatTicks(value.remaining())))
+            .orElseGet(() -> Component.translatable("hud.veiled.resolution.waiting_for_you")));
     }
 
     private static void renderLabel(GuiGraphicsExtractor graphics, Component label) {
@@ -87,11 +158,13 @@ public final class VeiledHud {
     }
 
     private static Component timerLabel(PlayerGameView view) {
-        return net.methanium.veiled.client.MatchPhaseText.text(view.phase(), view.meeting().state());
+        if (view.phase() == MatchPhase.GAME_END && view.ticksRemaining() < 0 && view.result() != null)
+            return Component.translatable("result.veiled.preparing");
+        return net.methanium.veiled.client.presentation.MatchPhaseText.text(view.phase(), view.meeting().state());
     }
 
     private static String formatTicks(long ticks) {
-        long seconds = (ticks + TICKS_PER_SECOND - 1) / TICKS_PER_SECOND;
+        long seconds = Math.ceilDiv(ticks, TICKS_PER_SECOND);
         return "%d:%02d".formatted(seconds / 60, seconds % 60);
     }
 }

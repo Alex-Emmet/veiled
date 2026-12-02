@@ -1,0 +1,443 @@
+#include "/lib/pipeline/features.glsl"
+#include "/lib/color.glsl"
+#include "/lib/skylight.glsl"
+#include "/lib/atmosphere/environment.glsl"
+
+#if defined(LIT) && !defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE)
+#include "/lib/atmosphere/immersion.glsl"
+#endif
+
+#if defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE) && (defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE))
+#define VEILED_FORWARD_ATMOSPHERE
+#include "/lib/atmosphere/layers.glsl"
+uniform int veiledForwardPass;
+#endif
+
+#if defined(HAS_SURFACE_NORMAL) || defined(VEILED_LPV_ACTIVE)
+#include "/lib/pipeline/coordinates.glsl"
+#endif
+#if defined(HAS_SURFACE_NORMAL) && defined(VEILED_SURFACE_SHADOWS)
+#include "/lib/lighting/celestial_shadow.glsl"
+smooth in vec3 shadowRasterCoord;
+#ifdef TERRAIN
+in vec3 blockCenterOffset;
+#endif
+#endif
+#if defined(HAS_SURFACE_NORMAL) && defined(DIRECTIONAL_LIGHTING) && defined(VEILED_CLOUD_SHADOWS)
+#include "/lib/cloudShadow.glsl"
+#endif
+#if defined(TERRAIN) || defined(VEILED_ITEM_SURFACE) || defined(VEILED_LPV_ACTIVE)
+#include "/lib/lpv/material.glsl"
+#endif
+#ifdef LIT
+#if defined(HAS_SURFACE_NORMAL) && defined(VEILED_ACTOR_SHADOWS_ACTIVE) && !defined(VEILED_SURFACE_DEBUG)
+#define VEILED_ACTOR_BLOCKERS
+#endif
+#include "/lib/lighting/surface.glsl"
+#endif
+#ifdef VEILED_TAA_ACTIVE
+#include "/lib/temporal/validation.glsl"
+uniform float viewWidth;
+uniform float viewHeight;
+#elif defined(VEILED_SURFACE_GUIDE)
+#include "/lib/lighting/contact_metadata.glsl"
+#endif
+#if defined(VEILED_TAA_ACTIVE) && defined(VEILED_HAND)
+#include "/lib/temporal/hand.glsl"
+uniform bool veiledBareHand;
+#endif
+#if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(ENTITY) && !defined(VEILED_FORWARD_ALPHA) && !defined(VEILED_FORWARD_ADDITIVE)
+#include "/lib/temporal/actor.glsl"
+flat in float actorOwner;
+in vec4 actorPreviousClip;
+in float actorPreviousDepth;
+in vec3 actorPreviousNormal;
+#endif
+#include "/lib/pipeline/geometry_outputs.glsl"
+
+#if defined(VEILED_REFLECTIONS_ACTIVE) && defined(LIT) && defined(TEXTURED) && defined(HAS_SURFACE_NORMAL) && !defined(VEILED_SURFACE_DEBUG)
+#if defined(TERRAIN) || defined(VEILED_ITEM_SURFACE)
+#define VEILED_REFLECTION_RECEIVER
+#include "/lib/reflection/trace.glsl"
+#endif
+#endif
+
+in vec4 vertexColor;
+#ifdef TEXTURED
+uniform sampler2D gtexture;
+uniform float alphaTestRef;
+in vec2 uv;
+#endif
+#ifdef LIT
+in vec2 lightLevels;
+#endif
+#if defined(LIT) || defined(VEILED_FORWARD_ATMOSPHERE)
+in vec3 viewPosition;
+#endif
+#ifdef TERRAIN
+flat in int material;
+#elif defined(VEILED_ITEM_SURFACE)
+uniform int currentRenderedItemId;
+#endif
+#ifdef HAS_SURFACE_NORMAL
+in vec3 viewNormal;
+#endif
+#ifdef ENTITY
+uniform vec4 entityColor;
+uniform int entityId;
+#include "/lib/lighting/entity_policy.glsl"
+#endif
+#ifdef SKY
+uniform int renderStage;
+#endif
+
+#ifdef TEXTURED
+vec4 sampleGeometryTexture() {
+#ifdef SKY
+#ifdef VEILED_DEBUG_CELESTIAL_LOD0
+    if (renderStage == MC_RENDER_STAGE_SUN || renderStage == MC_RENDER_STAGE_MOON) {
+        return textureLod(gtexture, uv, 0.0);
+    }
+#endif
+#endif
+    return texture(gtexture, uv);
+}
+#endif
+
+void main() {
+#ifdef TERRAIN
+    int surfaceMaterial = material;
+#elif defined(VEILED_ITEM_SURFACE)
+    int surfaceMaterial = currentRenderedItemId;
+#endif
+#ifdef VEILED_REFLECTION_RECEIVER
+    vec2 atlasExtent = vec2(textureSize(gtexture, 0));
+    float reflectionFootprint = max(length(dFdx(uv) * atlasExtent), length(dFdy(uv) * atlasExtent));
+#endif
+#ifdef HAS_SURFACE_NORMAL
+    vec3 playerPosition = playerPointFromView(viewPosition);
+    vec3 positionDx = dFdx(playerPosition);
+    vec3 positionDy = dFdy(playerPosition);
+    vec3 suppliedWorldNormal = mat3(gbufferModelViewInverse) * viewNormal;
+    bool hasNormal = dot(suppliedWorldNormal, suppliedWorldNormal) > 1e-8;
+    vec3 normalWorld = hasNormal ? normalize(suppliedWorldNormal) : vec3(0.0);
+#ifdef VEILED_SURFACE_SHADOWS
+    vec3 shadowDx = dFdx(shadowRasterCoord);
+    vec3 shadowDy = dFdy(shadowRasterCoord);
+#endif
+#if defined(VEILED_SURFACE_SHADOWS) || defined(VEILED_BLOCK_SHADOWS_ACTIVE)
+    if (hasNormal) normalWorld = geometricNormal(positionDx, positionDy, normalWorld);
+#endif
+#elif defined(LIT)
+#ifdef VEILED_LPV_ACTIVE
+    vec3 playerPosition = playerPointFromView(viewPosition);
+#else
+    vec3 playerPosition = vec3(0.0);
+#endif
+    vec3 normalWorld = vec3(0.0);
+#endif
+
+    vec4 surface = vertexColor;
+    float materialAo = 1.0;
+#ifdef TEXTURED
+    vec4 texel = sampleGeometryTexture();
+    surface.rgb *= texel.rgb;
+#if defined(TERRAIN) && defined(VEILED_SEPARATE_AO) && !defined(COLOR_ONLY)
+    materialAo = clamp(vertexColor.a, 0.0, 1.0);
+    surface.a = texel.a;
+#else
+    surface.a *= texel.a;
+#endif
+#ifdef SKY
+    bool softCelestial = renderStage == MC_RENDER_STAGE_SUN || renderStage == MC_RENDER_STAGE_MOON;
+#else
+    const bool softCelestial = false;
+#endif
+    if (surface.a <= 0.0 || (!softCelestial && surface.a < alphaTestRef)) discard;
+#endif
+#ifdef ENTITY
+    if (receivesCelestialEntityLight(entityId)) {
+        surface.rgb = mix(surface.rgb, entityColor.rgb, entityColor.a);
+    }
+#endif
+    vec3 albedo = toLinear(surface.rgb);
+    vec3 radiance = albedo;
+    vec3 contactDirect = vec3(0.0);
+    bool reflectiveReceiver = false;
+    vec4 reflectionHistory = vec4(0.0);
+    uint reflectionStatus = VEILED_TRACE_CLEAR_SEGMENT;
+    bool reflectionTerminal = false;
+
+
+#ifdef SKY
+    if (hasSkylight && isEyeInWater == 0) {
+        if (renderStage == MC_RENDER_STAGE_SKY || renderStage == MC_RENDER_STAGE_SUNSET
+                || renderStage == MC_RENDER_STAGE_VOID) discard;
+#ifdef VEILED_ROUND_SUN
+        if (renderStage == MC_RENDER_STAGE_SUN) discard;
+#endif
+#ifdef VEILED_ROUND_MOON
+        if (renderStage == MC_RENDER_STAGE_MOON) discard;
+#endif
+    }
+
+#ifdef DYNAMIC_SKYLIGHT
+    if (!hasSkylight) {
+        radiance = 0.13 * albedo;
+    } else if (renderStage == MC_RENDER_STAGE_SUN) {
+        radiance = 16.0 * albedo;
+    } else if (renderStage == MC_RENDER_STAGE_MOON) {
+        radiance = 0.25 * albedo;
+    } else if (renderStage == MC_RENDER_STAGE_STARS) {
+        radiance = 0.057 * albedo;
+    } else {
+        vec3 nightSky = vec3(0.43, 0.64, 1.0) * ambientNightLight();
+        radiance = mix(nightSky * (0.22 + 0.78 * sqrt(luminance(albedo))), albedo, daylight());
+    }
+#endif
+    if (hasSkylight && renderStage == MC_RENDER_STAGE_VOID) radiance = vec3(0.0);
+#elif defined LIT
+    float skyAccess = lightLevels.y * lightLevels.y;
+    vec4 volume;
+    vec3 localDiffuse = veiledSurfaceBlockLight(lightLevels, playerPosition, normalWorld, volume);
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+#if VEILED_RENDER_DEBUG == 23
+    vec3 directDebug = veiledDirectDebugIrradiance;
+#elif VEILED_RENDER_DEBUG == 24
+    vec3 secondaryDebug = veiledSecondaryDebugRadiance;
+#elif VEILED_RENDER_DEBUG == 26
+    uint directDebugFlags = veiledDirectReceiverFlags;
+#endif
+#endif
+    vec3 heldDirect = heldIrradiance(viewPosition);
+    vec3 sky = skyIrradiance();
+    vec3 skyLight = sky * materialAo;
+    vec3 visibility = vec3(1.0);
+    vec3 celestialIrradiance = vec3(0.0);
+    bool gradientValid = true;
+    vec3 biasDebug = vec3(0.0);
+
+#if defined(HAS_SURFACE_NORMAL) && defined(DIRECTIONAL_LIGHTING)
+    bool receiver = hasNormal;
+#ifdef ENTITY
+    receiver = receiver && receivesCelestialEntityLight(entityId);
+#endif
+
+    if (receiver) {
+        vec3 activeLightView, primary, secondary;
+        skyLight = veiledDirectionalSky(normalize(viewNormal), sky, materialAo, activeLightView, primary, secondary);
+
+        if (max(max(primary.r, primary.g), primary.b) > 0.0) {
+#ifdef VEILED_SURFACE_SHADOWS
+            float phase = 0.35;
+#if defined(VEILED_TAA_ACTIVE) && defined(OPAQUE_CONTACT_RECEIVER)
+            vec2 previousJitter;
+            if (taaPreviousDescriptor(ivec2(viewWidth, viewHeight), previousJitter)) {
+                phase += 2.39996323 * float(frameCounter & 63);
+            }
+#endif
+            vec3 center = playerPosition;
+            bool fullCube = false;
+#ifdef TERRAIN
+            center += blockCenterOffset;
+            fullCube = materialFullCube(materialRecord(material));
+#endif
+            visibility *= celestialMapVisibility(playerPosition, normalWorld,
+                worldDirectionFromView(activeLightView), shadowRasterCoord,
+                positionDx, positionDy, shadowDx, shadowDy, center, fullCube,
+                phase, gradientValid, biasDebug);
+#endif
+#ifdef VEILED_CLOUD_SHADOWS
+            visibility *= cloudTransmissionForSurface(
+                viewPosition, activeLightView
+            );
+#endif
+        }
+
+        skyLight += secondary + primary * visibility;
+        celestialIrradiance = skyAccess * primary * visibility;
+        contactDirect = albedo * celestialIrradiance;
+    }
+#endif
+
+    radiance *= veiledSurfaceIrradianceOverPi(lightLevels, materialAo, skyLight, localDiffuse) + heldDirect;
+#if VEILED_RENDER_DEBUG == 30
+    vec3 reflectedRadiance = vec3(0.0);
+#endif
+#ifdef VEILED_REFLECTION_RECEIVER
+#ifdef VEILED_ITEM_SURFACE
+    bool hasReflectionMaterial = surfaceMaterial != 0
+        && (veiledReflectionSprites(surfaceMaterial).y == 0 || veiledReflectionBlockAtlas != 0);
+#else
+    const bool hasReflectionMaterial = true;
+#endif
+    if (hasReflectionMaterial && hasNormal && isEyeInWater <= 1) {
+#ifdef COLOR_ONLY
+        const bool transparent = true;
+#else
+        const bool transparent = false;
+#endif
+        vec3 retainedDiffuse;
+        vec3 shadingNormal = normalize(suppliedWorldNormal);
+        if (dot(shadingNormal, normalWorld) <= 0.0) shadingNormal = normalWorld;
+#if VEILED_RENDER_DEBUG == 30
+        vec3 unreflectedRadiance = radiance;
+#endif
+        reflectiveReceiver = veiledBlendReflection(surfaceMaterial, uv, log2(max(reflectionFootprint, 1.0)),
+            playerPosition, normalWorld, shadingNormal, worldDirectionFromView(viewPosition), transparent,
+            vec3(visibility), skyAccess, radiance, surface.a,
+            reflectionHistory, retainedDiffuse, reflectionStatus, reflectionTerminal);
+        contactDirect *= retainedDiffuse;
+#if VEILED_RENDER_DEBUG == 30
+        if (reflectiveReceiver) reflectedRadiance = max(radiance - unreflectedRadiance * retainedDiffuse, vec3(0.0));
+#endif
+    }
+#endif
+    vec3 emission = vec3(0.0);
+#if defined(EMISSIVE_BLOCKS) && (defined(TERRAIN) || defined(VEILED_ITEM_SURFACE))
+    if (surfaceMaterial != 0) emission = veiledSurfaceEmission(albedo, materialGlow(materialRecord(surfaceMaterial)));
+#endif
+    radiance += emission;
+#ifndef VEILED_LAYERED_ATMOSPHERE_ACTIVE
+    if (isImmersed()) {
+        vec3 source = isEyeInWater == 1
+            ? vec3(0.05, 0.17, 0.25) * (sky * skyAccess + localDiffuse + heldDirect)
+            : toLinear(fogColor);
+        radiance = mix(source, radiance, immersionTransmittance(viewPosition));
+    }
+#endif
+#if VEILED_RENDER_DEBUG == 1
+    float visible = luminance(visibility);
+    radiance = vec3(visible, visible, gradientValid ? visible : 0.0);
+#elif VEILED_RENDER_DEBUG == 11
+    radiance = biasDebug;
+#elif VEILED_RENDER_DEBUG == 2
+    radiance = vec3(materialAo);
+#elif VEILED_RENDER_DEBUG == 3
+    radiance = vec3(lightLevels.x, lightLevels.y, 0.0);
+#elif VEILED_RENDER_DEBUG == 4
+    radiance = volume.rgb;
+#elif VEILED_RENDER_DEBUG == 5
+    radiance = vec3(volume.a);
+#elif VEILED_RENDER_DEBUG == 12
+    radiance = vec3(0.0);
+#ifdef TERRAIN
+    if (materialIsUnknown(materialRecord(material))) radiance = vec3(1.0, 0.0, 1.0);
+#endif
+#elif VEILED_RENDER_DEBUG == 21
+    radiance = emission;
+#elif VEILED_RENDER_DEBUG == 22
+    radiance = celestialIrradiance;
+#elif VEILED_RENDER_DEBUG == 23
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    radiance = directDebug;
+#else
+    radiance = vec3(0.0);
+#endif
+#elif VEILED_RENDER_DEBUG == 24
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    radiance = secondaryDebug;
+#else
+    radiance = vec3(0.0);
+#endif
+#elif VEILED_RENDER_DEBUG == 25
+    radiance = vec3(0.0);
+    if (reflectionTerminal) radiance = vec3(0.12, 0.8, 0.2);
+    else if (reflectionStatus == VEILED_TRACE_ENVIRONMENT_ESCAPE) radiance = vec3(0.1, 0.5, 1.0);
+    else if (reflectionStatus == VEILED_TRACE_BUDGET) radiance = vec3(1.0, 0.4, 0.0);
+    else if (reflectionStatus == VEILED_TRACE_UNKNOWN) radiance = vec3(1.0, 0.0, 0.6);
+#elif VEILED_RENDER_DEBUG == 26
+    radiance = vec3(0.0);
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    uint flags = directDebugFlags;
+    if (flags == 0u) radiance = vec3(0.12, 0.8, 0.2);
+    else if ((flags & directGenerationMismatch) != 0u) radiance = vec3(1.0, 0.0, 1.0);
+    else if ((flags & directActorUnavailable) != 0u) radiance = vec3(0.2, 0.1, 1.0);
+    else if ((flags & directWorkExhausted) != 0u) radiance = vec3(1.0, 0.4, 0.0);
+    else if ((flags & directMissingBaseline) != 0u) radiance = vec3(0.1, 0.6, 1.0);
+    else if ((flags & directUnsupportedEmitter) != 0u) radiance = vec3(0.9, 0.8, 0.1);
+    else radiance = vec3(1.0, 0.0, 0.0);
+#endif
+#elif VEILED_RENDER_DEBUG == 29
+    radiance = vec3(0.0);
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    if (publishedDirectSceneMatches(frameCounter)) {
+        uint flags = readDirectStatus(directFlags);
+        if (currentSecondarySolveIsComplete()) radiance = vec3(0.12, 0.8, 0.2);
+        else if ((flags & directPrecisionLimited) != 0u) radiance = vec3(1.0, 0.0, 0.6);
+        else if ((flags & directUnconverged) != 0u) radiance = vec3(1.0, 0.4, 0.0);
+        else if (flags == 0u) radiance = vec3(0.1, 0.6, 1.0);
+        else radiance = vec3(1.0, 0.0, 0.0);
+    }
+#endif
+#elif VEILED_RENDER_DEBUG == 30
+    radiance = reflectedRadiance;
+#elif VEILED_RENDER_DEBUG == 6 && defined(VEILED_LPV_ACTIVE)
+    ivec3 cell = ivec3(floor(lpvPosition(playerPosition)));
+    radiance = vec3(0.0);
+    if (lpvInside(cell) && lpvMatches(sampledLpvState(0), sampledLpvState(1), frameCounter)) {
+        uint word = sampledMaterial(cell);
+        radiance = vec3(float(materialFaces(word)) / 63.0,
+            luminance(materialEmission(word)), sampledLpvLight(cell).a / 16.0);
+    }
+#endif
+#endif
+
+    vec4 metadata = vec4(0.0);
+    vec4 direct = vec4(0.0);
+    vec4 motion = vec4(0.0);
+    float reactive = 1.0;
+#if defined(VEILED_HAND) && defined(METADATA_OUTPUT)
+    metadata = vec4(viewPosition, -1.0);
+#ifdef VEILED_TAA_ACTIVE
+    if (veiledBareHand && hasNormal && surface.a >= 1.0) {
+        metadata.w = encodeHandNormal(normalize(viewNormal));
+        reactive = 0.0;
+    }
+#endif
+#endif
+#ifdef SKY
+    reactive = 0.0;
+#endif
+#if defined(VEILED_SURFACE_GUIDE) && defined(OPAQUE_CONTACT_RECEIVER) && defined(HAS_SURFACE_NORMAL)
+    if (hasNormal) {
+        metadata = vec4(encodeOctNormal(normalWorld), gl_FragCoord.z, 1.0);
+        direct = vec4(contactDirect, 1.0);
+        reactive = 0.0;
+    }
+#endif
+#if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(ENTITY) && !defined(VEILED_FORWARD_ALPHA) && !defined(VEILED_FORWARD_ADDITIVE)
+    if (actorTemporalPolicy(actorOwner) && hasNormal && surface.a >= 1.0 && !reflectiveReceiver) {
+        metadata = vec4(encodeOctNormal(normalWorld), gl_FragCoord.z, actorOwner);
+        reactive = 0.0;
+        if (actorPreviousClip.w > 0.0 && actorPreviousDepth > 0.0 && dot(actorPreviousNormal, actorPreviousNormal) > 1e-8) {
+            motion = vec4(actorPreviousClip.xy / actorPreviousClip.w * 0.5 + 0.5, actorPreviousDepth,
+                packActorNormal(normalize(actorPreviousNormal)));
+        }
+    }
+#endif
+    if (reflectiveReceiver) {
+#if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(VEILED_REFLECTION_RECEIVER)
+        if (metadata.w == staticSurfacePolicy && reflectionHistory.w != 0.0) {
+            metadata.w = reflectionHistory.w;
+            motion = vec4(reflectionHistory.xyz, dot(normalWorld, playerPosition));
+        } else
+#endif
+            reactive = 1.0;
+    }
+#ifdef VEILED_ACTOR_BLOCKERS
+    if (veiledActorShadowReactive) reactive = 1.0;
+#endif
+#if defined(VEILED_FORWARD_ATMOSPHERE) && !defined(VEILED_SURFACE_DEBUG) && !defined(VEILED_LIGHTING_DEBUG) && VEILED_RENDER_DEBUG != 10
+    if (veiledForwardPass != 0) {
+        FogResult transfer = forwardAtmosphere(viewPosition, gl_FragCoord.xy);
+#ifdef VEILED_FORWARD_ALPHA
+        radiance = applyAtmosphere(transfer, radiance);
+        direct = vec4(transfer.signedShaft, 0.0, 0.0, surface.a);
+#else
+        radiance *= transfer.transmittance;
+#endif
+    }
+#endif
+    writeGeometryOutputs(vec4(radiance, surface.a), direct, metadata, reactive, motion);
+}

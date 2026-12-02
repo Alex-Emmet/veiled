@@ -1,225 +1,362 @@
 package net.methanium.veiled.server;
 
-import java.util.List;
-import java.util.UUID;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.RuntimeMap;
-import net.methanium.veiled.world.WorldLocation;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.infrastructure.world.SelectedMapSource;
+import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
+import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+import net.methanium.veiled.server.lobby.LobbyRelease;
+import net.methanium.veiled.server.lobby.PublicLobbyRuntime;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.server.spatial.VoiceContributionLease;
+import net.methanium.veiled.server.spatial.VoiceRoutingRegistry;
+import net.methanium.veiled.spatial.SpatialContextId;
+import net.methanium.veiled.spatial.SpatialContextKind;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 
+public final class MapPreviewCoordinator {
+    public record PreviewDiagnostics(int pending, int active, int deferred, int cancelled) {}
 
-final class MapPreviewCoordinator {
-    record PreviewDiagnostics(int pending, int active, int deferred, int cancelled) {}
+    record Inputs(net.minecraft.server.MinecraftServer server, Runnable requireWaiting, boolean hosted,
+            net.methanium.veiled.map.authoring.MapAdministrationService editors,
+            net.methanium.veiled.map.runtime.MapEditorWorldController editorWorlds,
+            net.methanium.veiled.map.persistence.MapRepository maps, net.methanium.veiled.infrastructure.world.api.PreviewWorlds worlds,
+            net.methanium.veiled.server.lobby.LobbyReleaseStore releases,
+            net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes) {}
 
-    PreviewDiagnostics diagnostics() {
-        return new PreviewDiagnostics(pendingPreviews.size(), mapPreviews.size(),
-            deferredPreviewCleanup.size(), cancelledPreviews.size());
-    }
-    private final GameManager manager;
-    final java.util.Map<UUID, RuntimeMap> mapPreviews = new java.util.HashMap<>();
-    final Map<UUID, PendingPreview> pendingPreviews = new HashMap<>();
-    final Set<UUID> cancelledPreviews = new HashSet<>();
-    final Map<String, RuntimeMap> deferredPreviewCleanup = new HashMap<>();
-    private static final class PendingPreview {
-        private RuntimeMap runtime;
-        private CompletableFuture<Void> ready;
-        RuntimeMap runtime() { return runtime; }
-        CompletableFuture<Void> ready() { return ready; }
-    }
+    private enum Phase { PREPARING, ADMITTED, RETIRING, SETTLED }
 
-    MapPreviewCoordinator(GameManager manager) { this.manager = manager; }
+    private static final class Preview {
+        final ServerPlayer player;
+        final SpatialContextId context;
+        Phase phase = Phase.PREPARING;
+        RuntimeCreation creation;
+        CompletableFuture<Void> ready;
+        RuntimeMap runtime;
+        PublicLobbyRuntime compiled;
+        AutoCloseable pin;
+        VoiceContributionLease voice;
+        boolean cancelled;
+        boolean cancellationRequested;
+        boolean worldReleased;
+        boolean evacuate;
 
-    void gotoMap(UUID playerId, String id) {
-        manager.requireWaiting();
-        if (manager.mapAdmin.hasActiveSession(playerId) || manager.editorWorlds.hasPendingPreparation(playerId)) {
-            throw VeiledOperationException.translated("error.veiled.map.preview_requires_closed_editor");
+        Preview(ServerPlayer player, SpatialContextId context) {
+            this.player = player;
+            this.context = context;
         }
-        MapDefinition map = manager.maps.get(id);
-        ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
+    }
+
+    private final Inputs inputs;
+    private final Map<UUID, Preview> current = new HashMap<>();
+    private final Map<SpatialContextId, Preview> retiring = new LinkedHashMap<>();
+
+    MapPreviewCoordinator(Inputs inputs) { this.inputs = inputs; }
+
+    public PreviewDiagnostics diagnostics() {
+        int pending = 0;
+        for (var preview : current.values()) if (preview.phase == Phase.PREPARING) pending++;
+        int cancelled = 0;
+        for (var preview : retiring.values()) if (preview.cancelled) cancelled++;
+        return new PreviewDiagnostics(pending, current.size() - pending, retiring.size(), cancelled);
+    }
+
+    public void gotoMap(UUID playerId, String id) {
+        inputs.requireWaiting().run();
+        if (inputs.hosted()) throw VeiledOperationException.translated("error.veiled.map.private_preview_unavailable");
+        if (inputs.editors().hasActiveSession(playerId) || inputs.editorWorlds().hasPendingPreparation(playerId))
+            throw VeiledOperationException.translated("error.veiled.map.preview_requires_closed_editor");
+
+        MapDefinition map = inputs.maps().get(id);
+        ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
+        var source = SelectedMapSource.publication(inputs.maps(), map).orElse(null);
         requireUsableMapWorld(map);
         if (player == null) throw new IllegalArgumentException("Player is offline");
-        if (pendingPreviews.containsKey(playerId)) {
-            throw new IllegalStateException("A map preview is still loading");
-        }
+
         releaseMapPreview(playerId);
-        PendingPreview pending = new PendingPreview();
-        pending.ready = manager.worldHost.createPreviewWorldAsync(map, playerId).thenCompose(runtime -> {
-            pending.runtime = runtime;
-            return cancelledPreviews.contains(playerId) ? CompletableFuture.completedFuture(null)
-                : manager.worldHost.preparePreviewWorld(runtime);
-        });
-        pendingPreviews.put(playerId, pending);
-    }
-
-    void finishPendingPreviews() {
-        for (var entry : List.copyOf(pendingPreviews.entrySet())) {
-            UUID playerId = entry.getKey();
-            PendingPreview pending = entry.getValue();
-            if (!pending.ready().isDone()) continue;
-            pendingPreviews.remove(playerId, pending);
-            boolean cancelled = cancelledPreviews.remove(playerId);
-            try {
-                pending.ready().join();
-                ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
-                if (!cancelled && player != null) {
-                    MinecraftPlayerAdapter.teleport(player, pending.runtime().level(),
-                        pending.runtime().definition().daySpawn());
-                    manager.worldHost.releasePreparation(pending.runtime());
-                    player.setGameMode(GameType.CREATIVE);
-                    mapPreviews.put(playerId, pending.runtime());
-                    continue;
-                }
-            } catch (RuntimeException failure) {
-                net.methanium.veiled.Veiled.LOGGER.error("Could not prepare map preview for {}", playerId, failure);
-            }
-            if (pending.runtime() == null) continue;
-            try {
-                evacuatePreviewRuntime(pending.runtime());
-                manager.worldHost.release(pending.runtime());
-            }
-            catch (RuntimeException failure) {
-                deferredPreviewCleanup.put(pending.runtime().runtimeId(), pending.runtime());
-                net.methanium.veiled.Veiled.LOGGER.error("Could not release unfinished preview {}",
-                    pending.runtime().runtimeId(), failure);
-            }
-        }
-    }
-
-    void requireUsableMapWorld(MapDefinition map) {
-        if (net.methanium.veiled.map.MapDefinitionMigration.isLegacyWorldReference(map)) {
-            throw VeiledOperationException.translated("error.veiled.map.legacy_world_reference",
-                map.id(), map.worldTemplateId());
-        }
-        if (manager.worldHost.templateState(map) != net.methanium.veiled.world.WorldState.AVAILABLE) {
-            throw VeiledOperationException.translated("error.veiled.map.missing_template",
-                map.id(), map.worldTemplateId() + "@" + map.revision());
-        }
-    }
-
-    boolean hasMapPreview(UUID playerId) {
-        return mapPreviews.containsKey(playerId) || pendingPreviews.containsKey(playerId);
-    }
-
-    void exitMapPreview(UUID playerId) {
-        if (pendingPreviews.containsKey(playerId)) cancelledPreviews.add(playerId);
-        else releaseMapPreview(playerId);
-    }
-
-    void releaseMapPreview(UUID playerId) {
-        PendingPreview pending = pendingPreviews.get(playerId);
-        if (pending != null) throw new IllegalStateException("Map preview is still loading");
-        RuntimeMap preview = mapPreviews.get(playerId);
-        if (preview == null) return;
+        var preview = new Preview(player, SpatialContextId.create());
+        current.put(playerId, preview);
         try {
-            ServerPlayer player = manager.server.getPlayerList().getPlayer(playerId);
-            if (player != null && player.level() == preview.level()) {
-                WorldLocation lobby = manager.worldHost.lobby();
-                player.setGameMode(GameType.ADVENTURE);
-                PlayerPersistenceAnchor.evacuate(player, lobby);
-                persistPlayer(player);
+            CompletableFuture<LobbyRelease> release = CompletableFuture.completedFuture(null);
+            if (map.kind() == MapKind.LOBBY) {
+                preview.pin = inputs.worlds().artifactPins().pin(map.worldTemplateId(), map.artifactRevision());
+                preview.voice = VoiceRoutingRegistry.forServer(inputs.server()).open(preview.context);
+                String snapshot = "preview-" + preview.context.value();
+                release = inputs.worlds().submitArtifact(PerformanceStage.ACOUSTIC_ARTIFACT_READ,
+                    () -> source == null ? inputs.releases().previewSnapshot(snapshot, map)
+                        : inputs.releases().previewSnapshot(snapshot, map, source.publicationId()));
             }
-            manager.worldHost.release(preview);
-            mapPreviews.remove(playerId, preview);
+            preview.ready = release.thenComposeAsync(verified -> {
+                requirePreparing(preview);
+                preview.creation = inputs.worlds().openPreviewWorld(map, playerId, source);
+                return preview.creation.result().thenComposeAsync(ignored -> {
+                    requirePreparing(preview);
+                    preview.runtime = preview.creation.take();
+                    if (verified == null) return inputs.worlds().preparePreviewWorld(preview.runtime);
+                    return inputs.worlds().prepareCompiledPreview(preview.runtime, verified, preview.context, preview.voice.sink())
+                        .thenAcceptAsync(prepared -> {
+                            requirePreparing(preview);
+                            preview.compiled = new PublicLobbyRuntime(prepared, verified, SpatialContextKind.PREVIEW);
+                        }, inputs.server());
+                }, inputs.server());
+            }, inputs.server());
         } catch (RuntimeException failure) {
-            mapPreviews.putIfAbsent(playerId, preview);
+            retire(preview);
             throw failure;
         }
     }
 
+    private static void requirePreparing(Preview preview) {
+        if (preview.phase != Phase.PREPARING) throw new CancellationException("Preview admission cancelled");
+    }
+
+    void finishPendingPreviews() {
+        if (!inputs.server().isSameThread()) throw new IllegalStateException("Preview reconciliation outside server thread");
+        for (var preview : List.copyOf(current.values())) {
+            if (!isCurrentConnection(preview)
+                    || preview.phase == Phase.ADMITTED && preview.player.level() != preview.runtime.level()) {
+                retire(preview);
+                continue;
+            }
+            if (preview.phase == Phase.ADMITTED) {
+                if (preview.compiled != null) preview.compiled.tick();
+                if (preview.player.level() != preview.runtime.level()) retire(preview);
+                continue;
+            }
+            if (preview.ready == null || !preview.ready.isDone()) continue;
+            try {
+                preview.ready.join();
+                var player = preview.player;
+                inputs.scenes().leave(player);
+                MinecraftPlayerAdapter.teleport(player, preview.runtime.level(), preview.runtime.definition().daySpawn());
+                inputs.worlds().releasePreparation(preview.runtime);
+                player.setGameMode(preview.compiled == null ? GameType.CREATIVE : GameType.ADVENTURE);
+                if (preview.compiled != null) preview.compiled.admit(player);
+                preview.phase = Phase.ADMITTED;
+            } catch (RuntimeException failure) {
+                preview.evacuate = true;
+                retire(preview);
+                Veiled.LOGGER.error("Could not prepare map preview for {}", preview.player.getUUID(), failure);
+            }
+        }
+    }
+
+    private boolean isCurrentConnection(Preview preview) {
+        return inputs.server().getPlayerList().getPlayer(preview.player.getUUID()) == preview.player && !preview.player.isRemoved();
+    }
+
+    void requireUsableMapWorld(MapDefinition map) {
+        if (net.methanium.veiled.map.persistence.MapDefinitionMigration.isLegacyWorldReference(map)) {
+            throw VeiledOperationException.translated("error.veiled.map.legacy_world_reference",
+                map.id(), map.worldTemplateId());
+        }
+        if (net.methanium.veiled.infrastructure.world.SelectedMapSource.publication(inputs.maps(), map).isEmpty()
+                && !inputs.worlds().templateState(map).canPrepare()) {
+            throw VeiledOperationException.translated("error.veiled.map.missing_template",
+                map.id(), map.worldTemplateId() + "@" + map.artifactRevision());
+        }
+    }
+
+    boolean hasAnyRuntimeOrCleanup() { return !current.isEmpty() || hasDeferredCleanup(); }
+    boolean hasAnyActivePreview() { return current.values().stream().anyMatch(preview -> preview.phase == Phase.ADMITTED); }
+    boolean hasAnyPendingPreview() { return current.values().stream().anyMatch(preview -> preview.phase == Phase.PREPARING); }
+    boolean hasDeferredCleanup() { return !retiring.isEmpty(); }
+
+    boolean hasActivePreview(UUID playerId) {
+        var preview = current.get(playerId);
+        return preview != null && preview.phase == Phase.ADMITTED;
+    }
+
+    boolean hasPendingPreview(UUID playerId) {
+        var preview = current.get(playerId);
+        return preview != null && preview.phase == Phase.PREPARING;
+    }
+
+    public boolean hasMapPreview(UUID playerId) { return current.containsKey(playerId); }
+
+    boolean owns(ServerPlayer player) {
+        var preview = current.get(player.getUUID());
+        return preview != null && preview.player == player;
+    }
+
+    void forget(ServerPlayer player) {
+        var preview = current.get(player.getUUID());
+        if (preview != null && preview.player == player) retire(preview);
+    }
+
+    public void exitMapPreview(UUID playerId) {
+        var preview = current.get(playerId);
+        if (preview == null) return;
+        if (preview.phase == Phase.PREPARING) retire(preview);
+        else releaseMapPreview(playerId);
+    }
+
+    void releaseMapPreview(UUID playerId) {
+        var preview = current.get(playerId);
+        if (preview == null) return;
+        if (preview.phase == Phase.PREPARING) throw new IllegalStateException("Map preview is still loading");
+        if (isCurrentConnection(preview) && preview.player.level() == preview.runtime.level()) {
+            inputs.scenes().enterLobby(preview.player);
+            persistPlayer(preview.player);
+        }
+        retire(preview);
+        advanceRelease(preview, false);
+    }
+
     void persistPlayer(ServerPlayer player) {
-        ((net.methanium.veiled.mixin.PlayerListDataAccess) manager.server.getPlayerList())
+        ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) inputs.server().getPlayerList())
             .veiled$playerDataStorage().save(player);
     }
 
-    void deferDisconnectedPreview(UUID playerId) {
-        if (pendingPreviews.containsKey(playerId)) cancelledPreviews.add(playerId);
-        RuntimeMap preview = mapPreviews.remove(playerId);
-        if (preview == null) return;
-        RuntimeMap existing = deferredPreviewCleanup.putIfAbsent(preview.runtimeId(), preview);
-        if (existing != null && existing != preview) {
-            throw new IllegalStateException("Preview runtime cleanup collision: " + preview.runtimeId());
+    private void retire(Preview preview) {
+        if (preview.phase == Phase.RETIRING || preview.phase == Phase.SETTLED) return;
+        preview.cancelled = preview.phase == Phase.PREPARING;
+        preview.phase = Phase.RETIRING;
+        retiring.put(preview.context, preview);
+        current.remove(preview.player.getUUID(), preview);
+
+        if (preview.compiled != null) {
+            try {
+                preview.compiled.forget(preview.player);
+            } catch (RuntimeException failure) {
+                Veiled.LOGGER.error("Could not detach departed preview {}", preview.runtime.runtimeId(), failure);
+            }
         }
+        requestCancellation(preview);
+    }
+
+    private void requestCancellation(Preview preview) {
+        if (preview.cancellationRequested || !preview.cancelled) return;
+        try {
+            if (preview.creation != null) preview.creation.cancel();
+        } finally {
+            if (preview.runtime != null) inputs.worlds().cancelPreparation(preview.runtime);
+        }
+        preview.cancellationRequested = true;
     }
 
     int releaseEmptyDeferredPreviews() {
         int released = 0;
-        for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
-            if (!runtime.level().players().isEmpty()) continue;
+        for (var preview : List.copyOf(retiring.values())) {
             try {
-                manager.worldHost.release(runtime);
-                deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
-                released++;
+                if (preview.evacuate && preview.runtime != null && !preview.worldReleased) evacuatePreviewRuntime(preview.runtime);
+                if (preview.runtime != null && !preview.worldReleased && !preview.runtime.level().players().isEmpty()) continue;
+                if (advanceRelease(preview, false)) released++;
             } catch (RuntimeException failure) {
-                net.methanium.veiled.Veiled.LOGGER.error("Could not release deferred preview runtime {}",
-                    runtime.runtimeId(), failure);
+                Veiled.LOGGER.error("Could not release deferred preview {}", preview.context, failure);
             }
         }
         return released;
     }
 
-    int retryDeferredPreviews() {
+    int retryDeferredPreviews() { return retryDeferredPreviews(false); }
+
+    private int retryDeferredPreviews(boolean shuttingDown) {
         int released = 0;
         RuntimeException failure = null;
-        for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
+        for (var preview : List.copyOf(retiring.values())) {
             try {
-                evacuatePreviewRuntime(runtime);
-                manager.worldHost.release(runtime);
-                deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
-                released++;
+                if (preview.runtime != null && !preview.worldReleased) evacuatePreviewRuntime(preview.runtime);
+                if (advanceRelease(preview, shuttingDown)) released++;
             } catch (RuntimeException exception) {
-                failure = manager.shutdown.appendFailure(failure, exception);
+                failure = MatchShutdownCoordinator.appendFailure(failure, exception);
             }
         }
         if (failure != null) throw failure;
         return released;
-    }
-
-    void cleanupDeferredPreviewsOnShutdown() {
-        RuntimeException failure = null;
-        for (RuntimeMap runtime : List.copyOf(deferredPreviewCleanup.values())) {
-            try {
-                evacuatePreviewRuntime(runtime);
-                manager.worldHost.release(runtime);
-                deferredPreviewCleanup.remove(runtime.runtimeId(), runtime);
-            } catch (RuntimeException exception) {
-                failure = manager.shutdown.appendFailure(failure, exception);
-            }
-        }
-        if (failure != null) throw failure;
     }
 
     void evacuatePreviewRuntime(RuntimeMap runtime) {
-        WorldLocation lobby = manager.worldHost.lobby();
         for (ServerPlayer player : List.copyOf(runtime.level().players())) {
-            player.setGameMode(GameType.ADVENTURE);
-            PlayerPersistenceAnchor.evacuate(player, lobby);
+            inputs.scenes().enterLobby(player);
             persistPlayer(player);
         }
     }
 
-    void clearMapPreviews() {
-        cancelledPreviews.addAll(pendingPreviews.keySet());
-        for (PendingPreview pending : List.copyOf(pendingPreviews.values())) {
-            manager.server.managedBlock(pending.ready()::isDone);
+    boolean clearMapPreviews(ShutdownDeadline deadline) {
+        for (var preview : List.copyOf(current.values())) retire(preview);
+        return deadline.await(inputs.server(), () -> {
+            inputs.worlds().tickRetirementDuringShutdown();
+            retryDeferredPreviews(true);
+            return retiring.isEmpty();
+        });
+    }
+
+    private boolean advanceRelease(Preview preview, boolean shuttingDown) {
+        requestCancellation(preview);
+        if (preview.ready != null && !preview.ready.isDone()) return false;
+        if (preview.creation != null) {
+            if (preview.creation.settlementState() == java.util.concurrent.Future.State.RUNNING) return false;
+            preview.creation.settled().join();
         }
-        finishPendingPreviews();
-        RuntimeException failure = null;
-        for (UUID editor : List.copyOf(mapPreviews.keySet())) {
+        if (preview.runtime != null && !preview.worldReleased) {
+            boolean released = shuttingDown ? inputs.worlds().advanceShutdownRelease(preview.runtime)
+                : inputs.worlds().advanceRelease(preview.runtime);
+            if (!released) return false;
+            preview.worldReleased = true;
+        }
+        if (preview.voice != null) {
+            preview.voice.close();
+            preview.voice = null;
+        }
+        if (preview.pin != null) {
             try {
-                releaseMapPreview(editor);
-            } catch (RuntimeException exception) {
-                if (failure == null) failure = exception;
-                else failure.addSuppressed(exception);
+                preview.pin.close();
+                preview.pin = null;
+            } catch (Exception failure) {
+                throw new IllegalStateException("Cannot release preview artifacts", failure);
             }
         }
-        if (failure != null) throw failure;
+        preview.phase = Phase.SETTLED;
+        retiring.remove(preview.context, preview);
+        return true;
+    }
+
+    Runnable retainDeferredFixture(ServerPlayer player, RuntimeMap runtime) {
+        var preview = new Preview(player, SpatialContextId.create());
+        preview.phase = Phase.RETIRING;
+        preview.runtime = runtime;
+        retiring.put(preview.context, preview);
+        return () -> retiring.remove(preview.context, preview);
+    }
+
+    Runnable retainAdmittedFixture(ServerPlayer player, PublicLobbyRuntime compiled) {
+        var preview = new Preview(player, compiled.prepared().acoustics().contextId());
+        preview.runtime = compiled.prepared().world();
+        preview.compiled = compiled;
+        preview.phase = Phase.ADMITTED;
+        preview.worldReleased = true;
+        if (current.putIfAbsent(player.getUUID(), preview) != null) throw new IllegalStateException("Preview already owned");
+        return () -> current.remove(player.getUUID(), preview);
+    }
+
+    boolean requestNavigation(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
+        var preview = current.get(player.getUUID());
+        if (preview == null || preview.player != player || preview.phase != Phase.ADMITTED
+                || preview.compiled == null || !preview.context.value().equals(context)) return false;
+        preview.compiled.requestNavigation(player, context, sequence, hash, page);
+        return true;
+    }
+
+    public PublicLobbyRuntime compiledRuntime(net.minecraft.world.level.Level level) {
+        for (var preview : current.values()) {
+            if (preview.phase == Phase.ADMITTED && preview.compiled != null && preview.runtime.level() == level)
+                return preview.compiled;
+        }
+        return null;
     }
 }

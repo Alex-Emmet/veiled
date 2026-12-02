@@ -1,0 +1,70 @@
+plugins {
+    id 'java-library'
+    id 'java-test-fixtures'
+}
+
+repositories { mavenCentral() }
+dependencyLocking { lockAllConfigurations() }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+
+// Do not let javac pick implementation sources outside the declared engine source set.
+tasks.withType(JavaCompile).configureEach { options.sourcepath = files() }
+
+dependencies {
+    api 'com.google.code.gson:gson:2.13.2'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.0'
+}
+
+test { useJUnitPlatform() }
+apply from: new File(projectDir, '../gradle/test-execution.gradle')
+
+def toolchain = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
+def verifyArchitecture = { source ->
+    def result = providers.exec {
+        executable = toolchain.get().file('bin/jdeps').asFile
+        args '--multi-release', '25', '-R', '-verbose:class', '-filter:none',
+            '--class-path', source.compileClasspath.asPath
+        args source.output.classesDirs.files.findAll { it.exists() }
+    }
+    def forbidden = ~/\s->\s+(net\.minecraft\.|net\.fabricmc\.|com\.mojang\.|io\.sentry\.|net\.methanium\.veiled\.(client|server|network|presentation|infrastructure)\.)/
+    def violations = result.standardOutput.asText.get().readLines().findAll { line ->
+        if (line.contains('not found')) return true
+        def edge = line =~ /^\s*(\S+)\s+->\s+(\S+)/
+        if (!edge.find()) return false
+        def origin = edge.group(1)
+        def target = edge.group(2)
+        if (!origin.startsWith('net.methanium.veiled.')) return false
+        return (line =~ forbidden).find() || (origin.startsWith('net.methanium.veiled.game.') &&
+            ['java.nio.file.', 'java.awt.', 'javax.imageio.'].any { target.startsWith(it) })
+    }
+    if (!violations.isEmpty()) throw new GradleException('Engine dependencies cross the boundary:\n' + violations.join('\n'))
+}
+
+[
+    verifyCompiledArchitecture: [sourceSets.main],
+    verifyCompiledTestArchitecture: [sourceSets.testFixtures, sourceSets.test]
+].each { taskName, sources ->
+    tasks.register(taskName) {
+        dependsOn sources.collect { tasks.named(it.classesTaskName) }
+        inputs.files(toolchain.map { home -> ['bin/jdeps', 'bin/jdeps.exe', 'lib/modules', 'release'].collect { home.file(it) } })
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.file(buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+        sources.each { source ->
+            inputs.files(source.output.classesDirs).withPathSensitivity(PathSensitivity.RELATIVE)
+            inputs.files(source.compileClasspath).withNormalizer(ClasspathNormalizer)
+        }
+        def success = layout.buildDirectory.file("verification/${taskName}.ok")
+        outputs.file(success)
+        doLast {
+            def marker = success.get().asFile
+            delete marker
+            sources.each { verifyArchitecture(it) }
+            marker.parentFile.mkdirs()
+            marker.text = 'OK\n'
+        }
+    }
+}
+
+check.dependsOn tasks.named('verifyCompiledArchitecture'), tasks.named('verifyCompiledTestArchitecture')

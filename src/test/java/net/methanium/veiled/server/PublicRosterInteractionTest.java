@@ -1,22 +1,25 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.content.*;
+import net.methanium.veiled.game.session.state.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import net.methanium.veiled.config.GameConfigs;
-import net.methanium.veiled.game.ContentCatalog;
-import net.methanium.veiled.game.MatchParameters;
-import net.methanium.veiled.game.core.CoreContent;
-import net.methanium.veiled.game.role.RoleRoster;
-import net.methanium.veiled.game.role.RosterConfiguration;
-import net.methanium.veiled.game.role.RosterCounts;
-import net.methanium.veiled.game.role.RosterPlanner;
-import net.methanium.veiled.game.role.synergy.RoleSynergyQueries;
-import net.methanium.veiled.game.role.synergy.RoleSynergyValidator;
-import net.methanium.veiled.network.view.PublicRoleRuleView;
-import net.methanium.veiled.network.view.PublicRuleArgumentView;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.game.content.ContentCatalog;
+import net.methanium.veiled.game.session.state.MatchParameters;
+import net.methanium.veiled.game.content.core.CoreContent;
+import net.methanium.veiled.game.content.role.roster.model.RoleRoster;
+import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
+import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
+import net.methanium.veiled.game.content.role.roster.search.RosterPlanner;
+import net.methanium.veiled.game.content.role.synergy.RoleSynergyQueries;
+import net.methanium.veiled.game.content.role.synergy.RoleSynergyValidator;
+import net.methanium.veiled.network.view.reference.PublicRoleRuleView;
+import net.methanium.veiled.network.view.reference.PublicRuleArgumentView;
 import org.junit.jupiter.api.Test;
 
 class PublicRosterInteractionTest {

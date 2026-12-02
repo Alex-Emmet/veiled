@@ -11,7 +11,8 @@
 	"icon": "assets/veiled/icon.png",
 	"environment": "*",
 	"mixins": [
-		"veiled.mixins.json"
+		"veiled.mixins.json",
+		"veiled.itemphysic.mixins.json"
 	],
 	"entrypoints": {
 		"main": [
@@ -21,7 +22,7 @@
 			"net.methanium.veiled.client.VeiledClient"
 		],
 		"voicechat": [
-			"net.methanium.veiled.voice.VeiledVoicechatPlugin"
+			"net.methanium.veiled.infrastructure.voice.VeiledVoicechatPlugin"
 		]
 	},
 	"depends": {
@@ -30,6 +31,7 @@
 		"java": ">=25",
 		"fabric-api": "*",
 		"player_animation_library": ">=1.2.7",
-		"voicechat_api": ">=2.6.24"
+		"voicechat_api": ">=2.6.24",
+		"voicechat": ">=2.6.24"
 	}
 }

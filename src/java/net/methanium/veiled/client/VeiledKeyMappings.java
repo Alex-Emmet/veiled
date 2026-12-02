@@ -1,16 +1,19 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.cartography.*;
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
 import com.mojang.blaze3d.platform.InputConstants;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.game.meeting.HandState;
-import net.methanium.veiled.network.payload.ToggleHandPayload;
-import net.methanium.veiled.client.screen.BookAndLetterScreen;
+import net.methanium.veiled.game.mechanics.meeting.HandState;
+import net.methanium.veiled.spatial.SpatialContextKind;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
@@ -24,7 +27,7 @@ public final class VeiledKeyMappings {
             Veiled.id("gameplay")
         );
 
-    private static final KeyMapping
+    public static final KeyMapping
     TOGGLE_HAND =
         KeyMappingHelper.registerKeyMapping(
             new KeyMapping(
@@ -67,37 +70,65 @@ public final class VeiledKeyMappings {
         new KeyMapping("key.veiled.open_map_editor", InputConstants.Type.KEYBOARD,
             InputConstants.UNKNOWN.getValue(), CATEGORY));
 
+    public static final KeyMapping OPEN_MAP = KeyMappingHelper.registerKeyMapping(
+        new KeyMapping("key.veiled.open_map", InputConstants.Type.KEYBOARD, InputConstants.KEY_G, CATEGORY));
+
     public static final KeyMapping OPEN_ERRORS = KeyMappingHelper.registerKeyMapping(
         new KeyMapping("key.veiled.open_errors", InputConstants.Type.KEYBOARD, InputConstants.KEY_J, CATEGORY));
 
+    public static final KeyMapping OPEN_SHOP = KeyMappingHelper.registerKeyMapping(
+        new KeyMapping("key.veiled.open_shop", InputConstants.Type.KEYBOARD, InputConstants.KEY_B, CATEGORY));
+
     public static void onScreenKeyPressed(Minecraft client, KeyEvent event) {
-        if (TOGGLE_HAND.matches(event)) {
+        onScreenAction(client, mapping -> mapping.matches(event));
+    }
+
+    public static boolean onScreenMousePressed(Minecraft client, net.minecraft.client.input.MouseButtonEvent event) {
+        return onScreenAction(client, mapping -> mapping.matchesMouse(event));
+    }
+
+    public static boolean isGameplayShortcut(net.minecraft.client.input.MouseButtonEvent event) {
+        return TOGGLE_HAND.matchesMouse(event) || NOMINATE.matchesMouse(event) || OPEN_BOOK_AND_LETTER.matchesMouse(event);
+    }
+
+    public static boolean isHandGestureShortcut(net.minecraft.client.input.MouseButtonEvent event) {
+        return TOGGLE_HAND.matchesMouse(event) || NOMINATE.matchesMouse(event);
+    }
+
+    public static boolean isGameplayShortcut(KeyEvent event) {
+        return TOGGLE_HAND.matches(event) || NOMINATE.matches(event);
+    }
+
+    private static boolean onScreenAction(Minecraft client, java.util.function.Predicate<KeyMapping> matches) {
+        if (net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()) return false;
+        boolean handled = false;
+        if (matches.test(TOGGLE_HAND)) {
             toggleHand(client);
+            handled = true;
         }
-        if (NOMINATE.matches(event)) {
+        if (matches.test(NOMINATE)) {
             nominate(client);
+            handled = true;
         }
+        return handled;
     }
 
     private static void toggleHand(Minecraft client) {
         if (ClientAudienceState.observing()) return;
         if (client.player != null) {
-            ClientPlayNetworking.send(new ToggleHandPayload());
+            VeiledClientActions.toggleHand(HandState.UP);
         }
     }
 
     private static void nominate(Minecraft client) {
         if (ClientAudienceState.observing()) return;
         if (client.player == null) return;
-        if (ClientMapEditorState.view() != null) {
-            ClientMapEditorState.togglePointing();
-            return;
-        }
-        ClientPlayNetworking.send(new ToggleHandPayload(HandState.POINTING));
+        VeiledClientActions.toggleHand(HandState.POINTING);
     }
 
     public static void register() {
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+            if (MapEditorTools.resolveMapConflict()) { KeyMapping.resetMapping(); client.options.save(); }
             if (!FabricLoader.getInstance().isModLoaded("voicechat")) return;
             boolean changed = false;
             // Wait until all mods and saved keybindings have loaded before resolving conflicts.
@@ -117,10 +148,16 @@ public final class VeiledKeyMappings {
         ClientTickEvents
             .END_CLIENT_TICK
             .register(client -> {
+                net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer.trimTextures();
                 while (OPEN_ERRORS.consumeClick()) {
                     if (client.player != null && client.gui.screen() == null
                             && net.methanium.veiled.client.hud.ClientUiState.errorCount() > 0)
                         client.gui.setScreen(new net.methanium.veiled.client.screen.VeiledErrorScreen(null));
+                }
+                while (OPEN_SHOP.consumeClick()) {
+                    if (client.player == null || !ClientGameState.inGame() || client.gui.screen() != null) continue;
+                    net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("shop", ClientShopState.view() != null);
+                    client.gui.setScreen(new net.methanium.veiled.client.screen.ShopScreen());
                 }
                 while (TOGGLE_HAND
                         .consumeClick()) {
@@ -128,10 +165,18 @@ public final class VeiledKeyMappings {
                     if (client.gui.screen() == null) toggleHand(client);
                 }
                 while (OPEN_BOOK_AND_LETTER.consumeClick()) {
-                    // Only open from gameplay so another GUI is never replaced.
-                    if (client.player != null && client.gui.screen() == null) {
-                        client.gui.setScreen(ClientAudienceState.observing()
-                            ? new net.methanium.veiled.client.screen.ObserverScreen() : new BookAndLetterScreen(client.player));
+                    if (net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()) continue;
+                    if (client.player == null || client.gui.screen() != null) continue;
+                    if (ClientAudienceState.observing()) {
+                        if (ClientAudienceState.inObservedMatch())
+                            client.gui.setScreen(new net.methanium.veiled.client.observer.ObserverBookScreen(null,
+                                ClientAudienceState.matchId()));
+                    } else if (!ClientGameState.inGame()) {
+                        net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("book", ClientBookReferenceState.view() != null);
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.book.workspace.BookAndLetterScreen<>(client.player.containerMenu, client.player));
+                    } else {
+                        net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("book", ClientBookReferenceState.viewForMatch(ClientGameState.view().matchId()) != null);
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.book.workspace.BookAndLetterScreen<>(client.player.containerMenu, client.player));
                     }
                 }
                 while (NOMINATE.consumeClick()) {
@@ -139,7 +184,24 @@ public final class VeiledKeyMappings {
                 }
                 while (OPEN_MAP_EDITOR.consumeClick()) {
                     if (client.player != null && ClientMapEditorState.view() != null && client.gui.screen() == null) {
-                        client.gui.setScreen(ClientMapEditorState.panel());
+                        client.gui.setScreen(ClientMapEditorState.capturedRegionId() == null ? ClientMapEditorState.panel()
+                            : ClientMapEditorState.cartographyPanel(null));
+                    }
+                }
+                while (OPEN_MAP.consumeClick()) {
+                    if (net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()) continue;
+                    if (client.player == null || client.gui.screen() != null) continue;
+                    var spatial = ClientSpatialState.context();
+                    boolean publicLobby = spatial != null && spatial.kind() == SpatialContextKind.PUBLIC_LOBBY;
+                    boolean viewable = client.level != null && ClientCartographyState.viewable(client.level.dimension().identifier().toString());
+                    if (ClientMapEditorState.view() != null) {
+                        client.gui.setScreen(ClientMapEditorState.cartographyPanel(null));
+                    } else if (viewable && (publicLobby || ClientGameState.inGame())) {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.cartography.viewer.MapViewerScreen());
+                    } else if (!ClientGameState.inGame()) {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen(null));
+                    } else {
+                        client.gui.setScreen(new net.methanium.veiled.client.screen.cartography.viewer.MapLoadingScreen());
                     }
                 }
             });

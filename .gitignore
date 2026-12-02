@@ -66,6 +66,7 @@ replay_*.log
 /world/
 /world_nether/
 /world_the_end/
+*options.txt
 
 # Veiled runtime data
 /config/veiled/logs/
@@ -76,3 +77,7 @@ replay_*.log
 /veiled-worlds/runtime/
 /veiled-worlds/gametest/
 /veiled-worlds/acoustics/
+/media/panoramas/
+/media/panorama-uploads/
+/veiled-hosting/panorama-cache/
+/services/gradle/verification-metadata.xml

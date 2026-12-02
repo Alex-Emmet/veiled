@@ -1,0 +1,40 @@
+// Apply with --init-script scripts/roster-benchmark.gradle.
+allprojects {
+    afterEvaluate {
+        def baselineRef = providers.gradleProperty('rosterBaselineRef')
+        def generated = layout.buildDirectory.dir('generated/roster-benchmark')
+        def baseline = tasks.register('generateRosterBenchmarkBaseline') {
+            outputs.upToDateWhen { false }
+            doLast {
+                if (!baselineRef.isPresent()) return
+                def source = providers.exec {
+                    commandLine 'git', 'show', "${baselineRef.get()}:src/java/net/methanium/veiled/game/content/role/RosterPlanner.java"
+                }.standardOutput.asText.get()
+                def target = generated.get().file('BaselineRosterPlanner.java').asFile
+                target.parentFile.mkdirs()
+                target.text = source.replaceAll(/\bRosterPlanner\b/, 'BaselineRosterPlanner')
+                    .replace('package net.methanium.veiled.game.content.role;', '''package net.methanium.veiled.game.content.role.roster.search;
+import net.methanium.veiled.game.content.role.definition.*;
+import net.methanium.veiled.game.content.role.setup.*;
+import net.methanium.veiled.game.content.role.roster.model.*;
+import net.methanium.veiled.game.content.role.roster.calibration.*;''')
+            }
+        }
+        def compile = tasks.register('compileRosterBenchmark', JavaCompile) {
+            dependsOn 'classes', baseline
+            source file('scripts/RosterBenchmark.java')
+            if (baselineRef.isPresent()) source generated
+            classpath = sourceSets.main.runtimeClasspath
+            destinationDirectory = layout.buildDirectory.dir('classes/roster-benchmark')
+            options.release = 25
+        }
+        tasks.register('benchmarkRoster', JavaExec) {
+            dependsOn compile
+            classpath = files(compile.flatMap { it.destinationDirectory }) + sourceSets.main.runtimeClasspath
+            mainClass = 'RosterBenchmark'
+            maxHeapSize = '2G'
+            args layout.buildDirectory.file('reports/roster-benchmark.csv').get().asFile.absolutePath
+            if (baselineRef.isPresent()) args 'net.methanium.veiled.game.content.role.roster.search.BaselineRosterPlanner'
+        }
+    }
+}

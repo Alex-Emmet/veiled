@@ -7,10 +7,10 @@ import net.minecraft.locale.Language;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.util.FormattedCharSequence;
 
-final class LetterTranslations implements AutoCloseable {
+public final class LetterTranslations implements AutoCloseable {
     private final Language previous = Language.getInstance();
 
-    LetterTranslations(String locale) throws IOException {
+    public LetterTranslations(String locale) throws IOException {
         var translations = new HashMap<String, String>();
         try (var stream = getClass().getResourceAsStream("/assets/veiled/lang/" + locale + ".json")) {
             if (stream == null) throw new IOException("Missing letter translations");

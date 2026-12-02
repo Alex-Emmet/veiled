@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "rendererAbi": 4,
+  "booleanDefaults": {
+    "VEILED_LPV": false,
+    "VEILED_DIRECT_BLOCK_LIGHTS": false,
+    "VEILED_ACTOR_SHADOWS": false,
+    "VEILED_VARIABLE_PENUMBRA": false,
+    "VEILED_COLORED_CELESTIAL_SHADOWS": false,
+    "VEILED_TAA": false,
+    "VEILED_FILTERED_BLOOM": false,
+    "VEILED_LAYERED_ATMOSPHERE": false,
+    "VEILED_ROUND_SUN": false,
+    "VEILED_ROUND_MOON": false,
+    "VEILED_REFLECTIONS": false
+  },
+  "profiles": {
+    "BASE": {},
+    "COMPATIBILITY": { "VEILED_LPV": true },
+    "VEILED_MAP": {
+      "VEILED_LPV": true,
+      "VEILED_TAA": true,
+      "VEILED_FILTERED_BLOOM": true,
+      "VEILED_ROUND_SUN": true,
+      "VEILED_ROUND_MOON": true
+    }
+  },
+  "volumeSizes": [32, 48, 64],
+  "shadowFilterQualities": [0, 1, 2],
+  "reflectionDepth": { "value": 1, "allowed": [0, 1, 2, 3, 4] },
+  "reflectionWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },
+  "actorShadowWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },
+  "sourceBinSize": 8
+}

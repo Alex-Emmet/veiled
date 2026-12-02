@@ -2,9 +2,9 @@ package net.methanium.veiled.client.navigation;
 
 import java.util.HashMap;
 import java.util.Map;
-import net.methanium.veiled.navigation.NavigationAccessSnapshot;
-import net.methanium.veiled.navigation.NavigationBlockPolicy;
-import net.methanium.veiled.navigation.NavigationGraph;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBlockPolicy;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.minecraft.core.BlockPos;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.block.DoorBlock;
@@ -15,22 +15,28 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 final class ClientNavigationShortcutValidator {
     private final ClientLevel level;
+    private final net.methanium.veiled.position.boundary.CompiledMovementPlan boundary;
     private final Map<Long, Integer> portalIds = new HashMap<>();
     private final NavigationAccessSnapshot access;
 
-    ClientNavigationShortcutValidator(ClientLevel level, NavigationGraph graph, NavigationAccessSnapshot access) {
+    ClientNavigationShortcutValidator(ClientLevel level, NavigationGraph graph, NavigationAccessSnapshot access,
+            net.methanium.veiled.position.boundary.CompiledMovementPlan boundary) {
         this.level = level;
+        this.boundary = boundary;
         this.access = access;
         for (int i = 0; i < graph.portals().size(); i++) portalIds.put(graph.portals().get(i).asLong(), i);
     }
 
     boolean canWalk(Vec3 from, Vec3 to) {
         if (Math.abs(from.y - to.y) > .02 || from.distanceToSqr(to) > 64 || !access.permitted()) return false;
+        if (!net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance.allows(
+                boundary, from, java.util.List.of(to))) return false;
         int steps = Math.max(1, (int) Math.ceil(from.distanceTo(to) / .25));
         for (int i = 0; i <= steps; i++) {
             Vec3 feet = from.lerp(to, i / (double) steps);
-            if (!level.isOutsideBuildHeight(BlockPos.containing(feet.x, feet.y, feet.z))
-                    && !level.getWorldBorder().isWithinBounds(BlockPos.containing(feet.x, feet.y, feet.z))
+            var position = BlockPos.containing(feet.x, feet.y, feet.z);
+            if (!level.isOutsideBuildHeight(position)
+                    && level.getWorldBorder().isWithinBounds(position)
                     && bodyClear(feet) && supported(feet)) continue;
             return false;
         }

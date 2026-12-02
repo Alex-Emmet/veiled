@@ -1,13 +1,19 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.client.session.*;
+
+import net.methanium.veiled.server.presentation.*;
+
+import net.methanium.veiled.server.match.*;
+
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.map.PositionRegion;
-import net.methanium.veiled.map.RuntimeMap;
-import net.methanium.veiled.server.audience.ObserverMode;
+import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.core.BlockPos;
 
@@ -17,7 +23,8 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
         var match = new ObserverTestMatch[1];
         var owned = new RuntimeMap[1];
         UUID[] id = new UUID[1];
-        try (var world = context.worldBuilder().createServer()) {
+        UUID[] recapMatch = new UUID[1];
+        try (var world = context.worldBuilder().createServer(net.methanium.veiled.TestServerProperties.ephemeralPort())) {
             try {
                 try (var connection = world.connect()) {
                     context.waitFor(client -> client.player != null && client.gui.screen() == null);
@@ -30,7 +37,7 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         level.setBlock(new BlockPos(0, 79, 0), Blocks.STONE.defaultBlockState(), 2);
                         var spawn = new PositionRegion(.5, 80, .5, 0, 0, 1);
                         match[0] = new ObserverTestMatch(manager, level, spawn, List.of(UUID.randomUUID()), owned[0]);
-                        manager.observe(server.getPlayerList().getPlayer(id[0]), ObserverMode.NORMAL);
+                        manager.observerLifecycle().observe(server.getPlayerList().getPlayer(id[0]), ObserverMode.NORMAL);
                     });
                     context.waitFor(client -> ClientAudienceState.inObservedMatch() && ClientAudienceState.view() != null);
                 }
@@ -48,25 +55,82 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                     world.runOnServer(server -> {
                         var manager = ServerRuntime.get(server);
                         var player = server.getPlayerList().getPlayer(id[0]);
-                        if (!player.level().dimension().equals(manager.lobbyDimension()) || match[0].session.findPlayer(id[0]) != null)
+                        if (!player.level().dimension().equals(manager.lobbyAccess().lobbyDimension()) || match[0].session.findPlayer(id[0]) != null)
                             throw new AssertionError("Reconnecting observer must remain a nonparticipant in the lobby");
-                        manager.observe(player, ObserverMode.NORMAL);
+                        manager.observerLifecycle().observe(player, ObserverMode.NORMAL);
+                        recapMatch[0] = match[0].session.matchId().value();
                     });
                     context.waitFor(client -> ClientAudienceState.inObservedMatch());
                     world.runOnServer(server -> {
                         var manager = ServerRuntime.get(server);
-                        manager.finishSession(match[0].session);
+                        manager.shutdown.faultInjector = stage -> {
+                            if (stage == MatchShutdownStage.OBSERVER_EVACUATION) throw new IllegalStateException("Injected evacuation failure");
+                        };
+                        if (!manager.shutdownCoordinator().stopGame()) throw new AssertionError("Termination request was rejected");
+                        manager.shutdown.tickTermination(server.getTickCount());
+                        if (manager.shutdown.finishRetryFailures == 0) throw new AssertionError("Evacuation fault was not exercised");
+                        if (manager.session() != match[0].session || server.getLevel(owned[0].level().dimension()) == null)
+                            throw new AssertionError("Failed evacuation lost runtime ownership");
+                        if (!manager.observers().observing(id[0])) throw new AssertionError("Injected evacuation unexpectedly completed");
+                        manager.shutdown.finishRetryNotBeforeTick = Long.MAX_VALUE;
+                    });
+                    context.waitFor(client -> {
+                        var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.latest();
+                        return entry != null && entry.header.key().matchId().equals(recapMatch[0]) && entry.recap != null;
+                    });
+                    context.runOnClient(client -> {
+                        if (client.gui.screen() instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen)
+                            throw new AssertionError("Recap opened before observer evacuation and runtime release");
+                    });
+                    var failedOperationalSend = new java.util.concurrent.atomic.AtomicBoolean();
+                    var savedSender = world.computeOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
+                        manager.shutdown.faultInjector = stage -> {};
+                        manager.shutdown.finishRetryNotBeforeTick = 0;
+                        var sender = manager.packetSender.get();
+                        try {
+                            var access = GameManager.class.getDeclaredField("lobbySetupAccess");
+                            access.setAccessible(true);
+                            var publisher = access.get(manager);
+                            var deliveries = LobbySetupAccessPublisher.class.getDeclaredField("lobbySetupAccess");
+                            deliveries.setAccessible(true);
+                            ((java.util.Map<?, ?>) deliveries.get(publisher)).clear();
+                        } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
+                        manager.packetSender.set((recipient, payload) -> {
+                            if (payload instanceof net.methanium.veiled.network.payload.setup.room.LobbySetupAccessPayload) {
+                                failedOperationalSend.set(true);
+                                throw new IllegalStateException("Injected operational failure");
+                            }
+                            sender.send(recipient, payload);
+                        });
+                        return sender;
+                    });
+                    try {
+                        world.waitFor(server -> ServerRuntime.get(server).session() == null);
+                    } finally {
+                        world.runOnServer(server -> ServerRuntime.get(server).packetSender.set(savedSender));
+                    }
+                    world.runOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
+                        if (!failedOperationalSend.get()) throw new AssertionError("Operational failure was not exercised");
+                        if (manager.session() != null) throw new AssertionError("Operational failure prevented termination recovery");
                         if (server.getLevel(owned[0].level().dimension()) != null) throw new AssertionError("Observer prevented runtime release");
                         if (manager.observers().observing(id[0])) throw new AssertionError("Runtime release retained audience membership");
-                        if (!server.getPlayerList().getPlayer(id[0]).level().dimension().equals(manager.lobbyDimension()))
+                        if (!server.getPlayerList().getPlayer(id[0]).level().dimension().equals(manager.lobbyAccess().lobbyDimension()))
                             throw new AssertionError("Observer was not evacuated before release");
                         owned[0] = null;
                         match[0] = null;
                     });
                     context.waitFor(client -> !ClientAudienceState.observing());
+                    context.waitFor(client -> client.gui.screen() instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen);
+                    context.runOnClient(client -> {
+                        var screen = (net.methanium.veiled.client.screen.recap.MatchRecapScreen) client.gui.screen();
+                        if (!screen.key().matchId().equals(recapMatch[0])) throw new AssertionError("Return opened the wrong recap");
+                    });
                 }
             } finally {
                 world.runOnServer(server -> {
+                    ServerRuntime.get(server).shutdown.faultInjector = stage -> {};
                     if (match[0] != null) match[0].close();
                     if (owned[0] != null) ServerRuntime.get(server).worldHost.release(owned[0]);
                 });

@@ -1,0 +1,76 @@
+import java.nio.file.Files
+import java.nio.file.LinkOption
+
+def qualityClasses = layout.buildDirectory.dir('quality-audit/classes')
+def qualityReports = layout.buildDirectory.dir('reports/quality')
+def qualityBaseline = layout.projectDirectory.file('gradle/quality-baseline.tsv')
+def exclusionsFile = layout.projectDirectory.file('gradle/quality-inventory-exclusions.txt')
+def projectRoot = layout.projectDirectory.asFile
+
+def sourceInventory = providers.provider {
+    def exclusions = exclusionsFile.asFile.readLines('UTF-8') as Set
+    def entries = new TreeMap<String, String>()
+    def visit
+    visit = { File directory, String prefix ->
+        directory.eachFile { entry ->
+            def relative = prefix + entry.name
+            if (exclusions.contains(relative)) return
+
+            if (Files.isDirectory(entry.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                entries[relative] = 'directory'
+                visit(entry, relative + '/')
+            } else {
+                entries[relative] = Files.isRegularFile(entry.toPath(), LinkOption.NOFOLLOW_LINKS) ? 'file' : 'unsupported'
+            }
+        }
+    }
+    visit(projectRoot, '')
+    entries
+}
+
+tasks.register('compileQualityAudit', JavaCompile) {
+    source = fileTree('scripts/quality') { include '**/*.java' }
+    classpath = files()
+    destinationDirectory = qualityClasses
+    options.release = 25
+}
+
+tasks.register('verifyQualityAudit', JavaExec) {
+    group = 'verification'
+    dependsOn 'compileQualityAudit'
+    classpath = files(qualityClasses)
+    mainClass = 'quality.QualityAuditChecks'
+    inputs.file(exclusionsFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    args layout.buildDirectory.dir('quality-audit/fixtures').get().asFile.absolutePath, exclusionsFile.asFile.absolutePath
+    def success = layout.buildDirectory.file('verification/quality-audit.ok')
+    outputs.file(success)
+    doFirst { delete success.get().asFile }
+    doLast {
+        def marker = success.get().asFile
+        marker.parentFile.mkdirs()
+        marker.text = 'OK\n'
+    }
+}
+
+tasks.register('verifySourceSizes', JavaExec) {
+    group = 'verification'
+    description = 'Checks absolute source/folder limits and exact three-line repetition.'
+    dependsOn 'verifyQualityAudit'
+    classpath = files(qualityClasses)
+    mainClass = 'quality.QualityAudit'
+    inputs.property('sourceInventory', sourceInventory)
+    inputs.files(sourceInventory.map { entries ->
+        entries.findAll { path, type -> type == 'file' && path.endsWith('.java') }.keySet()
+            .collect { new File(projectRoot, it) }
+    }).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(qualityBaseline, exclusionsFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(qualityReports)
+    def success = qualityReports.map { it.file('validation.ok') }
+    args '--root', projectRoot.absolutePath,
+         '--out', qualityReports.get().asFile.absolutePath,
+         '--baseline', qualityBaseline.asFile.absolutePath,
+         '--exclusions', exclusionsFile.asFile.absolutePath,
+         '--strict-sizes'
+    doFirst { delete success.get().asFile }
+    doLast { success.get().asFile.text = 'OK\n' }
+}

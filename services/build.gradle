@@ -1,0 +1,34 @@
+def projectMetadata = new Properties()
+file('../gradle.properties').withInputStream { projectMetadata.load(it) }
+
+allprojects {
+    group = projectMetadata.getProperty('group')
+    version = projectMetadata.getProperty('version')
+}
+
+subprojects {
+    layout.buildDirectory = rootProject.layout.projectDirectory.dir("build/${name}")
+}
+
+project(':h2') {
+    ext.h2Commit = projectMetadata.getProperty('h2Commit')
+    ext.h2UpstreamVersion = projectMetadata.getProperty('h2UpstreamVersion')
+}
+
+tasks.register('checkHostingBoundary') {
+    def sources = fileTree('../shared-hosting/src') { include '**/*.java' }
+    inputs.files(sources, buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    def success = layout.buildDirectory.file('verification/hosting-boundary.ok')
+    outputs.file(success)
+    doLast {
+        def marker = success.get().asFile
+        delete marker
+        sources.each { source ->
+            if (source.text =~ /(?m)^\s*import\s+(?:static\s+)?(?:net\.minecraft\.|net\.fabricmc\.)/) {
+                throw new GradleException("shared-hosting must not import Minecraft or Fabric: ${source.name}")
+            }
+        }
+        marker.parentFile.mkdirs()
+        marker.text = 'OK\n'
+    }
+}

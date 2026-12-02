@@ -1,6 +1,22 @@
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+
+import net.fabricmc.loom.configuration.processors.JarProcessor
+import net.fabricmc.loom.util.ZipReprocessorUtil
+import net.methanium.veiled.gradle.UnlinkJarBeforeWriting
+
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 	id 'maven-publish'
+}
+
+subprojects {
+	plugins.withId('java-library') {
+		tasks.named('jar', Jar).configure {
+			doFirst(new UnlinkJarBeforeWriting())
+		}
+	}
 }
 
 repositories {
@@ -20,8 +36,21 @@ repositories {
 	}
 }
 
+dependencyLocking {
+	lockAllConfigurations()
+}
+
+configurations.configureEach {
+	resolutionStrategy.dependencySubstitution {
+		substitute module("com.h2database:h2:veiled-${h2Commit}") using project(':h2')
+	}
+}
+
 loom {
 	splitEnvironmentSourceSets()
+
+	// Loom runs legacy processors after its built-in transformations.
+	addJarProcessor(new VeiledMinecraftJarNormalization())
 
 	mods {
 		"veiled" {
@@ -31,15 +60,30 @@ loom {
 	}
 }
 
+class VeiledMinecraftJarNormalization implements JarProcessor {
+	@Override
+	String getId() {
+		return "veiled-minecraft-zip-v1"
+	}
+
+	@Override
+	void setup() {}
+
+	@Override
+	void process(File jar) {
+		ZipReprocessorUtil.reprocessZip(jar.toPath(), true, false, ZipEntryCompression.STORED)
+	}
+}
+
 fabricApi {
 	configureTests {
 		createSourceSet = true
 		modId = "veiled-gametest"
 		enableGameTests = true
 		enableClientGameTests = true
-		clearRunDirectory = true
+		// Each GameTest task prepares its own directory. Loom's cleanup targets the client directory.
+		clearRunDirectory = false
 		username = "VeiledTest"
-		eula = true
 	}
 }
 
@@ -68,14 +112,44 @@ sourceSets {
 sourceSets.test.compileClasspath += sourceSets.client.output
 sourceSets.test.runtimeClasspath += sourceSets.client.output
 
+processResources {
+	filesMatching("veiled-persistence/h2-version.txt") {
+		expand(h2Version: h2UpstreamVersion.replace("-SNAPSHOT", "_veiled-${h2Commit}-SNAPSHOT"))
+	}
+}
+
 processGametestResources {
+    def focusedClientTests = providers.gradleProperty("clientGameTestClasses").orElse("")
+    inputs.property "clientGameTestClasses", focusedClientTests
 	from("docs") {
 		include "command-examples.json"
 		into "veiled-docs"
 	}
+    doLast {
+        if (focusedClientTests.get().isBlank()) return
+        def metadata = new File(destinationDir, "fabric.mod.json")
+        def json = new groovy.json.JsonSlurper().parse(metadata)
+        def requested = focusedClientTests.get().split(",").toList()
+        def available = json.entrypoints["fabric-client-gametest"]
+        if (!available.containsAll(requested)) throw new GradleException("Unknown client GameTest class")
+        json.entrypoints["fabric-client-gametest"] = available.findAll { requested.contains(it) }
+        metadata.text = groovy.json.JsonOutput.toJson(json)
+    }
 }
 
 dependencies {
+    implementation project(':engine')
+    include project(':engine')
+	implementation project(':shared-hosting')
+	include project(':shared-hosting')
+	implementation project(':telemetry')
+	include project(':telemetry')
+	if (providers.gradleProperty("withItemPhysic").isPresent()) {
+		runtimeOnly files(
+			"mods/CreativeCore_FABRIC_v2.14.24_mc26.3.jar",
+			"mods/ItemPhysic_FABRIC_v1.8.18_mc26.3.jar"
+		)
+	}
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
@@ -86,41 +160,113 @@ dependencies {
 	implementation "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
 	runtimeOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
 	runtimeOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}:fabric-stub"
-	clientRuntimeOnly "maven.modrinth:sound-physics-remastered:${project.sound_physics_version}"
+	clientCompileOnly "maven.modrinth:simple-voice-chat:fabric-${project.voicechat_version}"
+	clientRuntimeOnly "maven.modrinth:sodium:${project.sodium_version}"
+	clientCompileOnly "maven.modrinth:iris:${project.iris_version}"
+	clientRuntimeOnly "maven.modrinth:iris:${project.iris_version}"
 	// Minecraft supplies jDRPC's Gson, SLF4J API, and Commons Lang runtime dependencies.
 	clientImplementation("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
 	include("com.github.CrashSystemZ:jDRPC:v1.0.0") { transitive = false }
+	// Loom does not recursively package the telemetry module's SDK dependency.
+	include("io.sentry:sentry:${project.sentry_version}") { transitive = false }
+
+	def h2 = "com.h2database:h2:veiled-${h2Commit}"
+	implementation(h2)
+	include(h2)
 
 	testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
+	testImplementation(testFixtures(project(':engine')))
+	testImplementation("io.sentry:sentry:${project.sentry_version}") { transitive = false }
 }
 
-test {
+def testAuditedSources = files(['src/java', 'engine/src/main/java', 'shared-hosting/src/main/java'].collect { directory ->
+	fileTree(directory) { include '**/*.java' }
+})
+
+tasks.withType(Test).configureEach { Test testTask ->
 	useJUnitPlatform()
+	systemProperty "veiled.sourceRoot", rootProject.projectDir.absolutePath
+	environment "ALSOFT_DRIVERS", "null"
+	jvmArgumentProviders.add({ -> ["-Dveiled.test.runtimeClasspath=${testTask.classpath.asPath}"] } as org.gradle.process.CommandLineArgumentProvider)
+	// Tests use declared dependencies, not the developer's runtime mods directory.
+	systemProperty "fabric.modsFolder", layout.buildDirectory.dir("unit-test-mods").get().asFile.absolutePath
+
+	inputs.file('docs/settings-reference.md').withPropertyName('settingsReference')
+		.withPathSensitivity(PathSensitivity.RELATIVE)
+	inputs.files(files('src/resources/assets/veiled/lang/en_us.json', 'src/resources/assets/veiled/lang/de_de.json'))
+		.withPropertyName('sourceLocales').withPathSensitivity(PathSensitivity.RELATIVE)
+	inputs.files(testAuditedSources).withPropertyName('auditedSources')
+		.withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
-tasks.register("verifySourceSizes") {
-	group = "verification"
-	description = "Reports Java source files larger than 1.3% of total Java source lines."
-	doLast {
-		def sizes = fileTree("src").matching { include "**/*.java" }
-			.collectEntries { file -> [(file): file.readLines().size()] }
-		def total = sizes.values().sum()
-		def oversized = sizes.findAll { file, lines -> lines * 1000 > total * 13 }
-		if (!oversized.isEmpty()) {
-			logger.lifecycle("Java source files exceed 1.3% of ${total} lines:\n" +
-				oversized.collect { file, lines -> "${project.relativePath(file)}: ${lines} lines" }.join("\n"))
-		}
+tasks.register('fastTest', Test) {
+	group = 'verification'
+	description = 'Runs focused local tests; test remains complete.'
+	dependsOn tasks.named('testClasses')
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform {
+		excludeTags 'exhaustive', 'recovery-process', 'large-fixture'
 	}
 }
+
+apply from: file('gradle/test-execution.gradle')
+
+tasks.register('verifyPinnedPluginInput') {
+    def loomVersion = providers.gradleProperty('loom_version')
+    inputs.property('loomVersion', loomVersion)
+    doLast {
+        def version = loomVersion.get()
+        if (version.endsWith('-SNAPSHOT') || version.contains('+') || version.startsWith('latest.')) {
+            throw new GradleException('loom_version must identify the reviewed immutable artifact')
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'verifyPinnedPluginInput'
+}
+
+apply from: 'gradle/quality.gradle'
+apply from: 'gradle/asset-layout.gradle'
+
+def engineSources = fileTree('engine/src/main/java/net/methanium/veiled/game') { include '**/*.java' }
+def hostingSources = fileTree('shared-hosting/src/main/java') { include '**/*.java' }
 
 tasks.register("verifyEngineBoundary") {
 	group = "verification"
 	description = "Rejects Minecraft and Fabric dependencies in the authoritative rules engine."
+	inputs.files(engineSources, hostingSources, buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+	def success = layout.buildDirectory.file('verification/engine-boundary.ok')
+	outputs.file(success)
 	doLast {
-		def violations = fileTree("src/java/net/methanium/veiled/game").matching { include "**/*.java" }
-			.findAll { it.text =~ /net\.(minecraft|fabricmc)\./ }
+		def marker = success.get().asFile
+		delete marker
+		def violations = engineSources.findAll { it.text =~ /net\.(minecraft|fabricmc)\./ }
 		if (!violations.isEmpty()) throw new GradleException("Rules engine depends on Minecraft/Fabric:\n" +
 			violations.collect { project.relativePath(it) }.sort().join("\n"))
+		def sentry = files(engineSources, hostingSources).findAll { it.text =~ /import\s+io\.sentry\./ }
+		if (!sentry.isEmpty()) throw new GradleException('Sentry dependency crosses the domain boundary:\n' + sentry.collect { project.relativePath(it) }.sort().join('\n'))
+		marker.parentFile.mkdirs()
+		marker.text = 'OK\n'
+	}
+}
+
+tasks.register("verifyDomainInfrastructureBoundary") {
+	group = "verification"
+	description = "Rejects filesystem and image-processing implementations in the rules engine."
+	inputs.files(engineSources, buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+	def success = layout.buildDirectory.file('verification/domain-infrastructure-boundary.ok')
+	outputs.file(success)
+	doLast {
+		def marker = success.get().asFile
+		delete marker
+		def forbidden = [~/import\s+java\.awt\./, ~/import\s+javax\.imageio\./, ~/import\s+java\.nio\.file\./]
+		def violations = engineSources.findAll { file -> forbidden.any { pattern -> file.text =~ pattern } }
+		if (!violations.isEmpty()) throw new GradleException("Domain infrastructure violations:\n" +
+			violations.collect { project.relativePath(it) }.sort().join("\n"))
+		marker.parentFile.mkdirs()
+		marker.text = 'OK\n'
 	}
 }
 
@@ -129,13 +275,64 @@ tasks.register("generateConfigDocumentation", JavaExec) {
 	description = "Regenerates the settings reference from validated setting descriptors."
 	dependsOn "classes"
 	classpath = sourceSets.main.runtimeClasspath
-	mainClass = "net.methanium.veiled.config.ConfigDocumentation"
+	mainClass = "net.methanium.veiled.config.settings.ConfigDocumentation"
 	args layout.projectDirectory.file("docs/settings-reference.md").asFile.absolutePath
 }
 
+tasks.register("enrollPrimaryLobby", JavaExec) {
+	group = "administration"
+	description = "Enrolls one stopped Minecraft save for the primary public lobby."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOwnership"
+}
+
+tasks.register("primaryLobbyOffline", JavaExec) {
+	group = "administration"
+	description = "Inspects, verifies, decommissions, or restores terrain for a stopped primary lobby save."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyOfflineTool"
+}
+
+tasks.register("stagePathSource", JavaExec) {
+	group = "administration"
+	description = "Stages and verifies navigation source from a stopped server's legacy map directory."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.StagedPathSourceImport"
+}
+
+tasks.register("activatePathSource", JavaExec) {
+	group = "administration"
+	description = "Activates a verified legacy map generation for a stopped server."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.SourceGenerationActivation"
+}
+
+tasks.register("sourcePackage", JavaExec) {
+	group = "administration"
+	description = "Exports a pinned navigation source revision or imports a portable source package."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.PathSourcePackageTool"
+}
+
+tasks.register("prepareNativeMigration", JavaExec) {
+	group = "administration"
+	description = "Inspects, prepares, cancels, or activates an offline native source migration."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.infrastructure.persistence.h2.NativeMigrationPreparation"
+}
+
+tasks.register("importLegacyPhotographs", JavaExec) {
+	group = "administration"
+	description = "Imports a stopped server's legacy match JPEG files into the shared blob repository."
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = "net.methanium.veiled.server.photography.LegacyPhotographImport"
+}
+
 tasks.named("check") {
+	dependsOn ":engine:check"
 	dependsOn "verifySourceSizes"
 	dependsOn "verifyEngineBoundary"
+	dependsOn "verifyDomainInfrastructureBoundary"
 }
 
 tasks.register("verifyVeiled") {
@@ -145,22 +342,85 @@ tasks.register("verifyVeiled") {
 	dependsOn "runClientGameTest"
 }
 
+def telemetryProfile = providers.gradleProperty('telemetryProfile').orElse('development')
+def telemetryDsn = providers.gradleProperty('telemetryDsn').orElse(providers.environmentVariable('VEILED_GAME_SENTRY_DSN')).orElse('')
 processResources {
 	def version = project.version
-	inputs.property "version", version
+	def diagnosticsBuildId = providers.gradleProperty("diagnosticsBuildId").orElse("development").get()
+	def profile = telemetryProfile.get()
+	def endpoint = telemetryDsn.get().strip()
+	def telemetryValues = [version: version.toString(), diagnosticsBuildId: diagnosticsBuildId,
+		telemetryProfile: profile, telemetryDsn: endpoint,
+		telemetryEnvironment: profile == 'private-playtest' ? 'private-playtest' : 'development', telemetrySchema: '1']
+	inputs.properties(telemetryValues)
+	doFirst {
+		if (!(profile in ['development', 'private-playtest'])) throw new GradleException('Unknown telemetry profile')
+		if (!(version.toString() ==~ /[A-Za-z0-9._+-]+/) || !(diagnosticsBuildId ==~ /[A-Za-z0-9._+-]+/)) throw new GradleException('Invalid telemetry build metadata')
+		if (profile == 'private-playtest' && diagnosticsBuildId == 'development') throw new GradleException('Private telemetry requires diagnosticsBuildId')
+		if (profile == 'private-playtest' || !endpoint.isEmpty()) {
+			def uri
+			try { uri = new URI(endpoint) } catch (Exception ignored) { throw new GradleException('Invalid game telemetry DSN') }
+			if (uri.scheme != 'https' || !uri.host || !(uri.rawUserInfo ==~ /[A-Za-z0-9]+/) || !(uri.rawPath ==~ /\/(?:[A-Za-z0-9_-]+\/)*[0-9]+/) || uri.query != null || uri.fragment != null || (uri.port != -1 && (uri.port < 1 || uri.port > 65535)) || uri.rawAuthority.endsWith(':')) throw new GradleException('Expected a public HTTPS Sentry DSN')
+		}
+	}
 
 	filesMatching("fabric.mod.json") {
 		expand "version": version
 	}
+	filesMatching("veiled-diagnostics-build.properties") {
+		expand telemetryValues
+	}
+
 }
+
+apply from: 'gradle/host-provenance.gradle'
+
+tasks.register('verifyPrivatePlaytestArtifact') {
+	group = 'verification'
+	dependsOn tasks.named('jar')
+	doLast {
+		def metadata = zipTree(tasks.named('jar').get().archiveFile.get().asFile).matching { include 'veiled-diagnostics-build.properties' }.files
+		if (metadata.size() != 1) throw new GradleException('Expected one telemetry build resource')
+		def values = new Properties()
+		metadata.first().withInputStream { values.load(it) }
+		if (values.getProperty('profile') != 'private-playtest' || values.getProperty('environment') != 'private-playtest' || !values.getProperty('dsn') || values.getProperty('build') == 'development') throw new GradleException('Invalid packaged private telemetry metadata')
+	}
+}
+tasks.withType(PublishToMavenRepository).configureEach { dependsOn tasks.named('verifyPrivatePlaytestArtifact') }
 
 tasks.withType(JavaCompile).configureEach {
 	it.options.release = 25
 }
 
+apply from: 'gradle/shaderpack.gradle'
+
+def installVeiledShaderpack = tasks.register('installVeiledShaderpack', Copy) {
+	def runDirectory = loom.runs.named('client').get().runDirectory
+	def irisConfig = runDirectory.map { it.file('config/iris.properties').asFile.toPath() }
+
+	from tasks.named('veiledShaderpack')
+	into runDirectory.map { it.dir('shaderpacks') }
+	outputs.upToDateWhen { Files.exists(irisConfig.get()) }
+
+	doLast {
+		def config = irisConfig.get()
+		Files.createDirectories(config.parent)
+		try {
+			Files.writeString(config, "enableShaders=true\nshaderPack=${tasks.named('veiledShaderpack').get().archiveFileName.get()}\n",
+				StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+		} catch (FileAlreadyExistsException ignored) {
+			// Iris owns existing shader preferences.
+		}
+	}
+}
+
+tasks.named('runClient') {
+	dependsOn installVeiledShaderpack
+}
+
 // Development servers use the same required proximity-only configuration as deployment.
 tasks.withType(JavaExec).configureEach {
-	if (name.startsWith("run")) {
+	if (name.startsWith("run") && name != "runClientGameTest") {
 		doFirst {
 			def config = new File(workingDir, "config/voicechat/voicechat-server.properties")
 			config.parentFile.mkdirs()
@@ -173,17 +433,27 @@ tasks.withType(JavaExec).configureEach {
 }
 
 tasks.named("runClientGameTest", JavaExec) {
-	// UI integration tests need neither a physical audio device nor a voice connection.
+	// Hosted tests need the integrated voice listener, but no physical audio device.
 	environment "ALSOFT_DRIVERS", "null"
 	doFirst {
-		workingDir.mkdirs()
-		new File(workingDir, "eula.txt").text = "eula=true\n"
-		def config = new File(workingDir, "config/voicechat/voicechat-client.properties")
+		def directory = file(loom.runs.named("clientGameTest").get().runDir)
+		delete directory
+		directory.mkdirs()
+		new File(directory, "eula.txt").text = "eula=true\n"
+		def serverConfig = new File(directory, "config/voicechat/voicechat-server.properties")
+		serverConfig.parentFile.mkdirs()
+		def serverProperties = new Properties()
+		if (serverConfig.exists()) serverConfig.withInputStream { serverProperties.load(it) }
+		serverProperties.setProperty("enable_groups", "false")
+		serverProperties.setProperty("mtu_size", "1024")
+		serverProperties.setProperty("port", "-1")
+		serverConfig.withOutputStream { serverProperties.store(it, "Veiled hosted GameTest voice configuration") }
+		def config = new File(directory, "config/voicechat/voicechat-client.properties")
 		config.parentFile.mkdirs()
 		def properties = new Properties()
 		if (config.exists()) config.withInputStream { properties.load(it) }
 		properties.setProperty("disabled", "true")
-		properties.setProperty("run_local_server", "false")
+		properties.setProperty("run_local_server", "true")
 		properties.setProperty("onboarding_finished", "true")
 		config.withOutputStream { properties.store(it, "Veiled client GameTest voice configuration") }
 	}
@@ -195,26 +465,23 @@ if (providers.gradleProperty("recoveryCheckpoint").isPresent()) {
 	}
 }
 
-tasks.named("deleteGameTestRunDir") {
-	onlyIf { !providers.gradleProperty("recoveryCheckpoint").isPresent() }
-}
-
 tasks.named("runGameTest", JavaExec) {
-	if (providers.gradleProperty("recoveryCheckpoint").isPresent()) {
-		def checkpoint = providers.gradleProperty("recoveryCheckpoint").get()
-        if (!(checkpoint in ["TRANSACTION_PREPARED", "TEMPLATE_PUBLISHED", "ACOUSTICS_PUBLISHED", "NAVIGATION_PUBLISHED", "MAP_METADATA_COMMITTED", "TRANSACTION_REMOVED"]))
+	def directory = loom.runs.named("gameTest").get().runDirectory.get().asFile
+	def checkpoint = providers.gradleProperty("recoveryCheckpoint").getOrNull()
+	def phase = providers.gradleProperty("recoveryPhase").getOrElse("recover")
+	workingDir directory
+
+	if (checkpoint != null) {
+		if (!(checkpoint in ["TRANSACTION_PREPARED", "TEMPLATE_PUBLISHED", "ACOUSTICS_PUBLISHED", "NAVIGATION_PUBLISHED", "MAP_METADATA_COMMITTED", "TRANSACTION_REMOVED"]))
 			throw new GradleException("Unknown publication checkpoint: ${checkpoint}")
-		def phase = providers.gradleProperty("recoveryPhase").getOrElse("recover")
-		def directory = layout.buildDirectory.dir("recovery-restarts/${checkpoint}").get().asFile
-		workingDir directory
 		systemProperty "veiled.test.recoveryCheckpoint", checkpoint
 		systemProperty "veiled.test.recoveryPhase", phase
 		systemProperty "fabric-api.gametest.filter", "veiled-gametest:*publication_restart_game_tests*"
-		doFirst {
-			if (phase == "crash") project.delete(directory)
-			directory.mkdirs()
-			new File(directory, "eula.txt").text = "eula=true\n"
-		}
+	}
+	doFirst {
+		if (checkpoint == null || phase == "crash") delete directory
+		directory.mkdirs()
+		new File(directory, "eula.txt").text = "eula=true\n"
 	}
 }
 
@@ -244,3 +511,41 @@ publishing {
 		// retrieving dependencies.
 	}
 }
+
+
+tasks.register('verifyCompiledNetworkBoundary') {
+    group = 'verification'
+    description = 'Checks compiled wire models and codecs for application service dependencies.'
+    dependsOn tasks.named('classes')
+    def toolchain = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
+    inputs.files(toolchain.map { home -> ['bin/jdeps', 'bin/jdeps.exe', 'lib/modules', 'release'].collect { home.file(it) } })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(sourceSets.main.output.classesDirs).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(sourceSets.main.compileClasspath).withNormalizer(ClasspathNormalizer)
+    inputs.file(buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    def success = layout.buildDirectory.file('verification/compiled-network-boundary.ok')
+    outputs.file(success)
+    doLast {
+        def marker = success.get().asFile
+        delete marker
+        def result = providers.exec {
+            executable = toolchain.get().file('bin/jdeps').asFile
+            args '--multi-release', '25', '-verbose:class', '-filter:none', '--class-path', sourceSets.main.compileClasspath.asPath,
+                sourceSets.main.output.classesDirs.singleFile.absolutePath
+        }
+        def violations = result.standardOutput.asText.get().readLines().findAll { line ->
+            def edge = line =~ /^\s*(\S+)\s+->\s+(\S+)/
+            if (!edge.find()) return false
+            def origin = edge.group(1)
+            def target = edge.group(2)
+            if (!origin.startsWith('net.methanium.veiled.network.view.') &&
+                !origin.startsWith('net.methanium.veiled.network.codec.')) return false
+            return line.contains('not found') || target.startsWith('net.methanium.veiled.server.') ||
+                target.startsWith('net.methanium.veiled.client.') || target.startsWith('net.methanium.veiled.infrastructure.')
+        }
+        if (!violations.isEmpty()) throw new GradleException('Wire dependencies cross the boundary:\n' + violations.join('\n'))
+        marker.parentFile.mkdirs()
+        marker.text = 'OK\n'
+    }
+}
+check.dependsOn tasks.named('verifyCompiledNetworkBoundary')

@@ -1,11 +1,19 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.server.runtime.*;
+
+import net.methanium.veiled.map.authoring.MapDraft;
+import net.methanium.veiled.map.authoring.target.EditorTarget;
+import net.methanium.veiled.map.authoring.target.EditorTargetKind;
+import net.methanium.veiled.map.authoring.target.EditorTargets;
+import net.methanium.veiled.map.model.geometry.CircularPlayArea;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
 
-import net.methanium.veiled.server.VeiledOperationException;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
 
 class EditorTargetTest {
     @Test

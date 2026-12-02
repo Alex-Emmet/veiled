@@ -1,5 +1,7 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.session.*;
+
 import java.util.HashSet;
 import java.util.Set;
 
@@ -9,10 +11,17 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
+import net.methanium.veiled.client.screen.book.screen.BookSurface;
+import net.methanium.veiled.client.screen.inventory.VeiledScreen;
+import net.methanium.veiled.client.setup.ClientRoomState;
+import net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.client.input.KeyEvent;
 
 public final class VeiledMenuInput {
@@ -22,14 +31,48 @@ public final class VeiledMenuInput {
 
     public static void register() {
         ScreenEvents.BEFORE_INIT.register((client, screen, width, height) -> {
-            ScreenKeyboardEvents.beforeKeyPress(screen).register((ignored, event) -> {
-                if (!HELD_KEYS.add(InputConstants.getKey(event))) {
-                    return;
+            var guard = net.methanium.veiled.Veiled.id("onboarding_input_guard");
+            var dispatch = net.methanium.veiled.Veiled.id("menu_gameplay_input");
+            var keys = ScreenKeyboardEvents.allowKeyPress(screen);
+            keys.addPhaseOrdering(guard, dispatch);
+            keys.addPhaseOrdering(dispatch, net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+            keys.register(dispatch, (current, event) -> {
+                if (BookGameplayInput.reserves(current, event)
+                        && net.methanium.veiled.client.voice.SvcClientUiAdapter.matches(event, current)) {
+                    if (HELD_KEYS.add(InputConstants.getKey(event))) net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, current);
+                    return false;
                 }
-
+                if (allowHandGestures(client, current) && VeiledKeyMappings.isGameplayShortcut(event)
+                        && !net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(current, event)) {
+                    if (HELD_KEYS.add(InputConstants.getKey(event))) {
+                        if (allowMovement(client, current)) setMovementKeyState(client, event, true);
+                        VeiledKeyMappings.onScreenKeyPressed(client, event);
+                    }
+                    return false;
+                }
+                return !(allowGameplayHotkeys(client, current)
+                    && current instanceof VeiledScreen inventory
+                    && VeiledKeyMappings.matchesBookAndLetter(event) && inventory.openBookAndLetters());
+            });
+            ScreenKeyboardEvents.beforeKeyPress(screen).register((ignored, event) -> {
+                if (!HELD_KEYS.add(InputConstants.getKey(event))) return;
                 if (allowMovement(client, screen)) setMovementKeyState(client, event, true);
                 else releaseMovement(client);
-                if (allowGameplayHotkeys(client, screen)) VeiledKeyMappings.onScreenKeyPressed(client, event);
+            });
+            var clicks = ScreenMouseEvents.allowMouseClick(screen);
+            clicks.addPhaseOrdering(guard, dispatch);
+            clicks.addPhaseOrdering(dispatch, net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE);
+            clicks.register(dispatch, (current, event) -> {
+                if (BookGameplayInput.reserves(current, event)
+                        && net.methanium.veiled.client.voice.SvcClientUiAdapter.matches(event, current)) {
+                    net.methanium.veiled.client.voice.SvcClientUiAdapter.shortcut(event, current);
+                    return false;
+                }
+                if (net.methanium.veiled.client.onboarding.ClientOnboarding.suppressGameplayShortcut(current, event)) return true;
+                if (allowHandGestures(client, current) && VeiledKeyMappings.onScreenMousePressed(client, event)) return false;
+                return !(allowGameplayHotkeys(client, current)
+                    && current instanceof VeiledScreen inventory
+                    && VeiledKeyMappings.OPEN_BOOK_AND_LETTER.matchesMouse(event) && inventory.openBookAndLetters());
             });
             ScreenKeyboardEvents.beforeKeyRelease(screen).register((ignored, event) -> {
                 HELD_KEYS.remove(InputConstants.getKey(event));
@@ -63,21 +106,24 @@ public final class VeiledMenuInput {
     static boolean allowMovement(Minecraft client, Screen screen) {
         return client.player != null
             && screen instanceof VeiledScreenInputPolicy policy && policy.allowMovement()
-            && !screen.isInputCaptured() && !textInputFocused(screen);
+            && !MenuInputCapture.captured(screen);
     }
 
     static boolean allowGameplayHotkeys(Minecraft client, Screen screen) {
         return client.player != null && ClientGameState.inGame()
             && screen instanceof VeiledScreenInputPolicy policy && policy.allowGameplayHotkeys()
-            && !screen.isInputCaptured() && !textInputFocused(screen);
+            && !MenuInputCapture.captured(screen);
     }
 
-    private static boolean textInputFocused(Screen screen) {
-        net.minecraft.client.gui.components.events.GuiEventListener focused = screen.getFocused();
-        while (focused instanceof net.minecraft.client.gui.components.events.ContainerEventHandler container) {
-            focused = container.getFocused();
-        }
-        return focused instanceof EditBox;
+    private static boolean allowHandGestures(Minecraft client, Screen screen) {
+        var room = ClientRoomState.view();
+        boolean lobbyBookOrInventory = room != null && room.matchId() == null && room.surface() == PlayerSurface.PUBLIC_LOBBY
+            && (screen instanceof BookSurface || screen instanceof VeiledScreen
+                || screen instanceof InventoryScreen || screen instanceof CreativeModeInventoryScreen);
+        return client.player != null && (ClientGameState.inGame() || lobbyBookOrInventory) && !ClientAudienceState.observing()
+            && !net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()
+            && !(screen instanceof KeyBindsScreen bindings && bindings.selectedKey != null)
+            && !MenuInputCapture.captured(screen);
     }
 
     private static void releaseMovement(Minecraft client) {

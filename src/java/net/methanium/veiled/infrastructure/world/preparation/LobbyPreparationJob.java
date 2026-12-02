@@ -1,0 +1,142 @@
+package net.methanium.veiled.infrastructure.world.preparation;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
+import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.map.validation.MapCompilationException;
+import net.methanium.veiled.map.validation.MapWorldValidator;
+import net.methanium.veiled.server.lobby.LobbyPreparationStage;
+import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
+import net.methanium.veiled.server.spatial.VoiceContributionSink;
+import net.methanium.veiled.spatial.SpatialContextId;
+
+final class LobbyPreparationJob {
+    private final RuntimeMap runtime;
+    private final InstalledLobby installed;
+    private final SpatialContextId context;
+    private final VoiceContributionSink sink;
+    private final IoCancellation cancellation;
+    private final OwnerResultMailbox<RuntimeArtifactResidency.LoadedArtifacts> read;
+    private final OwnedSpatialPreparation handle;
+    private RuntimeArtifactResidency.LoadedArtifacts retained;
+    private LobbyChunkPreparation chunks;
+    private CompletableFuture<Void> chunkRetirement = CompletableFuture.completedFuture(null);
+    private AcousticRuntime acoustic;
+    private java.util.Iterator<Long> requiredMembership;
+
+    LobbyPreparationJob(RuntimeMap runtime, InstalledLobby installed, SpatialContextId context,
+            VoiceContributionSink sink, IoCancellation cancellation,
+            OwnerResultMailbox<RuntimeArtifactResidency.LoadedArtifacts> read, LongSupplier clock) {
+        this.runtime = runtime;
+        this.installed = installed;
+        this.context = context;
+        this.sink = sink;
+        this.cancellation = cancellation;
+        this.read = read;
+        handle = new OwnedSpatialPreparation(read.workerReturned(), read.settled(), this::cancel, clock);
+    }
+
+    RuntimeMap runtime() { return runtime; }
+    OwnedSpatialPreparation handle() { return handle; }
+
+    Supplier<CompletableFuture<Void>> otherArtifactWorkers(WorldIoExecutor executor) {
+        var mailbox = read;
+        return () -> mailbox.otherWorkers(executor);
+    }
+
+    void tick(WorldPreparationService worlds, RuntimeArtifactResidency artifacts, AcousticSearchMode searchMode,
+            ExecutorService acousticWorkers, java.util.Map<String, RuntimePreparationCoordinator.SpatialRuntime> runtimes) {
+        if (handle.terminal()) return;
+
+        try {
+            cancellation.check();
+            switch (handle.stage()) {
+                case VERIFYING_ARTIFACTS -> acceptRead(worlds, artifacts);
+                case LOADING_CHUNKS -> pollChunks();
+                case ATTACHING_SCENE -> attach(searchMode, acousticWorkers, runtimes);
+            }
+        } catch (RuntimeException failure) {
+            ResourceCleanup.closeAfterFailure(this::cancel, failure);
+            handle.fail(failure);
+        }
+    }
+
+    private void attach(AcousticSearchMode searchMode, ExecutorService acousticWorkers,
+            java.util.Map<String, RuntimePreparationCoordinator.SpatialRuntime> runtimes) {
+        if (acoustic == null) {
+            requiredMembership = chunks.requiredMembership();
+            acoustic = AcousticRuntime.forLobby(runtime.level(), retained.topology(), searchMode, acousticWorkers, context, sink);
+            if (retained.topology().paged()) acoustic.retainArtifact(retained.retain().get());
+        }
+
+        if (!acoustic.prepareMembership(requiredMembership)) return;
+        var archive = retained.cartography();
+        var cartography = archive == null ? null : new PreparedSpatialRuntime.Cartography(archive.document(), retained.retain());
+        var prepared = new PreparedSpatialRuntime(runtime, acoustic, retained.navigation(), runtime.definition().spatial(), cartography);
+        runtimes.put(runtime.runtimeId(),
+            new RuntimePreparationCoordinator.SpatialRuntime(acoustic, chunks.transferToRuntime()));
+        acoustic = null;
+        chunks = null;
+        retained = null;
+        handle.complete(prepared);
+    }
+
+    private void acceptRead(WorldPreparationService worlds, RuntimeArtifactResidency artifacts) {
+        var result = read.takeAfterWorkerReturned();
+        if (result == null) return;
+        if (result.failure() != null) {
+            handle.fail(result.failure());
+            return;
+        }
+
+        var loaded = result.value();
+        try {
+            cancellation.check();
+        } catch (RuntimeException failure) {
+            ResourceCleanup.closeAfterFailure(loaded, failure);
+            throw failure;
+        }
+        retained = artifacts.retainLobby(runtime, loaded, installed);
+        chunks = worlds.prepareLobby(runtime.level(), retained.lobbyPlan());
+        handle.advance(LobbyPreparationStage.LOADING_CHUNKS);
+    }
+
+    private void pollChunks() {
+        handle.progressed(chunks.completedRequiredChunks());
+        var required = chunks.requiredReady();
+        if (!required.isDone()) return;
+        required.join();
+
+        var report = new MapWorldValidator().validate(runtime.definition(), runtime.level());
+        if (!report.valid()) throw new MapCompilationException(report.issues());
+        MapWorldValidator.requireSafeStanding(runtime.level(), runtime.definition().daySpawn());
+        handle.advance(LobbyPreparationStage.ATTACHING_SCENE);
+    }
+
+    private void cancel() {
+        cancellation.request();
+        read.close();
+        if (acoustic != null) {
+            acoustic.release();
+            acoustic = null;
+        }
+        if (chunks != null) {
+            chunkRetirement = chunks.settlement();
+            chunks.close();
+            chunks = null;
+        }
+        retained = null;
+    }
+
+    CompletableFuture<Void> chunkSettlement() {
+        return chunks == null ? chunkRetirement : chunks.settlement();
+    }
+}

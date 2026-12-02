@@ -1,0 +1,28 @@
+package net.methanium.veiled.game.mechanics.ability.event;
+
+public enum AbilityTrigger {
+    ACTIVE_DAY,
+    ACTIVE_NIGHT,
+
+    START_OF_GAME,
+    ON_DEATH,
+    ON_DEATH_BATCH,
+    ON_EXECUTION,
+    ON_MORNING,
+    ON_EVENING,
+    ON_MEETING_START,
+    ON_NOMINATION,
+    ON_VOTE_LOCK,
+    ON_VOTE_PROGRESS,
+    ON_EXECUTION_BOARD_ENTRY,
+    ON_EXECUTION_BOARD_FINALIZED,
+    ON_EARLY_END_CALL,
+    ON_ABILITY_RESOLVED,
+    ON_MEETING_END,
+    ON_REVIVE,
+    ON_ROLE_CHANGE,
+
+    EACH_NIGHT,
+
+    PASSIVE
+}

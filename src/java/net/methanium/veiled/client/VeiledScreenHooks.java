@@ -1,7 +1,11 @@
 package net.methanium.veiled.client;
 
+import net.methanium.veiled.client.editor.*;
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.setup.*;
+
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.methanium.veiled.client.screen.VeiledScreen;
+import net.methanium.veiled.client.screen.inventory.VeiledScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
@@ -17,6 +21,7 @@ public final class VeiledScreenHooks {
                 width,
                 height
             ) -> {
+                if (net.methanium.veiled.client.screen.setup.room.RoomNavigation.required()) return;
                 if (!(screen instanceof InventoryScreen) && !(screen instanceof CreativeModeInventoryScreen)) {
                     return;
                 }
@@ -29,12 +34,19 @@ public final class VeiledScreenHooks {
                 if (screen instanceof CreativeModeInventoryScreen || ClientMapEditorState.view() != null) return;
 
                 Screen replacement;
-                if (ClientAudienceState.observing()) {
-                    replacement = new net.methanium.veiled.client.screen.ObserverScreen();
+                if (ClientAudienceState.isLocalOrdinaryObserver()) {
+                    client.execute(() -> {
+                        if (client.gui.screen() == screen)
+                            net.methanium.veiled.client.observer.ClientObserverInventory.request(client);
+                    });
+                    return;
                 } else if (ClientLobbySetupAccessState.canOpen() && !ClientGameState.inGame()) {
-                    replacement = new net.methanium.veiled.client.screen.MatchSetupScreen();
+                    replacement = new net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen();
                 } else if (ClientInventoryPolicyState.restricted()) {
-                    replacement = new VeiledScreen(player);
+                    client.execute(() -> {
+                        if (client.gui.screen() == screen) ClientVeiledInventory.request(client);
+                    });
+                    return;
                 } else {
                     return;
                 }
@@ -43,9 +55,7 @@ public final class VeiledScreenHooks {
                     if (client.gui.screen()
                             == screen) {
 
-                        client.gui.setScreen(
-                            replacement
-                        );
+                        client.gui.setScreen(replacement);
                     }
                 });
             }

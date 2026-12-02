@@ -1,8 +1,11 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+
 import static org.junit.jupiter.api.Assertions.*;
 import java.util.UUID;
-import net.methanium.veiled.world.WorldPurpose;
+import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import org.junit.jupiter.api.Test;
 
 class EditorRuntimeRegistryTest {

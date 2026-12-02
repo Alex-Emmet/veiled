@@ -1,54 +1,105 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.infrastructure.world.storage.IoProgress;
+
+import java.util.UUID;
+import net.methanium.veiled.server.match.MatchBoundaryAdmission;
+import net.methanium.veiled.server.match.MatchRosterPreparation;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.server.setup.WaitingRoster;
+import net.methanium.veiled.server.setup.PublicRosterPreparation;
+import net.methanium.veiled.server.setup.MatchStartRosterValidation;
+
+import net.methanium.veiled.game.session.error.GameRuleException;
+
+import net.methanium.veiled.game.session.random.*;
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.server.connection.*;
+
+import net.methanium.veiled.server.runtime.*;
+import net.methanium.veiled.server.setup.*;
+
 import java.util.ArrayList;
 import java.util.List;
-import java.util.UUID;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
-import net.methanium.veiled.config.ConfigValidator;
-import net.methanium.veiled.config.GameConfig;
-import net.methanium.veiled.game.GameSession;
-import net.methanium.veiled.game.MatchId;
-import net.methanium.veiled.game.role.RoleRoster;
-import net.methanium.veiled.game.role.RosterConfiguration;
-import net.methanium.veiled.map.MapDefinition;
+import net.methanium.veiled.config.validation.ConfigValidator;
+import net.methanium.veiled.config.model.GameConfig;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchId;
+import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
+import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.validation.IssueSeverity;
 import net.methanium.veiled.map.validation.ValidationIssue;
-import net.methanium.veiled.map.RuntimeMap;
-import net.methanium.veiled.world.PreparedMatchRuntime;
-import net.methanium.veiled.world.WorldHost;
-import net.methanium.veiled.world.MatchPreparationProgress;
-import net.methanium.veiled.world.MatchPreparationStage;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
+import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.network.atmosphere.ShaderAtmospherePayload;
+import net.methanium.veiled.server.lifecycle.ActiveMatch;
+import net.minecraft.server.level.ServerPlayer;
+import net.methanium.veiled.infrastructure.world.api.MatchWorlds;
+import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress;
+import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage;
 import net.methanium.veiled.debug.performance.*;
 
 
-final class MatchStartupCoordinator {
-    private final GameManager manager;
-    ActiveMatch activeMatch;
-    PendingMatchStart pendingMatchStart;
-    boolean cancelPendingMatchStart;
-    record ActiveMatch(GameSession session, PreparedMatchRuntime runtime,
-            net.methanium.veiled.acoustic.access.MatchPortalAccessService portalAccess,
-            net.methanium.veiled.acoustic.access.MatchPortalStateController portalStates) {
-        ActiveMatch(GameSession session, PreparedMatchRuntime runtime) { this(session, runtime, null, null); }
-        RuntimeMap runtimeMap() { return runtime.world(); }
-    }
-    static final class PendingMatchStart {
+public final class MatchStartupCoordinator {
+    private MatchStartupPorts.Ports ports;
+    public static final class PendingMatchStart {
         private final MatchId matchId;
         private final UUID initiatedBy;
         private MatchPreparationProgress progress = MatchPreparationProgress.stage(MatchPreparationStage.CREATING_RUNTIME);
+        private final net.methanium.veiled.infrastructure.world.preparation.PreparationProgressMailbox reportedProgress =
+            new net.methanium.veiled.infrastructure.world.preparation.PreparationProgressMailbox();
+        private final java.util.Map<String, Long> completedWork = new java.util.HashMap<>();
         private final java.util.function.LongSupplier clock;
-        private long stageStartedNanos;
+        private long lastUsefulProgressNanos;
         private StartupTrace trace;
+        private StartupOutcome terminalOutcome;
         private ParticipantInitializationQueue initialization;
+        private boolean rulesPrepared;
         private ClientReadinessTracker readiness;
+        private net.methanium.veiled.server.lifecycle.PendingPortalPreparation portals;
+        private boolean sessionActivated;
         private boolean stopped;
         private GameSession session;
         private RuntimeMap runtime;
         private PreparedMatchRuntime prepared;
-        private CompletableFuture<Void> ready;
+        private CompletableFuture<?> ready;
+        private CompletableFuture<ShaderAtmospherePayload> atmosphere;
+        private WorldIoExecutor.CancellableSubmission<MatchRosterPreparation.Prepared> rosterWork;
+        private PublicRosterPreparation.Job publicRosterWork;
+        private MatchRosterPreparation rosterPreparation;
+        private StartInputs inputs;
+        private ResolvedMatchSource source;
+        private PublishedMatchSource publication;
+        private CompletableFuture<Void> publicationCheck;
+
+        void cancelRosterPreparation() {
+            if (atmosphere != null) atmosphere.cancel(false);
+            if (portals != null) portals.close();
+            releasePublicRoster();
+            if (rosterWork != null) rosterWork.cancel();
+            if (source != null) {
+                source.close();
+                source = null;
+            }
+        }
+
+        private void releasePublicRoster() {
+            if (publicRosterWork == null) return;
+            publicRosterWork.close();
+            publicRosterWork = null;
+        }
+        private List<UUID> participants = List.of();
+        private net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot rolePins =
+            new net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot(0L, Map.of());
+        List<UUID> participants() { return participants; }
 
         PendingMatchStart(MatchId matchId) { this(matchId, null, 0); }
         PendingMatchStart(MatchId matchId, UUID initiatedBy, long tick) {
@@ -58,30 +109,58 @@ final class MatchStartupCoordinator {
             this.matchId = matchId;
             this.initiatedBy = initiatedBy;
             this.clock = clock;
-            stageStartedNanos = clock.getAsLong();
+            lastUsefulProgressNanos = clock.getAsLong();
             trace = new StartupTrace(PerformanceRegistry.shared, matchId.value(), 0, 0);
         }
         void updateProgress(MatchPreparationProgress value, long tick) {
             if (stopped) return;
             if (value.stage() != progress.stage()) {
-                stageStartedNanos = clock.getAsLong();
+                lastUsefulProgressNanos = clock.getAsLong();
                 if (trace != null) {
                     trace.finish(traceStage(progress.stage()));
                     trace.begin(traceStage(value.stage()));
                 }
             }
+            String workKey = value.stage() + "/" + value.unit()
+                + (value.unit() == IoProgress.Unit.NONE ? "" : "/" + value.detail());
+            long previousWork = completedWork.getOrDefault(workKey, 0L);
+            if (value.stage() != MatchPreparationStage.WAITING_FOR_CLIENTS && value.completed() > previousWork) {
+                completedWork.put(workKey, value.completed());
+                lastUsefulProgressNanos = clock.getAsLong();
+            }
+            if (progress.waitingForResources() && !value.waitingForResources()) lastUsefulProgressNanos = clock.getAsLong();
             progress = value;
             if (trace != null && value.stage() == MatchPreparationStage.LOADING_CHUNKS) {
                 trace.counter("requiredChunks", value.total());
                 trace.counter("completedChunks", value.completed());
             }
         }
+        boolean finishOutcome(StartupOutcome outcome) {
+            if (terminalOutcome != null) return false;
+            terminalOutcome = java.util.Objects.requireNonNull(outcome);
+            return true;
+        }
+
         MatchPreparationProgress progress() { return progress; }
+
+        void drainProgress(long tick) {
+            var update = reportedProgress.drain();
+            if (update != null && progress.stage().ordinal() <= update.stage().ordinal()) {
+                updateProgress(update, tick);
+            }
+        }
+
+        private void reportProgress(MatchPreparationProgress update) {
+            reportedProgress.report(update);
+        }
+
         boolean timedOut(long millis) {
-            return clock.getAsLong() - stageStartedNanos >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
+            if (progress.waitingForResources()) return false;
+            return clock.getAsLong() - lastUsefulProgressNanos >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
         }
         private static PerformanceStage traceStage(MatchPreparationStage stage) {
             return switch (stage) {
+                case PREPARING_ROSTER -> PerformanceStage.ROSTER_PREPARE;
                 case CREATING_RUNTIME -> PerformanceStage.RUNTIME_CREATE;
                 case LOADING_CHUNKS -> PerformanceStage.CHUNK_PREPARE;
                 case LOADING_ACOUSTICS -> PerformanceStage.ACOUSTIC_ARTIFACT_READ;
@@ -94,28 +173,36 @@ final class MatchStartupCoordinator {
         MatchId matchId() { return matchId; }
         GameSession session() { return session; }
         RuntimeMap runtime() { return runtime; }
-        CompletableFuture<Void> ready() { return ready; }
+        CompletableFuture<?> ready() { return ready; }
 
-        void prepare(WorldHost worlds, MapDefinition map,
+        void prepare(MatchWorlds worlds, MapDefinition map,
                 java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
                 java.util.function.Function<PreparedMatchRuntime, GameSession> createSession) {
             prepare(worlds, map, cancelled, executor, createSession, () -> 0);
         }
 
-        void prepare(WorldHost worlds, MapDefinition map,
+        void prepare(MatchWorlds worlds, MapDefinition map,
                 java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
                 java.util.function.Function<PreparedMatchRuntime, GameSession> createSession,
                 java.util.function.LongSupplier currentTick) {
-            ready = worlds.createMatchWorldAsync(map, matchId).thenComposeAsync(world -> {
+            prepare(worlds, map, null, cancelled, executor, createSession, currentTick);
+        }
+
+        void prepare(MatchWorlds worlds, MapDefinition map, net.methanium.veiled.infrastructure.world.ResolvedMatchSource source,
+                java.util.function.BooleanSupplier cancelled, java.util.concurrent.Executor executor,
+                java.util.function.Function<PreparedMatchRuntime, GameSession> createSession,
+                java.util.function.LongSupplier currentTick) {
+            var creation = publication != null ? worlds.createMatchWorldAsync(publication, matchId, this::reportProgress)
+                : source == null ? worlds.createMatchWorldAsync(map, matchId, this::reportProgress)
+                    : worlds.createMatchWorldAsync(source, matchId, this::reportProgress);
+            ready = creation.thenComposeAsync(world -> {
                 runtime = world;
                 if (stopped) {
-                    worlds.cancelPreparation(world);
-                    worlds.release(world);
-                    return CompletableFuture.completedFuture(null);
+                    return worlds.retire(world).thenApply(ignored -> null);
                 }
                 updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.LOADING_CHUNKS), currentTick.getAsLong());
                 return cancelled.getAsBoolean() ? CompletableFuture.completedFuture(null) : worlds.prepareMatchWorld(world,
-                    value -> executor.execute(() -> updateProgress(value, currentTick.getAsLong())));
+                    this::reportProgress);
             }, executor).thenAcceptAsync(result -> {
                 if (result == null || stopped || cancelled.getAsBoolean()) return;
                 prepared = result;
@@ -125,307 +212,433 @@ final class MatchStartupCoordinator {
         }
     }
 
-    MatchStartupCoordinator(GameManager manager) { this.manager = manager; }
+    private record StartInputs(long setupRevision, MapDefinition map, GameConfig config,
+            RosterConfiguration roster, Set<UUID> connected, Map<UUID, String> names, long seed) {}
 
-    void startGame() { startGame(null); }
+    record Runtime(net.minecraft.server.MinecraftServer server, MatchWorlds worlds,
+            net.methanium.veiled.server.lifecycle.MatchRuntimeOwner matches,
+            net.methanium.veiled.server.runtime.MatchMapSourceAccess sources,
+            net.methanium.veiled.server.match.GameSessionFactory sessions,
+            net.methanium.veiled.server.match.MatchLocatorPolicy locator,
+            WaitingRoomCoordinator room, WaitingVoiceService voice,
+            net.methanium.veiled.server.spatial.PlayerSceneTransitionService scenes,
+            Runnable requireWaiting, java.util.function.Predicate<UUID> eligible,
+            MatchShutdownCoordinator shutdown, Runnable bookChanged,
+            java.util.function.Consumer<net.methanium.veiled.server.admin.NextMatchRoleAssignments.Snapshot> consumeRoles,
+            java.util.function.Consumer<UUID> activated,
+            java.util.function.Supplier<CompletableFuture<ShaderAtmospherePayload>> prepareAtmosphere,
+            java.util.function.Consumer<ShaderAtmospherePayload> publishAtmosphere) {}
+    private final Runtime runtime;
+    MatchStartupCoordinator(Runtime runtime) { this.runtime = runtime; }
+    void bind(MatchStartupPorts.Ports ports) {
+        if (this.ports != null) throw new IllegalStateException("Startup inputs already bound");
+        this.ports = java.util.Objects.requireNonNull(ports);
+    }
 
-    void startGame(UUID initiatedBy) {
-        manager.requireWaiting();
-        GameStartCheck check = checkStart();
+    public void startGame() { startGame(null); }
+
+    public void startGame(UUID initiatedBy, long expectedSetupRevision) {
+        runtime.requireWaiting().run();
+        long actual = ports.setup().configuration().setupSnapshot(net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload.PUSH).revision();
+        if (actual != expectedSetupRevision) throw new GameRuleException("CONFIGURATION_STALE");
+        startGame(initiatedBy);
+    }
+
+    public java.util.Optional<MatchPreparationProgress> matchPreparationProgress() {
+        return runtime.matches().pending() == null ? java.util.Optional.empty() : java.util.Optional.of(runtime.matches().pending().progress());
+    }
+
+    public void startGame(UUID initiatedBy) {
+        if (ports.setup().storageBusy()) throw new IllegalStateException("Map storage is busy");
+        runtime.requireWaiting().run();
+        if (ports.setup().saving()) throw VeiledOperationException.translated("error.veiled.setup.saving");
+        GameStartCheck check = checkStart(false);
         if (!check.ready()) {
             throw VeiledOperationException.validation("error.veiled.match.start_blocked", check.issues());
         }
-        manager.connections.resetHands();
+        ports.roster().resetHands();
         List<UUID> participants = List.copyOf(check.players());
         Set<UUID> connectedParticipants = Set.copyOf(check.connectedPlayers());
         Map<UUID, String> participantNames = Map.copyOf(check.playerNames());
-        long rosterStarted = System.nanoTime();
-        RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
-        long matchSeed = new java.util.SplittableRandom().nextLong();
-        MapDefinition map = manager.maps.require(manager.configuration.waitingConfig.mapId());
-        GameConfig effectiveConfig = manager.configuration.resolveGameConfig(map, manager.configuration.waitingConfig.gameOverrides());
-        var parameters = net.methanium.veiled.game.MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
-        var setupPlan = net.methanium.veiled.game.core.CoreNextRoleSetup.planBeforeRoster(rosterConfiguration,
-            parameters, manager.content, participants.size(), matchSeed);
-        List<net.methanium.veiled.game.role.RoleDefinition> forcedRoles = setupPlan.publicHitmanContractRoleIds()
-            .stream().map(manager.content::role).toList();
-        RoleRoster preparedRoster = manager.rosterAllocator.allocate(
-            participants, rosterConfiguration, forcedRoles,
-            new java.util.Random(net.methanium.veiled.game.RandomDomain.ROSTER.seed(matchSeed)));
-        List<String> rosterErrors = net.methanium.veiled.game.role.RosterPreflight.validate(
-            rosterConfiguration, preparedRoster, manager.content);
-        if (!rosterErrors.isEmpty()) throw new IllegalStateException("RosterPlanner produced an invalid roster: " + rosterErrors);
-        // Selected-roster findings stay in server diagnostics, never in public setup views.
-        for (var warning : manager.roleSynergyValidator.analyzeSelected(preparedRoster, rosterConfiguration, parameters.roleRules())) {
-            net.methanium.veiled.Veiled.LOGGER.info("Starting roster compatibility: {} {}", warning.code(), warning.arguments());
-        }
-        if (rosterConfiguration.possibleRoleIds().contains("hitman")
-                && parameters.roleRules().get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH)
-                    > preparedRoster.actualCounts().villagers() + preparedRoster.actualCounts().burdeners()) {
-            throw new IllegalStateException(
-                "Preflight accepted a Hitman contract that the allocated roster cannot satisfy");
-        }
-        manager.performance().record(PerformanceStage.ROSTER_PREPARE, System.nanoTime() - rosterStarted);
-        MatchId matchId = MatchId.create();
-        PendingMatchStart pending = new PendingMatchStart(matchId, initiatedBy, manager.server.getTickCount());
-        pending.trace = new StartupTrace(manager.performance(), matchId.value(), map.revision(), participants.size());
-        pending.trace.begin(PerformanceStage.RUNTIME_CREATE);
-        cancelPendingMatchStart = false;
+        var startConfig = ports.setup().configuration().waitingConfig();
+        var rosterConfiguration = startConfig.roster().configuration();
+        var map = runtime.sources().requireMatchMap(startConfig.mapId());
+        var effectiveConfig = ports.setup().configuration().resolveGameConfig(map, startConfig.gameOverrides());
+        var parameters = MatchParameters.snapshot(effectiveConfig, rosterConfiguration);
+        long seed = new java.util.SplittableRandom().nextLong();
+
+        var matchId = MatchId.create();
+        var pending = new PendingMatchStart(matchId, initiatedBy, runtime.server().getTickCount());
+        pending.participants = participants;
+        pending.rolePins = ports.roster().roles().nextRoleAssignmentsSnapshot();
+        pending.inputs = new StartInputs(ports.setup().configuration().waitingConfigRevision(), map, effectiveConfig,
+            rosterConfiguration, connectedParticipants, participantNames, seed);
+        pending.trace = new StartupTrace(ports.output().performance(), matchId.value(), map.revision(), participants.size());
+        pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.PREPARING_ROSTER),
+            runtime.server().getTickCount());
+        runtime.matches().beginStart(pending);
         try {
-            pending.prepare(manager.worldHost, map, () -> cancelPendingMatchStart, manager.server, prepared -> {
-                var session = manager.sessions.create(matchId, effectiveConfig, rosterConfiguration,
-                    participants, connectedParticipants, participantNames, prepared, preparedRoster, setupPlan, matchSeed);
-                for (var participant : session.players()) {
-                    participant.setConnected(manager.server.getPlayerList().getPlayer(participant.id()) != null);
-                }
-                return session;
-            }, () -> manager.server.getTickCount());
-            pendingMatchStart = pending;
+            pending.atmosphere = runtime.prepareAtmosphere().get();
+            pending.source = runtime.sources().retainMatchSource();
+            pending.publication = runtime.sources().publishedMatchSource(map);
+            pending.rosterPreparation = new MatchRosterPreparation(ports.roster().content(), rosterConfiguration, parameters,
+                participants, pending.rolePins.roleIds(), seed);
+            pending.publicRosterWork = ports.setup().configuration().preparePublicRoster(startConfig, participants, pending.rolePins);
+            pending.ready = pending.publicRosterWork.completion();
         } catch (RuntimeException failure) {
-            pending.trace.complete(false);
-            pendingMatchStart = null;
-            RuntimeException cleanupFailure = manager.shutdown.cleanupFailedStart(
-                matchId, pending.session(), pending.runtime(), manager.server.getTickCount());
+            finishStartOutcome(pending, StartupOutcome.FAILED, failure);
+            runtime.matches().abortStart(pending);
+            pending.cancelRosterPreparation();
+            RuntimeException cleanupFailure = runtime.shutdown().cleanupFailedStart(
+                matchId, pending.session(), pending.runtime(), runtime.server().getTickCount(), null);
             if (cleanupFailure != null) failure.addSuppressed(cleanupFailure);
             throw failure;
         }
     }
 
     void finishPendingMatchStart(long tick) {
-        PendingMatchStart pending = pendingMatchStart;
+        PendingMatchStart pending = runtime.matches().pending();
         if (pending == null) return;
-        long limit = manager.worldHost.preparationTimeouts().forStage(pending.progress().stage());
-        if (cancelPendingMatchStart || pending.timedOut(limit)) {
-            abortPreparation(pending, tick, cancelPendingMatchStart);
+        if (finishTerminalActivation(pending)) return;
+        if (!runtime.matches().cancellationRequested()) pending.drainProgress(tick);
+        var stall = runtime.worlds().preparationTimeouts().stallMillis(pending.progress().stage());
+        if (runtime.matches().cancellationRequested() || stall.isPresent() && pending.timedOut(stall.getAsLong())) {
+            abortPreparation(pending, tick, runtime.matches().cancellationRequested());
             return;
         }
         if (!pending.ready().isDone()) return;
+        ShaderAtmospherePayload atmosphere = null;
         try {
-            pending.ready().join();
+            pending.ready().getNow(null);
+            if (pending.publicRosterWork != null) {
+                requireCurrentStartInputs(pending);
+                var publicRoster = pending.publicRosterWork.completion().getNow(null);
+                pending.rosterWork = pending.rosterPreparation.submit(publicRoster);
+                pending.ready = pending.rosterWork.completion();
+                pending.rosterPreparation = null;
+                pending.releasePublicRoster();
+                return;
+            }
+            if (pending.rosterWork != null) {
+                if (pending.rosterWork.workerFinished().isDone()) createPreparedWorld(pending, tick);
+                return;
+            }
             if (pending.prepared.phaseChunksReady().isCompletedExceptionally()) pending.prepared.phaseChunksReady().join();
+            requireCurrentPublication(pending);
             if (pending.initialization == null) {
+                if (pending.session().players().stream().anyMatch(player -> !runtime.eligible().test(player.id())))
+                    throw new IllegalStateException("Match eligibility changed during preparation");
+                if (!runtime.voice().handoffReady(pending.participants())) {
+                    pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.HANDING_OFF_VOICE),tick);
+                    return;
+                }
+                if (!pending.rulesPrepared) {
                 // Claim the roster before any teleport. Pending sessions publish no audible pairs.
-                net.methanium.veiled.voice.VeiledVoiceRouting.publish(new net.methanium.veiled.acoustic.AcousticVoiceSnapshot(
-                    pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id)
-                        .collect(java.util.stream.Collectors.toUnmodifiableSet()), Map.of()));
+                var routing = net.methanium.veiled.server.spatial.VoiceRoutingRegistry.forServer(runtime.server());
+                for (var participant : pending.session().players()) {
+                    var player = runtime.server().getPlayerList().getPlayer(participant.id());
+                    if (player != null) {
+                        runtime.scenes().leave(player);
+                        routing.attach(player, player.getUUID(), pending.prepared.acoustics().contextId(),
+                        net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Status.PENDING,
+                        net.methanium.veiled.infrastructure.voice.SpatialVoiceSnapshot.Role.PARTICIPANT);
+                    }
+                }
                 pending.session().prepareRules();
+                pending.rulesPrepared = true;
+                }
+                if (!pending.session().journal().ready().isDone()) return;
+                pending.session().journal().ready().join();
                 pending.readiness = new ClientReadinessTracker(pending.matchId().value(),
-                    pending.session().players().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList());
+                    pending.session().players().stream().map(net.methanium.veiled.game.participant.player.GamePlayer::id).toList());
                 pending.initialization = new ParticipantInitializationQueue(
-                    pending.session().playersBySeat().stream().map(net.methanium.veiled.game.player.GamePlayer::id).toList(),
+                    pending.session().playersBySeat().stream().map(net.methanium.veiled.game.participant.player.GamePlayer::id).toList(),
                     pending.session()::initializeParticipant);
                 pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.INITIALIZING_PARTICIPANTS), tick);
             }
-            var limits = manager.worldHost.preparationLimits();
+            var limits = runtime.worlds().preparationLimits();
+            var boundaryIssues = MatchBoundaryAdmission.issues(runtime.server(), pending.runtime().definition(), pending.participants());
+            if (!boundaryIssues.isEmpty()) throw VeiledOperationException.validation("error.veiled.match.start_blocked", boundaryIssues);
             if (!pending.initialization.step(limits.participantsPerTick(), limits.participantNanosPerTick())) {
                 pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.INITIALIZING_PARTICIPANTS,
                     pending.initialization.completed(), pending.session().players().size(), ""), tick);
                 return;
             }
-            pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.WAITING_FOR_CLIENTS), tick);
-            pending.session().positionController().tick(tick);
-            int required = 0, received = 0;
-            for (var participant : pending.session().players()) {
-                var player = manager.server.getPlayerList().getPlayer(participant.id());
-                participant.setConnected(player != null);
-                if (player == null) continue; // Offline roster members retain roles and may rejoin the active match.
-                required++;
-                if (pending.readiness.acknowledged(participant.id()) && player.level() == pending.runtime().level()) { received++; continue; }
-                if (pending.readiness.acknowledged(participant.id())) pending.readiness.forget(participant.id());
-                if (pending.readiness.token(participant.id()) == null) {
-                    long token = pending.readiness.request(participant.id());
-                    var house = pending.session().slot(participant).house();
-                    net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-                        new net.methanium.veiled.network.payload.MatchClientLoadingPayload(pending.matchId().value(),
-                            pending.runtime().level().dimension().identifier().toString(),
-                            net.minecraft.util.Mth.floor(house.x()) >> 4, net.minecraft.util.Mth.floor(house.z()) >> 4, token));
-                }
+            if (!pending.prepared.phaseChunksReady().isDone()) return;
+            pending.prepared.phaseChunksReady().join();
+            if (pending.portals == null)
+                pending.portals = new net.methanium.veiled.server.lifecycle.PendingPortalPreparation(pending.session(), pending.prepared);
+            if (!pending.portals.step()) {
+                pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS,
+                    pending.portals.completed(), pending.portals.total(), "portal-preparation"), tick);
+                return;
             }
+            pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.WAITING_FOR_CLIENTS), tick);
+            var players = pending.runtime().level().players().stream()
+                .filter(player -> pending.session().findPlayer(player.getUUID()) != null).toList();
+            if (!pending.prepared.acoustics().preparePlayerGeometry(players)) return;
+
+            pending.session().positionController().tick(tick);
+            // Publish before waiting: readiness names a boundary revision the client must accept first.
+            var boundaries = net.methanium.veiled.server.ServerRuntime.get(runtime.server()).boundaries();
+            boundaries.refreshAll();
+            var readiness = pending.portals.synchronizeClients(runtime.server(), boundaries, pending.readiness, pending.sessionActivated);
+            int required = readiness.required(), received = readiness.received();
             pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS, received, required, ""), tick);
             if (received < required) return;
             if (!pending.prepared.phaseChunksReady().isDone()) return;
             pending.prepared.phaseChunksReady().join();
-            manager.shutdown.finishRetryFailures = 0;
-            manager.shutdown.finishRetryNotBeforeTick = 0;
-            pending.trace.finish(PerformanceStage.CLIENT_READINESS);
-            pending.trace.begin(PerformanceStage.MATCH_ACTIVATE);
-            var access = new net.methanium.veiled.acoustic.access.MatchPortalAccessService(
-                pending.session(), pending.prepared.acoustics().topology(), pending.runtime().level());
-            var states = new net.methanium.veiled.acoustic.access.MatchPortalStateController(
-                pending.runtime().level(), pending.prepared.acoustics().topology(), access.ownership(),
-                Set.copyOf(pending.prepared.positions().houseRooms().values()));
-            try {
-                try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
-                states.synchronize(pending.session().phase());
-                access.synchronize();
-                activeMatch = new ActiveMatch(pending.session(), pending.prepared, access, states);
-            } catch (RuntimeException failure) {
-                states.release();
-                access.release();
-                throw failure;
+            if (pending.publication != null) {
+                if (pending.publicationCheck == null) {
+                    pending.publicationCheck = runtime.worlds().verifyPublishedMatch(pending.runtime(), pending.publication);
+                }
+                if (!pending.publicationCheck.isDone()) return;
+                pending.publicationCheck.join();
             }
-            manager.configuration.publishBookReference();
-            manager.worldHost.activatePreparedRuntime(pending.runtime());
-            pending.trace.complete();
-            pendingMatchStart = null;
+            if (runtime.matches().pending() != pending || !pending.atmosphere.isDone()) return;
+            var preparedAtmosphere = pending.atmosphere.join();
+            runtime.shutdown().requireNoTermination();
+            runtime.shutdown().finishRetryFailures = 0;
+            runtime.shutdown().finishRetryNotBeforeTick = 0;
+            if (!pending.sessionActivated) {
+                pending.trace.finish(PerformanceStage.CLIENT_READINESS);
+                pending.trace.begin(PerformanceStage.MATCH_ACTIVATE);
+                runtime.matches().beginActivation(pending, new ActiveMatch(pending.session(), pending.prepared,
+                    pending.portals.access(), pending.portals.states()));
+                pending.portals.transfer();
+                pending.sessionActivated = true;
+                try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_ACTIVATE)) { pending.session().activate(); }
+                finishTerminalActivation(pending);
+                return;
+            }
+            pending.portals.adopt();
+            runtime.worlds().activatePreparedRuntime(pending.runtime());
+            for (var id : pending.participants()) {
+                var player = runtime.server().getPlayerList().getPlayer(id);
+                if (player != null && pending.initialization.initialized(id) && player.level() == pending.runtime().level())
+                    runtime.room().activated(id, pending.matchId().value());
+            }
+            settleActivation(pending, StartupOutcome.COMPLETED);
+            atmosphere = preparedAtmosphere;
         } catch (RuntimeException failure) {
-            pending.trace.complete(false);
-            pendingMatchStart = null;
-            if (activeMatch != null && activeMatch.portalStates() != null) activeMatch.portalStates().release();
-            if (activeMatch != null && activeMatch.portalAccess() != null) activeMatch.portalAccess().release();
-            activeMatch = null;
-            RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
-                pending.matchId(), pending.session(), pending.runtime(), tick);
+            finishStartOutcome(pending, StartupOutcome.FAILED, failure);
+            var failedActive = runtime.matches().abortStart(pending);
+            pending.cancelRosterPreparation();
+            runtime.bookChanged().run();
+            ports.output().ended(pending.matchId().value());
+            RuntimeException cleanup = runtime.shutdown().cleanupFailedStart(
+                pending.matchId(), pending.session(), pending.runtime(), tick, failedActive);
             if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
             reportStartFailure(pending, failure);
         }
+        if (atmosphere != null) {
+            runtime.publishAtmosphere().accept(atmosphere);
+            runtime.activated().accept(pending.matchId().value());
+        }
+    }
+
+    private boolean finishTerminalActivation(PendingMatchStart pending) {
+        if (!pending.sessionActivated || !pending.session().finished() && !runtime.shutdown().terminationRequested(pending.session()))
+            return false;
+        settleActivation(pending, StartupOutcome.CANCELLED);
+        pending.stopped = true;
+        return true;
+    }
+
+    private void settleActivation(PendingMatchStart pending, StartupOutcome outcome) {
+        runtime.bookChanged().run();
+        runtime.consumeRoles().accept(pending.rolePins);
+        runtime.matches().activationSucceeded(pending);
+        finishStartOutcome(pending, outcome, null);
+    }
+
+    private void requireCurrentStartInputs(PendingMatchStart pending) {
+        var inputs = pending.inputs;
+        if (ports.setup().configuration().waitingConfigRevision() != inputs.setupRevision()
+                || ports.roster().roles().revision() != pending.rolePins.revision()
+                || !inputs.map().equals(runtime.sources().matchMap(inputs.map().id()))
+                || !ports.roster().snapshot().participants().equals(pending.participants)
+                || !ports.roster().participationEvidenceIssues(pending.participants).isEmpty()) {
+            throw new GameRuleException("CONFIGURATION_STALE");
+        }
+    }
+
+    private void requireCurrentPublication(PendingMatchStart pending) {
+        var captured = pending.publication;
+        if (captured == null) return;
+        var map = pending.inputs.map();
+        var selected = runtime.sources().matchMap(map.id());
+        var current = map.equals(selected) ? runtime.sources().publishedMatchSource(selected) : null;
+        if (current == null || !captured.publicationId().equals(current.publicationId())
+                || !captured.sourceMap().equals(current.sourceMap()) || captured.repository() != current.repository()) {
+            throw new GameRuleException("CONFIGURATION_STALE");
+        }
+    }
+
+    private void createPreparedWorld(PendingMatchStart pending, long tick) {
+        requireCurrentStartInputs(pending);
+        var inputs = pending.inputs;
+        var roster = pending.rosterWork.completion().getNow(null);
+        pending.rosterWork = null;
+        ports.setup().configuration().usePreparedMatchReference(pending.matchId(), roster.publicSynergy());
+        for (var warning : roster.selectedWarnings()) {
+            net.methanium.veiled.Veiled.LOGGER.info("Starting roster compatibility: {} {}", warning.code(), warning.arguments());
+        }
+
+        runtime.room().consumeReadiness();
+        runtime.voice().refresh();
+        pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.CREATING_RUNTIME), tick);
+        var source = pending.source;
+        pending.source = null;
+        pending.prepare(runtime.worlds(), inputs.map(), source,
+            () -> runtime.matches().pending() != pending || runtime.matches().cancellationRequested(),
+            runtime.server(), prepared -> {
+                requireCurrentPublication(pending);
+                runtime.locator().prepare(prepared.world().level(), inputs.config().locatorBarMode());
+                var session = runtime.sessions().create(pending.matchId(), inputs.config(), inputs.roster(), pending.participants(),
+                    inputs.connected(), inputs.names(), prepared, roster.roster(), roster.setup(), inputs.seed(), roster.publicRoster());
+                for (var participant : session.players()) {
+                    participant.setConnected(runtime.server().getPlayerList().getPlayer(participant.id()) != null);
+                }
+                return session;
+            }, () -> runtime.server().getTickCount());
     }
 
     void participantConnected(UUID player) {
-        var pending = pendingMatchStart;
+        var pending = runtime.matches().pending();
         if (pending == null || pending.initialization == null || pending.session().findPlayer(player) == null) return;
         pending.readiness.forget(player);
         pending.initialization.reinitialize(player);
-        pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.INITIALIZING_PARTICIPANTS), manager.server.getTickCount());
+        pending.updateProgress(MatchPreparationProgress.stage(MatchPreparationStage.INITIALIZING_PARTICIPANTS), runtime.server().getTickCount());
     }
 
     void participantDisconnected(UUID player) {
-        var pending = pendingMatchStart;
+        var pending = runtime.matches().pending();
         if (pending == null || pending.readiness == null) return;
         pending.readiness.forget(player);
     }
 
-    void clientReady(UUID playerId, UUID matchId, long token) {
-        var pending = pendingMatchStart;
+    public void clientReady(UUID playerId, UUID matchId, long token) {
+        var pending = runtime.matches().pending();
         if (pending == null || pending.readiness == null || pending.initialization == null) return;
-        var player = manager.server.getPlayerList().getPlayer(playerId);
-        pending.readiness.accept(playerId, matchId, token, pending.initialization.initialized(playerId), player != null,
-            player != null && player.level() == pending.runtime().level(), pending.progress().stage() == MatchPreparationStage.WAITING_FOR_CLIENTS);
+        if (!pending.matchId().value().equals(matchId) || !java.util.Objects.equals(pending.readiness.token(playerId), token)) return;
+        var player = runtime.server().getPlayerList().getPlayer(playerId);
+        var boundaries = ServerRuntime.get(runtime.server()).boundaries();
+        if (player == null || pending.portals == null
+                || !pending.portals.matchesClientReadiness(player, boundaries, pending.readiness, pending.sessionActivated)) return;
+        pending.readiness.accept(playerId, matchId, token, pending.initialization.initialized(playerId), true,
+            true, pending.progress().stage() == MatchPreparationStage.WAITING_FOR_CLIENTS);
     }
 
     private void abortPreparation(PendingMatchStart pending, long tick, boolean cancelled) {
-        pendingMatchStart = null;
-        cancelPendingMatchStart = false;
+        finishStartOutcome(pending, cancelled ? StartupOutcome.CANCELLED : StartupOutcome.TIMED_OUT,
+            cancelled ? null : new java.util.concurrent.TimeoutException());
+        var failedActive = runtime.matches().abortStart(pending);
         pending.stopped = true;
-        if (pending.trace != null) pending.trace.complete(false);
-        manager.worldHost.cancelMatchWorldCreation(pending.matchId());
-        if (pending.runtime() != null) manager.worldHost.cancelPreparation(pending.runtime());
+        pending.cancelRosterPreparation();
+        runtime.worlds().cancelMatchWorldCreation(pending.matchId());
+        if (pending.runtime() != null) runtime.worlds().cancelPreparation(pending.runtime());
         // Cancelling the dependent future leaves the creation continuation available for late cleanup.
         pending.ready().cancel(false);
-        RuntimeException cleanup = manager.shutdown.cleanupFailedStart(
-            pending.matchId(), pending.session(), pending.runtime(), tick);
+        RuntimeException cleanup = runtime.shutdown().cleanupFailedStart(
+            pending.matchId(), pending.session(), pending.runtime(), tick, failedActive);
+        runtime.bookChanged().run();
+        ports.output().ended(pending.matchId().value());
         String message = (cancelled ? "Map preparation cancelled" : "Map preparation timed out")
             + " during " + pending.progress().stage();
-        if (cancelled) notifyInitiator(pending, net.minecraft.network.chat.Component.translatable(
-            "command.veiled.match.preparation_cancelled", pending.progress().stage().name()));
+        if (cancelled) runtime.room().notifyStartCancelled(pending.initiatedBy, pending.progress().stage().name());
         else reportStartFailure(pending, VeiledOperationException.translated("command.veiled.match.preparation_timeout",
             pending.progress().stage().name()));
         if (cleanup != null) net.methanium.veiled.Veiled.LOGGER.error(message, cleanup);
         else if (!cancelled) net.methanium.veiled.Veiled.LOGGER.error(message);
     }
 
-    private void notifyInitiator(PendingMatchStart pending, net.minecraft.network.chat.Component message) {
-        if (pending.initiatedBy == null) return;
-        var player = manager.server.getPlayerList().getPlayer(pending.initiatedBy);
-        if (player != null) player.sendSystemMessage(message.copy().append(" ").append(
-            net.minecraft.network.chat.Component.translatable("screen.veiled.setup.reopen")
-                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.AQUA)
-                    .withUnderlined(true).withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/veiled match setup")))));
+    private static void finishStartOutcome(PendingMatchStart pending, StartupOutcome outcome, Throwable failure) {
+        if (!pending.finishOutcome(outcome) || pending.trace == null) return;
+        try {
+            pending.trace.complete(outcome);
+            if (failure != null && !(failure instanceof GameRuleException)) {
+                var identity = pending.trace.identity();
+                net.methanium.veiled.telemetry.TelemetryHub.reportFailure("server.startup.failure",
+                    net.methanium.veiled.telemetry.CaptureOrigin.HANDLED_FAILURE,
+                    Map.of("stage", pending.progress().stage().name(), "match_id", pending.matchId().value().toString(),
+                        "operation_id", identity.operationId().toString()),
+                    failure, new net.methanium.veiled.telemetry.TraceLink(identity.traceId(), identity.spanId(), identity.parentSpanId()));
+            }
+        } catch (RuntimeException | LinkageError failureDuringCapture) { net.methanium.veiled.telemetry.TelemetryHub.schemaRejected(); }
     }
 
     private void reportStartFailure(PendingMatchStart pending, Throwable failure) {
-        var player = pending.initiatedBy == null ? null : manager.server.getPlayerList().getPlayer(pending.initiatedBy);
+        var player = pending.initiatedBy == null ? null : runtime.server().getPlayerList().getPlayer(pending.initiatedBy);
         if (player != null) net.methanium.veiled.network.VeiledNetworking.sendFailure(player, "start_match",
             new net.methanium.veiled.server.diagnostic.OperationContext("error.veiled.operation.start_match", List.of()), failure);
         net.methanium.veiled.Veiled.LOGGER.error("Could not start match {} during {}", pending.matchId(), pending.progress().stage(), failure);
     }
 
-    GameStartCheck checkStart() {
-        if (manager.session() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
-        WaitingRoster.Snapshot roster = manager.connections.waitingRosterSnapshot();
-        List<UUID> participants = roster.participants();
+    public GameStartCheck checkStart() { return checkStart(true); }
+
+    private GameStartCheck checkStart(boolean includeRosterAnalysis) {
+        if (runtime.matches().active() != null) throw new GameRuleException("WAITING_STATE_REQUIRED");
+        WaitingRoster.Snapshot requested = ports.roster().requestedSnapshot();
         List<ValidationIssue> issues = new ArrayList<>();
+        ports.roster().ensureParticipationEvidence();
+        ports.roster().participationEvidenceIssues(requested.participants()).forEach(code -> issues.add(error(code, "players")));
+        WaitingRoster.Snapshot roster = ports.roster().snapshot();
+        List<UUID> participants = roster.participants();
         for (UUID participant : participants) {
             if (!roster.connectedParticipants().contains(participant)) issues.add(new ValidationIssue(
                 IssueSeverity.WARNING, "player.roster.offline_explicit", "players",
                     List.of(roster.names().getOrDefault(participant, participant.toString()))));
         }
-        if (manager.shutdown.hasPendingCleanup()) issues.add(error("game.cleanup.pending", "runtime"));
-        if (pendingMatchStart != null) issues.add(error("game.start.pending", "runtime"));
-        if (!manager.previews.pendingPreviews.isEmpty()) issues.add(error("map.preview.pending", "runtime"));
-        if (!manager.previews.mapPreviews.isEmpty()) issues.add(error("map.preview.active", "runtime"));
-        if (!manager.previews.deferredPreviewCleanup.isEmpty()) issues.add(error("map.preview.cleanup", "runtime"));
-        if (!ConfigValidator.errors(manager.configuration.waitingConfig).isEmpty()) issues.add(error("game.config.invalid", "config"));
-        MapDefinition map = manager.configuration.waitingConfig.mapId() == null ? null : manager.maps.get(manager.configuration.waitingConfig.mapId());
+        if (runtime.shutdown().hasPendingCleanup()) issues.add(error("game.cleanup.pending", "runtime"));
+        if (runtime.matches().pending() != null) issues.add(error("game.start.pending", "runtime"));
+        if (ports.setup().configuration().uncertain()) {
+            issues.add(error("game.setup.storage_uncertain", "config"));
+        } else if (ports.setup().saving()) {
+            issues.add(error("game.setup.saving", "config"));
+        }
+        if (ports.workspaces().previewPending()) issues.add(error("map.preview.pending", "runtime"));
+        if (ports.workspaces().previewActive()) issues.add(error("map.preview.active", "runtime"));
+        if (ports.workspaces().previewCleanup()) issues.add(error("map.preview.cleanup", "runtime"));
+        if (!ConfigValidator.errors(ports.setup().configuration().waitingConfig()).isEmpty()) issues.add(error("game.config.invalid", "config"));
+        MapDefinition map = ports.setup().configuration().waitingConfig().mapId() == null ? null : runtime.sources().matchMap(ports.setup().configuration().waitingConfig().mapId());
         if (map == null) issues.add(error("map.selection.missing", "mapId"));
-        if (manager.mapAdmin.hasActiveSessions()) {
+        if (ports.workspaces().editorActive()) {
             issues.add(error("map.edit.active", "runtime"));
         }
-        if (manager.editorWorlds.hasRegisteredRuntimes() && !manager.mapAdmin.hasActiveSessions()) {
+        if (ports.workspaces().editorRegistered() && !ports.workspaces().editorActive()) {
             issues.add(error("map.edit.runtime_registered", "runtime"));
         }
-        if (manager.editorWorlds.hasDeferredCleanup()) {
+        if (ports.workspaces().editorCleanup()) {
             issues.add(error("map.cleanup.pending", "runtime"));
         }
-        if (manager.editorWorlds.hasPendingPreparation()) {
+        if (ports.workspaces().editorPreparing()) {
             issues.add(error("map.edit.pending", "runtime"));
         }
 
         int playerCount = participants.size();
-        RosterConfiguration rosterConfiguration = manager.configuration.waitingConfig.roster().configuration();
-        manager.configuration.validateRosterConfiguration(rosterConfiguration, playerCount).issues().forEach(issue ->
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, issue.code(), "roster", issue.arguments())));
-        manager.configuration.roleSynergyIssues(rosterConfiguration, playerCount).forEach(warning ->
-            issues.add(new ValidationIssue(IssueSeverity.WARNING, warning.code(), "roster", warning.arguments())));
-        var waitingRoster = manager.configuration.waitingConfig.roster();
+        RosterConfiguration rosterConfiguration = ports.setup().configuration().waitingConfig().roster().configuration();
+        PublicRosterPreparation.Ready prepared = null;
+        if (includeRosterAnalysis) {
+            prepared = MatchStartRosterValidation.collectIssues(ports.setup().configuration().waitingPublicRoster(), issues);
+        }
+        var waitingRoster = ports.setup().configuration().waitingConfig().roster();
         if (waitingRoster.automaticallyAdapt() && waitingRoster.sourcePresetId() != null) {
-            var preset = manager.content.presets().get(waitingRoster.sourcePresetId());
+            var preset = ports.roster().content().presets().get(waitingRoster.sourcePresetId());
             if (preset == null || !preset.supports(playerCount)) issues.add(new ValidationIssue(
                 IssueSeverity.ERROR, "roster.preset.unsupported", "presetId",
                 List.of(waitingRoster.sourcePresetId(), Integer.toString(playerCount))));
         }
-        if (map != null) {
-            issues.addAll(manager.configuration.matchMapIssues(map, playerCount));
-            GameConfig effective = net.methanium.veiled.config.GameConfigResolver.resolve(map.gameDefaults(),
-                manager.configuration.waitingConfig.gameOverrides());
-            var configIssues = net.methanium.veiled.config.GameConfigValidator.issues(effective);
-            configIssues.forEach(issue -> issues.add(new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(),
-                issue.settingId(), issue.arguments())));
-            var matchConfigIssues = net.methanium.veiled.config.MatchGameConfigValidator.issues(
-                effective, rosterConfiguration, playerCount);
-            matchConfigIssues.forEach(issue -> issues.add(
-                new ValidationIssue(IssueSeverity.ERROR, "game_config." + issue.code(),
-                    issue.settingId(), issue.arguments())));
-            if (configIssues.isEmpty() && matchConfigIssues.stream().noneMatch(issue -> issue.code().startsWith("hitman_"))) {
-                issues.addAll(hitmanContractIssues(rosterConfiguration, playerCount, effective));
-            }
+        if (map != null && map.kind() != net.methanium.veiled.map.model.MapKind.MATCH) {
+            issues.add(error("map.kind.match_required", "mapId"));
+        } else if (map != null) {
+            issues.addAll(MatchBoundaryAdmission.issues(runtime.server(), map, participants));
+            issues.addAll(ports.setup().configuration().matchStartMapIssues(map, playerCount, rosterConfiguration, prepared));
         }
         return new GameStartCheck(participants, roster.connectedParticipants(), roster.names(), issues);
     }
 
-    /*
-     * A public Hitman contract is generated whenever Hitman is possible, so the
-     * configured contract length must fit every legal public roster scenario,
-     * not just the largest one.
-     */
-    private List<ValidationIssue> hitmanContractIssues(RosterConfiguration rosterConfiguration,
-            int playerCount, GameConfig effectiveConfig) {
-        if (!rosterConfiguration.possibleRoleIds().contains("hitman")
-                || !ConfigValidator.errors(manager.configuration.waitingConfig).isEmpty()) {
-            return List.of();
-        }
-        int contractLength = net.methanium.veiled.game.MatchParameters
-            .snapshot(effectiveConfig, rosterConfiguration).roleRules()
-            .get(net.methanium.veiled.config.role.CoreRoleRuleSettings.HITMAN_TARGET_LIST_LENGTH);
-        int minimumEligible = manager.configuration.minimumHitmanEligibleSlots(rosterConfiguration, playerCount);
-        if (contractLength > minimumEligible) {
-            return List.of(new ValidationIssue(IssueSeverity.ERROR, "game.hitman.contract_too_large", "hitmanTargetListLength",
-                List.of(Integer.toString(contractLength), Integer.toString(minimumEligible))));
-        }
-        return List.of();
-    }
-
-    List<String> startErrors() {
+    public List<String> startErrors() {
         return checkStart().issues().stream().filter(issue -> issue.severity() == IssueSeverity.ERROR)
             .map(ValidationIssue::diagnostic).toList();
     }

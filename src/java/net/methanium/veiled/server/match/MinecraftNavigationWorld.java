@@ -1,8 +1,11 @@
 package net.methanium.veiled.server.match;
 
+import net.methanium.veiled.server.connection.*;
+
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.navigation.WorldCollisionAdapter;
+import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController;
+import net.methanium.veiled.infrastructure.navigation.geometry.WorldCollisionAdapter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -21,8 +24,7 @@ public final class MinecraftNavigationWorld implements WorldCollisionAdapter {
     private final java.util.function.BiPredicate<BlockPos, Vec3> mayOpen;
 
     public MinecraftNavigationWorld(ServerLevel level, net.minecraft.server.level.ServerPlayer player) {
-        this(level, player, (pos, approach) -> net.methanium.veiled.server.ServerRuntime.get(level.getServer())
-            .mayUseMatchPortal(player, level, pos, approach));
+        this(level, player, (pos, approach) -> net.methanium.veiled.server.ServerRuntime.get(level.getServer()).matchPortals().mayUseMatchPortal(player, level, pos, approach));
     }
 
     public MinecraftNavigationWorld(ServerLevel level, net.minecraft.server.level.ServerPlayer player,
@@ -54,6 +56,7 @@ public final class MinecraftNavigationWorld implements WorldCollisionAdapter {
     public List<AABB> collisions(AABB bounds, Vec3 from, Vec3 to) {
         if (!loaded(bounds)) return List.of();
         List<AABB> result = new ArrayList<>();
+        var portals = MatchPortalStateController.in(level);
         // Neighboring blocks can have collision shapes extending outside their cell, such as fences.
         for (BlockPos pos : BlockPos.betweenClosed((int) Math.floor(bounds.minX) - 1, (int) Math.floor(bounds.minY) - 1,
                 (int) Math.floor(bounds.minZ) - 1, (int) Math.floor(bounds.maxX) + 1,
@@ -63,7 +66,8 @@ public final class MinecraftNavigationWorld implements WorldCollisionAdapter {
             if (state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()
                     && !state.getValue(DoorBlock.OPEN)
                     && actual.stream().anyMatch(shape -> shape.intersects(bounds))
-                    && (from == null || !net.methanium.veiled.server.PlayerRestrictionHooks.requiresPortalAuthorization(state)
+                    && (portals == null || !portals.holdsWedge(pos))
+                    && (from == null || !net.methanium.veiled.server.connection.PlayerRestrictionHooks.requiresPortalAuthorization(state)
                         || mayOpen.test(pos, openingPosition(pos, from, to)))) {
                 // Landing candidates use open geometry; directed edges enforce permission before crossing.
                 result.addAll(openDoorShapes.computeIfAbsent(pos.immutable(), key ->

@@ -2,11 +2,12 @@ package net.methanium.veiled.map.validation;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.map.MapDefinition;
-import net.methanium.veiled.map.PositionRegion;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.position.PositionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.SignBlock;
@@ -14,9 +15,22 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 public final class MapWorldValidator {
+    public static void requireSafeStanding(ServerLevel level, PositionRegion position) {
+        var body = TerrainProbe.standingBody(position.x(), position.y(), position.z());
+        String problem = standingProblem(level, position.x(), position.y(), position.z());
+        if (problem != null || !level.noCollision(body) || level.noCollision(body.move(0, -.11, 0)))
+            throw new IllegalArgumentException("Unsafe spawn at " + position.x() + "," + position.y() + "," + position.z()
+                + ": " + (problem == null ? "standing space or ground" : problem));
+    }
     public ValidationReport validate(MapDefinition map, ServerLevel level) {
         List<ValidationIssue> issues = new ArrayList<>();
+        boolean lobby = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY;
+
         check(level, map.daySpawn(), "daySpawn", issues);
+        for (var location : map.spatial().locations()) {
+            check(level, location.target(), "spatial.locations[" + location.id() + "].target", issues);
+        }
+        if (lobby) return new ValidationReport(issues);
         for (int i = 0; i < map.playerSlots().size(); i++) {
             var slot = map.playerSlots().get(i);
             check(level, slot.house(), "playerSlots[" + i + "].house", issues);
@@ -35,17 +49,16 @@ public final class MapWorldValidator {
         }
         String problem = terrainProblem(level, region);
         if (problem != null) {
-            issues.add(new ValidationIssue(IssueSeverity.WARNING, "map.world." + problem, path, List.of(),
+            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world." + problem, path, List.of(),
                 IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
         }
     }
 
     private static String terrainProblem(ServerLevel level, PositionRegion region) {
         double x = region.x(), y = region.y(), z = region.z();
-        AABB search = new AABB(x - 0.3, y - 4, z - 0.3, x + 0.3, y + 5, z + 0.3);
-        for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(search.minX, search.minY, search.minZ),
-                BlockPos.containing(search.maxX, search.maxY, search.maxZ))) {
-            if (!level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return "chunk_unloaded";
+        AABB search = TerrainProbe.terrainSearch(region);
+        for (long chunk : TerrainProbe.terrainSearchChunks(search)) {
+            if (!level.getChunkSource().hasChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk))) return "chunk_unloaded";
         }
         var surfaces = new java.util.TreeSet<Double>(java.util.Comparator
             .<Double>comparingDouble(height -> Math.abs(height - y)).thenComparingDouble(height -> height));
@@ -65,6 +78,7 @@ public final class MapWorldValidator {
         }
         String problem = "ground_missing";
         for (double height : surfaces) {
+            if (!region.target().contains(x, height, z)) continue;
             String candidateProblem = standingProblem(level, x, height, z);
             if (candidateProblem == null) return null;
             if (problem.equals("ground_missing")) problem = candidateProblem;
@@ -74,7 +88,7 @@ public final class MapWorldValidator {
 
     private static String standingProblem(ServerLevel level, double x, double y, double z) {
         if (y < level.getMinY() || y + 1.8 >= level.getMaxY()) return "height";
-        AABB body = new AABB(x - 0.3, y + 0.01, z - 0.3, x + 0.3, y + 1.8, z + 0.3);
+        AABB body = TerrainProbe.standingBody(x, y, z);
         for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(body.minX, y - 0.1, body.minZ),
                 BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
             BlockState state = level.getBlockState(pos);

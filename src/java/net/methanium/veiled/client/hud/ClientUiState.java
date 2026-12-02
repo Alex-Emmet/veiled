@@ -1,5 +1,12 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.game.session.random.*;
+import net.methanium.veiled.game.session.state.*;
+
+import net.methanium.veiled.client.session.*;
+import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.navigation.ClientNavigationService;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -8,35 +15,33 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import net.methanium.veiled.client.ClientGameState;
-import net.methanium.veiled.client.ClientAudienceState;
-import net.methanium.veiled.network.payload.SplashPayload;
-import net.methanium.veiled.client.ClientNightInput;
-import net.methanium.veiled.network.view.PlayerGameView;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.network.payload.match.SplashPayload;
+import net.methanium.veiled.client.session.ClientNightInput;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import net.methanium.veiled.map.PositionKind;
+import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.network.notice.UiNoticePriority;
-import net.methanium.veiled.game.MatchPhase;
-import net.methanium.veiled.client.PointingNomination;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.client.hud.PointingNomination;
 
 public final class ClientUiState {
 
     private static long clientTick;
-    private static long phaseRemainingAtSync;
-    private static long phaseSyncClientTick;
-    private static long voteRemainingAtSync;
-    private static long voteSyncClientTick;
-    private static long earlyEndRemainingAtSync;
-    private static long earlyEndSyncClientTick;
-    private static long arrivalRemainingAtSync;
-    private static long arrivalSyncClientTick;
+    private static final PromptCountdownState promptCountdowns = new PromptCountdownState();
+    private static net.methanium.veiled.client.session.CountdownProjection phaseCountdown;
+    private static net.methanium.veiled.client.session.CountdownProjection voteCountdown;
+    private static net.methanium.veiled.client.session.CountdownProjection earlyEndCountdown;
+    private static net.methanium.veiled.client.session.CountdownProjection arrivalCountdown;
     private static final UiNoticeQueue<NoticeContent> NOTICES = new UiNoticeQueue<>();
     private static final java.util.Set<String> receivedEvents = new java.util.HashSet<>();
     public record ErrorNotice(long id, String action, Component operation, Component summary, java.util.List<Component> details) {
         public ErrorNotice { details = java.util.List.copyOf(details); }
     }
     private static long nextErrorId;
+    private static final int MAX_RETAINED_ERRORS = 64;
     private static final java.util.LinkedHashMap<Long, ErrorNotice> ERRORS = new java.util.LinkedHashMap<>();
     private static UUID activeNoticeMatch;
     private static final Set<UUID> endedMatches = new HashSet<>();
@@ -46,22 +51,19 @@ public final class ClientUiState {
     private static boolean ownsActionBar;
 
     private ClientUiState() {}
-
     public static void onViewChanged(PlayerGameView previous, PlayerGameView current) {
         if (previous != null && !previous.matchId().equals(current.matchId())) previous = null;
         if (endedMatches.contains(current.matchId())) return;
         acceptMatch(current.matchId());
-        phaseRemainingAtSync = current.ticksRemaining();
-        phaseSyncClientTick = clientTick;
-        arrivalRemainingAtSync = current.requiredPosition() == null ? 0 : current.requiredPosition().arrivalTicksRemaining();
-        arrivalSyncClientTick = clientTick;
-
-        if (current.vote() != null && current.vote().yourTurn()) {
-            voteRemainingAtSync = current.vote().ticksRemaining();
-            voteSyncClientTick = clientTick;
-        }
-        earlyEndRemainingAtSync = current.earlyEndVote().active() ? current.earlyEndVote().ticksRemaining() : 0;
-        earlyEndSyncClientTick = clientTick;
+        promptCountdowns.accept(current.matchId(), current.selfId(), current.prompts(), current.paused(), clientTick);
+        phaseCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(current.ticksRemaining(), clientTick, current.paused());
+        arrivalCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(
+            current.requiredPosition() == null ? 0 : current.requiredPosition().arrivalTicksRemaining(), clientTick, current.paused());
+        if (current.vote() != null && current.vote().yourTurn())
+            voteCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(current.vote().ticksRemaining(), clientTick, current.paused());
+        else voteCountdown = null;
+        earlyEndCountdown = net.methanium.veiled.client.session.CountdownProjection.sample(
+            current.earlyEndVote().active() ? current.earlyEndVote().ticksRemaining() : 0, clientTick, current.paused());
 
         if (isMyVoteTurn(current) && !isMyVoteTurn(previous)) {
             if (current.clientTiming().votingPopupTicks() > 0) NOTICES.offer(new UiNotice<>("vote:" + current.selfId(), "vote",
@@ -81,7 +83,7 @@ public final class ClientUiState {
         ClientNightInput before = ClientNightInput.from(previous);
         ClientNightInput after = ClientNightInput.from(current);
         if (!after.equals(before)) NOTICES.invalidateGroup("decision");
-        if (current.phase() == net.methanium.veiled.game.MatchPhase.GAME_END) {
+        if (current.phase() == net.methanium.veiled.game.session.state.MatchPhase.GAME_END) {
             NOTICES.invalidateGroup("phase");
             NOTICES.invalidateGroup("nomination");
         }
@@ -97,7 +99,14 @@ public final class ClientUiState {
         }
         if (before.pending() && !after.pending() && isNightPhase(current)) {
             timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.night_decisions_complete"),
-                net.methanium.veiled.game.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
+                net.methanium.veiled.game.session.random.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
+        }
+        if (previous != null && needsPositionGuidance(previous.requiredPosition())
+                && current.requiredPosition() != null && current.requiredPosition().atRequiredPosition()
+                && previous.requiredPosition().kind() == current.requiredPosition().kind()
+                && current.clientTiming().eventSplashTicks() > 0) {
+            timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.navigation.arrived"),
+                net.methanium.veiled.game.session.random.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
         }
         if (!after.pending()) NOTICES.invalidateGroup("decision");
     }
@@ -112,6 +121,8 @@ public final class ClientUiState {
             interactionFeedback = null;
             timedActionBar = null;
             activeNoticeMatch = matchId;
+            promptCountdowns.clear();
+            phaseCountdown = null; voteCountdown = null; earlyEndCountdown = null; arrivalCountdown = null;
         }
         List<SplashPayload> buffered = earlySplashes.remove(matchId);
         earlySplashes.clear();
@@ -157,7 +168,7 @@ public final class ClientUiState {
         if (id.equals(activeNoticeMatch)) endMatch(minecraft);
     }
 
-    public static void receiveInteractionFeedback(net.methanium.veiled.network.payload.InteractionFeedbackPayload payload) {
+    public static void receiveInteractionFeedback(net.methanium.veiled.network.payload.gameplay.feedback.InteractionFeedbackPayload payload) {
         if (payload.matchId() != null && !payload.matchId().equals(activeNoticeMatch)) return;
         showInteractionFeedback(Component.translatable(payload.translationKey()), payload.durationTicks());
     }
@@ -173,20 +184,16 @@ public final class ClientUiState {
         if (timedActionBar != null && clientTick >= timedActionBar.endTick()) timedActionBar = null;
     }
 
-    public static long remainingTicks() {
-        return Math.max(0, phaseRemainingAtSync - (clientTick - phaseSyncClientTick));
-    }
+    public static long clientTick() { return clientTick; }
 
-    public static long voteRemainingTicks() {
-        return Math.max(0, voteRemainingAtSync - (clientTick - voteSyncClientTick));
-    }
+    public static long promptRemainingTicks(UUID promptId) { return promptCountdowns.remaining(promptId, clientTick); }
 
-    public static long arrivalRemainingTicks() {
-        return Math.max(0, arrivalRemainingAtSync - (clientTick - arrivalSyncClientTick));
-    }
-
-    public static long earlyEndRemainingTicks() {
-        return Math.max(0, earlyEndRemainingAtSync - (clientTick - earlyEndSyncClientTick));
+    public static long remainingTicks() { return remaining(phaseCountdown); }
+    public static long voteRemainingTicks() { return remaining(voteCountdown); }
+    public static long arrivalRemainingTicks() { return remaining(arrivalCountdown); }
+    public static long earlyEndRemainingTicks() { return remaining(earlyEndCountdown); }
+    private static long remaining(net.methanium.veiled.client.session.CountdownProjection countdown) {
+        return countdown == null ? 0 : countdown.remaining(clientTick);
     }
 
     public static Component popupText() {
@@ -232,6 +239,7 @@ public final class ClientUiState {
     public static long showError(String action, Component operation, Component summary, java.util.List<Component> details) {
         long id = ++nextErrorId;
         ERRORS.put(id, new ErrorNotice(id, action, operation, summary, details));
+        while (ERRORS.size() > MAX_RETAINED_ERRORS) ERRORS.remove(ERRORS.keySet().iterator().next());
         return id;
     }
 
@@ -246,8 +254,8 @@ public final class ClientUiState {
 
     private static boolean isNightPhase(PlayerGameView view) {
         return view != null
-            && (view.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_SELECTION
-                || view.phase() == net.methanium.veiled.game.MatchPhase.NIGHT_RESOLUTION);
+            && (view.phase() == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION
+                || view.phase() == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION);
     }
 
     private static boolean isMyVoteTurn(PlayerGameView view) {
@@ -259,8 +267,14 @@ public final class ClientUiState {
     private static void updateActionBar(Minecraft minecraft) {
         if (minecraft.player == null) return;
         PlayerGameView view = ClientGameState.view();
-        if (isMyVoteTurn(view) && voteRemainingTicks() > 0) {
-            showOwnedActionBar(minecraft, voteCountdown(view));
+        if (view != null && view.paused()) {
+            showOwnedActionBar(minecraft, Component.translatable("hud.veiled.match_paused"));
+            return;
+        }
+        if (view != null && view.phase() == MatchPhase.MEETING && view.meeting().currentNominee() != null
+                && (view.meeting().state() == net.methanium.veiled.game.mechanics.meeting.MeetingState.NOMINATION_PENDING
+                    || view.meeting().state() == net.methanium.veiled.game.mechanics.meeting.MeetingState.VOTING)) {
+            showOwnedActionBar(minecraft, voteMessage(view));
             return;
         }
         if (view != null && view.earlyEndVote().active() && earlyEndRemainingTicks() > 0) {
@@ -283,8 +297,19 @@ public final class ClientUiState {
         var position = view == null ? null : view.requiredPosition();
         if (needsPositionGuidance(position)) {
             Component message = positionMessage(position.kind());
-            if (net.methanium.veiled.client.navigation.ClientNavigationService.noRouteAvailable())
-                message = message.copy().append(". ").append(Component.translatable("hud.veiled.navigation.no_route"));
+            String guidance = switch (ClientNavigationService.status()) {
+                case NONE -> null;
+                case FINDING -> "pending";
+                case LOADING -> "loading";
+                case REROUTING -> "rerouting";
+                case CONTINUING -> "continuing";
+                case UNREACHABLE -> "no_route";
+                case UNAVAILABLE -> "unavailable";
+                case ASCEND -> "ascend";
+                case DESCEND -> "descend";
+            };
+            if (guidance != null)
+                message = message.copy().append(" ").append(Component.translatable("hud.veiled.navigation." + guidance));
             showOwnedActionBar(minecraft, arrivalRemainingTicks() > 0
                 ? Component.translatable("hud.veiled.position.countdown", message, formatDuration(arrivalRemainingTicks())) : message);
             return;
@@ -298,10 +323,15 @@ public final class ClientUiState {
             showOwnedActionBar(minecraft, prompt);
             return;
         }
+        Component editorSave = ClientMapEditorState.nextSaveActionBarText();
+        if (editorSave != null) {
+            showOwnedActionBar(minecraft, editorSave);
+            return;
+        }
         clearActionBar(minecraft);
     }
 
-    public static boolean needsPositionGuidance(net.methanium.veiled.network.view.PositionView position) {
+    public static boolean needsPositionGuidance(net.methanium.veiled.network.view.gameplay.participant.PositionView position) {
         return position != null && position.kind() != PositionKind.FREE && !position.atRequiredPosition();
     }
 
@@ -311,25 +341,34 @@ public final class ClientUiState {
     }
 
     private static String formatDuration(long ticks) {
-        long second = net.methanium.veiled.config.VeiledTicks.SECOND;
+        long second = net.methanium.veiled.config.model.VeiledTicks.SECOND;
         long seconds = ticks / second, remainder = ticks % second;
         long tenths = (remainder * 10 + second - 1) / second;
         if (tenths >= 10) { seconds++; tenths = 0; }
         return tenths == 0 ? Long.toString(seconds) : seconds + "." + tenths;
     }
 
-    private static Component voteCountdown(PlayerGameView view) {
-        String duration = formatDuration(voteRemainingTicks());
-        if (view.alive()) return Component.translatable("hud.veiled.vote_countdown", duration);
-        if (view.deadYesVotesRemaining() == 0) {
-            return Component.translatable("hud.veiled.vote_countdown.no_ghost_votes", duration);
-        }
-        return Component.translatable("hud.veiled.vote_countdown.ghost_votes", duration, view.deadYesVotesRemaining());
+    private static Component voteMessage(PlayerGameView view) {
+        var nominee = view.players().stream().filter(player -> player.id().equals(view.meeting().currentNominee()))
+            .findFirst().orElseThrow();
+        var self = view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElseThrow();
+        var locked = view.vote().lockedIntent();
+        boolean yes = locked == null ? self.handState() == net.methanium.veiled.game.mechanics.meeting.HandState.UP
+            : locked == net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent.YES;
+        Component intent = Component.translatable(yes ? "hud.veiled.vote.yes" : "hud.veiled.vote.no")
+            .withStyle(yes ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.RED);
+        if (locked != null) return Component.translatable("hud.veiled.vote.after", intent, nominee.name());
+        Component key = net.methanium.veiled.client.VeiledKeyMappings.TOGGLE_HAND.getTranslatedKeyMessage();
+        Component action = Component.translatable(yes ? "hud.veiled.vote.lower" : "hud.veiled.vote.raise");
+        return isMyVoteTurn(view)
+            ? Component.translatable("hud.veiled.vote.during", formatDuration(voteRemainingTicks()), intent, nominee.name(), key, action)
+            : Component.translatable("hud.veiled.vote.before", intent, nominee.name(), key, action);
     }
 
     private static Component positionMessage(PositionKind kind) {
         return switch (kind) {
             case HOUSE -> Component.translatable("hud.veiled.position.house");
+            case MEETING_AREA -> Component.translatable("hud.veiled.position.meeting_area");
             case MEETING_SEAT -> Component.translatable("hud.veiled.position.meeting_seat");
             case EXECUTION_SLOT -> Component.translatable("hud.veiled.position.execution_slot");
             case FREE -> Component.empty();
@@ -354,13 +393,8 @@ public final class ClientUiState {
 
     public static void endMatch(Minecraft minecraft) {
         clearActionBar(minecraft);
-        phaseRemainingAtSync = 0;
-        phaseSyncClientTick = clientTick;
-        voteRemainingAtSync = 0;
-        voteSyncClientTick = clientTick;
-        earlyEndRemainingAtSync = 0;
-        arrivalRemainingAtSync = 0;
-        earlyEndSyncClientTick = clientTick;
+        promptCountdowns.clear();
+        phaseCountdown = null; voteCountdown = null; earlyEndCountdown = null; arrivalCountdown = null;
         NOTICES.clear();
         receivedEvents.clear();
         activeNoticeMatch = null;

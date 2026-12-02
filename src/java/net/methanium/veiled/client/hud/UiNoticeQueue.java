@@ -2,7 +2,7 @@ package net.methanium.veiled.client.hud;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.config.VeiledTicks;
+import net.methanium.veiled.config.model.VeiledTicks;
 import net.methanium.veiled.network.notice.UiNoticePriority;
 
 /** Paused notices retain their display time. Critical events have protected retention. */
