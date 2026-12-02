@@ -16,6 +16,7 @@ import net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance;
 import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
 import net.methanium.veiled.game.content.role.definition.RoleFamilies;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 
 public final class GoonRecruitment {
     private GoonRecruitment() {}
@@ -35,7 +36,7 @@ public final class GoonRecruitment {
                 .anyMatch(fact -> fact instanceof GoonRecruited recruitment && recruitment.goon().equals(id));
             if (recruited) continue;
             Team team = actor.effectiveTeam();
-            if (team == Team.NEUTRAL) goon.setTeamOverride(team);
+            if (team == Team.NEUTRAL) RoleMutation.changeTeam(goon, team);
             else session.selectedRoles().changeTeam(new net.methanium.veiled.game.mechanics.action.effect.role.TeamChangeEffect(actorId, id, team, "goon"));
             session.ledger().causalFact(session.factContext(), new GoonRecruited(id, actorId, team, session.round()));
             session.statuses().apply(new StatusApplication(id, actorId, CoreStatuses.POISONED, 1,

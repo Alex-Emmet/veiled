@@ -106,7 +106,9 @@ final class RuntimeStorageRelease {
             DurableFiles.quarantine(source, target);
             quarantined = true;
         }
-        FileTreeOps.deleteTree(target);
+        try (var ignored = PerformanceTimer.start(PerformanceStage.RUNTIME_COPY_DELETION)) {
+            FileTreeOps.deleteTree(target);
+        }
         if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Quarantine still exists: " + target);
         Files.deleteIfExists(receipt);
         DurableFiles.forceDirectory(receipt.getParent());

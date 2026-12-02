@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.prompt;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -68,10 +69,10 @@ class PromptServiceTest {
         session = session();
         owner = session.players().getFirst();
         target = session.players().get(1);
-        owner.setRole(new RoleInstance(role("owner")));
-        target.setRole(new RoleInstance(role("target")));
+        PlayerTestAccess.setRole(owner, new RoleInstance(role("owner")));
+        PlayerTestAccess.setRole(target, new RoleInstance(role("target")));
         ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.OPTIONAL, net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicies.SKIP));
-        owner.abilities().add(ability);
+        PlayerTestAccess.addAbility(owner, ability);
     }
 
     @Test
@@ -120,9 +121,9 @@ class PromptServiceTest {
 
     @Test
     void privatePromptDoesNotCreatePublicAction() {
-        owner.abilities().clear();
+        PlayerTestAccess.clearAbilities(owner);
         ability = new AbilityInstance(ability(ActionVisibility.PRIVATE, ChoiceRequirement.OPTIONAL, net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicies.SKIP));
-        owner.abilities().add(ability);
+        PlayerTestAccess.addAbility(owner, ability);
         UUID promptId = UUID.randomUUID();
         session.prompts().openBatch(List.of(prompt(promptId)));
 
@@ -206,15 +207,15 @@ class PromptServiceTest {
     }
 
     private void useRequiredAbility(net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicy timeoutPolicy) {
-        owner.abilities().clear();
+        PlayerTestAccess.clearAbilities(owner);
         ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.REQUIRED, timeoutPolicy));
-        owner.abilities().add(ability);
+        PlayerTestAccess.addAbility(owner, ability);
     }
 
     private void useOptionalAbility(net.methanium.veiled.game.mechanics.prompt.PromptTimeoutPolicy timeoutPolicy) {
-        owner.abilities().clear();
+        PlayerTestAccess.clearAbilities(owner);
         ability = new AbilityInstance(ability(ActionVisibility.PUBLIC, ChoiceRequirement.OPTIONAL, timeoutPolicy));
-        owner.abilities().add(ability);
+        PlayerTestAccess.addAbility(owner, ability);
     }
 
     private static AbilityDefinition ability(ActionVisibility visibility, ChoiceRequirement requirement,

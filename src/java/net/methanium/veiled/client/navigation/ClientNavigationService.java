@@ -273,6 +273,7 @@ public final class ClientNavigationService {
         var requestLevel = client.level;
         var requestStart = start;
         long requestEpoch = plannerEpoch.get();
+        int budget = NavigationGraphReceiver.settings().maxVisitedNodes();
         var workerLease = graphLease.retain();
         searches.request(checkpoint -> {
             var state = plannerState;
@@ -305,7 +306,7 @@ public final class ClientNavigationService {
                     net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES,
                     immutableObstacleChanges.size());
             try {
-                return state.planner().repairAndExtract(net.methanium.veiled.config.persistence.ConfigStore.loadNavigationSettings().maxVisitedNodes(), checkpoint);
+                return state.planner().repairAndExtract(budget, checkpoint);
             } finally {
                 state.scratch().resize(state.planner().retainedUnits());
             }

@@ -3,13 +3,45 @@ package net.methanium.veiled.map.cartography;
 import net.methanium.veiled.map.cartography.raster.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+
 import java.util.AbstractList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.methanium.veiled.map.cartography.model.MapPoint;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import org.junit.jupiter.api.Test;
 
 class PixelPaintingTest {
+    @Test
+    void fillsAtLargeCoordinatesWithoutMaterializingThePage() {
+        int side = CartographyLimits.PAGE_DIMENSION;
+        int cell = side - 1;
+        var layer = PixelLayer.empty().paint(List.of(new PixelSpan(cell, cell, 1, 0xFF112233)), side, side);
+        assertEquals(List.of(new PixelSpan(cell, cell, 1, 0)), PixelPainting.fill(layer, side, side, cell, cell, 0, 16, () -> false));
+        assertThrows(IllegalArgumentException.class, () -> PixelPainting.line(0, 0, cell, cell, 0));
+        assertThrows(IllegalArgumentException.class, () -> PixelPainting.rectangle(0, 0, 0, cell, 0, true));
+    }
+
+    @Test
+    void largeCoordinateStrokesDeduplicateAndEmitOrderedSpans() {
+        int side = CartographyLimits.PAGE_DIMENSION;
+        int x = side - 3, y = side - 1;
+        var left = new MapPoint(x, y);
+        var right = new MapPoint(x + 2, y);
+        var plain = new PixelStroke(side, side, 1, 0);
+        plain.segment(right, left);
+        plain.segment(left, right);
+        assertEquals(3, plain.size());
+        assertEquals(List.of(new PixelSpan(x, y, 3, 0)), plain.spans(1));
+
+        var colored = new ColoredPixelStroke(side, side, 1);
+        colored.segment(left, right, (column, row, along) -> column == x ? 0xFF112233 : 0xFF445566);
+        colored.segment(right, left, (column, row, along) -> fail("Already colored cells are not sampled again"));
+        assertEquals(List.of(new PixelSpan(x, y, 1, 0xFF112233), new PixelSpan(x + 1, y, 2, 0xFF445566)),
+            colored.spans(2));
+    }
+
     @Test void fillDoesNotReadAnUnrelatedIndexedTile() {
         var colors = new int[PixelTile.CELLS];
         colors[0] = 0xFF000000;

@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.meeting;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.content.*;
 import net.methanium.veiled.game.session.state.*;
 
@@ -139,7 +140,7 @@ class MeetingMovementTimingTest {
         for (GamePlayer player : session.players()) player.setSeatIndex(seat++);
         String[] roles = {"chef", "imp", "chef", "chef"};
         for (int index = 0; index < roles.length; index++) {
-            session.players().get(index).setRole(new RoleInstance(RoleRegistry.get(roles[index])));
+            PlayerTestAccess.setRole(session.players().get(index), new RoleInstance(RoleRegistry.get(roles[index])));
         }
 
         GamePlayer nominator = session.players().getFirst();
@@ -203,6 +204,6 @@ class MeetingMovementTimingTest {
     }
 
     private void assign(int index, String roleId) {
-        session.players().get(index).setRole(new RoleInstance(RoleRegistry.get(roleId)));
+        PlayerTestAccess.setRole(session.players().get(index), new RoleInstance(RoleRegistry.get(roleId)));
     }
 }

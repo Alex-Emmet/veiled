@@ -109,7 +109,9 @@ final class H2PublicationArtifactReceiptTest {
                 Files.copy(stream, decoded);
             }
             assertEquals(map, MapDefinitionPublication.decode(decoded, map.id()));
-            assertEquals(map, MapDefinitionPublication.read(repo, published, map.id()));
+            try (var definition = MapDefinitionPublication.open(repo, published, map.id())) {
+                assertEquals(map, definition.definition());
+            }
         } finally {
             acoustics.discardStaging(binding);
         }

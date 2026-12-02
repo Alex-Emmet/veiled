@@ -77,12 +77,13 @@ public final class LegacyMapPublication {
 
             var checked = repository.head(source.mapId()).orElseThrow(() -> new IOException("Legacy publication did not commit"));
             var manifest = checked.manifest();
-            if (!manifest.intent().equals(intent)
-                    || !definition.equals(MapDefinitionPublication.read(repository, checked, definition.id()))
-                    || !manifest.artifacts().get(ArtifactKind.MATCH_TEMPLATE).blob().digest().equals(worldDigest)
-                    || !manifest.artifacts().get(ArtifactKind.ACOUSTIC).blob().digest().hex().equals(acoustic.sha256())
-                    || nav != null && !manifest.artifacts().get(ArtifactKind.NAVIGATION).blob().digest().hex().equals(nav.contentHash())) {
-                throw new IOException("Legacy release differs from the checked publication " + definition.id());
+            try (var opened = MapDefinitionPublication.open(repository, checked, definition.id())) {
+                if (!manifest.intent().equals(intent) || !definition.equals(opened.definition())
+                        || !manifest.artifacts().get(ArtifactKind.MATCH_TEMPLATE).blob().digest().equals(worldDigest)
+                        || !manifest.artifacts().get(ArtifactKind.ACOUSTIC).blob().digest().hex().equals(acoustic.sha256())
+                        || nav != null && !manifest.artifacts().get(ArtifactKind.NAVIGATION).blob().digest().hex().equals(nav.contentHash())) {
+                    throw new IOException("Legacy release differs from the checked publication " + definition.id());
+                }
             }
             return operation;
         } finally {

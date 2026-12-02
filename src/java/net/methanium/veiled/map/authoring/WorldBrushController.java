@@ -20,6 +20,8 @@ import net.minecraft.server.level.ServerPlayer;
 
 /** Temporary traces never mutate the document until an explicitly authorized finish. */
 final class WorldBrushController {
+    record Finish(UUID id, MapEditorAction.PaintMapPixels paint) {}
+
     private record BrushSample(double worldX, double feetY, double worldZ, MapPoint mapPoint) {}
     private static final class Trace {
         final UUID session;
@@ -30,6 +32,7 @@ final class WorldBrushController {
         final long revision;
         BrushSample first, last;
         boolean recording = true;
+        UUID pendingFinish;
         int samples;
         Trace(MapEditorSession session, MapPage page, MapEditorAction.StartWorldBrush settings) {
             this.session = session.sessionId(); this.page = page; this.settings = settings;
@@ -53,28 +56,64 @@ final class WorldBrushController {
         var trace = traces.get(player.getUUID());
         if (trace != null) { trace.recording = false; publish(player, trace); }
     }
-    void control(ServerPlayer player, MapEditorSession session, MapEditorAction.ControlWorldBrush.Command command,
-            java.util.function.Consumer<MapEditorAction.PaintMapPixels> commit) {
-        var trace = traces.get(player.getUUID());
-        if (trace == null || !trace.session.equals(session.sessionId())) throw new IllegalArgumentException("No world brush trace in this session");
+    void control(ServerPlayer player, MapEditorSession session, MapEditorAction.ControlWorldBrush.Command command) {
+        var trace = requireTrace(player, session);
         switch (command) {
             case PAUSE -> trace.recording = false;
-            case CONTINUE -> { requireUnchanged(session, trace); trace.recording = true; trace.last = null; }
-            case DISCARD -> { traces.remove(player.getUUID()); publishEmpty(player, session.sessionId()); return; }
-            case FINISH, CLOSE -> {
-                trace.recording = false;
+            case CONTINUE -> {
+                if (trace.pendingFinish != null) throw new IllegalArgumentException("The brush finish is pending");
                 requireUnchanged(session, trace);
-                if (command == MapEditorAction.ControlWorldBrush.Command.CLOSE && !trace.settings.outline())
-                    throw new IllegalArgumentException("Only outline recordings can be closed");
-                 if (command == MapEditorAction.ControlWorldBrush.Command.CLOSE && trace.first != null && trace.last != null)
-                     addSegment(player, trace, trace.last, trace.first);
-                var spans = trace.stroke.spans(CartographyLimits.PIXEL_SPANS);
-                if (!spans.isEmpty()) commit.accept(new MapEditorAction.PaintMapPixels(trace.page.id(), spans));
-                traces.remove(player.getUUID()); publishEmpty(player, session.sessionId()); return;
+                trace.recording = true;
+                trace.last = null;
             }
+            case DISCARD -> {
+                traces.remove(player.getUUID());
+                publishEmpty(player, session.sessionId());
+                return;
+            }
+            case FINISH, CLOSE -> throw new IllegalArgumentException("Brush finish requires a captured edit");
         }
         publish(player, trace);
     }
+
+    Finish captureFinish(ServerPlayer player, MapEditorSession session, MapEditorAction.ControlWorldBrush.Command command) {
+        var trace = requireTrace(player, session);
+        if (trace.pendingFinish != null) throw new IllegalArgumentException("The brush finish is pending");
+        trace.recording = false;
+        requireUnchanged(session, trace);
+        if (command == MapEditorAction.ControlWorldBrush.Command.CLOSE) {
+            if (!trace.settings.outline()) throw new IllegalArgumentException("Only outline recordings can be closed");
+            if (trace.first != null && trace.last != null) addSegment(player, trace, trace.last, trace.first);
+        }
+
+        var paint = new MapEditorAction.PaintMapPixels(trace.page.id(), trace.stroke.spans(CartographyLimits.PIXEL_SPANS));
+        var finish = new Finish(UUID.randomUUID(), paint);
+        trace.pendingFinish = finish.id();
+        return finish;
+    }
+
+    boolean owns(ServerPlayer player, Finish finish) {
+        var trace = traces.get(player.getUUID());
+        return trace != null && finish.id().equals(trace.pendingFinish);
+    }
+
+    void finish(ServerPlayer player, Finish finish) {
+        if (owns(player, finish)) {
+            var trace = traces.remove(player.getUUID());
+            publishEmpty(player, trace.session);
+        }
+    }
+
+    void fail(ServerPlayer player, Finish finish) {
+        if (owns(player, finish)) traces.get(player.getUUID()).pendingFinish = null;
+    }
+
+    private Trace requireTrace(ServerPlayer player, MapEditorSession session) {
+        var trace = traces.get(player.getUUID());
+        if (trace == null || !trace.session.equals(session.sessionId())) throw new IllegalArgumentException("No world brush trace in this session");
+        return trace;
+    }
+
     private void requireUnchanged(MapEditorSession session, Trace trace) {
         if (session.document().draftRevision() != trace.revision)
             throw new IllegalArgumentException("The map changed during recording. Discard the trace and record again to avoid overwriting another edit.");

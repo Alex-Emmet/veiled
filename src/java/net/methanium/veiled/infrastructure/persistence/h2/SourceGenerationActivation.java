@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -148,7 +149,12 @@ public final class SourceGenerationActivation {
         maps.forEach((id, source) -> heads.put(id, drafts.containsKey(id) ? drafts.get(id).source() : source.primary().stagedHead()));
         try (var reopened = H2SourceDatabase.open(database, 1)) {
             requireStagedSources(reopened, legacy, verified, maps);
-            requirePublications(commit, reopened, heads, PathSourceStorage.loadPublications(reopened.publications(), heads));
+            var publications = PathSourceStorage.loadPublications(reopened.publications(), heads);
+            try {
+                requirePublications(commit, reopened, heads, publications);
+            } finally {
+                PathSourceStorage.releasePublications(publications);
+            }
         }
 
         DurableFiles.forceTree(database);
@@ -168,16 +174,18 @@ public final class SourceGenerationActivation {
         for (var source : verified.sources()) {
             try (var reader = openInput(legacy, source.input())) {
                 var map = inputs.get(source.input().mapId());
-                var draft = source == map.primary() && map.hasActiveDraft()
-                    ? NamedMapDrafts.persistedDraft(owner, source.input().mapId()) : null;
-                if (draft != null) {
-                    if (!draft.equals(LegacyDraftReconciliation.definition(legacy, map.draft()))) {
-                        throw new IOException("Staged draft differs from its captured metadata " + source.input().mapId());
+                try (var opened = source == map.primary() && map.hasActiveDraft()
+                        ? NamedMapDrafts.openPersistedDraft(owner, source.input().mapId()) : null) {
+                    if (opened != null) {
+                        var draft = opened.definition();
+                        if (!draft.equals(LegacyDraftReconciliation.definition(legacy, map.draft()))) {
+                            throw new IOException("Staged draft differs from its captured metadata " + source.input().mapId());
+                        }
+                        PathSourceImportVerification.verifyPinned(owner.repository(), source.stagedHead(), reader);
+                        LegacyDraftReconciliation.requireDraftHead(owner, source.stagedHead(), draft);
+                    } else {
+                        PathSourceImportVerification.verify(owner.repository(), source.stagedHead(), reader);
                     }
-                    PathSourceImportVerification.verifyPinned(owner.repository(), source.stagedHead(), reader);
-                    LegacyDraftReconciliation.requireDraftHead(owner, source.stagedHead(), draft);
-                } else {
-                    PathSourceImportVerification.verify(owner.repository(), source.stagedHead(), reader);
                 }
             }
         }
@@ -189,6 +197,42 @@ public final class SourceGenerationActivation {
         if (!intent.equals(verified) || !selector.equals(intent.selector())) {
             throw new IOException("The selector and activation records disagree");
         }
+    }
+
+    record CapturedGeneration(StagedPathSourceImport.Engine engine, Map<String, Revision> heads) {}
+
+    static Map<String, Revision> currentImportedHeads(H2SourceDatabase owner, CapturedGeneration captured) throws IOException {
+        var current = new HashMap<String, Revision>();
+        for (var entry : captured.heads().entrySet()) {
+            var head = owner.repository().draftHead(entry.getValue().mapId());
+            if (head.ordinal() < entry.getValue().ordinal()) throw new IOException("Path source head predates verification");
+            current.put(entry.getKey(), head);
+        }
+        return current;
+    }
+
+    static CapturedGeneration verifiedGeneration(Path generation, Selection selected) throws IOException {
+        Path report = generation.resolve("verification.json");
+        if (!Files.isRegularFile(report, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(generation.resolve("inputs.json"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Missing selected generation verification files");
+        }
+        var verified = StagedPathSourceImport.readResolvedVerification(report);
+        if (!PackageHashes.sha256(report).equals(selected.verificationSha256())
+                || !PackageHashes.sha256(generation.resolve("inputs.json")).equals(verified.manifestSha256())) {
+            throw new IOException("Selected path source verification does not match its captured generation");
+        }
+
+        var heads = new HashMap<String, Revision>();
+        for (var source : verified.sources()) {
+            String map = source.input().mapId();
+            if (!MapIds.valid(map)) throw new IOException("Invalid selected map ID");
+            var revision = source.stagedHead();
+            if (!revision.mapId().equals(source.input().sourceMapId())) throw new IOException("Selected source map identity differs");
+            if (source.input().filename().equals("map.json")) heads.put(map, revision);
+            else heads.putIfAbsent(map, revision);
+        }
+        return new CapturedGeneration(verified.engine(), Map.copyOf(heads));
     }
 
     static void requirePublications(Path staged, H2SourceDatabase db, Map<String, Revision> imported,
@@ -204,11 +248,12 @@ public final class SourceGenerationActivation {
         if (!captured.equals(imported.keySet())) throw new IOException("Activation map inventory differs");
 
         for (var initial : activation.drafts()) {
-            var draft = NamedMapDrafts.persistedDraft(db, initial.mapId());
-            var live = imported.get(initial.mapId());
-            if (draft == null || draft.revision() < initial.metadataRevision()
-                    || !live.mapId().equals(initial.source().mapId()) || live.ordinal() < initial.source().ordinal()) {
-                throw new IOException("Missing activated draft for " + initial.mapId());
+            try (var opened = NamedMapDrafts.openPersistedDraft(db, initial.mapId())) {
+                var live = imported.get(initial.mapId());
+                if (opened == null || opened.definition().revision() < initial.metadataRevision()
+                        || !live.mapId().equals(initial.source().mapId()) || live.ordinal() < initial.source().ordinal()) {
+                    throw new IOException("Missing activated draft for " + initial.mapId());
+                }
             }
         }
         for (var expected : activation.releases()) {

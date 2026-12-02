@@ -14,7 +14,7 @@ final class FileNavigationSource implements NavigationSourceLease {
         final NavigationMetadata metadata;
         final NavigationValidationReceipt receipt;
         final PagedNavigationFile paged;
-        final AutoCloseable packagePin;
+        final NavigationSourceDisposal disposal;
         int references = 1;
 
         Owner(FileChannel file, NavigationMetadata metadata, NavigationValidationReceipt receipt, PagedNavigationFile paged,
@@ -23,7 +23,7 @@ final class FileNavigationSource implements NavigationSourceLease {
             this.metadata = metadata;
             this.receipt = receipt;
             this.paged = paged;
-            this.packagePin = packagePin;
+            disposal = new NavigationSourceDisposal(file, packagePin);
         }
     }
 
@@ -65,16 +65,14 @@ final class FileNavigationSource implements NavigationSourceLease {
     }
 
     @Override public void close() {
-        if (!open.compareAndSet(true, false)) return;
         synchronized (owner) {
-            if (--owner.references != 0) return;
-        }
-
-        try (var pin = owner.packagePin; var file = owner.file) {
-            // Close the file before releasing the installed source.
-        } catch (Exception failure) {
-            System.getLogger(FileNavigationSource.class.getName()).log(System.Logger.Level.WARNING,
-                "Could not close navigation source", failure);
+            if (open.compareAndSet(true, false)) owner.references--;
+            if (owner.references != 0) return;
+            try {
+                owner.disposal.close();
+            } catch (Exception failure) {
+                throw new IllegalStateException("Navigation source disposal incomplete", failure);
+            }
         }
     }
 }

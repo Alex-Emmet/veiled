@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.session;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.meeting.HandStateService;
 
 import net.methanium.veiled.game.content.*;
@@ -51,7 +52,7 @@ class TerminalProgressionTest {
         var actor = session.players().getFirst();
         var ability = new AbilityInstance(net.methanium.veiled.game.fixtures.RoleAbilityTestSupport.postLethalEvent(
             "terminal_probe", AbilityTrigger.ON_MORNING, (context, intent, output) -> { calls.incrementAndGet(); return true; }));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var prompt = new net.methanium.veiled.game.mechanics.prompt.PendingAbilityPrompt(java.util.UUID.randomUUID(), actor.id(),
             ability.instanceId(), new GameEvent.MorningStarted(0), net.methanium.veiled.game.mechanics.ability.target.TargetSpec.none(),
             net.methanium.veiled.game.mechanics.ability.policy.PromptVisibility.PRIVATE, Long.MAX_VALUE);

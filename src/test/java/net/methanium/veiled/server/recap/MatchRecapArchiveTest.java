@@ -83,6 +83,29 @@ class MatchRecapArchiveTest {
         }
     }
 
+    @Test void drainingAcknowledgesOnlyThePreviouslyAdmittedProjection() throws Exception {
+        var fixture = new RecapHistoryFixture();
+        var snapshot = fixture.session.historySnapshot();
+        var result = snapshot.result();
+        var key = new RecapKey(UUID.randomUUID(), result.matchId());
+        var identity = new FinalMatchProjection.Identity(key.roomEpoch(), key.matchId(), result.throughFactId(),
+            result.outcomeFactId(), 1);
+        var projection = new FinalMatchProjection(identity, snapshot, fixture.session.content());
+        var different = new FinalMatchProjection(new FinalMatchProjection.Identity(key.roomEpoch(), key.matchId(),
+            result.throughFactId(), result.outcomeFactId(), 2), snapshot, fixture.session.content());
+        try (var archive = new MatchRecapArchive(directory)) {
+            var admitted = archive.capture(key, projection, Set.of(fixture.actor));
+            var settled = archive.drain();
+            assertSame(admitted, archive.capture(key, projection, Set.of()));
+            assertEquals(Set.of(fixture.actor), admitted.audience());
+            assertThrows(IllegalStateException.class, () -> archive.capture(key, different, Set.of(fixture.actor)));
+            var newKey = new RecapKey(key.roomEpoch(), UUID.randomUUID());
+            assertThrows(IllegalStateException.class,
+                () -> archive.capture(newKey, recap(newKey.matchId(), fixture.actor, 1), Set.of(fixture.actor)));
+            settled.get(5, TimeUnit.SECONDS);
+        }
+    }
+
     @Test void durablePlayerPagesCrossLegacyRosterCapacity() throws Exception {
         var player = UUID.randomUUID();
         var key = new RecapKey(UUID.randomUUID(), UUID.randomUUID());

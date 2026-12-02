@@ -11,6 +11,7 @@ import net.methanium.veiled.map.cartography.raster.*;
 import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.authoring.MapEditorDocument;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.persistence.MapCartographyFiles;
 import net.methanium.veiled.map.persistence.MapJson;
 import net.methanium.veiled.map.persistence.MapSaveTransaction;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
@@ -72,13 +73,64 @@ class MapDrawingSerializationTest {
         assertEquals(unsaved, draft.snapshot());
     }
     @Test void historicalSaveTransactionsMigrateTheirCompleteTargetDefinition() throws Exception {
-        var definition = MapFixtures.map("recovery", 1);
+        var definition = MapFixtures.map("recovery", 1).withCartography(CartographyFixtures.book());
         var transaction = new MapSaveTransaction("recovery", "recovery", 1, definition, MapSaveTransaction.Stage.PREPARED);
         var json = MapJson.create().toJsonTree(transaction).getAsJsonObject();
         json.getAsJsonObject("targetDefinition").addProperty("schemaVersion", 5);
         Files.writeString(root.resolve("recovery.json"), json.toString());
         var recovered = new MapSaveTransactionStore(root).loadAll().getFirst().targetDefinition();
-        assertEquals(MapDefinition.CURRENT_SCHEMA, recovered.schemaVersion()); assertNull(recovered.cartography()); assertEquals(definition, recovered);
+        assertEquals(MapDefinition.CURRENT_SCHEMA, recovered.schemaVersion());
+        assertEquals(definition, recovered);
+    }
+
+    @Test void largeDraftJournalOwnsAnArchiveBeyondTheInlineLimit() throws Exception {
+        var base = MapFixtures.largeCartography().page("base");
+        var pages = new ArrayList<MapPage>();
+        pages.add(base);
+        for (int page = 1; page <= 8; page++) {
+            pages.add(new MapPage("page" + page, base.displayName(), base.width(), base.height(), base.projection(),
+                base.drawing(), base.hotspots(), base.worldRegions()));
+        }
+        var book = new CartographyDefinition(base.id(), false, CartographyDefinition.PageFallback.BASE_PAGE, pages);
+        var definition = MapFixtures.map("drawing", 2).withCartography(book);
+        var transaction = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), 2, definition,
+            MapSaveTransaction.Stage.TEMPLATE_PUBLISHED);
+        var store = new MapSaveTransactionStore(root);
+        store.write(transaction);
+
+        var journal = root.resolve("drawing.json");
+        var metadata = JsonParser.parseString(Files.readString(journal)).getAsJsonObject().getAsJsonObject("targetDefinition");
+        assertFalse(metadata.has("cartography"));
+        assertTrue(Files.size(journal) < 64 * 1024);
+        var reference = MapCartographyFiles.reference(metadata);
+        assertTrue(reference.bytes() > 34L * 1024 * 1024);
+
+        var archive = reference.path(root.resolve("drawing.json.assets"));
+        var reopened = new MapSaveTransactionStore(root);
+        var retained = reopened.loadAll().getFirst().targetDefinition().cartography();
+        assertEquals(pages.size(), retained.pages().size());
+        try (var corrupt = Files.newOutputStream(archive, StandardOpenOption.APPEND)) {
+            corrupt.write(1);
+        }
+        assertTrue(reopened.loadReport().transactions().isEmpty());
+        assertEquals(1, reopened.loadReport().problems().size());
+        assertTrue(Files.isRegularFile(journal));
+        assertTrue(Files.isRegularFile(archive));
+        reopened.delete(definition.id());
+        assertFalse(Files.exists(archive));
+        assertEquals(0xFFD0B480, retained.page("page8").drawing().pixels().sample(1, 0));
+    }
+
+    @Test void oversizedMetadataDoesNotInstallAnUnreadableJournal() {
+        var draft = MapDraft.from(MapFixtures.map("oversized", 1));
+        draft.setDisplayName("a".repeat(34 * 1024 * 1024));
+        var definition = draft.build(2);
+        var transaction = new MapSaveTransaction(definition.id(), definition.worldTemplateId(), 2, definition,
+            MapSaveTransaction.Stage.PREPARED);
+        var store = new MapSaveTransactionStore(root);
+
+        assertThrows(IllegalStateException.class, () -> store.write(transaction));
+        assertTrue(store.loadAll().isEmpty());
     }
     @Test void immutableSnapshotsPreservePagesAcrossPaintUndoRedoAndFork() {
         var original = CartographyFixtures.book();

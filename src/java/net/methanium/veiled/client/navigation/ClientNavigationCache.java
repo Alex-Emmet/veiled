@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.navigation;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
@@ -8,9 +9,10 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
@@ -18,21 +20,43 @@ import net.methanium.veiled.infrastructure.navigation.storage.LoadedNavigationAr
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
-import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceDisposal;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 final class ClientNavigationCache implements AutoCloseable {
     private static final long MAX_RETAINED_BYTES = 64L << 20;
     private static final long MAX_RETAINED_UNITS = 1_000_000;
+    private static final long LEGACY_DISK_BUDGET = 4L * NavigationArtifactCodec.MAX_BYTES;
     private final Path directory;
     private final NavigationAccounting accounting;
+    private final Budget diskBudget;
     private final LinkedHashMap<String, LoadedNavigationArtifact> graphs = new LinkedHashMap<>(4, .75f, true);
     private long retainedBytes, retainedUnits;
     private boolean closed;
+    private ClientNavigationDisk disk;
+    private boolean recovered;
+
+    @FunctionalInterface
+    interface Budget { long bytes() throws IOException; }
 
     ClientNavigationCache(Path directory, NavigationAccounting accounting) {
+        this(directory, accounting, () -> 0);
+    }
+
+    ClientNavigationCache(Path directory, NavigationAccounting accounting, Budget diskBudget) {
         this.directory = directory;
         this.accounting = accounting;
+        this.diskBudget = diskBudget;
+    }
+
+    private synchronized ClientNavigationDisk disk(IoCancellation cancellation) throws IOException {
+        if (closed) throw new IOException("Navigation cache retired");
+        if (disk == null) disk = new ClientNavigationDisk(directory);
+        if (!recovered) {
+            disk.recover(cancellation);
+            recovered = true;
+        }
+        return disk;
     }
 
     LoadedNavigationArtifact load(String hash) throws IOException {
@@ -47,17 +71,11 @@ final class ClientNavigationCache implements AutoCloseable {
             if (cached != null) return cached.retain();
         }
 
-        Path path = path(hash);
-        try {
-            var graph = validate(hash, NavigationBytes.read(path, accounting, cancellation::check), cancellation);
-            retain(hash, graph);
-            return graph;
-        } catch (NoSuchFileException missing) {
-            return null;
-        } catch (InvalidNavigationArtifactException failure) {
-            Files.deleteIfExists(path);
-            return null;
-        }
+        var storage = disk(cancellation);
+        var graph = readEntry(storage, hash, cancellation, true,
+            entry -> validate(hash, NavigationBytes.read(entry.file, accounting, cancellation::check), cancellation));
+        if (graph != null) retain(hash, graph);
+        return graph;
     }
 
     LoadedNavigationArtifact store(String hash, NavigationBytes bytes) throws IOException {
@@ -69,17 +87,18 @@ final class ClientNavigationCache implements AutoCloseable {
         boolean delivered = false;
         try {
             cancellation.check();
-            Files.createDirectories(directory);
-            Path finalPath = path(hash), staging = Files.createTempFile(directory, hash + "-", ".tmp");
-            try {
-                graph.write(staging, cancellation::check);
-                cancellation.check();
-                DurableFiles.replace(staging, finalPath);
-            } finally {
-                Files.deleteIfExists(staging);
+            var storage = disk(cancellation);
+            long budget = diskBudget.bytes();
+            var stage = storage.reserve(graph.length(), budget == 0 ? LEGACY_DISK_BUDGET : budget, cancellation);
+            if (stage != null) {
+                try {
+                    graph.write(stage.data(), cancellation::check);
+                    storage.replace(stage, hash, cancellation, false);
+                } finally {
+                    closeOrRetain(storage, "Legacy navigation staging", stage);
+                }
             }
             cancellation.check();
-            trim(cancellation);
             retain(hash, graph);
             delivered = true;
             return graph;
@@ -88,71 +107,125 @@ final class ClientNavigationCache implements AutoCloseable {
         }
     }
 
-    PagedNavigationFile loadPaged(String hash, byte[] header, long length, IoCancellation cancellation) throws IOException {
-        var path = path(hash);
-        try {
-            return openVerifiedPaged(path, hash, header, length, cancellation);
-        } catch (NoSuchFileException missing) {
-            return null;
-        } catch (InvalidNavigationArtifactException invalid) {
-            Files.deleteIfExists(path);
-            return null;
-        }
+    ClientNavigationReader loadPaged(String hash, byte[] header, long length, IoCancellation cancellation) throws IOException {
+        return readPaged(hash, header, length, cancellation, true);
     }
 
-    PagedNavigationFile reopenPaged(String hash, byte[] header, long length, IoCancellation cancellation) throws IOException {
-        cancellation.check();
-        try {
-            return openVerifiedPaged(path(hash), hash, header, length, cancellation);
-        } catch (NoSuchFileException missing) {
-            return null;
-        }
+    ClientNavigationReader reopenPaged(String hash, byte[] header, long length, IoCancellation cancellation) throws IOException {
+        return readPaged(hash, header, length, cancellation, false);
     }
 
-    Path createPagedStaging() throws IOException {
-        Files.createDirectories(directory);
-        return Files.createTempFile(directory, "navigation-", ".tmp");
+    private ClientNavigationReader readPaged(String hash, byte[] header, long length, IoCancellation cancellation,
+            boolean discardInvalid) throws IOException {
+        var storage = disk(cancellation);
+        return readEntry(storage, hash, cancellation, discardInvalid,
+            entry -> entry.reader(openVerifiedPaged(entry.file, hash, header, length, cancellation)));
     }
 
-    PagedNavigationFile installPaged(Path staging, String hash, byte[] header, long length, IoCancellation cancellation)
+    ClientNavigationDisk.Stage createPagedStaging(long length, IoCancellation cancellation) throws IOException {
+        return disk(cancellation).reserve(length, diskBudget.bytes(), cancellation);
+    }
+
+    ClientNavigationReader installPaged(ClientNavigationDisk.Stage stage, String hash, byte[] header, long length,
+            IoCancellation cancellation)
             throws IOException {
-        try (var checked = openVerifiedPaged(staging, hash, header, length, cancellation)) {
-            cancellation.check();
-        }
-
-        var target = path(hash);
-        DurableFiles.replace(staging, target);
-        trim(cancellation);
-        return PagedNavigationFile.open(target, cancellation::check);
-    }
-
-    private static PagedNavigationFile openVerifiedPaged(Path path, String hash, byte[] header, long length,
-            IoCancellation cancellation) throws IOException {
-        var channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
-        boolean retained = false;
+        var storage = disk(cancellation);
+        var staged = new PinnedEntry(null);
         try {
-            if (channel.size() != length) throw new InvalidNavigationArtifactException("Navigation cache length mismatch");
-            var content = PackageHashes.inspect(Channels.newInputStream(channel), cancellation::check);
-            if (!content.sha256().equals(hash)) throw new InvalidNavigationArtifactException("Navigation cache hash mismatch");
-            var file = PagedNavigationFile.open(channel, cancellation::check);
-            if (!Arrays.equals(file.header(), header))
-                throw new InvalidNavigationArtifactException("Navigation root differs from advertised manifest");
-            retained = true;
-            return file;
+            staged.open(stage.data());
+            openVerifiedPaged(staged.file, hash, header, length, cancellation);
+            cancellation.check();
         } finally {
-            if (!retained) channel.close();
+            closeOrRetain(storage, "Staged navigation file", staged);
+        }
+
+        var existing = loadPaged(hash, header, length, cancellation);
+        if (existing != null) return existing;
+        var pin = storage.replace(stage, hash, cancellation, true);
+        if (pin == null) {
+            existing = loadPaged(hash, header, length, cancellation);
+            if (existing != null) return existing;
+            throw new IOException("Navigation cache entry is busy");
+        }
+        var promoted = new PinnedEntry(pin);
+        try {
+            promoted.open(storage.path(hash));
+            return promoted.reader(PagedNavigationFile.open(promoted.file, cancellation::check));
+        } catch (IOException | RuntimeException | Error failure) {
+            closeOrRetain(storage, "Promoted navigation entry", promoted);
+            throw failure;
         }
     }
 
-    private void trim(IoCancellation cancellation) throws IOException {
-        try (var files = Files.list(directory)) {
-            var entries = files.filter(path -> path.getFileName().toString().matches("[0-9a-f]{64}\\.bin"))
-                .sorted(Comparator.comparingLong((Path path) -> path.toFile().lastModified()).reversed()).toList();
-            for (int i = 4; i < entries.size(); i++) {
-                cancellation.check();
-                Files.deleteIfExists(entries.get(i));
-            }
+    @FunctionalInterface
+    private interface EntryRead<T> { T read(PinnedEntry entry) throws IOException; }
+
+    private static final class PinnedEntry implements Closeable {
+        private final Closeable pin;
+        private FileChannel file;
+        private NavigationSourceDisposal disposal;
+        private boolean transferred;
+
+        PinnedEntry(Closeable pin) { this.pin = pin; }
+
+        void open(Path path) throws IOException {
+            file = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
         }
+
+        ClientNavigationReader reader(PagedNavigationFile file) {
+            var reader = new ClientNavigationReader(file, this);
+            transferred = true;
+            return reader;
+        }
+
+        @Override public void close() throws IOException {
+            if (disposal == null) disposal = new NavigationSourceDisposal(file, pin);
+            disposal.close();
+        }
+    }
+
+    private <T> T readEntry(ClientNavigationDisk storage, String hash, IoCancellation cancellation, boolean discardInvalid,
+            EntryRead<T> read) throws IOException {
+        cancellation.check();
+        var path = storage.path(hash);
+        var pin = storage.pin(hash);
+        if (pin == null) return null;
+
+        BasicFileAttributes invalid;
+        var entry = new PinnedEntry(pin);
+        try {
+            var identity = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!identity.isRegularFile()) throw new IOException("Invalid navigation cache file " + path);
+            entry.open(path);
+            try {
+                return read.read(entry);
+            } catch (InvalidNavigationArtifactException failure) {
+                if (!discardInvalid) throw failure;
+                invalid = identity;
+            }
+        } catch (NoSuchFileException missing) {
+            return null;
+        } finally {
+            if (!entry.transferred) closeOrRetain(storage, "Navigation cache entry", entry);
+        }
+        storage.removeIfUnchanged(hash, invalid);
+        return null;
+    }
+
+    private static void closeOrRetain(ClientNavigationDisk storage, String resource, Closeable owned) {
+        try { owned.close(); }
+        catch (IOException failure) { storage.retainCleanup(resource, owned); }
+    }
+
+    private static PagedNavigationFile openVerifiedPaged(FileChannel channel, String hash, byte[] header, long length,
+            IoCancellation cancellation) throws IOException {
+        var content = PackageHashes.inspect(Channels.newInputStream(channel), cancellation::check);
+        if (!content.sha256().equals(hash)) throw new InvalidNavigationArtifactException("Navigation cache hash mismatch");
+        if (channel.size() != length) throw new IOException("Navigation cache length differs from advertised manifest");
+        var file = PagedNavigationFile.open(channel, cancellation::check);
+        if (!Arrays.equals(file.header(), header))
+            throw new IOException("Navigation root differs from advertised manifest");
+        return file;
     }
 
     private LoadedNavigationArtifact validate(String hash, NavigationBytes bytes, IoCancellation cancellation) throws IOException {
@@ -182,16 +255,25 @@ final class ClientNavigationCache implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() {
+    public synchronized void close() throws IOException {
         closed = true;
         graphs.values().forEach(LoadedNavigationArtifact::close);
         graphs.clear();
         retainedBytes = 0;
         retainedUnits = 0;
+        if (disk != null) disk.close();
     }
 
-    private Path path(String hash) {
-        if (!hash.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid graph hash");
-        return directory.resolve(hash + ".bin");
+    CompletableFuture<Void> retire() {
+        CompletableFuture<Void> readers;
+        synchronized (this) {
+            closed = true;
+            readers = disk == null ? CompletableFuture.completedFuture(null) : disk.settled();
+        }
+        return readers.thenCompose(ignored -> new ClientNavigationRetirement.CleanupReceipt("Navigation cache",
+            executor -> CompletableFuture.runAsync(() -> {
+                try { close(); }
+                catch (IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
+            }, executor)).start());
     }
 }

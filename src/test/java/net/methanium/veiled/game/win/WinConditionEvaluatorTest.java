@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.win;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.win.model.*;
 import net.methanium.veiled.game.mechanics.win.rules.*;
 
@@ -77,9 +78,9 @@ class WinConditionEvaluatorTest {
     void livingInstigatorWithThreePlayersGivesBadVictory() {
         GameSession session = session(3);
         List<net.methanium.veiled.game.participant.player.GamePlayer> players = session.players();
-        players.get(0).setRole(new RoleInstance(badRole("instigator")));
-        players.get(1).setRole(new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
-        players.get(2).setRole(new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(badRole("instigator")));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
 
@@ -97,12 +98,12 @@ class WinConditionEvaluatorTest {
         var badClaim = new RoleWinRule("test_bad", "test.bad", net.methanium.veiled.game.mechanics.win.model.WinPriority.ROLE_OVERRIDE,
             net.methanium.veiled.game.mechanics.win.model.WinRecipient.BAD, context -> true,
             net.methanium.veiled.game.content.role.definition.RoleEffectDudPolicy.UNAFFECTED);
-        players.get(0).setRole(new RoleInstance(role("conflict_good", Team.GOOD, RoleArchetype.VILLAGER,
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(role("conflict_good", Team.GOOD, RoleArchetype.VILLAGER,
             List.of(goodClaim), List.of())));
-        players.get(1).setRole(new RoleInstance(role("conflict_bad", Team.BAD, RoleArchetype.ACCOMPLICE,
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(role("conflict_bad", Team.BAD, RoleArchetype.ACCOMPLICE,
             List.of(badClaim), List.of())));
-        players.get(2).setRole(new RoleInstance(goodRole("other_good", List.of(), List.of())));
-        players.get(3).setRole(new RoleInstance(goodRole("other_good_2", List.of(), List.of())));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("other_good", List.of(), List.of())));
+        PlayerTestAccess.setRole(players.get(3), new RoleInstance(goodRole("other_good_2", List.of(), List.of())));
 
         var exception = assertThrows(net.methanium.veiled.game.mechanics.win.model.WinRuleConflictException.class,
             () -> session.winConditions().evaluate());
@@ -114,9 +115,9 @@ class WinConditionEvaluatorTest {
     void mayorSuppressesBadFinalThreeBeforeCompletedMeeting() {
         GameSession session = session(3);
         List<net.methanium.veiled.game.participant.player.GamePlayer> players = session.players();
-        players.get(0).setRole(new RoleInstance(badRole("instigator")));
-        players.get(1).setRole(new RoleInstance(mayorRole(false)));
-        players.get(2).setRole(new RoleInstance(goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(badRole("instigator")));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(mayorRole(false)));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
 
         assertTrue(new WinConditionEvaluator(session).evaluate().isEmpty());
     }
@@ -125,9 +126,9 @@ class WinConditionEvaluatorTest {
     void detailedEvaluationKeepsBlockedClaimAndPreviewsDoNotRecordTrace() {
         GameSession session = session(3);
         var players = session.players();
-        players.get(0).setRole(new RoleInstance(badRole("instigator")));
-        players.get(1).setRole(new RoleInstance(mayorRole(false)));
-        players.get(2).setRole(new RoleInstance(goodRole("good", List.of(), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(badRole("instigator")));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(mayorRole(false)));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("good", List.of(), List.of())));
         long before = session.ledger().latestFactId();
         var evaluation = session.winConditions().evaluateDetailed(Set.of());
         assertTrue(evaluation.decision().isEmpty());
@@ -149,10 +150,10 @@ class WinConditionEvaluatorTest {
         var claim = new RoleWinRule("shared_win", "test.win", net.methanium.veiled.game.mechanics.win.model.WinPriority.ROLE_OVERRIDE,
             net.methanium.veiled.game.mechanics.win.model.WinRecipient.BAD, context -> true,
             net.methanium.veiled.game.content.role.definition.RoleEffectDudPolicy.UNAFFECTED);
-        players.get(0).setRole(new RoleInstance(role("first", Team.BAD, RoleArchetype.ACCOMPLICE, List.of(claim), List.of())));
-        players.get(1).setRole(new RoleInstance(role("second", Team.BAD, RoleArchetype.ACCOMPLICE, List.of(claim), List.of())));
-        players.get(2).setRole(new RoleInstance(goodRole("third", List.of(), List.of())));
-        players.get(3).setRole(new RoleInstance(goodRole("fourth", List.of(), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(role("first", Team.BAD, RoleArchetype.ACCOMPLICE, List.of(claim), List.of())));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(role("second", Team.BAD, RoleArchetype.ACCOMPLICE, List.of(claim), List.of())));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("third", List.of(), List.of())));
+        PlayerTestAccess.setRole(players.get(3), new RoleInstance(goodRole("fourth", List.of(), List.of())));
         var decision = session.winConditions().evaluateDetailed(Set.of()).decision().orElseThrow();
         assertEquals(2, decision.decisiveClaims().size());
         assertEquals(decision.decisiveClaims().getFirst(), decision.compatibilityPrimary());
@@ -163,9 +164,9 @@ class WinConditionEvaluatorTest {
     void mayorWinsWhenMeetingHadNoExecution() {
         GameSession session = session(3);
         List<net.methanium.veiled.game.participant.player.GamePlayer> players = session.players();
-        players.get(0).setRole(new RoleInstance(badRole("instigator")));
-        players.get(1).setRole(new RoleInstance(mayorRole(true)));
-        players.get(2).setRole(new RoleInstance(goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(badRole("instigator")));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(mayorRole(true)));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         session.ledger().meeting(new MeetingRecord(session.round(), 0));
 
         var outcome = new WinConditionEvaluator(session).evaluate().orElseThrow();
@@ -178,9 +179,9 @@ class WinConditionEvaluatorTest {
     void ledgerExecutionDoesNotQualifySaintWithoutEventResolution() {
         GameSession session = session(3);
         List<net.methanium.veiled.game.participant.player.GamePlayer> players = session.players();
-        players.get(0).setRole(new RoleInstance(saintRole()));
-        players.get(1).setRole(new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
-        players.get(2).setRole(new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(saintRole()));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         players.get(0).markDead();
         session.ledger().execution(ExecutionRecord.successful(1, 0, players.get(0).id(),
             new net.methanium.veiled.game.history.role.RoleSnapshot("saint", Team.GOOD, RoleArchetype.BURDENER), 1L, null));
@@ -194,9 +195,9 @@ class WinConditionEvaluatorTest {
     void mayorWinsAfterPreventedExecutionButNotAfterSuccessfulExecution() {
         GameSession session = session(3);
         var players = session.players();
-        players.get(0).setRole(new RoleInstance(badRole("instigator")));
-        players.get(1).setRole(new RoleInstance(mayorRole(true)));
-        players.get(2).setRole(new RoleInstance(goodRole("good", List.of(), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(badRole("instigator")));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(mayorRole(true)));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("good", List.of(), List.of())));
         session.ledger().meeting(new MeetingRecord(session.round(), 1));
         session.ledger().execution(ExecutionRecord.prevented(session.round(), 0, players.get(2).id(), null, null));
 
@@ -212,7 +213,7 @@ class WinConditionEvaluatorTest {
         GameSession session = session(3);
         assign(session, goodRole("good", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of()));
         var saint = session.players().getFirst();
-        saint.setRole(new RoleInstance(saintRole()));
+        PlayerTestAccess.setRole(saint, new RoleInstance(saintRole()));
         session.ledger().execution(ExecutionRecord.prevented(session.round(), 0, saint.id(),
             new net.methanium.veiled.game.history.role.RoleSnapshot("saint", Team.GOOD, RoleArchetype.BURDENER), null));
 
@@ -241,10 +242,10 @@ class WinConditionEvaluatorTest {
     void transformedScarletWomanBecomesLivingInstigator() {
         GameSession session = session(4);
         List<net.methanium.veiled.game.participant.player.GamePlayer> players = session.players();
-        players.get(0).setRole(new RoleInstance(badRole("dead_instigator")));
-        players.get(1).setRole(new RoleInstance(goodRole("scarlet", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
-        players.get(2).setRole(new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
-        players.get(3).setRole(new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(0), new RoleInstance(badRole("dead_instigator")));
+        PlayerTestAccess.setRole(players.get(1), new RoleInstance(goodRole("scarlet", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(2), new RoleInstance(goodRole("good_a", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
+        PlayerTestAccess.setRole(players.get(3), new RoleInstance(goodRole("good_b", List.of(StandardWinRules.GOOD_NO_INSTIGATOR), List.of())));
         players.get(0).markDead();
 
         session.roles().transform(players.get(1).id(), session.content().role("imp"));
@@ -397,7 +398,7 @@ class WinConditionEvaluatorTest {
     }
 
     private static void assign(GameSession session, RoleDefinition role) {
-        for (var player : session.players()) player.setRole(new RoleInstance(role));
+        for (var player : session.players()) PlayerTestAccess.setRole(player, new RoleInstance(role));
     }
 
     private static RoleDefinition goodRole(String id, List<RoleWinRule> wins, List<net.methanium.veiled.game.mechanics.win.rules.WinSuppressionRule> suppressions) {

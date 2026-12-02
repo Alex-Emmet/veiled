@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.win;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -36,7 +37,7 @@ class DayVictoryTest {
         assign(session, 2, "chef");
         assign(session, 3, "washerwoman");
         AbilityInstance shot = new AbilityInstance(AbilityRegistry.get("slayer_shot"));
-        slayer.abilities().add(shot);
+        PlayerTestAccess.addAbility(slayer, shot);
 
         SessionTestAccess.beginFreeDay(session, 100);
         session.selectAbility(slayer.id(), shot.instanceId(), new AbilityTarget.PlayerTarget(imp.id()));
@@ -53,7 +54,7 @@ class DayVictoryTest {
         GamePlayer nominator = assign(session, 1, "washerwoman");
         assign(session, 2, "imp");
         assign(session, 3, "chef");
-        virgin.abilities().add(new AbilityInstance(AbilityRegistry.get("virgin_trigger")));
+        PlayerTestAccess.addAbility(virgin, new AbilityInstance(AbilityRegistry.get("virgin_trigger")));
 
         SessionTestAccess.beginMeeting(session, 100);
         session.beginMeetingDiscussion();
@@ -66,7 +67,7 @@ class DayVictoryTest {
 
     private static GamePlayer assign(GameSession session, int index, String roleId) {
         GamePlayer player = session.players().get(index);
-        player.setRole(new RoleInstance(RoleRegistry.get(roleId)));
+        PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get(roleId)));
         return player;
     }
 }

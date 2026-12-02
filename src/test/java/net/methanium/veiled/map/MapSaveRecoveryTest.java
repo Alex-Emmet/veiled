@@ -1,9 +1,11 @@
 package net.methanium.veiled.map;
 
 import net.methanium.veiled.map.fixtures.MapFixtures;
+import net.methanium.veiled.map.cartography.CartographyFixtures;
 
 import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.persistence.MapJson;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapSaveRecovery;
 import net.methanium.veiled.map.persistence.MapSaveTransaction;
@@ -14,6 +16,8 @@ import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.publication.PublicationRequirements;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -331,5 +335,36 @@ class MapSaveRecoveryTest {
         assertTrue(Files.exists(malformed));
         assertTrue(fixture.templates.exists("village", 1));
         assertTrue(fixture.transactions.loadReport().problems().size() == 1);
+    }
+
+    @Test
+    void recoveryRebindsItsVerifiedRequestAfterRetiringInlineAndArchivedJournals() throws Exception {
+        for (boolean inline : new boolean[]{true, false}) {
+            var fixture = new Fixture(root.resolve(Boolean.toString(inline)));
+            var book = CartographyFixtures.book();
+            var requested = MapFixtures.map("village", 1).withCartography(book);
+            fixture.publish(1);
+            fixture.maps.saveDraft(requested);
+            var transaction = new MapSaveTransaction(requested.id(), requested.worldTemplateId(), 1, requested,
+                MapSaveTransaction.Stage.TEMPLATE_PUBLISHED);
+            if (inline) {
+                var journal = Files.createDirectory(fixture.root.resolve("transactions")).resolve("village.json");
+                Files.writeString(journal, MapJson.create().toJson(transaction));
+            } else {
+                fixture.transactions.write(transaction);
+            }
+
+            var recovery = new MapSaveRecovery(fixture.maps, fixture.templates, fixture.acoustics, fixture.transactions);
+            assertFalse(recovery.recover().blockedMaps().containsKey(requested.id()));
+            assertTrue(fixture.transactions.loadAll().isEmpty());
+
+            var rebound = recovery.detached(requested.id(), requested).call().diagnostics();
+            assertSame(requested, rebound.evidence(requested).receipt().definition());
+            var changed = new net.methanium.veiled.map.cartography.model.CartographyDefinition(book.basePageId(),
+                !book.automaticPageSelection(), book.fallback(), book.pages(), book.palette());
+            var mismatched = requested.withCartography(changed);
+            var rejected = recovery.detached(mismatched.id(), mismatched).call().diagnostics();
+            assertNull(rejected.evidence(mismatched).receipt());
+        }
     }
 }

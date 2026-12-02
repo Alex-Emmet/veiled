@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.protection;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.meeting.HandStateService;
 
 import net.methanium.veiled.game.mechanics.win.model.*;
@@ -140,7 +141,7 @@ class KlutzMastermindTest {
     void mastermindActivationWaitsForAllExecutionDeathPrompts() {
         var session = session("mastermind", "imp", "monk", "chef", "soldier");
         var imp = session.players().get(1);
-        imp.abilities().add(session.newAbilityInstance(imp, session.content().ability("klutz_choice")));
+        PlayerTestAccess.addAbility(imp, session.newAbilityInstance(imp, session.content().ability("klutz_choice")));
         session.executePlayer(imp.id());
         assertFalse(session.prompts().hasPending());
         assertEquals(1, session.choices().pending().size());

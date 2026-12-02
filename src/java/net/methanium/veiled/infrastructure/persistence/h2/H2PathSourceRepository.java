@@ -183,7 +183,7 @@ public final class H2PathSourceRepository implements PathSourceRepository {
         return Jdbc.sourceCall(() -> {
             var connection = database.acquire(true);
             try (connection) {
-                return Optional.ofNullable(SourceEdits.replay(connection, command));
+                return Optional.ofNullable(SourceEdits.Receipts.replay(connection, command.key()));
             } finally {
                 database.release(true);
             }

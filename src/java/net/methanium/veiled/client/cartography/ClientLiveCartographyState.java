@@ -1,11 +1,10 @@
 package net.methanium.veiled.client.cartography;
 
-import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import net.methanium.veiled.client.cartography.ClientCartographyState.CartographyState;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.network.payload.spatial.LiveCartographyManifestPayload;
 import net.methanium.veiled.network.payload.spatial.LiveCartographyFragmentPayload;
@@ -16,11 +15,12 @@ import net.methanium.veiled.spatial.SpatialContextKind;
 
 public final class ClientLiveCartographyState {
     private static final int MAX_READING_DOCUMENTS = 32;
+    private static final int MAX_READING_PAGES = 96;
     private record ReadingKey(String mapId, String contentHash) {}
     public record ReadingView(MapPoint center, double relativeScale) {}
     private static final class ReadingPreferences {
         String lastPage;
-        final Map<String, ReadingView> views = new HashMap<>();
+        final LinkedHashMap<String, ReadingView> views = new LinkedHashMap<>(16, 0.75f, true);
     }
     private static LiveCartographyManifestPayload manifest;
     private static final ClientPagedCartography pages = new ClientPagedCartography();
@@ -28,6 +28,10 @@ public final class ClientLiveCartographyState {
     private static final LinkedHashMap<ReadingKey, ReadingPreferences> reading = new LinkedHashMap<>(16, 0.75f, true);
     private ClientLiveCartographyState() {}
     public static CartographyDefinition book() { return pages.scope() == null ? download.book() : pages.book(); }
+    private static MapPage page(String id) {
+        if (book() == null) return null;
+        return pages.scope() == null ? book().page(id) : pages.page(id);
+    }
     public static CartographyState state() {
         return pages.scope() == null ? download.state() : pages.book() == null ? CartographyState.FAILED : CartographyState.READY;
     }
@@ -41,23 +45,24 @@ public final class ClientLiveCartographyState {
         return preferences == null ? null : preferences.lastPage;
     }
     public static void lastPage(String id) {
-        if (book() == null || book().page(id) == null) return;
+        if (page(id) == null) return;
         var preferences = readingPreferences(true);
         if (preferences != null) preferences.lastPage = id;
     }
     public static ReadingView readingView(String identity, String pageId) {
-        if (!identity.equals(identity()) || book() == null || book().page(pageId) == null) return null;
+        if (!identity.equals(identity()) || page(pageId) == null) return null;
         var preferences = readingPreferences(false);
         return preferences == null ? null : preferences.views.get(pageId);
     }
     public static void readingView(String identity, String pageId, ReadingView view) {
-        if (!identity.equals(identity()) || book() == null) return;
-        var page = book().page(pageId);
+        if (!identity.equals(identity())) return;
+        var page = page(pageId);
         if (page == null) return;
         var preferences = readingPreferences(true);
         if (preferences == null) return;
         var center = new MapPoint(Math.clamp(view.center().x(), 0, page.width()), Math.clamp(view.center().y(), 0, page.height()));
         preferences.views.put(pageId, new ReadingView(center, view.relativeScale()));
+        if (preferences.views.size() > MAX_READING_PAGES) preferences.views.pollFirstEntry();
     }
     private static ReadingPreferences readingPreferences(boolean create) {
         ReadingKey key;

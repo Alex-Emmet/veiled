@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.voting;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -81,8 +82,8 @@ class WitchTest {
         GameSession session = TestSessionFactory.create(players);
         for (int index = 0; index < players; index++) {
             var player = session.players().get(index);
-            player.setRole(new RoleInstance(RoleRegistry.get(index == 0 ? "witch" : "washerwoman")));
-            if (index == 0) player.abilities().add(new AbilityInstance(AbilityRegistry.get("witch_trigger")));
+            PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get(index == 0 ? "witch" : "washerwoman")));
+            if (index == 0) PlayerTestAccess.addAbility(player, new AbilityInstance(AbilityRegistry.get("witch_trigger")));
         }
         return session;
     }

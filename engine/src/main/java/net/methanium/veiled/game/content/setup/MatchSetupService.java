@@ -37,10 +37,12 @@ public final class MatchSetupService {
 
         for (GamePlayer player : session.players()) {
             RoleDefinition definition = roster.assignments().get(player.id());
-            player.setRole(new RoleInstance(definition));
+            var abilities = new ArrayList<AbilityInstance>();
             for (String abilityId : definition.abilityIds()) {
-                player.abilities().add(session.newAbilityInstance(player, session.content().ability(abilityId)));
+                abilities.add(session.prepareAbilityInstance(player.id(), player.roleGeneration(),
+                    player.abilities().size() + abilities.size(), session.content().ability(abilityId)));
             }
+            GamePlayer.RoleMutation.initialize(player, new RoleInstance(definition), player.teamOverride(), abilities);
         }
 
         session.absentGoodRoles().initialize();

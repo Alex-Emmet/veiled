@@ -8,6 +8,7 @@ public final class PhaseController {
     private MatchPhase phase = MatchPhase.STARTING;
     private long startTick;
     private long endTick;
+    private long transitionRevision;
 
     public PhaseController() { this((previous, next, tick) -> {}); }
 
@@ -18,18 +19,14 @@ public final class PhaseController {
         long currentTick,
         long duration
     ) {
-        MatchPhase previous = this.phase;
-        this.phase = phase;
-        this.startTick =
-            currentTick;
-        this.endTick =
-            TickMath.deadline(currentTick, duration);
-        listener.transitioned(previous, phase, currentTick);
+        beginOccurrence(phase, currentTick, TickMath.deadline(currentTick, duration));
     }
 
     public MatchPhase phase() {
         return phase;
     }
+
+    long transitionRevision() { return transitionRevision; }
 
     public long endTick() {
         return endTick;
@@ -42,10 +39,15 @@ public final class PhaseController {
     }
 
     public void beginOpenEnded(MatchPhase phase, long currentTick) {
+        beginOccurrence(phase, currentTick, Long.MAX_VALUE);
+    }
+
+    private void beginOccurrence(MatchPhase phase, long currentTick, long deadline) {
+        transitionRevision = Math.incrementExact(transitionRevision);
         MatchPhase previous = this.phase;
         this.phase = phase;
         this.startTick = currentTick;
-        this.endTick = Long.MAX_VALUE;
+        this.endTick = deadline;
         listener.transitioned(previous, phase, currentTick);
     }
 

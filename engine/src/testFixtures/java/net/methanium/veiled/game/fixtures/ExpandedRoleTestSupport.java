@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.fixtures;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
 
 import net.methanium.veiled.game.session.state.*;
@@ -29,10 +30,10 @@ public final class ExpandedRoleTestSupport {
     }
 
     public static void assign(GameSession session, GamePlayer player, RoleDefinition role) {
-        player.setRole(new RoleInstance(role));
-        player.nextRoleGeneration();
-        player.abilities().clear();
-        for (var id : role.abilityIds()) player.abilities().add(session.newAbilityInstance(player, session.content().ability(id)));
+        PlayerTestAccess.setRole(player, new RoleInstance(role));
+        PlayerTestAccess.nextRoleGeneration(player);
+        PlayerTestAccess.clearAbilities(player);
+        for (var id : role.abilityIds()) PlayerTestAccess.addAbility(player, session.newAbilityInstance(player, session.content().ability(id)));
     }
 
     public static AbilityInstance ability(GamePlayer player, String id) {

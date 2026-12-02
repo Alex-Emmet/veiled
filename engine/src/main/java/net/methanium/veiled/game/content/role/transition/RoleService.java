@@ -13,6 +13,7 @@ import net.methanium.veiled.game.history.role.SuccessionRecord;
 import net.methanium.veiled.game.mechanics.action.effect.role.RoleTransformEffect;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.participant.admin.TeamPolicy;
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 import net.methanium.veiled.game.session.state.GameSession;
 
 public final class RoleService {
@@ -73,17 +74,13 @@ public final class RoleService {
         session.presentation().notice(playerId, new net.methanium.veiled.game.session.contract.MatchNotice(net.methanium.veiled.game.session.contract.MatchNotice.Kind.LIFE_EVENT, "feedback.veiled.role_changed", "", session.player(playerId).role().apparentDefinition().nameTranslationKey(), "life"));
     }
 
-    public void installPrepared(PreparedRoleChange plan, Team teamOverride) {
+    void installPrepared(PreparedRoleChange plan, Team teamOverride) {
         session.host().requireOwnerThread();
         var player = session.player(plan.player());
         if (player.roleGeneration() != plan.expectedGeneration()) throw new IllegalStateException("Role generation changed");
         session.lunaticObservations().roleLeaving(player.id(), false);
         for (var ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
-        player.setRole(plan.role());
-        player.nextRoleGeneration();
-        player.setTeamOverride(teamOverride);
-        player.abilities().clear();
-        player.abilities().addAll(plan.abilities());
+        RoleMutation.install(player, plan.expectedGeneration(), plan.role(), teamOverride, plan.abilities());
     }
 
     public net.methanium.veiled.game.history.RecordedFact<RoleChangeRecord> finishPrepared(UUID id, String previous) {

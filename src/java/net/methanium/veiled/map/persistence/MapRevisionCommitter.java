@@ -30,8 +30,19 @@ public final class MapRevisionCommitter {
     private final PublicationWorlds worlds;
     private final MapStorageCoordinator storage;
     private final net.methanium.veiled.map.publication.ReservedPublicationRecovery reconcile;
-    public record MetadataCommit(Runnable validateOnServer, java.util.concurrent.Callable<MapRepository.PersistedDefinition> persistOnStorage,
+    @FunctionalInterface
+    public interface PersistMetadata {
+        MapRepository.PersistedDefinition persist(java.util.function.Consumer<MapSaveTransaction.NativeCheckpoint> journal) throws Exception;
+    }
+
+    public record MetadataCommit(Runnable validateOnServer, PersistMetadata persistOnStorage,
             java.util.function.Consumer<MapRepository.PersistedDefinition> installOnServer) {
+        public MetadataCommit(Runnable validateOnServer, java.util.concurrent.Callable<MapRepository.PersistedDefinition> persistOnStorage,
+                java.util.function.Consumer<MapRepository.PersistedDefinition> installOnServer) {
+            java.util.Objects.requireNonNull(persistOnStorage);
+            this(validateOnServer, ignored -> persistOnStorage.call(), installOnServer);
+        }
+
         public MetadataCommit {
             java.util.Objects.requireNonNull(validateOnServer);
             java.util.Objects.requireNonNull(persistOnStorage);
@@ -70,7 +81,7 @@ public final class MapRevisionCommitter {
         if (immutable != null) return recoverImmutable(immutable);
         var reservation = storage.reserve(definition.id(), definition.worldTemplateId());
         java.util.concurrent.CompletableFuture<Boolean> attempt;
-        try { attempt = reconcile.reconcile(reservation, definition.id()); }
+        try { attempt = reconcile.reconcile(reservation, definition); }
         catch (RuntimeException failure) { attempt = java.util.concurrent.CompletableFuture.failedFuture(failure); }
         return attempt.handleAsync((recovered, failure) -> {
             if (failure != null || !Boolean.TRUE.equals(recovered)) throw new java.util.concurrent.CompletionException(
@@ -457,7 +468,9 @@ public final class MapRevisionCommitter {
                 var predecessor = published ? Stage.RECEIPT_VERIFICATION : metadataOnly ? Stage.MEDIA_VALIDATION : Stage.WORLD_PUBLICATION;
                 try (var span = trace.enter(Stage.METADATA_COMMIT, published ? trace.now() : queued, predecessor)) {
                     metadataStarted.set(true);
-                    var receipt = java.util.Objects.requireNonNull(mapCommit.persistOnStorage().call(), "Metadata persistence returned no receipt");
+                    var receipt = java.util.Objects.requireNonNull(mapCommit.persistOnStorage().persist(checkpoint ->
+                        transactions.write(tx.withStage(MapSaveTransaction.Stage.TEMPLATE_PUBLISHED).withNativeCheckpoint(checkpoint))),
+                        "Metadata persistence returned no receipt");
                     durableReceipt.set(receipt);
                     faults.after(PublicationCheckpoint.MAP_METADATA_COMMITTED);
                     span.complete(1, 0);
@@ -488,7 +501,7 @@ public final class MapRevisionCommitter {
             }
             safeProgress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.RECONCILING);
             java.util.concurrent.CompletableFuture<Boolean> recovery;
-            try { recovery = reconcile.reconcile(reservation, definition.id()); }
+            try { recovery = reconcile.reconcile(reservation, definition); }
             catch (RuntimeException recoveryFailure) { recovery = java.util.concurrent.CompletableFuture.failedFuture(recoveryFailure); }
             return recovery.<net.methanium.veiled.map.publication.PublicationOutcome>handleAsync((nothing, recoveryFailure) -> {
                 if (recoveryFailure != null && recoveryFailure != failure) failure.addSuppressed(recoveryFailure);

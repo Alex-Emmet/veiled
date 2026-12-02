@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.math.BigInteger;
@@ -228,7 +229,7 @@ class PreparedInformationDomainTest {
             template.triggerInteraction(), template.promptVisibility(), template.actionVisibility(), template.eventRule(),
             DysfunctionPolicy.UNRELIABLE_INFORMATION);
         var ability = new AbilityInstance(definition);
-        session.players().getFirst().abilities().add(ability);
+        PlayerTestAccess.addAbility(session.players().getFirst(), ability);
         return ability;
     }
 

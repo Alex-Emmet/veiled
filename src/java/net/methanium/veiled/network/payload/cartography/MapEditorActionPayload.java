@@ -270,7 +270,7 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             }
             case REMOVE_PAGE -> new MapEditorAction.RemovePage(buffer.readUtf(ID_LENGTH));
             case REDIRECT_REMOVE_PAGE -> new MapEditorAction.RedirectRemovePage(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH));
-            case MOVE_MAP_PAGE -> new MapEditorAction.MoveMapPage(buffer.readUtf(ID_LENGTH), MapElementCodec.count(buffer, PAGES - 1));
+            case MOVE_MAP_PAGE -> new MapEditorAction.MoveMapPage(buffer.readUtf(ID_LENGTH), MapElementCodec.count(buffer, Integer.MAX_VALUE));
             case DUPLICATE_MAP_PAGE -> new MapEditorAction.DuplicateMapPage(buffer.readUtf(ID_LENGTH), buffer.readUtf(ID_LENGTH), buffer.readUtf(NAME_LENGTH));
             case RENAME_PAGE -> new MapEditorAction.RenamePage(buffer.readUtf(ID_LENGTH), buffer.readUtf(NAME_LENGTH));
             case SET_BASE_PAGE -> new MapEditorAction.SetBasePage(buffer.readUtf(ID_LENGTH));

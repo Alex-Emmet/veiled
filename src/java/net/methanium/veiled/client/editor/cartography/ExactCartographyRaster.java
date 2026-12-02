@@ -9,13 +9,12 @@ import java.util.concurrent.CancellationException;
 import java.util.function.Function;
 import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
+import net.methanium.veiled.map.cartography.raster.TileAddress;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.network.codec.cartography.CartographyFrameStore;
 
 public final class ExactCartographyRaster implements AutoCloseable {
-    private static final int SIDE = CartographyLimits.PAGE_DIMENSION / PixelTile.SIZE;
-
-    private final int[] coordinates;
+    private final TileAddress[] coordinates;
     private final int[] offsets;
     private CartographyFrameStore store;
     private PixelLayer layer;
@@ -25,7 +24,10 @@ public final class ExactCartographyRaster implements AutoCloseable {
     private boolean retired;
 
     ExactCartographyRaster(int tiles) {
-        coordinates = new int[tiles];
+        if (tiles < 0 || tiles > CartographyLimits.DOCUMENT_BYTES / 6) {
+            throw new IllegalArgumentException("Editor exact raster exceeds its read bounds");
+        }
+        coordinates = new TileAddress[tiles];
         offsets = new int[tiles + 1];
         if (tiles == 0) layer = PixelLayer.empty();
     }
@@ -38,23 +40,23 @@ public final class ExactCartographyRaster implements AutoCloseable {
                 throw new IOException("Editor exact raster exceeds its read bounds");
             }
 
-            int prior = count == 0 ? -1 : coordinates[count - 1];
+            TileAddress prior = count == 0 ? null : coordinates[count - 1];
             for (var value : values) {
-                if (!(value instanceof PixelTile tile) || (tile.tileY() * SIDE + tile.tileX()) <= prior) {
+                if (!(value instanceof PixelTile tile) || prior != null && tile.address().compareTo(prior) <= 0) {
                     throw new IOException("Editor exact raster is not in tile order");
                 }
-                prior = tile.tileY() * SIDE + tile.tileX();
+                prior = tile.address();
             }
 
             if (store == null) store = new CartographyFrameStore();
             for (var value : values) {
                 var tile = (PixelTile) value;
-                coordinates[count] = tile.tileY() * SIDE + tile.tileX();
+                coordinates[count] = tile.address();
                 store.append(tile.pixels());
                 offsets[count + 1] = offsets[count] + tile.encodedBytes();
                 count++;
             }
-            if (count == coordinates.length) layer = PixelLayer.indexed(new Tiles(), coordinates, offsets[count]);
+            if (count == coordinates.length) layer = PixelLayer.indexed(new Tiles(), index -> coordinates[index], offsets[count], null);
             return count;
         } finally {
             release();
@@ -98,10 +100,11 @@ public final class ExactCartographyRaster implements AutoCloseable {
 
         @Override
         public PixelTile get(int index) {
-            int coordinate = coordinates[Objects.checkIndex(index, coordinates.length)];
+            var coordinate = coordinates[Objects.checkIndex(index, coordinates.length)];
             int start = offsets[index];
             try {
-                return new PixelTile(coordinate % SIDE, coordinate / SIDE, store.read(start, offsets[index + 1] - start));
+                return new PixelTile(Math.toIntExact(coordinate.x()), Math.toIntExact(coordinate.y()),
+                    store.read(start, offsets[index + 1] - start));
             } catch (IOException failure) {
                 throw new UncheckedIOException("Could not read editor exact raster scratch", failure);
             }

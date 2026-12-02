@@ -37,7 +37,7 @@ import net.minecraft.network.FriendlyByteBuf;
 public final class CartographyArchive {
     public static final int FORMAT = CartographyArchiveRef.FORMAT;
     private static final int MAGIC = CartographyArchiveRef.MAGIC;
-    private static final int TILE_SIDE = CartographyLimits.PAGE_DIMENSION / PixelTile.SIZE;
+    private static final int TILE_SIDE = CartographyLimits.HISTORICAL_PAGE_DIMENSION / PixelTile.SIZE;
     static final int RECORD_BYTES = CartographyWeight.MAX_ROW_BYTES;
     private static final int SLOT_BYTES = Long.BYTES + 2 * Integer.BYTES;
     private static final int ID_SLOT_BYTES = CartographyLimits.ID_LENGTH + Integer.BYTES;
@@ -73,6 +73,8 @@ public final class CartographyArchive {
 
     public static void write(Path target, CartographyDefinition book, int format) throws IOException {
         if (!CartographyArchiveRef.supports(format)) throw new IOException("Unsupported cartography archive format: " + format);
+        if (format != CartographyArchiveRef.SPARSE_FORMAT && !CartographyCodec.fitsLegacy(book))
+            throw new IOException("Cartography requires sparse archive format");
         try (var file = new RandomAccessFile(target.toFile(), "rw")) {
             file.setLength(0);
             file.writeInt(MAGIC);
@@ -80,14 +82,31 @@ public final class CartographyArchive {
             file.writeInt(book.pages().size());
             writeHeader(file, bytes -> CartographyWireHeader.write(bytes, book.basePageId(),
                 book.automaticPageSelection(), book.fallback(), book.palette()));
-            for (var page : book.pages()) writePage(file, page, format);
-            CartographyArchiveNavigation.write(file, book.pages());
+            if (format == CartographyArchiveRef.SPARSE_FORMAT) {
+                CartographyArchivePageDirectory.write(file, book.pages(), (output, page) -> writePage(output, page, format));
+                CartographyArchiveNavigation.writeIndexed(file, book.pages());
+            } else {
+                for (var page : book.pages()) writePage(file, page, format);
+                CartographyArchiveNavigation.write(file, book.pages());
+            }
         }
     }
 
     private static void writePage(RandomAccessFile file, MapPage page, int format) throws IOException {
         writeHeader(file, bytes -> MapPageHeader.write(bytes, page));
-        var raster = page.drawing().pixels();
+        if (format == CartographyArchiveRef.SPARSE_FORMAT) CartographyArchiveRaster.write(file, page.drawing().pixels());
+        else writeHistoricalRaster(file, page.drawing().pixels());
+
+        writeRows(file, page.drawing().elements(), MapElementCodec::write, ignored -> 0, MapElement::id);
+        writeRows(file, page.hotspots(), MapHotspotCodec::write, ignored -> 0, MapHotspot::id);
+        writeRows(file, page.worldRegions(), MapWorldRegionCodec::writeRegion, ignored -> 0, MapWorldRegion::id);
+        if (format >= CartographyArchiveRef.INDEXED_FORMAT) {
+            CartographyArchiveOverlayIndex.write(file, page);
+            CartographyArchiveRasterDetails.write(file, page, format == CartographyArchiveRef.SPARSE_FORMAT);
+        }
+    }
+
+    private static void writeHistoricalRaster(RandomAccessFile file, PixelLayer raster) throws IOException {
         file.writeLong(raster.encodedBytes());
         long directory = file.getFilePointer();
         file.seek(directory + (TILE_SIDE + 1) * Integer.BYTES);
@@ -101,14 +120,6 @@ public final class CartographyArchive {
         for (int y = 1; y < starts.length; y++) starts[y] += starts[y - 1];
         for (int start : starts) file.writeInt(start);
         file.seek(afterRaster);
-
-        writeRows(file, page.drawing().elements(), MapElementCodec::write, ignored -> 0, MapElement::id);
-        writeRows(file, page.hotspots(), MapHotspotCodec::write, ignored -> 0, MapHotspot::id);
-        writeRows(file, page.worldRegions(), MapWorldRegionCodec::writeRegion, ignored -> 0, MapWorldRegion::id);
-        if (format == FORMAT) {
-            CartographyArchiveOverlayIndex.write(file, page);
-            CartographyArchiveRasterDetails.write(file, page);
-        }
     }
 
     private static void writeHeader(RandomAccessFile file, Consumer<FriendlyByteBuf> encode) throws IOException {
@@ -161,16 +172,20 @@ public final class CartographyArchive {
     }
 
     public static CartographyDefinition read(Path path, long bytes, String sha256) throws IOException {
-        return read(path, bytes, sha256, 0);
+        return openVerified(path, bytes, sha256, 0).document();
     }
 
     public static CartographyDefinition read(Path path, CartographyArchiveRef reference) throws IOException {
-        return read(path, reference.bytes(), reference.sha256(), reference.format());
+        return openVerified(path, reference).document();
     }
 
-    private static CartographyDefinition read(Path path, long bytes, String sha256, int expectedFormat) throws IOException {
+    public static Opened openVerified(Path path, CartographyArchiveRef reference) throws IOException {
+        return openVerified(path, reference.bytes(), reference.sha256(), reference.format());
+    }
+
+    private static Opened openVerified(Path path, long bytes, String sha256, int expectedFormat) throws IOException {
         var store = new CartographyFrameStore(path);
-        return read(store, sha256, expectedFormat, () -> {
+        var document = read(store, sha256, expectedFormat, () -> {
             if (store.length() != bytes) throw new IOException("Cartography archive length mismatch");
             var digest = sha256Digest();
             try (var input = new DigestInputStream(store.input(0, bytes), digest)) {
@@ -178,21 +193,26 @@ public final class CartographyArchive {
             }
             if (!HexFormat.of().formatHex(digest.digest()).equals(sha256)) throw new IOException("Cartography archive digest mismatch");
         });
+        return new Opened(document, store::close);
     }
 
     public static CartographyDefinition read(InputStream input, long bytes, String sha256) throws IOException {
-        return read(input, bytes, sha256, 0);
+        return openVerified(input, bytes, sha256, 0).document();
     }
 
     public static CartographyDefinition read(InputStream input, CartographyArchiveRef reference) throws IOException {
-        return read(input, reference.bytes(), reference.sha256(), reference.format());
+        return openVerified(input, reference).document();
     }
 
-    private static CartographyDefinition read(InputStream input, long bytes, String sha256, int expectedFormat) throws IOException {
+    public static Opened openVerified(InputStream input, CartographyArchiveRef reference) throws IOException {
+        return openVerified(input, reference.bytes(), reference.sha256(), reference.format());
+    }
+
+    private static Opened openVerified(InputStream input, long bytes, String sha256, int expectedFormat) throws IOException {
         var digest = sha256Digest();
         var source = new DigestInputStream(input, digest);
         var store = new CartographyFrameStore();
-        return read(store, sha256, expectedFormat, () -> {
+        var document = read(store, sha256, expectedFormat, () -> {
             long offset = 0;
             while (offset < bytes) {
                 var block = source.readNBytes((int) Math.min(bytes - offset, CartographyLimits.FRAGMENT_BYTES));
@@ -204,6 +224,7 @@ public final class CartographyArchive {
                 throw new IOException("Cartography archive digest mismatch");
             }
         });
+        return new Opened(document, store::close);
     }
 
     public static String contentHash(CartographyDefinition book) {
@@ -211,7 +232,6 @@ public final class CartographyArchive {
     }
 
     private static CartographyDefinition read(CartographyFrameStore store, String sha256, int expectedFormat, Verify verify) throws IOException {
-        boolean keep = false;
         try {
             verify.run();
             var reader = new Reader(store, store.length());
@@ -221,17 +241,35 @@ public final class CartographyArchive {
             if (!CartographyArchiveRef.supports(format)) throw new IOException("Unsupported cartography archive format: " + format);
             if (expectedFormat != 0 && format != expectedFormat) throw new IOException("Cartography archive format differs from its reference");
             int count = header.getInt();
-            if (count < 1 || count > CartographyLimits.PAGES) throw new IOException("Invalid cartography page count");
+            boolean sparse = format == CartographyArchiveRef.SPARSE_FORMAT;
+            if (count < 1 || !sparse && count > CartographyLimits.PAGES) throw new IOException("Invalid cartography page count");
 
             var root = reader.header(CartographyWireHeader::read);
-            var pages = new ArrayList<MapPage>(count);
-            for (int page = 0; page < count; page++) pages.add(reader.page(format));
-            var indexed = new CartographyArchiveNavigation(store, reader.position, reader.length, pages, sha256);
-            var book = new CartographyDefinition(root.basePageId(), root.automaticPageSelection(), root.fallback(), indexed, root.palette());
-            keep = true;
-            return book;
-        } finally {
-            if (!keep) store.close();
+            CartographyArchiveNavigation indexed;
+            if (sparse) {
+                var directory = new CartographyArchivePageDirectory(store, reader.position, reader.length, count,
+                    (first, end) -> {
+                        var pageReader = new Reader(store, end);
+                        pageReader.position = first;
+                        var page = pageReader.page(format);
+                        if (pageReader.position != end) throw new IOException("Trailing cartography page bytes");
+                        return page;
+                    });
+                indexed = new CartographyArchiveNavigation(store, directory, reader.length, sha256);
+            } else {
+                var pages = new ArrayList<MapPage>(count);
+                for (int page = 0; page < count; page++) pages.add(reader.page(format));
+                indexed = new CartographyArchiveNavigation(store, reader.position, reader.length, pages, sha256);
+            }
+            return new CartographyDefinition(root.basePageId(), root.automaticPageSelection(), root.fallback(), indexed, root.palette());
+        } catch (IOException | RuntimeException | Error failure) {
+            try {
+                store.close();
+            } catch (RuntimeException closeFailure) {
+                failure.addSuppressed(closeFailure);
+                net.methanium.veiled.map.cartography.model.CartographyReadLease.retireBacking("Unopened cartography archive", store);
+            }
+            throw failure;
         }
     }
 
@@ -271,27 +309,40 @@ public final class CartographyArchive {
         }
 
         MapPage page(int format) throws IOException {
-            var header = header(MapPageHeader::read);
+            boolean sparse = format == CartographyArchiveRef.SPARSE_FORMAT;
+            var header = header(bytes -> MapPageHeader.read(bytes,
+                sparse ? CartographyLimits.PAGE_DIMENSION : CartographyLimits.HISTORICAL_PAGE_DIMENSION));
+            var raster = raster(header, sparse);
+            var elements = rows(sparse ? Integer.MAX_VALUE : CartographyLimits.ELEMENTS, MapElementCodec::read, MapElement::id);
+            var hotspots = rows(sparse ? Integer.MAX_VALUE : CartographyLimits.HOTSPOTS, MapHotspotCodec::read, MapHotspot::id);
+            var regions = rows(sparse ? Integer.MAX_VALUE : CartographyLimits.WORLD_REGIONS, MapWorldRegionCodec::readRegion, MapWorldRegion::id);
+            PixelLayer.DetailIndex details = null;
+            if (format >= CartographyArchiveRef.INDEXED_FORMAT) {
+                var overlay = CartographyArchiveOverlayIndex.read(store, position, length, elements.size(), hotspots.size());
+                elements.bounds = overlay.labels();
+                hotspots.bounds = overlay.hotspots();
+                var derived = CartographyArchiveRasterDetails.read(store, overlay.nextOffset(), length,
+                    header.width(), header.height(), sparse);
+                details = derived.index();
+                position = derived.nextOffset();
+            }
+            var pixels = raster.apply(details);
+            return new MapPage(header.id(), header.name(), header.width(), header.height(), header.projection(),
+                new MapDrawing(pixels, elements), hotspots, regions);
+        }
+
+        private Function<PixelLayer.DetailIndex, PixelLayer> raster(MapPageHeader header, boolean sparse) throws IOException {
+            if (sparse) {
+                var raster = CartographyArchiveRaster.read(store, position, length, header.width(), header.height());
+                position = raster.end();
+                return raster::layer;
+            }
             var rasterHeader = read(Long.BYTES + (TILE_SIDE + 1) * Integer.BYTES);
             long rasterBytes = rasterHeader.getLong();
             int[] starts = new int[TILE_SIDE + 1];
             rasterHeader.asIntBuffer().get(starts);
             var tiles = rows(TILE_SIDE * TILE_SIDE, PixelCodec::readTile, null);
-            var elements = rows(CartographyLimits.ELEMENTS, MapElementCodec::read, MapElement::id);
-            var hotspots = rows(CartographyLimits.HOTSPOTS, MapHotspotCodec::read, MapHotspot::id);
-            var regions = rows(CartographyLimits.WORLD_REGIONS, MapWorldRegionCodec::readRegion, MapWorldRegion::id);
-            PixelLayer.DetailIndex details = null;
-            if (format == FORMAT) {
-                var overlay = CartographyArchiveOverlayIndex.read(store, position, length, elements.size(), hotspots.size());
-                elements.bounds = overlay.labels();
-                hotspots.bounds = overlay.hotspots();
-                var raster = CartographyArchiveRasterDetails.read(store, overlay.nextOffset(), length, header.width(), header.height());
-                details = raster.index();
-                position = raster.nextOffset();
-            }
-            var pixels = PixelLayer.indexed(tiles, starts, tiles::key, rasterBytes, details);
-            return new MapPage(header.id(), header.name(), header.width(), header.height(), header.projection(),
-                new MapDrawing(pixels, elements), hotspots, regions);
+            return details -> PixelLayer.indexed(tiles, starts, tiles::key, rasterBytes, details);
         }
 
         <T> Rows<T> rows(int maximum, Function<FriendlyByteBuf, T> decode, Function<T, String> identity) throws IOException {
@@ -344,7 +395,11 @@ public final class CartographyArchive {
         }
 
         @Override public int nextWithin(int offset, Bounds region) {
-            return bounds == null ? super.nextWithin(offset, region) : bounds.nextWithin(offset, region);
+            return nextWithin(offset, size(), region);
+        }
+
+        @Override public int nextWithin(int offset, int end, Bounds region) {
+            return bounds == null ? Math.min(offset, end) : bounds.nextWithin(offset, end, region);
         }
 
         private ByteBuffer slot(int index) throws IOException {
@@ -394,16 +449,12 @@ public final class CartographyArchive {
                 if (offset < data || offset >= end || length <= 0 || length > RECORD_BYTES || length > end - offset) {
                     throw new IOException("Invalid cartography archive row bounds");
                 }
-                return store.cached(offset, length * 4 + 128, () -> {
-                    try {
-                        var row = decode(store.read(offset, length), decode);
-                        if (row instanceof PixelTile tile && key != tile.tileY() * TILE_SIDE + tile.tileX())
-                            throw new IOException("Cartography tile differs from its index key");
-                        return List.of(row);
-                    } catch (IOException failure) {
-                        throw new UncheckedIOException(failure);
-                    }
-                }).getFirst();
+                return store.cachedRow(offset, length * 4 + 128, () -> {
+                    var row = decode(store.read(offset, length), decode);
+                    if (row instanceof PixelTile tile && key != tile.tileY() * TILE_SIDE + tile.tileX())
+                        throw new IOException("Cartography tile differs from its index key");
+                    return row;
+                });
             } catch (IOException failure) {
                 throw new UncheckedIOException(failure);
             }

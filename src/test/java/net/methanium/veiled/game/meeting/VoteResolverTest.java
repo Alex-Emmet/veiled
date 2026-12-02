@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.meeting;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -127,7 +128,7 @@ class VoteResolverTest {
         GamePlayer nominator = session.players().getFirst();
         GamePlayer nominee = session.players().get(1);
         session.players().forEach(player ->
-            player.setRole(new RoleInstance(RoleRegistry.get("test_roster_modifier"))));
+            PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get("test_roster_modifier"))));
         long start = 0;
 
         meeting.beginDiscussion(start);
@@ -238,7 +239,7 @@ class VoteResolverTest {
     private static GameSession butlerSession() {
         var session = session(2);
         var master = session.players().get(1);
-        session.players().getFirst().setRole(new RoleInstance(butlerRole(master.id())));
+        PlayerTestAccess.setRole(session.players().getFirst(), new RoleInstance(butlerRole(master.id())));
         return session;
     }
 

@@ -157,4 +157,6 @@ enum SourceTable {
     }
 
     static SourceTable of(Kind kind) { return valueOf(kind.name()); }
+
+    String payloadColumns() { return String.join(", ", columns); }
 }

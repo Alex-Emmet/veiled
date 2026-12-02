@@ -1,5 +1,7 @@
 package net.methanium.veiled.network.payload.cartography;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BiConsumer;
@@ -54,19 +56,26 @@ public final class EditorCartographyQueries {
     }
 
     public static final int CATEGORY_ROWS = 24;
-    public static final int MAX_CATEGORIES = CartographyLimits.PAGES * CartographyLimits.ELEMENTS;
+    public static final int MAX_CATEGORIES = Integer.MAX_VALUE;
 
     public static final int MAX_LINK_ROWS = 24;
-    public static final int MAX_LINKS = CartographyLimits.PAGES * CartographyLimits.HOTSPOTS;
+    public static final int MAX_GRAPH_PAGES = 64;
+    public static final int MAX_LINKS = Integer.MAX_VALUE;
 
     public sealed interface Query permits Viewport, Lookup, Categories, Graph, Links, Inbound, Connections, Regions, Position {}
 
-    public record Graph() implements Query {}
+    public record Graph(List<String> pages) implements Query {
+        public Graph {
+            pages = List.copyOf(pages);
+            if (pages.size() > MAX_GRAPH_PAGES || pages.stream().anyMatch(id -> !CartographyValidator.validId(id))
+                    || pages.size() != new HashSet<>(pages).size()) throw new IllegalArgumentException("Invalid graph page window");
+        }
+    }
     public record Connections(LiveMapPagesProtocol.Connections window) implements Query {}
 
     public record Regions(int offset) implements Query {
         public Regions {
-            if (offset < 0 || offset >= CartographyLimits.WORLD_REGIONS) throw new IllegalArgumentException("Invalid editor region window");
+            if (offset < 0) throw new IllegalArgumentException("Invalid editor region window");
         }
     }
 
@@ -133,7 +142,10 @@ public final class EditorCartographyQueries {
                     out.writeDouble(window.zoom()).writeVarInt(window.offset());
                 }
                 case Categories categories -> out.writeByte(2).writeVarInt(categories.offset());
-                case Graph ignored -> out.writeByte(3);
+                case Graph graph -> {
+                    out.writeByte(3).writeVarInt(graph.pages().size());
+                    graph.pages().forEach(id -> out.writeUtf(id, CartographyLimits.ID_LENGTH));
+                }
                 case Inbound inbound -> out.writeByte(5).writeVarInt(inbound.offset());
                 case Connections connections -> out.writeByte(6).writeVarInt(connections.window().offset()).writeVarInt(connections.window().limit());
                 case Regions regions -> out.writeByte(7).writeVarInt(regions.offset());
@@ -165,7 +177,13 @@ public final class EditorCartographyQueries {
                     in.readVarInt(), in.readVarInt(), in.readVarInt(), in.readVarInt(), in.readDouble(), in.readVarInt()));
                 case 1 -> new Lookup(in.readEnum(ObjectKind.class), in.readUtf(CartographyLimits.ID_LENGTH));
                 case 2 -> new Categories(in.readVarInt());
-                case 3 -> new Graph();
+                case 3 -> {
+                    int count = in.readVarInt();
+                    if (count < 0 || count > MAX_GRAPH_PAGES) throw new IllegalArgumentException("Invalid graph page count");
+                    var pages = new java.util.ArrayList<String>(count);
+                    for (int index = 0; index < count; index++) pages.add(in.readUtf(CartographyLimits.ID_LENGTH));
+                    yield new Graph(pages);
+                }
                 case 4 -> new Links(in.readUtf(CartographyLimits.NAME_LENGTH), in.readVarInt(), in.readVarInt());
                 case 5 -> new Inbound(in.readVarInt());
                 case 6 -> new Connections(new LiveMapPagesProtocol.Connections(in.readVarInt(), in.readVarInt()));

@@ -1,6 +1,10 @@
 package net.methanium.veiled.client.screen.cartography.workspace;
 
 import net.methanium.veiled.client.editor.ClientMapEditorState;
+import net.methanium.veiled.client.editor.cartography.ClientEditorOverlays;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyPages;
+import net.methanium.veiled.network.payload.cartography.EditorCartographyQueries.ObjectKind;
 import net.methanium.veiled.client.screen.cartography.support.CartographyEditorOverlays;
 import net.methanium.veiled.client.screen.cartography.support.CartographyRegionDraft;
 import net.methanium.veiled.client.screen.cartography.support.MapRegionHandles;
@@ -28,15 +32,14 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
-import net.methanium.veiled.client.editor.ClientMapEditorState;
-import net.methanium.veiled.map.cartography.validation.CartographyValidator;
-
 final class CartographyRegionInspector {
     private final RegionInspectorContext ui;
     private final MapRegionHandles handles = new MapRegionHandles();
     String selectedRegionId() { return ClientMapEditorState.cartographyWorkspace().region(); }
     private void selectedRegionId(String id) { ClientMapEditorState.cartographyWorkspace().region(id); }
     private String creatingRegionId;
+    private String windowPage;
+    private int regionOffset;
     private MapPoint regionStart;
     private MapPoint resolutionPosition;
     private String resolvedPageId;
@@ -47,7 +50,15 @@ final class CartographyRegionInspector {
     void build() {
         MapPage page = ui.page();
         if (page == null) return;
-        ClientMapEditorState.requestCartographyRegions(page.id());
+        if (!page.id().equals(windowPage)) {
+            windowPage = page.id();
+            regionOffset = 0;
+        }
+        int total = ClientMapEditorState.cartographyRegionCount(page.id());
+        int rows = EditorCartographyPages.MAX_ROWS;
+        int maximumOffset = total <= CartographyLimits.WORLD_REGIONS ? 0 : (total - 1) / rows * rows;
+        regionOffset = Math.min(regionOffset, maximumOffset);
+        ClientMapEditorState.requestCartographyRegions(page.id(), regionOffset);
         if (!ClientMapEditorState.cartographyRegionsReady(page.id())) {
             ui.caption(Component.translatable(ClientMapEditorState.cartographyRegionsFailed(page.id())
                 ? "screen.veiled.cartography.load_failed" : "screen.veiled.map.loading").getString());
@@ -62,12 +73,10 @@ final class CartographyRegionInspector {
             resolvedPageId = resolution == null ? null : resolution.resolvedPage();
             previewResolvedPageId = resolution == null ? null : resolution.previewPage();
             if (resolution != null) {
-                var book = ui.definition();
-                ui.caption(Component.translatable("screen.veiled.cartography.resolves_to",
-                    book.page(resolvedPageId).displayName()).getString());
+                ui.caption(Component.translatable("screen.veiled.cartography.resolves_to", resolution.resolvedHeader().page().displayName()).getString());
                 if (previewResolvedPageId != null && !previewResolvedPageId.equals(resolvedPageId)) {
                     ui.caption(Component.translatable("screen.veiled.cartography.preview_resolves_to",
-                        book.page(previewResolvedPageId).displayName()).getString());
+                        resolution.previewHeader().page().displayName()).getString());
                 }
             }
         } else {
@@ -90,6 +99,10 @@ final class CartographyRegionInspector {
             ui.rebuild();
         });
         MapWorldRegion selected = region(page, selectedRegionId());
+        if (selected == null && waitingForSelectedRegion(page)) {
+            ui.caption(Component.translatable("screen.veiled.map.loading").getString());
+            return;
+        }
         if (selected == null && creatingRegionId == null) creatingRegionId = UUID.randomUUID().toString();
         var form = form(page, selected);
         buildFields(page, selected, form);
@@ -112,6 +125,14 @@ final class CartographyRegionInspector {
                         ? new RectangleArea(selected.minX(), selected.minZ(), selected.maxX(), selected.maxZ())
                         : new PolygonArea(selected.footprint()))));
         }
+        if (regionOffset > 0) ui.action("screen.veiled.map_editor.previous_page", () -> {
+            regionOffset -= rows;
+            ui.rebuild();
+        });
+        if (regionOffset < maximumOffset) ui.action("screen.veiled.map_editor.next_page", () -> {
+            regionOffset += rows;
+            ui.rebuild();
+        });
         for (MapWorldRegion candidate : page.worldRegions()) ui.actionLiteral(candidate.name(), () -> {
             handles.clear();
             selectedRegionId(candidate.id());
@@ -308,9 +329,26 @@ final class CartographyRegionInspector {
         };
     }
 
+    ClientEditorOverlays.Pinned selectedRegionPin(MapPage page) {
+        var id = selectedRegionId();
+        if (page == null || id == null || page.worldRegions().stream().anyMatch(region -> region.id().equals(id))) return null;
+        return ClientMapEditorState.pinCartographyObject(page.id(), ObjectKind.REGION, id);
+    }
+
+    boolean waitingForSelectedRegion(MapPage page) {
+        var reading = selectedRegionPin(page);
+        return reading != null && reading.status() == ClientEditorOverlays.Status.LOADING;
+    }
+
+    boolean missingSelectedRegion(MapPage page) {
+        return selectedRegionId() != null && region(page, selectedRegionId()) == null && !waitingForSelectedRegion(page);
+    }
+
     private static MapWorldRegion region(MapPage page, String id) {
-        return page == null || id == null ? null
-            : page.worldRegions().stream().filter(region -> region.id().equals(id)).findFirst().orElse(null);
+        if (page == null || id == null) return null;
+        for (var region : page.worldRegions()) if (region.id().equals(id)) return region;
+        var reading = ClientMapEditorState.pinCartographyObject(page.id(), ObjectKind.REGION, id);
+        return reading != null && reading.value() instanceof MapWorldRegion found ? found : null;
     }
 
     private static List<MapPoint> parseVertices(String text) {

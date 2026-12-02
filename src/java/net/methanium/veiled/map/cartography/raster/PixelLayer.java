@@ -6,9 +6,13 @@ import net.methanium.veiled.map.cartography.validation.*;
 import java.util.*;
 
 public record PixelLayer(List<PixelTile> tiles) {
+    private static final long MAX_PAINT_CELLS = (long) CartographyLimits.HISTORICAL_PAGE_DIMENSION
+        * CartographyLimits.HISTORICAL_PAGE_DIMENSION;
+
     public interface DetailIndex {
         PixelTile tile(RasterPageAddress address);
         int entries(int detail);
+        default int maxDetail() { return 8; }
     }
 
     public PixelLayer {
@@ -25,6 +29,10 @@ public record PixelLayer(List<PixelTile> tiles) {
             java.util.function.IntUnaryOperator coordinates, long encodedBytes, DetailIndex details) {
         return new PixelLayer(PixelTileStore.indexed(tiles, rowStarts, coordinates, encodedBytes, details));
     }
+    public static PixelLayer indexed(List<PixelTile> tiles, java.util.function.IntFunction<TileAddress> coordinates,
+            long encodedBytes, DetailIndex details) {
+        return new PixelLayer(PixelTileStore.indexed(tiles, coordinates, encodedBytes, details));
+    }
     public DetailIndex details() { return ((PixelTileStore) tiles).details(); }
     public boolean resident() { return ((PixelTileStore) tiles).resident(); }
     public long encodedBytes() { return ((PixelTileStore) tiles).encodedBytes(); }
@@ -35,7 +43,6 @@ public record PixelLayer(List<PixelTile> tiles) {
         return tile == null ? 0 : tile.decode()[y % PixelTile.SIZE * PixelTile.SIZE + x % PixelTile.SIZE];
     }
     public PixelTile tile(int x, int y) { return ((PixelTileStore) tiles).tile(x, y); }
-    private static int key(int x, int y) { return y * 256 + x; }
 
     /** Changed tiles only. A transparent tile deletes an earlier tile. */
     public PixelLayer difference(PixelLayer previous) {
@@ -43,9 +50,9 @@ public record PixelLayer(List<PixelTile> tiles) {
     }
 
     public PixelLayer patch(PixelLayer updates) {
-        var result = new HashMap<Integer, PixelTile>();
+        var result = new HashMap<TileAddress, PixelTile>();
         for (var tile : updates.tiles) {
-            int key = key(tile.tileX(), tile.tileY());
+            var key = tile.address();
             if (Arrays.stream(tile.decode()).allMatch(color -> color == 0)) result.put(key, null);
             else result.put(key, tile);
         }
@@ -54,28 +61,35 @@ public record PixelLayer(List<PixelTile> tiles) {
 
     /** Copies only touched tiles. Empty tiles are dropped, including after erasing. */
     public PixelLayer paint(List<PixelSpan> spans, int width, int height) {
+        return paint(spans, width, height, RasterTransform::checkInterrupted);
+    }
+
+    public PixelLayer paint(List<PixelSpan> spans, int width, int height, Runnable checkpoint) {
         var bands = new HashMap<Integer, List<PixelSpan>>();
+        long cells = 0;
         for (var span : spans) {
             if (span.x() + span.length() > width || span.y() >= height) throw new IllegalArgumentException("Paint outside page");
+            cells += span.length();
+            if (cells > MAX_PAINT_CELLS) throw new IllegalArgumentException("Paint exceeds the pixel budget");
             bands.computeIfAbsent(span.y() / PixelTile.SIZE, ignored -> new ArrayList<>()).add(span);
         }
-        var result = new HashMap<Integer, PixelTile>();
-        for (var band : bands.entrySet()) paintBand(band.getKey(), band.getValue(), result);
+        var result = new HashMap<TileAddress, PixelTile>();
+        for (var band : bands.entrySet()) paintBand(band.getKey(), band.getValue(), result, checkpoint);
         return new PixelLayer(((PixelTileStore) tiles).patch(result));
     }
 
-    private void paintBand(int tileY, List<PixelSpan> spans, Map<Integer, PixelTile> result) {
-        RasterTransform.checkInterrupted();
-        var changed = new int[CartographyLimits.PAGE_DIMENSION / PixelTile.SIZE][];
+    private void paintBand(int tileY, List<PixelSpan> spans, Map<TileAddress, PixelTile> result, Runnable checkpoint) {
+        checkpoint.run();
+        var changed = new HashMap<Integer, int[]>();
         for (var span : spans) {
             int limit = span.x() + span.length();
             for (int x = span.x(); x < limit;) {
                 int tileX = x / PixelTile.SIZE;
-                int[] cells = changed[tileX];
+                int[] cells = changed.get(tileX);
                 if (cells == null) {
                     var previous = tile(tileX, tileY);
                     cells = previous == null ? new int[PixelTile.CELLS] : previous.decode();
-                    changed[tileX] = cells;
+                    changed.put(tileX, cells);
                 }
                 int end = Math.min(limit, (tileX + 1) * PixelTile.SIZE);
                 int offset = span.y() % PixelTile.SIZE * PixelTile.SIZE + x % PixelTile.SIZE;
@@ -83,10 +97,11 @@ public record PixelLayer(List<PixelTile> tiles) {
                 x = end;
             }
         }
-        for (int tileX = 0; tileX < changed.length; tileX++) {
-            int[] cells = changed[tileX];
-            if (cells == null) continue;
-            result.put(key(tileX, tileY), Arrays.stream(cells).allMatch(color -> color == 0) ? null : PixelTile.encode(tileX, tileY, cells));
+        for (var tile : changed.entrySet()) {
+            int tileX = tile.getKey();
+            int[] cells = tile.getValue();
+            result.put(new TileAddress(tileX, tileY),
+                Arrays.stream(cells).allMatch(color -> color == 0) ? null : PixelTile.encode(tileX, tileY, cells));
         }
     }
 

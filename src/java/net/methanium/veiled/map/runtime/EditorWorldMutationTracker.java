@@ -39,6 +39,14 @@ public final class EditorWorldMutationTracker {
         protectedLevels.computeIfPresent(level, (ignored, readers) -> readers == 1 ? null : readers - 1);
     }
 
+    public static void contentChanged(ServerLevel level) {
+        if (!level.getServer().isSameThread()) {
+            throw new IllegalStateException("Editor mutation outside server thread");
+        }
+        var binding = bindings.get(level);
+        if (binding != null) binding.registry().markTrackedWorldChanged(binding.runtime());
+    }
+
     public static void changed(ServerLevel level) {
         var binding = bindings.get(level);
         if (binding != null) {

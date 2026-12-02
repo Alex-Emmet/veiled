@@ -1,5 +1,6 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 import net.methanium.veiled.map.cartography.model.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -116,8 +117,9 @@ public final class ObserverTestMatch implements AutoCloseable {
             new RoleRoster(Map.of(), List.of(), rosterConfiguration.publicCounts()),
             net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
         for (int i = 0; i < participants.size(); i++) {
-            session.player(participants.get(i)).setRole(new RoleInstance(manager.content.role("soldier")));
-            session.player(participants.get(i)).setSeatIndex(i);
+            var participant = session.player(participants.get(i));
+            RoleMutation.initialize(participant, new RoleInstance(manager.content.role("soldier")), null, List.of());
+            participant.setSeatIndex(i);
         }
         net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
         manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared));

@@ -200,7 +200,7 @@ public final class MapEditorScreen extends Screen {
             ? "screen.veiled.cartography.configured" : "screen.veiled.map.no_map"), x, y));
         y += 18;
         if (view.cartography().configured()) {
-            labels.add(new FieldLabel(Component.translatable("screen.veiled.cartography.page_count", view.cartography().pages().size()), x, y));
+            labels.add(new FieldLabel(Component.translatable("screen.veiled.cartography.page_count", view.cartography().pageCount()), x, y));
             y += 18;
         }
         addRenderableWidget(Button.builder(Component.translatable(view.cartography().configured()

@@ -37,10 +37,13 @@ final class LegacyDraftReconciliation {
 
         var primary = published == null ? draft : published;
         var initial = primary.stagedHead();
-        var existing = NamedMapDrafts.persistedDraft(database, definition.id());
-        if (existing != null) {
-            if (!existing.equals(definition)) throw new IOException("Existing draft differs from captured input " + definition.id());
-            return requireDraftHead(database, initial, definition);
+        try (var existing = NamedMapDrafts.openPersistedDraft(database, definition.id())) {
+            if (existing != null) {
+                if (!existing.definition().equals(definition)) {
+                    throw new IOException("Existing draft differs from captured input " + definition.id());
+                }
+                return requireDraftHead(database, initial, definition);
+            }
         }
 
         try (var before = StagedPathSourceImport.openInput(legacy, primary.input());

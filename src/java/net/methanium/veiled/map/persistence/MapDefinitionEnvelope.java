@@ -22,6 +22,10 @@ final class MapDefinitionEnvelope {
 
     private record Root(byte[] bytes, JsonObject json, CartographyArchiveRef reference) {}
 
+    record Opened(MapDefinition definition, CartographyArchive.Opened cartography) implements AutoCloseable {
+        @Override public void close() { cartography.close(); }
+    }
+
     private MapDefinitionEnvelope() {}
 
     static void write(Path file, MapDefinition definition) throws IOException {
@@ -43,12 +47,11 @@ final class MapDefinitionEnvelope {
         }
     }
 
-    static MapDefinition read(DataInputStream input, long length, String mapId) throws IOException {
+    static Opened open(DataInputStream input, long length, String mapId) throws IOException {
         var root = root(input, length, MapStore.MAX_DOCUMENT_BYTES);
         var definition = MapStore.decodeMetadata(root.json(), mapId, true);
-        var reference = root.reference();
-        var book = CartographyArchive.read(input, reference);
-        return definition.withCartography(book);
+        var book = CartographyArchive.openVerified(input, root.reference());
+        return new Opened(definition.withCartography(book.document()), book);
     }
 
     static void materialize(DataInputStream input, long length, Path metadata, PackageScratch scratch,

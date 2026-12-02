@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.fixtures;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityEffect;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
@@ -35,7 +36,7 @@ public final class RoleAbilityTestSupport {
     public static AbilityResolution resolve(GameSession session, GamePlayer actor, String abilityId,
             AbilityTarget target, GameEvent event) {
         var ability = new AbilityInstance(AbilityRegistry.get(abilityId));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var intent = new AbilityIntent(actor.id(), ability.instanceId(), target);
         var effects = new ResolutionAccumulator();
         boolean successful = ability.definition().effect().resolve(

@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.content;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 import net.methanium.veiled.game.mechanics.effect.CommittedEffectSource;
 import net.methanium.veiled.game.mechanics.effect.ExecutionWinEffect;
@@ -77,7 +78,7 @@ class ProposedRoleEngineTest {
         var player = session.players().get(actor);
         var ability = player.abilities().stream().filter(value -> value.definition().id().equals(id)).findFirst().orElseGet(() -> {
             var instance = session.newAbilityInstance(player, session.content().ability(id));
-            player.abilities().add(instance);
+            PlayerTestAccess.addAbility(player, instance);
             return instance;
         });
         return ExpandedRoleTestSupport.resolve(session, player, ability, target);
@@ -354,7 +355,7 @@ class ProposedRoleEngineTest {
         var actor = session.players().getFirst();
         var victim = session.players().get(1);
         var ability = session.newAbilityInstance(actor, session.content().ability("potential_man_attempt"));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var result = new AbilityExecutor(session).execute(new AbilityIntent(actor.id(), ability.instanceId(),
             new AbilityTarget.PlayerTarget(victim.id())), null);
         assertTrue(result.successful());

@@ -3,6 +3,8 @@ package net.methanium.veiled.client.screen.cartography.workspace;
 import net.methanium.veiled.client.screen.*;
 
 import net.methanium.veiled.map.cartography.model.*;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec.HeaderWindow;
 import net.methanium.veiled.client.screen.cartography.support.CartographyValidationCache;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasRenderer;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
@@ -18,7 +20,24 @@ import net.minecraft.network.chat.Component;
 
 /** Reusable searchable page list for navigation, link destinations and copy sources. */
 public final class CartographyPageList {
-    public CartographyPageList() {}
+    @FunctionalInterface
+    public interface HeaderWindows {
+        HeaderWindow window(String search, int offset, int rows);
+    }
+
+    private final HeaderWindows headerWindows;
+
+    public CartographyPageList() {
+        this((HeaderWindows) null);
+    }
+
+    public CartographyPageList(BiFunction<String, Integer, HeaderWindow> headerWindows) {
+        this((search, offset, rows) -> headerWindows.apply(search, offset));
+    }
+
+    public CartographyPageList(HeaderWindows headerWindows) {
+        this.headerWindows = headerWindows;
+    }
     public void scroll(double vertical) { offset = Math.max(0, offset - (int) vertical); }
     String search = "";
     int offset;
@@ -44,18 +63,37 @@ public final class CartographyPageList {
         previewRows = thumbnails && bounds.height() >= (create == null ? 86 : 110);
         if (!compact) {
             var filter = new EditBox(font, bounds.left() + 4, bounds.top() + 16, bounds.width() - 32, 18, Component.translatable("screen.veiled.cartography.search_pages"));
+            filter.setMaxLength(net.methanium.veiled.map.cartography.validation.CartographyLimits.NAME_LENGTH);
             filter.setValue(search); filter.setHint(Component.translatable("screen.veiled.cartography.search_pages"));
             filter.setResponder(value -> { search = value; offset = 0; rebuild.run(); }); add.accept(filter);
             var toggle = Button.builder(Component.literal("[]"), ignored -> { thumbnails = !thumbnails; rebuild.run(); })
                 .bounds(bounds.right() - 24, bounds.top() + 16, 20, 18).build();
             toggle.setTooltip(Tooltip.create(Component.translatable("screen.veiled.cartography.thumbnails"))); add.accept(toggle);
         }
-        var pages = book.pages().stream().filter(page -> compact || page.displayName().toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT))).toList();
+        String query = compact ? "" : search;
         int rowHeight = previewRows ? 44 : 22, headerHeight = compact ? 16 : 38;
         int rows = Math.max(0, (bounds.height() - headerHeight - (create == null ? 4 : 28)) / rowHeight);
-        offset = Math.clamp(offset, 0, Math.max(0, pages.size() - rows));
-        for (int i = 0; i < rows && i + offset < pages.size(); i++) {
-            var page = pages.get(i + offset);
+        int boundedRows = Math.min(rows, EditorCartographyPagesCodec.HEADER_WINDOW);
+        var window = headerWindows == null ? null : headerWindows.window(query, offset, boundedRows);
+        List<MapPage> entries;
+        IntUnaryOperator ordinals;
+        if (window == null) {
+            String needle = query.toLowerCase(Locale.ROOT);
+            var filtered = book.pages().stream().filter(page -> page.displayName().toLowerCase(Locale.ROOT).contains(needle)).toList();
+            offset = Math.clamp(offset, 0, Math.max(0, filtered.size() - rows));
+            entries = filtered.subList(offset, offset + Math.min(rows, filtered.size() - offset));
+            ordinals = index -> book.indexedPages().pageOrdinal(entries.get(index).id());
+        } else {
+            rows = boundedRows;
+            int next = Math.clamp(offset, 0, Math.max(0, window.total() - rows));
+            if (next != offset) window = headerWindows.window(query, next, rows);
+            offset = next;
+            var headers = window.rows();
+            entries = headers.subList(0, Math.min(rows, headers.size())).stream().map(EditorCartographyPagesCodec.HeaderRow::page).toList();
+            ordinals = index -> headers.get(index).ordinal();
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            var page = entries.get(i);
             int top = bounds.top() + headerHeight + i * rowHeight;
             var row = new UiRect(bounds.left() + 4, top, bounds.right() - 4, top + rowHeight - 2);
             int previewWidth = previewRows ? 42 : 0, gripWidth = reorder == null ? 0 : 14;
@@ -66,7 +104,7 @@ public final class CartographyPageList {
                     new MapDrawing(page.drawing().pixels(), List.of()), List.of(), List.of());
                 thumbnailTransform = MapCanvasTransform.fit(page.width(), page.height(), preview.left(), preview.top(), preview.width(), preview.height());
             }
-            visible.add(new Row(page, row, book.indexedPages().pageOrdinal(page.id()), thumbnail, thumbnailTransform));
+            visible.add(new Row(page, row, ordinals.applyAsInt(i), thumbnail, thumbnailTransform));
             int outgoing = outgoingCount.applyAsInt(page);
             boolean invalid = validation.invalidPages().contains(page.id());
             String validationBadge = switch (validation.status()) {

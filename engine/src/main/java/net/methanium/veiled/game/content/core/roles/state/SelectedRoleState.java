@@ -111,7 +111,7 @@ public final class SelectedRoleState {
     public void changeTeam(TeamChangeEffect effect) {
         var player = session.player(effect.target());
         Team previous = player.effectiveTeam();
-        player.setTeamOverride(effect.team());
+        GamePlayer.RoleMutation.changeTeam(player, effect.team());
         if (previous == effect.team()) return;
         session.ledger().causalFact(session.factContext(), new AllegianceChanged(session.round(), player.id(), previous,
             effect.team(), effect.source(), effect.reason()));
@@ -147,9 +147,8 @@ public final class SelectedRoleState {
     public void presentLunatic(GamePlayer player, String roleId) {
         var apparent = session.content().role(roleId);
         if (apparent.archetype() != RoleArchetype.INSTIGATOR) throw new IllegalArgumentException("Lunatic requires Instigator identity");
-        player.role().setApparentDefinition(apparent);
+        net.methanium.veiled.game.content.role.apparent.ApparentRoleProfiles.install(session, player, apparent);
         session.apparentRoles().install(player.id(), new net.methanium.veiled.game.content.role.apparent.ApparentRoleState());
-        net.methanium.veiled.game.content.role.apparent.ApparentRoleProfiles.install(session, player, roleId);
         session.lunaticObservations().start(player);
     }
 

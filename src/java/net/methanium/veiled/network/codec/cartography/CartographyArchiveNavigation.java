@@ -16,11 +16,17 @@ import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 
 final class CartographyArchiveNavigation extends CartographyPages {
     private static final int CONNECTION_BYTES = Integer.BYTES * 2;
+    private static final int PAGE_SLOT_BYTES = Long.BYTES * 2 + Integer.BYTES;
+
+    private record Navigation(CartographyArchiveRegions regions, long connectionStart, int connections) {}
+
+    @FunctionalInterface
+    private interface NavigationIndex {
+        Navigation page(int ordinal) throws IOException;
+    }
 
     private final CartographyFrameStore store;
-    private final CartographyArchiveRegions[] regions;
-    private final long[] connectionStarts;
-    private final int[] connectionCounts;
+    private final NavigationIndex navigation;
     private final String sha256;
 
     static void write(RandomAccessFile file, List<MapPage> pages) throws IOException {
@@ -41,6 +47,41 @@ final class CartographyArchiveNavigation extends CartographyPages {
             file.writeInt(source);
             file.writeInt(hotspot);
             starts[page] += CONNECTION_BYTES;
+        });
+        file.seek(end);
+    }
+
+    static void writeIndexed(RandomAccessFile file, List<MapPage> pages) throws IOException {
+        var ordinals = pageOrdinals(pages);
+        int[] counts = new int[pages.size()];
+        eachConnection(pages, ordinals, (page, source, hotspot) -> counts[page] = Math.incrementExact(counts[page]));
+
+        long directory = file.getFilePointer();
+        long regions = directory + (long) pages.size() * PAGE_SLOT_BYTES;
+        long links = regions;
+        for (var page : pages) links = Math.addExact(links, CartographyArchiveRegions.bytes(page.worldRegions().size()));
+
+        long[] cursors = new long[pages.size()];
+        long end = links;
+        for (int ordinal = 0; ordinal < pages.size(); ordinal++) {
+            var page = pages.get(ordinal);
+            file.seek(directory + (long) ordinal * PAGE_SLOT_BYTES);
+            file.writeLong(regions);
+            file.writeLong(end);
+            file.writeInt(counts[ordinal]);
+            cursors[ordinal] = end;
+            end = Math.addExact(end, (long) counts[ordinal] * CONNECTION_BYTES);
+
+            file.seek(regions);
+            CartographyArchiveRegions.write(file, page.worldRegions());
+            regions = file.getFilePointer();
+        }
+
+        eachConnection(pages, ordinals, (page, source, hotspot) -> {
+            file.seek(cursors[page]);
+            file.writeInt(source);
+            file.writeInt(hotspot);
+            cursors[page] += CONNECTION_BYTES;
         });
         file.seek(end);
     }
@@ -70,9 +111,8 @@ final class CartographyArchiveNavigation extends CartographyPages {
         super(pages);
         this.store = store;
         this.sha256 = sha256;
-        regions = new CartographyArchiveRegions[pages.size()];
-        connectionStarts = new long[pages.size()];
-        connectionCounts = new int[pages.size()];
+        var regions = new CartographyArchiveRegions[pages.size()];
+        var indexedPages = new Navigation[pages.size()];
 
         int headerBytes = pages.size() * Integer.BYTES;
         if (headerBytes > end - start) throw new IOException("Missing cartography archive navigation index");
@@ -92,11 +132,34 @@ final class CartographyArchiveNavigation extends CartographyPages {
             if (count < 0 || count > CartographyLimits.PAGES * CartographyLimits.HOTSPOTS || bytes > end - next) {
                 throw new IOException("Invalid cartography archive connection index bounds");
             }
-            connectionCounts[page] = count;
-            connectionStarts[page] = next;
+            indexedPages[page] = new Navigation(regions[page], next, count);
             next += bytes;
         }
         if (next != end) throw new IOException("Trailing cartography archive bytes");
+        navigation = ordinal -> indexedPages[ordinal];
+    }
+
+    CartographyArchiveNavigation(CartographyFrameStore store, CartographyArchivePageDirectory directory,
+            long end, String sha256) throws IOException {
+        super(directory.section(), directory::ordinal);
+        this.store = store;
+        this.sha256 = sha256;
+        long first = directory.navigation();
+        long start = first + (long) size() * PAGE_SLOT_BYTES;
+        if (start > end) throw new IOException("Invalid cartography navigation directory");
+        navigation = ordinal -> {
+            var bytes = ByteBuffer.wrap(store.read(first + (long) ordinal * PAGE_SLOT_BYTES, PAGE_SLOT_BYTES));
+            long regions = bytes.getLong();
+            long links = bytes.getLong();
+            int count = bytes.getInt();
+            var page = get(ordinal);
+            long regionBytes = CartographyArchiveRegions.bytes(page.worldRegions().size());
+            if (regions < start || links < regions || regionBytes > links - regions || links > end
+                    || count < 0 || (long) count * CONNECTION_BYTES > end - links) {
+                throw new IOException("Invalid cartography navigation page");
+            }
+            return new Navigation(new CartographyArchiveRegions(store, page.worldRegions(), regions), links, count);
+        };
     }
 
     String sha256() { return sha256; }
@@ -112,7 +175,7 @@ final class CartographyArchiveNavigation extends CartographyPages {
                     && (id.equals(lastPageId) || id.compareTo(best) < 0);
                 long minimum = preferTie ? priority - 1 : priority;
                 long candidate = replacement != null && id.equals(replacement.id())
-                    ? replacementPriority(replacement, x, y, z, minimum) : regions[page].match(x, y, z, minimum);
+                    ? replacementPriority(replacement, x, y, z, minimum) : navigation.page(page).regions().match(x, y, z, minimum);
                 if (candidate > minimum) {
                     priority = candidate;
                     best = id;
@@ -134,7 +197,7 @@ final class CartographyArchiveNavigation extends CartographyPages {
     @Override
     protected boolean containsRegion(int page, double x, double y, double z) {
         try {
-            return regions[page].match(x, y, z, CartographyArchiveRegions.NO_MATCH) != CartographyArchiveRegions.NO_MATCH;
+            return navigation.page(page).regions().match(x, y, z, CartographyArchiveRegions.NO_MATCH) != CartographyArchiveRegions.NO_MATCH;
         } catch (IOException failure) {
             throw new UncheckedIOException("Could not determine cartography region presence", failure);
         }
@@ -145,15 +208,16 @@ final class CartographyArchiveNavigation extends CartographyPages {
         int page = pageOrdinal(pageId);
         if (page < 0) return new ConnectionWindow(0, 0, List.of());
 
-        int total = connectionCounts[page];
-        int start = Math.clamp(offset, 0, Math.max(0, total - limit));
-        int count = Math.min(limit, total - start);
-        if (count == 0) return new ConnectionWindow(start, total, List.of());
-
-        var rows = new ArrayList<Connection>(count);
         try {
-            var index = ByteBuffer.wrap(store.read(connectionStarts[page] + (long) start * CONNECTION_BYTES,
-                count * CONNECTION_BYTES));
+            var navigationPage = navigation.page(page);
+            int total = navigationPage.connections();
+            int start = Math.clamp(offset, 0, Math.max(0, total - limit));
+            int count = Math.min(limit, total - start);
+            if (count == 0) return new ConnectionWindow(start, total, List.of());
+
+            var rows = new ArrayList<Connection>(count);
+            var index = ByteBuffer.wrap(store.read(navigationPage.connectionStart() + (long) start * CONNECTION_BYTES,
+                Math.multiplyExact(count, CONNECTION_BYTES)));
             for (int row = 0; row < count; row++) {
                 int source = index.getInt();
                 int hotspot = index.getInt();
@@ -173,9 +237,9 @@ final class CartographyArchiveNavigation extends CartographyPages {
                     ? new Connection(link.pageId(), link.focus(), true, value.label())
                     : new Connection(sourcePage.id(), MapPolygons.interiorPoint(value.polygon()), false, value.label()));
             }
+            return new ConnectionWindow(start, total, rows);
         } catch (IOException failure) {
             throw new UncheckedIOException("Could not read cartography connection window", failure);
         }
-        return new ConnectionWindow(start, total, rows);
     }
 }

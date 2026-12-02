@@ -103,8 +103,11 @@ public final class CommandAccess {
     }
 
     public static boolean canSkipPhase(CommandSourceStack source) {
-        return canMutateMatch(source) && !ServerRuntime.get(source.getServer()).session().paused()
-            && ServerRuntime.get(source.getServer()).session().resolution().stable();
+        if (!canMutateMatch(source)) return false;
+        var active = ServerRuntime.get(source.getServer()).session();
+        return !active.paused() && (active.resolution().stable()
+            || active.phase() == net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION
+                && active.resolution().acceptsPromptInput() && active.prompts().hasPending());
     }
 
     public static boolean canSkipNightPlayer(CommandSourceStack source) {

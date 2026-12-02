@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.action;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.game.session.state.*;
@@ -97,7 +98,7 @@ class NightDecisionTest {
         var soldier = match.players().getFirst();
         var lunatic = match.players().get(1);
         var mechanical = match.newAbilityInstance(soldier, match.content().ability("imp_kill"));
-        soldier.abilities().add(mechanical);
+        PlayerTestAccess.addAbility(soldier, mechanical);
         match.selectedRoles().presentLunatic(lunatic, "imp");
         SessionTestAccess.beginLunaticNight(match);
 
@@ -126,7 +127,7 @@ class NightDecisionTest {
         var dreamer = match.players().getFirst();
         var subject = match.players().get(1);
         var ability = match.newAbilityInstance(dreamer, match.content().ability("dreamer_info"));
-        dreamer.abilities().add(ability);
+        PlayerTestAccess.addAbility(dreamer, ability);
         TestSessionFactory.applyStatus(match, new net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication(
             subject.id(), dreamer.id(), net.methanium.veiled.game.content.core.CoreStatuses.POISONED, 1));
 
@@ -199,7 +200,7 @@ class NightDecisionTest {
     void targetedForceLeavesOtherPlayersDecisionsUnresolved() {
         var disconnectedChoice = addAbility("advocate_choose");
         var connectedChoice = session.newAbilityInstance(target, AbilityRegistry.get("advocate_choose"));
-        target.abilities().add(connectedChoice);
+        PlayerTestAccess.addAbility(target, connectedChoice);
 
         int forced = session.actions().forceResolveNightDecisions(actor.id());
 
@@ -210,7 +211,7 @@ class NightDecisionTest {
 
     @Test
     void emptyPoTargetIsASelectedChargeDecision() {
-        actor.setRole(new net.methanium.veiled.game.content.role.definition.RoleInstance(net.methanium.veiled.game.content.role.definition.RoleRegistry.get("po")));
+        PlayerTestAccess.setRole(actor, new net.methanium.veiled.game.content.role.definition.RoleInstance(net.methanium.veiled.game.content.role.definition.RoleRegistry.get("po")));
         SessionTestAccess.beginLaterNight(session, 0L);
         var ability = addAbility("po_kill");
         session.actions().select(actor.id(), ability.instanceId(), new AbilityTarget.PlayerListTarget(List.of()));
@@ -366,7 +367,7 @@ class NightDecisionTest {
             var match = TestSessionFactory.createNightSelection(2);
             var owner = match.players().getFirst();
             var ability = match.newAbilityInstance(owner, match.content().ability("advocate_choose"));
-            owner.abilities().add(ability);
+            PlayerTestAccess.addAbility(owner, ability);
             match.selectAbility(owner.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(match.players().getLast().id()));
             var frozen = NightAdmissionTestAccess.freeze(match);
             assertEquals(1, frozen.size());
@@ -407,7 +408,7 @@ class NightDecisionTest {
             1, base.targetRule(), base.effect(), base.availabilityRule(), base.targetSpec(),
             base.triggerInteraction(), base.promptVisibility(), base.actionVisibility());
         var ability = new AbilityInstance(paid);
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         return ability;
     }
 
@@ -434,16 +435,16 @@ class NightDecisionTest {
 
     private net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance addAbility(String id) {
         var ability = session.newAbilityInstance(actor, AbilityRegistry.get(id));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         return ability;
     }
 
     private AbilityInstance addImmediateNightAbility() {
         net.methanium.veiled.game.content.role.definition.RoleRegistry.initialize();
-        actor.setRole(new net.methanium.veiled.game.content.role.definition.RoleInstance(
+        PlayerTestAccess.setRole(actor, new net.methanium.veiled.game.content.role.definition.RoleInstance(
             net.methanium.veiled.game.content.role.definition.RoleRegistry.get("mayor")));
         AbilityInstance instance = new AbilityInstance(immediateNightDefinition());
-        actor.abilities().add(instance);
+        PlayerTestAccess.addAbility(actor, instance);
         return instance;
     }
 

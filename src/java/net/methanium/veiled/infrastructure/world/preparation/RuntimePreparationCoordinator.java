@@ -165,11 +165,14 @@ final class RuntimePreparationCoordinator {
             throw new IllegalStateException("Spatial preparation already owned");
 
         var cancellation = new IoCancellation();
-        var read = artifactResidency.lobbyRead(runtime, release, installed, cancellation);
+        var cleanup = new LobbyPreparationJob.ArtifactCleanup(resource ->
+            net.methanium.veiled.server.lifecycle.DetachedStorageDrain.releaseAfterRetrying(
+                "Unclaimed lobby artifact", CompletableFuture.completedFuture(null), resource).settled());
+        var read = artifactResidency.lobbyRead(runtime, release, installed, cancellation, cleanup::retire);
         var work = artifactIo.submitCancellable(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
-            PerformanceStage.ACOUSTIC_ARTIFACT_READ, read), cancellation::request, RuntimeArtifactResidency.LoadedArtifacts::close);
-        var mailbox = new OwnerResultMailbox<>(work, RuntimeArtifactResidency.LoadedArtifacts::close);
-        owned.spatial = new LobbyPreparationJob(runtime, installed, contextId, sink, cancellation, mailbox, clock);
+            PerformanceStage.ACOUSTIC_ARTIFACT_READ, read), cancellation::request, cleanup::retire);
+        var mailbox = new OwnerResultMailbox<>(work, cleanup::retire);
+        owned.spatial = new LobbyPreparationJob(runtime, installed, contextId, sink, cancellation, mailbox, cleanup, clock);
         return owned.spatial.handle();
     }
 

@@ -67,9 +67,18 @@ public final class ServerRecapDelivery implements AutoCloseable {
         var presentation = (net.methanium.veiled.server.match.MinecraftPresentation) session.presentation();
         var projection = presentation.projection();
         if (projection == null || !projection.identity().room().equals(roomEpoch.get())) return;
+        captureFrozen(session, projection);
+    }
+
+    public void captureFrozen(GameSession session, FinalMatchProjection projection) {
+        if (!server.isSameThread()) throw new IllegalStateException("Recap admission requires server thread");
+        if (session.phase() != MatchPhase.GAME_END)
+            throw new IllegalStateException("Frozen terminal projection required");
+
         var identity = projection.identity();
+        if (!identity.match().equals(session.matchId().value()) || !identity.room().equals(roomEpoch.get()))
+            throw new IllegalStateException("Projection belongs to another owner");
         var key = new RecapKey(identity.room(), identity.match());
-        if (archive.contains(key)) return;
         Set<UUID> audience = new HashSet<>();
         session.players().forEach(player -> audience.add(player.id()));
         audience.addAll(observers.recapAudience(session.matchId()));

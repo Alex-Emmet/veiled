@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.SessionTestAccess;
@@ -94,7 +95,7 @@ class PoisonDysfunctionTest {
     }
     private static AbilityInstance install(net.methanium.veiled.game.participant.player.GamePlayer player, String abilityId) {
         var ability = new AbilityInstance(AbilityRegistry.get(abilityId));
-        player.abilities().add(ability);
+        PlayerTestAccess.addAbility(player, ability);
         return ability;
     }
 

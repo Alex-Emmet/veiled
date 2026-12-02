@@ -30,6 +30,7 @@ import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.history.*;
 import net.methanium.veiled.game.knowledge.information.lunatic.DecisionOrigin;
 import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 import net.methanium.veiled.game.content.role.apparent.ApparentRoleProfiles;
 
 /** Prepares both replacement identities before changing either participant. */
@@ -43,7 +44,7 @@ public final class RoleTransitionService {
             : destination.abilityIds().stream().map(session.content()::ability).toList();
         var abilities = new ArrayList<AbilityInstance>();
         for (var definition : definitions) {
-            var instance = session.prepareAbilityInstance(player.id(), player.roleGeneration() + 1, abilities.size(), definition);
+            var instance = session.prepareAbilityInstance(player.id(), Math.incrementExact(player.roleGeneration()), abilities.size(), definition);
             if (apparent) instance.setNature(AbilityNature.APPARENT);
             abilities.add(instance);
         }
@@ -147,10 +148,6 @@ public final class RoleTransitionService {
 
     private void install(PreparedRoleChange plan) {
         var player = session.player(plan.player());
-        player.setRole(plan.role());
-        player.nextRoleGeneration();
-        player.setTeamOverride(null);
-        player.abilities().clear();
-        player.abilities().addAll(plan.abilities());
+        RoleMutation.install(player, plan.expectedGeneration(), plan.role(), null, plan.abilities());
     }
 }

@@ -7,8 +7,9 @@ final class PixelSampler {
     private static final int[] EMPTY = new int[PixelTile.CELLS];
 
     private final PixelLayer layer;
-    private final LinkedHashMap<Integer, int[]> cache = new LinkedHashMap<>(CACHE_TILES, 0.75f, true);
-    private int previousKey = -1;
+    private final LinkedHashMap<TileAddress, int[]> cache = new LinkedHashMap<>(CACHE_TILES, 0.75f, true);
+    private int previousX = -1;
+    private int previousY = -1;
     private int[] previous;
 
     PixelSampler(PixelLayer layer) {
@@ -16,16 +17,18 @@ final class PixelSampler {
     }
 
     int sample(int x, int y) {
-        int key = (y / PixelTile.SIZE) * 256 + x / PixelTile.SIZE;
-        if (key != previousKey) {
+        int tileX = x / PixelTile.SIZE, tileY = y / PixelTile.SIZE;
+        if (tileX != previousX || tileY != previousY) {
+            var key = new TileAddress(tileX, tileY);
             var cells = cache.get(key);
             if (cells == null) {
-                var tile = layer.tile(x / PixelTile.SIZE, y / PixelTile.SIZE);
+                var tile = layer.tile(tileX, tileY);
                 cells = tile == null ? EMPTY : tile.decode();
                 if (cache.size() >= CACHE_TILES) cache.pollFirstEntry();
                 cache.put(key, cells);
             }
-            previousKey = key;
+            previousX = tileX;
+            previousY = tileY;
             previous = cells;
         }
         return previous[(y % PixelTile.SIZE) * PixelTile.SIZE + x % PixelTile.SIZE];

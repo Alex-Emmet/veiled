@@ -21,43 +21,96 @@ import net.methanium.veiled.map.cartography.model.MapHotspot;
 import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.model.MapPlayerMarker;
 import net.methanium.veiled.map.cartography.model.MapPoint;
-import net.methanium.veiled.map.cartography.raster.PixelLayer;
+import net.methanium.veiled.map.cartography.model.MapPolygons;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec.Counts;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec.HeaderRow;
+import net.methanium.veiled.network.codec.cartography.EditorCartographyPagesCodec.HeaderWindow;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
 import net.minecraft.network.FriendlyByteBuf;
 
 public final class LiveMapPagesCodec {
-    public record RootDocument(CartographyDefinition book, Map<String, Integer> outgoing) {}
+    public record RootDocument(CartographyDefinition book, Map<String, Integer> outgoing, HeaderWindow initial) {}
     public record Overlays(int next, List<MapElement> labels, List<MapHotspot> hotspots) {}
-    public record Location(String selectedPage, MapPlayerMarker.Presence currentPagePresence) {}
+    public record HotspotHit(int next, MapHotspot hotspot) {}
+    public record Location(String selectedPage, MapPlayerMarker.Presence currentPagePresence) {
+        public Location {
+            if (!CartographyValidator.validId(selectedPage)) throw new IllegalArgumentException("Invalid live map location");
+        }
+    }
 
     private LiveMapPagesCodec() {}
 
     public static byte[] root(CartographyDefinition book) {
-        return encode(LiveMapPagesProtocol.MAX_ROOT_BYTES, out ->
-            CartographyWireHeader.writePages(out, book, page -> out.writeVarInt(page.hotspots().size())));
+        return encode(LiveMapPagesProtocol.MAX_ROOT_BYTES, out -> {
+            var base = book.page(book.basePageId());
+            if (base == null) throw new IllegalArgumentException("Missing live map base page");
+            CartographyWireHeader.write(out, book.basePageId(), book.automaticPageSelection(), book.fallback(), book.palette());
+            out.writeVarInt(0);
+            EditorCartographyPagesCodec.writeHeader(out, EditorCartographyPagesCodec.headerRow(book, base));
+            EditorCartographyPagesCodec.writeHeaders(out, EditorCartographyPagesCodec.headerWindow(book, "", 0));
+        });
     }
 
     public static RootDocument readRoot(byte[] bytes) {
         return decode(bytes, in -> {
             var root = CartographyWireHeader.read(in);
-            int count = MapElementCodec.count(in, CartographyLimits.PAGES);
-            var pages = new ArrayList<MapPage>(count);
-            var outgoing = new HashMap<String, Integer>();
-            for (int i = 0; i < count; i++) {
-                var page = MapPageHeader.read(in);
-                int links = MapElementCodec.count(in, CartographyLimits.HOTSPOTS);
-                if (outgoing.putIfAbsent(page.id(), links) != null || !CartographyValidator.validId(page.id()) || page.width() < 1 || page.height() < 1
-                        || !CartographyValidator.validProjection(page.projection())) throw new IllegalArgumentException("Invalid live map page header");
-                pages.add(new MapPage(page.id(), page.name(), page.width(), page.height(), page.projection(),
-                    new MapDrawing(PixelLayer.empty(), List.of()), List.of(), List.of()));
+            int count = MapElementCodec.count(in, 64);
+            if (count == 0) {
+                var base = EditorCartographyPagesCodec.readHeader(in);
+                var initial = EditorCartographyPagesCodec.readHeaders(in);
+                if (base == null || !base.page().id().equals(root.basePageId()) || base.ordinal() >= initial.total()
+                        || initial.first() != 0 || initial.rows().size() != Math.min(EditorCartographyPagesCodec.HEADER_WINDOW, initial.total()))
+                    throw new IllegalArgumentException("Invalid live map base page or initial window");
+                for (int ordinal = 0; ordinal < initial.rows().size(); ordinal++) {
+                    var row = initial.rows().get(ordinal);
+                    if (row.ordinal() != ordinal || (ordinal == base.ordinal()) != row.page().id().equals(base.page().id())
+                            || ordinal == base.ordinal() && !row.equals(base))
+                        throw new IllegalArgumentException("Invalid initial live map page order");
+                }
+                return rootDocument(root, base, initial);
             }
-            if (!outgoing.containsKey(root.basePageId())) throw new IllegalArgumentException("Missing live map base page");
-            var book = new CartographyDefinition(root.basePageId(), root.automaticPageSelection(), root.fallback(), pages, root.palette());
-            return new RootDocument(book, Map.copyOf(outgoing));
+            var rows = new ArrayList<HeaderRow>(count);
+            for (int i = 0; i < count; i++) {
+                var page = MapPageHeader.read(in, CartographyLimits.HISTORICAL_PAGE_DIMENSION);
+                int links = MapElementCodec.count(in, CartographyLimits.HOTSPOTS);
+                if (!CartographyValidator.validId(page.id()) || page.width() < 1 || page.height() < 1
+                        || !CartographyValidator.validProjection(page.projection())) throw new IllegalArgumentException("Invalid live map page header");
+                var header = new MapPage(page.id(), page.name(), page.width(), page.height(), page.projection(),
+                    MapDrawing.empty(), List.of(), List.of());
+                rows.add(new HeaderRow(i, header, new Counts(0, 0, links, 0)));
+            }
+            var base = rows.stream().filter(row -> row.page().id().equals(root.basePageId())).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Missing live map base page"));
+            return rootDocument(root, base, new HeaderWindow(0, count, rows));
         });
+    }
+
+    private static RootDocument rootDocument(CartographyWireHeader root, HeaderRow base, HeaderWindow initial) {
+        var pages = new ArrayList<MapPage>();
+        var outgoing = new HashMap<String, Integer>();
+        for (var row : initial.rows()) {
+            var page = row.page();
+            if (outgoing.putIfAbsent(page.id(), row.counts().links()) != null)
+                throw new IllegalArgumentException("Duplicate live map page ID");
+            pages.add(page);
+        }
+        if (outgoing.putIfAbsent(base.page().id(), base.counts().links()) == null) pages.add(base.page());
+        var book = new CartographyDefinition(root.basePageId(), root.automaticPageSelection(), root.fallback(), pages, root.palette());
+        return new RootDocument(book, Map.copyOf(outgoing), initial);
+    }
+
+    public static byte[] headers(CartographyDefinition book, LiveMapPagesProtocol.Headers query) {
+        var window = EditorCartographyPagesCodec.headerWindow(book, query.search(), query.offset());
+        return page(out -> EditorCartographyPagesCodec.writeHeaders(out, window));
+    }
+
+    public static byte[] header(CartographyDefinition book, LiveMapPagesProtocol.Header query) {
+        var page = book.page(query.id());
+        var row = page == null ? null : EditorCartographyPagesCodec.headerRow(book, page);
+        return page(out -> EditorCartographyPagesCodec.writeHeader(out, row));
     }
 
     public static byte[] raster(MapPage page, LiveMapPagesProtocol.Raster query) {
@@ -91,7 +144,7 @@ public final class LiveMapPagesCodec {
         var resultLabels = new ArrayList<MapElement>();
         var resultHotspots = new ArrayList<MapHotspot>();
         int labelCount = labels.size();
-        int end = labelCount + hotspots.size();
+        int end = Math.addExact(labelCount, hotspots.size());
         int offset = window.offset();
         int remaining = 128;
         double padding = 32 / window.zoom();
@@ -144,7 +197,7 @@ public final class LiveMapPagesCodec {
     public static Overlays readOverlays(byte[] bytes, int offset) {
         return decode(bytes, in -> {
             int next = in.readVarInt();
-            if (next != -1 && (next <= offset || next >= CartographyLimits.ELEMENTS + CartographyLimits.HOTSPOTS)) {
+            if (next != -1 && next <= offset) {
                 throw new IllegalArgumentException("Invalid live overlay continuation");
             }
             int count = MapElementCodec.count(in, LiveMapPagesProtocol.MAX_OVERLAYS);
@@ -154,6 +207,40 @@ public final class LiveMapPagesCodec {
             var hotspots = new ArrayList<MapHotspot>(links);
             for (int i = 0; i < links; i++) hotspots.add(MapHotspotCodec.read(in));
             return new Overlays(next, List.copyOf(labels), List.copyOf(hotspots));
+        });
+    }
+
+    public static byte[] hotspotHit(MapPage page, LiveMapPagesProtocol.HotspotHit query) {
+        var rows = CartographyRows.freeze(page.hotspots());
+        var point = query.point();
+        int next = rows.size();
+        var candidates = new ArrayList<MapHotspot>();
+        if (query.offset() < rows.size() && CartographyValidator.inside(page, point)) {
+            var bounds = new Bounds(point.x(), point.y(), point.x(), point.y());
+            next = query.offset();
+            int limit = next + Math.min(rows.size() - next, 4096);
+            for (int attempts = 0; next < limit && attempts < 128; attempts++) {
+                next = rows.nextWithin(next, limit, bounds);
+                if (next == limit) break;
+                candidates.add(rows.get(next++));
+            }
+        }
+        var hit = MapPolygons.hit(candidates, point);
+        int continuation = next < rows.size() ? next : -1;
+        return page(out -> {
+            out.writeVarInt(continuation).writeBoolean(hit != null);
+            if (hit != null) MapHotspotCodec.write(out, hit);
+        });
+    }
+
+    public static HotspotHit readHotspotHit(byte[] bytes, LiveMapPagesProtocol.HotspotHit query) {
+        return decode(bytes, in -> {
+            int next = in.readVarInt();
+            if (next != -1 && next <= query.offset()) throw new IllegalArgumentException("Invalid live hotspot continuation");
+            var hotspot = in.readBoolean() ? MapHotspotCodec.read(in) : null;
+            if (hotspot != null && !MapPolygons.contains(hotspot.polygon(), query.point()))
+                throw new IllegalArgumentException("Live hotspot misses the requested point");
+            return new HotspotHit(next, hotspot);
         });
     }
 
@@ -172,16 +259,16 @@ public final class LiveMapPagesCodec {
 
     public static CartographyPages.ConnectionWindow readConnections(byte[] bytes, int limit) {
         return decode(bytes, in -> {
-            int max = CartographyLimits.PAGES * CartographyLimits.HOTSPOTS;
-            int offset = MapElementCodec.count(in, max);
-            int total = MapElementCodec.count(in, max);
+            int offset = MapElementCodec.count(in, Integer.MAX_VALUE);
+            int total = MapElementCodec.count(in, Integer.MAX_VALUE);
             int count = MapElementCodec.count(in, limit);
             if (offset > total || count > total - offset) throw new IllegalArgumentException("Invalid live connection cursor");
             var rows = new ArrayList<CartographyPages.Connection>(count);
             for (int i = 0; i < count; i++) {
                 String id = in.readUtf(CartographyLimits.ID_LENGTH);
                 var focus = new MapPoint(in.readDouble(), in.readDouble());
-                if (!CartographyValidator.validPoint(focus)) throw new IllegalArgumentException("Invalid live connection focus");
+                if (!CartographyValidator.validId(id) || !CartographyValidator.validPoint(focus))
+                    throw new IllegalArgumentException("Invalid live map connection");
                 rows.add(new CartographyPages.Connection(id, focus, in.readBoolean(), in.readUtf(CartographyLimits.NAME_LENGTH)));
             }
             return new CartographyPages.ConnectionWindow(offset, total, rows);

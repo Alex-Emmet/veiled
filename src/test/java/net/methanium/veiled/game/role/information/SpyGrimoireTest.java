@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.model.*;
 import net.methanium.veiled.game.mechanics.death.rules.*;
 
@@ -94,7 +95,7 @@ class SpyGrimoireTest {
         var actualTarget = players.get(1);
         var alternativeTarget = players.get(2);
         var ability = new AbilityInstance(AbilityRegistry.get("poisoner_poison"));
-        poisoner.abilities().add(ability);
+        PlayerTestAccess.addAbility(poisoner, ability);
         session.grimoire().captureNightOpportunities();
         session.statuses().apply(new StatusApplication(poisoner.id(), actualTarget.id(),
             StatusRegistry.POISONED, 1), new net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance(
@@ -128,7 +129,7 @@ class SpyGrimoireTest {
         GameSession session = configuredSession("poisoner", "washerwoman", "washerwoman", "washerwoman");
         SessionTestAccess.advanceRound(session);
         var poisoner = session.playersBySeat().getFirst();
-        poisoner.abilities().add(new AbilityInstance(AbilityRegistry.get("poisoner_poison")));
+        PlayerTestAccess.addAbility(poisoner, new AbilityInstance(AbilityRegistry.get("poisoner_poison")));
         session.grimoire().captureNightOpportunities();
 
         List<InformationValue> candidates = session.grimoire()
@@ -145,7 +146,7 @@ class SpyGrimoireTest {
         var players = session.playersBySeat();
         var monk = players.getFirst();
         var ability = new AbilityInstance(AbilityRegistry.get("monk_protect"));
-        monk.abilities().add(ability);
+        PlayerTestAccess.addAbility(monk, ability);
         session.grimoire().captureNightOpportunities();
         session.ledger().protection(new NightProtectionRecord(session.round(), 1, monk.id(),
             ability.instanceId(), "monk_protect", players.get(1).id(),
@@ -273,7 +274,7 @@ class SpyGrimoireTest {
         var configuration = base.rosterConfiguration().withPossibleRoleIds(Set.of("spy", "imp", "monk", "chef", "soldier", "slayer"));
         var session = TestSessionFactory.create(base.matchId(), base.config(), configuration,
             base.playersBySeat().stream().map(net.methanium.veiled.game.participant.player.GamePlayer::id).toList(), base.map(), base.roster());
-        session.playersBySeat().forEach(player -> player.setRole(new RoleInstance(base.player(player.id()).role().definition())));
+        session.playersBySeat().forEach(player -> PlayerTestAccess.setRole(player, new RoleInstance(base.player(player.id()).role().definition())));
         SessionTestAccess.advanceRound(session);
         var spy = session.players().getFirst();
         spy.knowledge().add(new net.methanium.veiled.game.knowledge.information.delivery.KnowledgeEntry(ObservationType.ROLE_ABSENT,
@@ -296,7 +297,7 @@ class SpyGrimoireTest {
         GameSession session = TestSessionFactory.create(roles.length);
         var players = session.playersBySeat();
         for (int index = 0; index < roles.length; index++) {
-            players.get(index).setRole(new RoleInstance(RoleRegistry.get(roles[index])));
+            PlayerTestAccess.setRole(players.get(index), new RoleInstance(RoleRegistry.get(roles[index])));
         }
         return session;
     }

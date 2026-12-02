@@ -1,5 +1,7 @@
 package net.methanium.veiled.game.role.protection;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
+import net.methanium.veiled.game.participant.admin.AdminActor;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -112,7 +114,7 @@ class ExorcistProfessorTest {
         session.effects().apply(List.of(resolve(session, 0, "exorcist_choose", target(session, 1))), DeathCause.NIGHT_KILL);
         assertTrue(session.suppressions().blocked(imp, old));
         var fresh = session.newAbilityInstance(imp, old.definition());
-        imp.abilities().add(fresh);
+        PlayerTestAccess.addAbility(imp, fresh);
         assertFalse(session.suppressions().blocked(imp, fresh));
         var blocked = resolve(session, 1, "imp_kill", target(session, 3));
         assertTrue(blocked.effects().lethalAttempts().isEmpty());
@@ -151,7 +153,7 @@ class ExorcistProfessorTest {
         session.actions().select(exorcist.id(), ability(exorcist, "exorcist_choose").instanceId(), target(session, 1));
         session.actions().select(imp.id(), ability(imp, "imp_kill").instanceId(), target(session, 3));
         session.actions().select(chambermaid.id(), ability(chambermaid, "chambermaid_info").instanceId(), pair(session, 1, 3));
-        session.skipPhase();
+        session.skipPhase(new AdminActor(null, "test"));
         SessionTestAccess.finishMorning(session);
         assertTrue(session.players().get(3).alive());
         assertEquals(1, chambermaid.knowledge().entries().getLast().value().integerValue());

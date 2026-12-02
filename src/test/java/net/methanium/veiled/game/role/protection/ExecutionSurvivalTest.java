@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.protection;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,11 +33,11 @@ class ExecutionSurvivalTest {
             .findFirst().orElseThrow();
         var mourner = session.players().stream().filter(player -> player.role().definition().id().equals("mourner"))
             .findFirst().orElseThrow();
-        saint.setRole(new RoleInstance(new RoleDefinition("good_accomplice", RoleTextKeys.NONE, Team.GOOD,
+        PlayerTestAccess.setRole(saint, new RoleInstance(new RoleDefinition("good_accomplice", RoleTextKeys.NONE, Team.GOOD,
             RoleArchetype.ACCOMPLICE, java.util.List.of(), RosterModifiers.NONE, java.util.List.of(),
             java.util.List.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(), RoleScores.UNSCORED,
             RoleSetupHooks.NONE, java.util.List.of(), java.util.List.of())));
-        mourner.abilities().add(new AbilityInstance(AbilityRegistry.get("mourner_poison")));
+        PlayerTestAccess.addAbility(mourner, new AbilityInstance(AbilityRegistry.get("mourner_poison")));
         TestSessionFactory.applyStatus(session, new StatusApplication(pardoner.id(), saint.id(),
             CoreStatuses.PARDONER_PROTECTION, 1, new StatusLifetime.EndOfDay(1)));
         session.committedEffects().addPardon(new net.methanium.veiled.game.mechanics.effect.ExecutionPardonEffect(

@@ -8,21 +8,30 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveRecovery;
+import net.methanium.veiled.map.persistence.MapSaveTransaction.NativeCheckpoint;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
+import net.methanium.veiled.map.persistence.MapStorageCoordinator;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.publication.PublicationCheckpoint;
+import net.methanium.veiled.map.publication.PublicationOutcome;
+import net.methanium.veiled.map.publication.PublicationProgress;
 
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftDynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftServerLevelLifecycle;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
+import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
@@ -41,6 +50,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
@@ -59,13 +70,17 @@ public final class PublicationRestartGameTests {
     public void restartPublication(GameTestHelper helper) throws Exception {
         String requested = System.getProperty("veiled.test.recoveryCheckpoint");
         if (requested == null) { helper.succeed(); return; }
-        var checkpoint = PublicationCheckpoint.valueOf(requested);
+        boolean nativeDraft = requested.startsWith("NATIVE_");
+        boolean beforeNativeCommit = requested.equals("NATIVE_CHECKPOINT_PREPARED");
+        var checkpoint = nativeDraft ? PublicationCheckpoint.MAP_METADATA_COMMITTED : PublicationCheckpoint.valueOf(requested);
         Path root = FabricLoader.getInstance().getGameDir();
+        Path sourceRoot = root.resolve("probe/path-source");
         var server = helper.getLevel().getServer();
         var templates = new WorldTemplateStore(root.resolve("probe/templates"));
         var artifacts = new AcousticArtifactStore(root.resolve("probe/acoustics"));
         var transactions = new MapSaveTransactionStore(root.resolve("probe/transactions"));
-        var maps = new MapRepository(new MapStore(root.resolve("probe/maps")), new MapValidationService());
+        var pathSource = nativeDraft ? PathSourceStorage.open(sourceRoot, 2, 4) : null;
+        var maps = new MapRepository(new MapStore(root.resolve("probe/maps")), new MapValidationService(), pathSource);
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server), templates,
             root.resolve("probe/runtime"));
         var marker = new BlockPos(0, 80, 0);
@@ -79,8 +94,12 @@ public final class PublicationRestartGameTests {
                     var grid = new AcousticGrid(0, 0, 0, 0, 0, 0);
                     var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid,
                         new PublishedAcousticGeometry(grid, List.of())), List.of(), List.of());
-                    artifacts.save("recovery_probe", 1, topology);
-                    maps.save(definition(1));
+                    if (nativeDraft) {
+                        maps.saveDraft(definition(1));
+                    } else {
+                        artifacts.save("recovery_probe", 1, topology);
+                        maps.save(definition(1));
+                    }
                     source.setBlockAndUpdate(marker, Blocks.DIAMOND_BLOCK.defaultBlockState());
                     var artifactIo = new WorldIoExecutor("Veiled-Recovery-Probe-Artifact", 8);
                     var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
@@ -94,39 +113,47 @@ public final class PublicationRestartGameTests {
                             else if (!method.getName().equals("publishCompiledAcoustics")) throw new AssertionError(method.getName());
                             return null;
                         });
-                    var storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
-                    var target = definition(2);
-                    var stagedNavigation = stagedNavigation(artifacts, target);
-                    new MapRevisionCommitter(worlds, artifacts, transactions, storage, server,
-                        (reservation, mapId) -> java.util.concurrent.CompletableFuture.completedFuture(false), reached -> {
-                            if (reached != checkpoint) return;
-                            try {
-                                Files.writeString(root.resolve("crashed-at.txt"), reached.name());
-                                DurableFiles.forceFile(root.resolve("crashed-at.txt"));
-                                DurableFiles.forceDirectory(root);
-                            } catch (java.io.IOException error) { throw new IllegalStateException(error); }
-                            Runtime.getRuntime().halt(73);
-                        }).commitPublishedAsync(null, target, new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology, stagedNavigation),
-                            new MapRevisionCommitter.MetadataCommit(
-                                () -> {}, () -> maps.persistDefinition(target, false), receipt -> {
-                                    if (!server.isSameThread()) throw new AssertionError("Metadata installation left the server thread");
-                                    maps.installPersisted(receipt);
-                                })).whenComplete((ignored, error) -> {
-                                storage.close();
-                                helper.fail(error == null ? "Publication did not reach " + checkpoint : error.toString());
-                            });
+                    var storage = new MapStorageCoordinator();
+                    var committer = new MapRevisionCommitter(worlds, artifacts, transactions, storage, server,
+                        (reservation, mapId) -> CompletableFuture.completedFuture(false), reached -> {
+                            if (!beforeNativeCommit && reached == checkpoint) crash(root, requested);
+                        });
+                    var target = nativeDraft ? nativeDraftDefinition() : definition(2);
+                    Consumer<MapRepository.PersistedDefinition> install = receipt -> {
+                        if (!server.isSameThread()) throw new AssertionError("Metadata installation left the server thread");
+                        maps.installPersisted(receipt);
+                    };
+                    var commit = nativeDraft ? commitNativeDraft(committer, maps, target, install, root, beforeNativeCommit)
+                        : committer.commitPublishedAsync(null, target, new MapCompilationResult(
+                            topology, stagedNavigation(artifacts, target)), new MapRevisionCommitter.MetadataCommit(
+                                () -> {}, () -> maps.persistDefinition(target, false), install));
+                    commit.whenComplete((outcome, error) -> {
+                        storage.close();
+                        helper.fail(error == null ? "Publication did not reach " + requested + ": " + outcome : error.toString());
+                    });
                 }));
             return;
         }
-        if (!Files.readString(root.resolve("crashed-at.txt")).equals(checkpoint.name())) throw new AssertionError("Wrong crash checkpoint");
-        new MapSaveRecovery(maps, templates, artifacts, transactions).recover();
-        long revision = checkpoint.ordinal() >= PublicationCheckpoint.MAP_METADATA_COMMITTED.ordinal() ? 2 : 1;
-        if (maps.require("recovery_probe").revision() != revision || !templates.validate("recovery_probe", revision, true).valid()
-                || !transactions.loadAll().isEmpty() || templates.exists("recovery_probe", 2) != (revision == 2)
-                || artifacts.exists("recovery_probe", 2) != (revision == 2)
-                || artifacts.navigationArtifacts().exists("recovery_probe", 2) != (revision == 2)
-                || templates.matchVariants().exists("recovery_probe", 2) != (revision == 2)) throw new AssertionError("Invalid recovered filesystem state");
-        if (revision == 2) {
+        if (!Files.readString(root.resolve("crashed-at.txt")).equals(requested)) throw new AssertionError("Wrong crash checkpoint");
+        var nativeCheckpoint = nativeDraft ? transactions.loadAll().getFirst().nativeCheckpoint() : null;
+        if (nativeDraft && (nativeCheckpoint == null || nativeCheckpoint.definitionRevision() != 2)) {
+            throw new AssertionError("Missing native checkpoint evidence");
+        }
+        if (beforeNativeCommit && !Files.isDirectory(sourceRoot.resolve("draft-checkpoints").resolve(nativeCheckpoint.stagingDirectory()))) {
+            throw new AssertionError("Prepared native checkpoint lost its staged delta");
+        }
+        var recovery = new MapSaveRecovery(maps, templates, artifacts, transactions).recover();
+        if (!recovery.blockedMaps().isEmpty()) throw new AssertionError("Recovery blocked: " + recovery.blockedMaps());
+        boolean committed = !beforeNativeCommit && checkpoint.ordinal() >= PublicationCheckpoint.MAP_METADATA_COMMITTED.ordinal();
+        long revision = committed ? 2 : 1;
+        boolean published = committed && !nativeDraft;
+        if (maps.requireEditable("recovery_probe").revision() != revision || !templates.validate("recovery_probe", revision, true).valid()
+                || !transactions.loadAll().isEmpty() || templates.exists("recovery_probe", 2) != committed
+                || artifacts.exists("recovery_probe", 2) != published
+                || artifacts.navigationArtifacts().exists("recovery_probe", 2) != published
+                || templates.matchVariants().exists("recovery_probe", 2) != published) throw new AssertionError("Invalid recovered filesystem state");
+        if (nativeDraft) verifyNativeDraft(pathSource, sourceRoot, nativeCheckpoint, committed);
+        if (published) {
             var recovered = maps.require("recovery_probe");
             if (!recovered.paths().equals(definition(2).paths()))
                 throw new AssertionError("Recovered map lost its authored paths");
@@ -148,10 +175,58 @@ public final class PublicationRestartGameTests {
                 backend.cloneWorld(new WorldSource.Template("recovery_probe", revision), "restored");
                 backend.deleteWorld("restored");
                 backend.shutdown();
+                if (nativeDraft) maps.closePathSource().join();
                 try { Files.writeString(root.resolve("recovery-verified.txt"), Long.toString(revision)); }
                 catch (java.io.IOException error) { throw new IllegalStateException(error); }
                 helper.succeed();
             }));
+    }
+
+    private static CompletableFuture<PublicationOutcome> commitNativeDraft(
+            MapRevisionCommitter committer, MapRepository maps, MapDefinition target,
+            Consumer<MapRepository.PersistedDefinition> install, Path root, boolean beforeCommit) {
+        var operation = UUID.randomUUID();
+        var actor = UUID.randomUUID();
+        var source = maps.pathSourceHead(target.id()).orElseThrow();
+        var metadata = new MapRevisionCommitter.MetadataCommit(() -> {}, record -> maps.persistEditorDraft(target, source,
+            operation, actor, new IoCancellation(), evidence -> {
+                record.accept(evidence);
+                if (beforeCommit) crash(root, "NATIVE_CHECKPOINT_PREPARED");
+            }), install);
+        return committer.commitDraftAsync(null, target, metadata, PublicationProgress.NONE, new PreparationTrace(operation));
+    }
+
+    private static void verifyNativeDraft(PathSourceStorage source, Path sourceRoot, NativeCheckpoint checkpoint, boolean committed)
+            throws IOException {
+        var head = source.head("recovery_probe").orElseThrow();
+        if (!head.mapId().equals(checkpoint.expected().mapId()) || head.ordinal() != checkpoint.expected().ordinal() + (committed ? 1 : 0)) {
+            throw new AssertionError("Recovered native source has the wrong head: " + head);
+        }
+        var expected = committed ? nativeDraftDefinition() : definition(1);
+        try (var view = source.pin(head)) {
+            var destination = LegacySourceReader.destinationId(expected.id(), "day-spawn", expected.daySpawn());
+            if (!view.destination(destination).orElseThrow().target().target().equals(expected.daySpawn().target())) {
+                throw new AssertionError("Recovered native source has the wrong destination");
+            }
+        }
+        if (Files.exists(sourceRoot.resolve("draft-checkpoints").resolve(checkpoint.stagingDirectory()))) {
+            throw new AssertionError("Native checkpoint staging was retained after recovery");
+        }
+    }
+
+    private static MapDefinition nativeDraftDefinition() {
+        var draft = MapDraft.from(definition(1));
+        draft.setDaySpawn(new PositionRegion(9.5, 80, 8.5, 0, 0, 1));
+        return draft.build(2);
+    }
+
+    private static void crash(Path root, String checkpoint) {
+        try {
+            DurableFiles.writeUtf8(root.resolve("crashed-at.txt"), checkpoint);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+        Runtime.getRuntime().halt(73);
     }
 
     private static MapDefinition definition(long revision) {

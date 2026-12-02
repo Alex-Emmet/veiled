@@ -3,11 +3,16 @@ package net.methanium.veiled.map.cartography;
 import static net.methanium.veiled.map.fixtures.MapFixtures.largeCartography;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import net.methanium.veiled.map.cartography.model.MapPageWindow;
 import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.raster.PixelSpan;
+import net.methanium.veiled.map.cartography.raster.PixelTile;
+import net.methanium.veiled.map.cartography.raster.RasterDetailCompiler;
+import net.methanium.veiled.map.cartography.raster.RasterPageAddress;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import org.junit.jupiter.api.Test;
 
 class RasterTransformTest {
@@ -44,5 +49,37 @@ class RasterTransformTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    void sparseTransformsKeepCellsNearTheRepresentablePageLimit() {
+        int side = CartographyLimits.PAGE_DIMENSION;
+        int start = side - PixelTile.SIZE - 1;
+        var source = PixelLayer.empty().paint(List.of(new PixelSpan(start, start, 3, INK)), side, side);
+        assertEquals(source, source.resize(side, side, 1, 1));
+        assertEquals(new PixelLayer.PaintedCells(3, 3), source.countResized(side, side, 1, 1));
+
+        var window = new MapPageWindow(start, start, side, side);
+        var expected = PixelLayer.empty().paint(List.of(new PixelSpan(0, 0, 3, INK)), window.width(), window.height());
+        assertEquals(expected, source.window(window));
+    }
+
+    @Test
+    void sparseCompiledDetailsAgreeWithIndividualReadsAtEveryLevel() throws Exception {
+        int side = CartographyLimits.PAGE_DIMENSION;
+        var dots = new ArrayList<PixelSpan>();
+        for (int detail = 1; detail <= RasterPageAddress.MAX_DETAIL; detail++) {
+            int stride = 1 << detail;
+            int cell = side / stride * stride - stride / 2;
+            dots.add(new PixelSpan(cell, cell, 1, INK));
+        }
+        var source = PixelLayer.empty().paint(dots, side, side);
+        var levels = new java.util.HashSet<Integer>();
+        RasterDetailCompiler.compile(source, side, side, RasterPageAddress.MAX_DETAIL, () -> {}, (detail, tile) -> {
+            var address = new RasterPageAddress(tile.tileX(), tile.tileY(), detail);
+            assertEquals(tile, address.read(source));
+            assertTrue(levels.add(detail));
+        });
+        assertEquals(RasterPageAddress.MAX_DETAIL, levels.size());
     }
 }

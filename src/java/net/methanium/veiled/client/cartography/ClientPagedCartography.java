@@ -2,6 +2,7 @@ package net.methanium.veiled.client.cartography;
 
 import java.util.function.Predicate;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.network.codec.cartography.LiveMapPagesCodec;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Reply;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Root;
@@ -15,6 +16,7 @@ final class ClientPagedCartography {
     Scope scope() { return scope; }
 
     CartographyDefinition book() { return root == null ? null : root.book(); }
+    MapPage page(String id) { return viewport == null ? root.book().page(id) : viewport.header(id); }
 
     void install(Root incoming) {
         clear();

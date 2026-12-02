@@ -21,17 +21,24 @@ import net.methanium.veiled.server.match.*;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import net.methanium.veiled.debug.MatchAuditStore;
 import net.methanium.veiled.game.mechanics.meeting.HandStateService;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionObserver;
+import net.methanium.veiled.game.participant.admin.AdminActor;
 import net.methanium.veiled.game.session.ending.MatchEndPreparation;
 import net.methanium.veiled.game.session.ending.MatchEndPresentation;
 
@@ -142,26 +149,15 @@ class MatchLifecycleOwnershipTest {
 
     @Test
     void playbackWaitsForTheFirstPlanEvenAfterTheFormerDeadline() {
-        var base = TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk");
         var plan = new java.util.concurrent.atomic.AtomicReference<MatchEndPresentation>();
         var captures = new java.util.concurrent.atomic.AtomicInteger();
-        var host = new net.methanium.veiled.game.fixtures.EngineTestHost() {
-            @Override public MatchPresentation presentation(GameSession session) {
-                var delegate = super.presentation(session);
-                return proxyPresentation((proxy, method, args) -> {
-                        if (method.getName().equals("startMatchEndPreparation")) captures.incrementAndGet();
-                        if (method.getName().equals("pollMatchEndPreparation")) {
-                            return plan.get() == null ? new MatchEndPreparation.Pending() : new MatchEndPreparation.Ready(plan.get());
-                        }
-                        return method.invoke(delegate, args);
-                    });
+        var session = winningSession(delegate -> (proxy, method, args) -> {
+            if (method.getName().equals("startMatchEndPreparation")) captures.incrementAndGet();
+            if (method.getName().equals("pollMatchEndPreparation")) {
+                return plan.get() == null ? new MatchEndPreparation.Pending() : new MatchEndPreparation.Ready(plan.get());
             }
-        };
-        var session = copySession(base, host);
-        SessionTestAccess.beginInitialNight(session, 0);
-        var imp = session.players().stream().filter(player -> player.role().definition().id().equals("imp")).findFirst().orElseThrow();
-        assertTrue(session.executePlayerRecord(imp.id()).died());
-        assertTrue(session.checkWinConditions());
+            return method.invoke(delegate, args);
+        });
         session.beginGameEnd();
         var frozen = session.historySnapshot();
         long installationTick = session.currentTick() + session.config().gameEndTicks() + 1;
@@ -179,6 +175,109 @@ class MatchLifecycleOwnershipTest {
         assertEquals(plan.get(), session.matchEnd().plan());
         assertEquals(installationTick, session.matchEnd().startedTick());
         assertEquals(session.matchEnd().schedule().durationTicks(), session.phaseTicksRemaining());
+    }
+
+    @Test
+    void terminalOutputRetriesEachUnacknowledgedStageWithOneCapture() {
+        var attempts = new ArrayList<String>();
+        var arguments = new ArrayList<Object>();
+        var session = winningSession(delegate -> (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "finalHistoryAvailable" -> { return true; }
+                case "sealHistory", "prepareFinalHistory", "startMatchEndPreparation" -> {
+                    if (args != null) arguments.add(args[0]);
+                    boolean firstAttempt = !attempts.contains(method.getName());
+                    attempts.add(method.getName());
+                    if (firstAttempt) throw new IllegalStateException(method.getName());
+                }
+                default -> {}
+            }
+            return method.invoke(delegate, args);
+        });
+
+        assertThrows(IllegalStateException.class, session::beginGameEnd);
+        var frozen = session.historySnapshot();
+        assertFalse(session.historySealed());
+        assertThrows(IllegalStateException.class, () -> session.advanceTerminalPreparation(1));
+        assertTrue(session.historySealed());
+        assertThrows(IllegalStateException.class, () -> session.advanceTerminalPreparation(2));
+        session.advanceTerminalPreparation(3);
+        session.advanceTerminalPreparation(4);
+        assertEquals(List.of("sealHistory", "sealHistory", "prepareFinalHistory", "prepareFinalHistory",
+            "startMatchEndPreparation", "startMatchEndPreparation"), attempts);
+        assertEquals(4, arguments.size());
+        arguments.forEach(argument -> assertSame(frozen, argument));
+        assertSame(frozen, session.historySnapshot());
+    }
+
+    @Test
+    void terminationStillRetriesUnacceptedHistoryAndSuppressesLivePreparation() {
+        var attempts = new ArrayList<Object>();
+        var session = winningSession(delegate -> (proxy, method, args) -> {
+            if (method.getName().equals("startMatchEndPreparation"))
+                throw new AssertionError("Terminating matches do not start playback");
+            if (method.getName().equals("sealHistory")) {
+                attempts.add(args[0]);
+                if (attempts.size() == 1) throw new IllegalStateException("presentation unavailable");
+            }
+            return method.invoke(delegate, args);
+        });
+        assertThrows(IllegalStateException.class, session::beginGameEnd);
+
+        assertTrue(session.prepareRelease(1, () -> true));
+        assertEquals(List.of(session.historySnapshot(), session.historySnapshot()), attempts);
+        assertTrue(session.historySealed());
+        assertTrue(session.attemptShutdown().worldReleaseReady());
+    }
+
+    private static GameSession winningSession(
+            java.util.function.Function<MatchPresentation, java.lang.reflect.InvocationHandler> wrap) {
+        var base = TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk");
+        var host = new net.methanium.veiled.game.fixtures.EngineTestHost() {
+            @Override public MatchPresentation presentation(GameSession session) {
+                return proxyPresentation(wrap.apply(super.presentation(session)));
+            }
+        };
+        var session = copySession(base, host);
+        SessionTestAccess.beginInitialNight(session, 0);
+        assertTrue(session.executePlayerRecord(session.players().getFirst().id()).died());
+        assertTrue(session.checkWinConditions());
+        return session;
+    }
+
+    @Test
+    void phaseExitAbandonsARequestWhenSettlementEntersGameEndWithoutAnOutcome() {
+        assertAbandonedPhaseExit(true);
+    }
+
+    @Test
+    void phaseExitAbandonsARequestWhenSettlementReplacesTheSameNamedPhase() {
+        assertAbandonedPhaseExit(false);
+    }
+
+    private static void assertAbandonedPhaseExit(boolean terminal) {
+        var base = TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk");
+        var callback = new AtomicReference<Runnable>();
+        var host = new net.methanium.veiled.game.fixtures.EngineTestHost() {
+            @Override public ResolutionObserver resolutionObserver(UUID match) {
+                return new ResolutionObserver() {
+                    @Override public void observed(Observation observation) {
+                        var action = callback.getAndSet(null);
+                        if (action != null) action.run();
+                    }
+                };
+            }
+        };
+        var session = copySession(base, host);
+        SessionTestAccess.beginFreeDay(session, 0);
+        callback.set(terminal ? session::beginGameEnd : () -> SessionTestAccess.beginFreeDay(session, 0));
+        session.skipPhase(new AdminActor(null, "test"));
+
+        assertNull(callback.get());
+        assertNull(session.outcome());
+        assertEquals(terminal ? MatchPhase.GAME_END : MatchPhase.FREE_DAY, session.phase());
+        assertFalse(session.ledger().factValues(net.methanium.veiled.game.history.PhaseTransitionRecord.class)
+            .stream().anyMatch(transition -> transition.next() == MatchPhase.MEETING));
     }
 
     private static GameSession copySession(GameSession base, MatchHost host) {

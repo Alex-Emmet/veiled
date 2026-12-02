@@ -87,10 +87,7 @@ public final class H2SourceDatabase implements AutoCloseable {
         String engine = engineVersion();
         driver = pinnedDriver(engine);
         ordinary = new Semaphore(ordinaryConnections);
-        Path root = directory.toRealPath();
-        if (root.toString().chars().anyMatch(character -> ";\\\r\n\u0000".indexOf(character) >= 0)) {
-            throw new IllegalArgumentException("Unsafe H2 database path");
-        }
+        Path root = databasePath(directory);
         Path marker = root.resolve(".veiled-h2-source");
         Path database = root.resolve("map-source.mv.db");
         if (create) {
@@ -240,6 +237,19 @@ public final class H2SourceDatabase implements AutoCloseable {
             closeAfterFailure(connection, failure);
             throw failure;
         }
+    }
+
+    Connection draftCheckpointIndex(Path directory) throws SQLException, IOException {
+        return connect("jdbc:h2:file:" + databasePath(directory).resolve("delta")
+            + ";DB_CLOSE_ON_EXIT=FALSE;CACHE_SIZE=1024");
+    }
+
+    private static Path databasePath(Path directory) throws IOException {
+        Path root = directory.toRealPath();
+        if (root.toString().chars().anyMatch(character -> ";\\\r\n\u0000".indexOf(character) >= 0)) {
+            throw new IllegalArgumentException("Unsafe H2 database path");
+        }
+        return root;
     }
 
     private static String engineVersion() throws IOException {

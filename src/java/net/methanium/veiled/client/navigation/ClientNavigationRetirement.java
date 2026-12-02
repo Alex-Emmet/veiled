@@ -17,6 +17,7 @@ final class ClientNavigationRetirement {
         return thread;
     });
     private static boolean stopping;
+    private static final java.util.Set<CleanupReceipt> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static Ticket reserve() {
         return !stopping && tickets.tryAcquire() ? new Ticket() : null;
@@ -42,14 +43,22 @@ final class ClientNavigationRetirement {
         synchronized CompletableFuture<Void> start() {
             if (!started) {
                 started = true;
+                pending.add(this);
                 attempt(true);
             }
             return settled.copy();
         }
 
         private void attempt(boolean first) {
-            cleanup.apply(disposal).whenComplete((ignored, failure) -> {
+            CompletableFuture<Void> attempt;
+            try {
+                attempt = cleanup.apply(disposal);
+            } catch (RuntimeException failure) {
+                attempt = CompletableFuture.failedFuture(failure);
+            }
+            attempt.whenComplete((ignored, failure) -> {
                 if (failure == null) {
+                    pending.remove(this);
                     settled.complete(null);
                 } else {
                     if (first) Veiled.LOGGER.warn("{} cleanup will retry", resource, failure);

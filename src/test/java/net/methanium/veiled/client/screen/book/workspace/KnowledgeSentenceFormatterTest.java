@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen.book.workspace;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 import net.methanium.veiled.game.knowledge.information.value.*;
 
@@ -127,10 +128,10 @@ class KnowledgeSentenceFormatterTest {
         var session = net.methanium.veiled.game.fixtures.TestSessionFactory.createLaterNightSelection(6);
         var owner = session.players().getFirst();
         var role = session.content().role("provocateur");
-        owner.setRole(new net.methanium.veiled.game.content.role.definition.RoleInstance(role));
-        owner.nextRoleGeneration();
-        owner.abilities().clear();
-        for (var id : role.abilityIds()) owner.abilities().add(session.newAbilityInstance(owner, session.content().ability(id)));
+        PlayerTestAccess.setRole(owner, new net.methanium.veiled.game.content.role.definition.RoleInstance(role));
+        PlayerTestAccess.nextRoleGeneration(owner);
+        PlayerTestAccess.clearAbilities(owner);
+        for (var id : role.abilityIds()) PlayerTestAccess.addAbility(owner, session.newAbilityInstance(owner, session.content().ability(id)));
         var voter = session.players().get(1);
         net.methanium.veiled.game.fixtures.MeetingLedgerFixture.registeredMonkVote(session, owner, voter);
         voter.knowledge().add(new net.methanium.veiled.game.knowledge.information.delivery.KnowledgeEntry(ObservationType.PLAYER_ROLE,

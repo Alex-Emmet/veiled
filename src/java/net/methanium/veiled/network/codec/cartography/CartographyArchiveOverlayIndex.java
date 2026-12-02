@@ -16,6 +16,7 @@ import net.methanium.veiled.map.cartography.model.MapPage;
 final class CartographyArchiveOverlayIndex {
     private static final int BLOCK_ROWS = CartographyRows.ROWS_PER_BLOCK;
     private static final int BOUNDS_BYTES = 4 * Double.BYTES;
+    private static final int BLOCKS_PER_READ = 64;
     private static final Bounds EMPTY = new Bounds(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY,
         Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY);
 
@@ -56,7 +57,8 @@ final class CartographyArchiveOverlayIndex {
     }
 
     private static <T> void writeBounds(RandomAccessFile file, List<T> rows, Function<T, Bounds> boundsOf) throws IOException {
-        for (int start = 0; start < rows.size(); start += BLOCK_ROWS) {
+        for (int block = 0; block < blocks(rows.size()); block++) {
+            int start = block * BLOCK_ROWS;
             var bounds = blockBounds(rows, start, boundsOf);
             file.writeDouble(bounds.left());
             file.writeDouble(bounds.top());
@@ -68,17 +70,20 @@ final class CartographyArchiveOverlayIndex {
     private <T> void verify(List<T> source, Function<T, Bounds> boundsOf) throws IOException {
         if (source.isEmpty()) return;
 
-        List<Bounds> stored = readBounds();
-        for (int i = 0; i < stored.size(); i++) {
-            if (!stored.get(i).equals(blockBounds(source, i * BLOCK_ROWS, boundsOf))) {
-                throw new IOException("Cartography overlay index differs from the source rows");
+        int total = blocks(rows);
+        for (int first = 0; first < total; first += BLOCKS_PER_READ) {
+            var stored = readBounds(first, Math.min(BLOCKS_PER_READ, total - first));
+            for (int index = 0; index < stored.size(); index++) {
+                if (!stored.get(index).equals(blockBounds(source, (first + index) * BLOCK_ROWS, boundsOf))) {
+                    throw new IOException("Cartography overlay index differs from the source rows");
+                }
             }
         }
     }
 
     private static <T> Bounds blockBounds(List<T> rows, int start, Function<T, Bounds> boundsOf) {
         var bounds = EMPTY;
-        for (int row = start; row < Math.min(start + BLOCK_ROWS, rows.size()); row++) {
+        for (int row = start; row < start + Math.min(BLOCK_ROWS, rows.size() - start); row++) {
             bounds = bounds.union(boundsOf.apply(rows.get(row)));
         }
         return bounds;
@@ -92,26 +97,31 @@ final class CartographyArchiveOverlayIndex {
             new CartographyArchiveOverlayIndex(store, hotspotStart, hotspots), end);
     }
 
-    int nextWithin(int first, Bounds region) {
-        if (first >= rows) return rows;
+    int nextWithin(int first, int end, Bounds region) {
+        if (first >= end) return end;
 
-        int blockCount = blocks(rows);
-        var bounds = store.cached(offset, blockCount * 64 + 128, () -> {
-            try {
-                return readBounds();
-            } catch (IOException failure) {
-                throw new UncheckedIOException("Could not read cartography overlay index", failure);
+        int total = blocks(rows);
+        int limit = blocks(end);
+        int block = first / BLOCK_ROWS;
+        while (block < limit) {
+            int chunk = block - block % BLOCKS_PER_READ;
+            var bounds = store.cached(offset + (long) chunk * BOUNDS_BYTES,
+                Math.min(BLOCKS_PER_READ, total - chunk) * 64 + 128, () -> {
+                    try {
+                        return readBounds(chunk, Math.min(BLOCKS_PER_READ, total - chunk));
+                    } catch (IOException failure) {
+                        throw new UncheckedIOException("Could not read cartography overlay index", failure);
+                    }
+                });
+            for (; block < limit && block < chunk + bounds.size(); block++) {
+                if (bounds.get(block - chunk).intersects(region)) return Math.max(first, block * BLOCK_ROWS);
             }
-        });
-        for (int block = first / BLOCK_ROWS; block < blockCount; block++) {
-            if (bounds.get(block).intersects(region)) return Math.max(first, block * BLOCK_ROWS);
         }
-        return rows;
+        return end;
     }
 
-    private List<Bounds> readBounds() throws IOException {
-        int count = blocks(rows);
-        var data = ByteBuffer.wrap(store.read(offset, count * BOUNDS_BYTES));
+    private List<Bounds> readBounds(int first, int count) throws IOException {
+        var data = ByteBuffer.wrap(store.read(offset + (long) first * BOUNDS_BYTES, count * BOUNDS_BYTES));
         var values = new ArrayList<Bounds>(count);
         for (int index = 0; index < count; index++) {
             var bounds = new Bounds(data.getDouble(), data.getDouble(), data.getDouble(), data.getDouble());

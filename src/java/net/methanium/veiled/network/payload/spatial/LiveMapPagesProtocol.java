@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.map.cartography.raster.RasterPageAddress;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
@@ -44,7 +45,7 @@ public final class LiveMapPagesProtocol {
     }
 
     public record Root(Scope scope, byte[] bytes) implements CustomPacketPayload {
-        public static final Type<Root> TYPE = new Type<>(Veiled.id("live_map_root_v1"));
+        public static final Type<Root> TYPE = new Type<>(Veiled.id("live_map_root_v2"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Root> CODEC = StreamCodec.of((out, payload) -> {
             payload.scope.write(out);
             out.writeByteArray(payload.bytes);
@@ -59,7 +60,20 @@ public final class LiveMapPagesProtocol {
         @Override public Type<Root> type() { return TYPE; }
     }
 
-    public sealed interface Query permits Raster, Overlay, Connections, Location, Diagnostics {}
+    public sealed interface Query permits Raster, Overlay, Connections, Location, Diagnostics, Headers, Header, HotspotHit {}
+
+    public record Headers(String search, int offset) implements Query {
+        public Headers {
+            if (search == null || search.length() > CartographyLimits.NAME_LENGTH || offset < 0)
+                throw new IllegalArgumentException("Invalid live map header window");
+        }
+    }
+
+    public record Header(String id) implements Query {
+        public Header {
+            if (!CartographyValidator.validId(id)) throw new IllegalArgumentException("Invalid live map header ID");
+        }
+    }
 
     public record Raster(List<RasterPageAddress> positions) implements Query {
         public Raster {
@@ -76,7 +90,7 @@ public final class LiveMapPagesProtocol {
             int max = CartographyLimits.PAGE_DIMENSION;
             if (left < 0 || top < 0 || right < left || bottom < top || right > max || bottom > max
                     || !Double.isFinite(zoom) || zoom < 1.0 / max
-                    || offset < 0 || offset >= CartographyLimits.ELEMENTS + CartographyLimits.HOTSPOTS) {
+                    || offset < 0) {
                 throw new IllegalArgumentException("Invalid live overlay window");
             }
         }
@@ -84,17 +98,23 @@ public final class LiveMapPagesProtocol {
 
     public record Connections(int offset, int limit) implements Query {
         public Connections {
-            if (offset < 0 || offset > CartographyLimits.PAGES * CartographyLimits.HOTSPOTS
-                    || limit < 1 || limit > MAX_CONNECTIONS) throw new IllegalArgumentException("Invalid live connection window");
+            if (offset < 0 || limit < 1 || limit > MAX_CONNECTIONS)
+                throw new IllegalArgumentException("Invalid live connection window");
         }
     }
 
     public record Location() implements Query {}
     public record Diagnostics() implements Query {}
+    public record HotspotHit(MapPoint point, int offset) implements Query {
+        public HotspotHit {
+            if (!CartographyValidator.validPoint(point) || offset < 0)
+                throw new IllegalArgumentException("Invalid live hotspot request");
+        }
+    }
 
     public record Request(Scope scope, UUID view, long generation, long serial, String page, Query query)
             implements CustomPacketPayload {
-        public static final Type<Request> TYPE = new Type<>(Veiled.id("live_map_page_request_v1"));
+        public static final Type<Request> TYPE = new Type<>(Veiled.id("live_map_page_request_v2"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC = StreamCodec.of((out, payload) -> {
             writeTicket(out, payload.scope, payload.view, payload.generation, payload.serial);
             out.writeUtf(payload.page, CartographyLimits.ID_LENGTH);
@@ -115,7 +135,7 @@ public final class LiveMapPagesProtocol {
     }
 
     public record Reply(Scope scope, UUID view, long generation, long serial, byte[] bytes) implements CustomPacketPayload {
-        public static final Type<Reply> TYPE = new Type<>(Veiled.id("live_map_page_v1"));
+        public static final Type<Reply> TYPE = new Type<>(Veiled.id("live_map_page_v2"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Reply> CODEC = StreamCodec.of((out, payload) -> {
             writeTicket(out, payload.scope, payload.view, payload.generation, payload.serial);
             out.writeByteArray(payload.bytes);
@@ -134,7 +154,7 @@ public final class LiveMapPagesProtocol {
     }
 
     public record Cancel(Scope scope, UUID view, long generation, long serial) implements CustomPacketPayload {
-        public static final Type<Cancel> TYPE = new Type<>(Veiled.id("live_map_view_cancel_v1"));
+        public static final Type<Cancel> TYPE = new Type<>(Veiled.id("live_map_view_cancel_v2"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Cancel> CODEC = StreamCodec.of((out, payload) -> {
             writeTicket(out, payload.scope, payload.view, payload.generation, payload.serial);
         }, in -> new Cancel(Scope.read(in), in.readUUID(), in.readVarLong(), in.readVarLong()));
@@ -173,6 +193,9 @@ public final class LiveMapPagesProtocol {
             case Connections links -> out.writeByte(2).writeVarInt(links.offset).writeVarInt(links.limit);
             case Location ignored -> out.writeByte(3);
             case Diagnostics ignored -> out.writeByte(4);
+            case Headers headers -> out.writeByte(5).writeUtf(headers.search(), CartographyLimits.NAME_LENGTH).writeVarInt(headers.offset());
+            case Header header -> out.writeByte(6).writeUtf(header.id(), CartographyLimits.ID_LENGTH);
+            case HotspotHit hit -> out.writeByte(7).writeDouble(hit.point().x()).writeDouble(hit.point().y()).writeVarInt(hit.offset());
         }
     }
 
@@ -183,18 +206,21 @@ public final class LiveMapPagesProtocol {
             case 2 -> new Connections(in.readVarInt(), in.readVarInt());
             case 3 -> new Location();
             case 4 -> new Diagnostics();
+            case 5 -> new Headers(in.readUtf(CartographyLimits.NAME_LENGTH), in.readVarInt());
+            case 6 -> new Header(in.readUtf(CartographyLimits.ID_LENGTH));
+            case 7 -> new HotspotHit(new MapPoint(in.readDouble(), in.readDouble()), in.readVarInt());
             default -> throw new IllegalArgumentException("Unknown live map query");
         };
     }
     public static void writeRaster(FriendlyByteBuf out, Raster raster) {
         out.writeVarInt(raster.positions.size());
-        for (var position : raster.positions) out.writeByte(position.x()).writeByte(position.y()).writeByte(position.detail());
+        for (var position : raster.positions) out.writeVarInt(position.x()).writeVarInt(position.y()).writeByte(position.detail());
     }
 
     public static Raster readRaster(FriendlyByteBuf in) {
         int count = MapElementCodec.count(in, MAX_TILES);
         var positions = new ArrayList<RasterPageAddress>(count);
-        for (int i = 0; i < count; i++) positions.add(new RasterPageAddress(in.readUnsignedByte(), in.readUnsignedByte(), in.readUnsignedByte()));
+        for (int i = 0; i < count; i++) positions.add(new RasterPageAddress(in.readVarInt(), in.readVarInt(), in.readUnsignedByte()));
         return new Raster(positions);
     }
 

@@ -54,6 +54,8 @@ final class UpcomingMatchCartography {
 
         byte[] readPage(MapPage page, Query query) {
             return switch (query) {
+                case Headers headers -> LiveMapPagesCodec.headers(book, headers);
+                case Header header -> LiveMapPagesCodec.header(book, header);
                 case Diagnostics ignored -> {
                     if (diagnostics == null) diagnostics = LiveMapPagesCodec.diagnostics(book);
                     yield diagnostics;
@@ -61,6 +63,7 @@ final class UpcomingMatchCartography {
                 case Connections links -> LiveMapPagesCodec.connections(
                     book.indexedPages().connections(page.id(), links.offset(), links.limit()));
                 case Overlay overlay -> LiveMapPagesCodec.overlays(page, overlay);
+                case HotspotHit hit -> LiveMapPagesCodec.hotspotHit(page, hit);
                 case Raster raster -> LiveMapPagesCodec.raster(page, raster);
                 case Location ignored -> throw new IllegalArgumentException("Upcoming map preview has no world position");
             };

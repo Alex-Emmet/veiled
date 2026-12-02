@@ -10,6 +10,7 @@ import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 
 public final class MapCartographyFiles {
@@ -58,9 +59,23 @@ public final class MapCartographyFiles {
     }
 
     static MapDefinition resolve(MapDefinition metadata, CartographyArchiveRef reference, Path directory) throws IOException {
-        if (reference == null) return metadata;
+        return reference == null ? metadata : metadata.withCartography(CartographyArchive.read(archivePath(reference, directory), reference));
+    }
+
+    static CartographyReadLease open(MapDefinition metadata, CartographyArchiveRef reference, Path directory) throws IOException {
+        if (reference == null) return CartographyReadLease.resident(metadata.cartography());
+        var opened = CartographyArchive.openVerified(archivePath(reference, directory), reference);
+        return own(metadata.id(), opened);
+    }
+
+    static CartographyReadLease own(String mapId, CartographyArchive.Opened opened) {
+        return CartographyReadLease.owned(opened.document(),
+            () -> CartographyReadLease.retireBacking("map cartography " + mapId, opened));
+    }
+
+    private static Path archivePath(CartographyArchiveRef reference, Path directory) throws IOException {
         Path file = reference.path(directory);
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing map cartography archive");
-        return metadata.withCartography(CartographyArchive.read(file, reference));
+        return file;
     }
 }

@@ -2,10 +2,11 @@ package net.methanium.veiled.client.navigation;
 
 import net.methanium.veiled.client.session.*;
 
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
+import net.methanium.veiled.config.persistence.ConfigStore;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
@@ -49,9 +50,16 @@ import net.minecraft.client.Minecraft;
 
 public final class NavigationGraphReceiver {
     private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Client-Artifact", 4);
+    private static final ClientNavigationSettings settings = new ClientNavigationSettings(worker,
+        ConfigStore::loadNavigationSettings, () -> {
+            if (!Minecraft.getInstance().isSameThread()) {
+                throw new IllegalStateException("Navigation settings updated outside the client thread");
+            }
+        }, failure -> ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure));
     private static final NavigationAccounting accounting = new NavigationAccounting();
     private static final ClientNavigationCache cache = new ClientNavigationCache(
-        net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("cache/veiled/navigation"), accounting);
+        net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("cache/veiled/navigation"),
+        accounting, ConfigStore::loadNavigationCacheBudget);
     private static NavigationManifestPayload manifest;
     private static NavigationFragmentAssembler transfer;
     private static ClientNavigationPages pageTransfers;
@@ -102,7 +110,11 @@ public final class NavigationGraphReceiver {
     public static NavigationAccounting.Usage usage() { return accounting.usage(); }
 
     private NavigationGraphReceiver() {}
+    static NavigationSettings settings() { return settings.current(); }
+    static void reloadSettings() { settings.requestReload(); }
+
     public static void register() {
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> settings.requestReload());
         net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback.EVENT.register((dispatcher, registries) -> {
             var commands = net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("veiled-client-performance");
             commands.then(net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal("reset").executes(context -> {
@@ -142,6 +154,7 @@ public final class NavigationGraphReceiver {
             }));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (stopping) return;
+            settings.tick();
             ticks++;
             drainCompletions();
 
@@ -328,6 +341,7 @@ public final class NavigationGraphReceiver {
     static java.util.concurrent.CompletableFuture<Void> shutdown(java.util.concurrent.CompletableFuture<Void> planners) {
         if (shutdown != null) return shutdown.copy();
         stopping = true;
+        settings.stop();
         completions.stop();
         if (activeDecode != null) activeDecode.cancel();
         activeDecode = null;
@@ -345,7 +359,8 @@ public final class NavigationGraphReceiver {
         var priorPages = java.util.concurrent.CompletableFuture.allOf(retiredPages.stream().map(PageRetirement::settled)
             .toArray(java.util.concurrent.CompletableFuture[]::new));
         var pagesSettled = pages == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null) : pages.retire();
-        shutdown = java.util.concurrent.CompletableFuture.allOf(planners, decoding, priorPages, pagesSettled).thenRun(cache::close);
+        shutdown = java.util.concurrent.CompletableFuture.allOf(planners, decoding, priorPages, pagesSettled)
+            .thenCompose(ignored -> cache.retire());
         return shutdown.copy();
     }
 

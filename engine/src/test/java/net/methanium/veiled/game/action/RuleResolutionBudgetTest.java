@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.action;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import static net.methanium.veiled.game.fixtures.RoleAbilityTestSupport.postLethalEvent;
 
 import net.methanium.veiled.game.session.state.*;
@@ -55,7 +56,7 @@ class RuleResolutionBudgetTest {
     void meetingWaitsWhenLeavingASegmentStartsAnotherCascade() {
         var session = TestSessionFactory.createConfiguredRoles("beloved", "monk", "saint", "imp", "chef");
         var beloved = session.players().getFirst();
-        beloved.abilities().add(new AbilityInstance(AbilityRegistry.get("beloved_poison")));
+        PlayerTestAccess.addAbility(beloved, new AbilityInstance(AbilityRegistry.get("beloved_poison")));
         scheduleDeathForLeavingPositioning(session, beloved.id());
 
         long deadline = session.currentTick() + session.config().meetingTicks();
@@ -178,7 +179,7 @@ class RuleResolutionBudgetTest {
     private List<Integer> runBelovedPoison(long operationsPerTick) {
         var session = TestSessionFactory.createConfiguredRoles("beloved", "monk", "saint", "imp");
         var owner = session.players().getFirst();
-        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("beloved_poison")));
+        PlayerTestAccess.addAbility(owner, new AbilityInstance(AbilityRegistry.get("beloved_poison")));
         var death = session.deaths().resolve(owner.id(), DeathCause.ABILITY);
         var coordinator = new RuleResolutionCoordinator(session,
             new ResolutionLimits(100, 1_000, 100, operationsPerTick, 1_000_000));
@@ -199,12 +200,12 @@ class RuleResolutionBudgetTest {
         var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
         var actor = session.players().getFirst();
         var target = session.players().getLast();
-        actor.abilities().add(new AbilityInstance(postLethalEvent("a_poison", AbilityTrigger.ON_MORNING,
+        PlayerTestAccess.addAbility(actor, new AbilityInstance(postLethalEvent("a_poison", AbilityTrigger.ON_MORNING,
             (context, intent, output) -> {
                 output.status(new StatusApplication(actor.id(), target.id(), CoreStatuses.POISONED, 1));
                 return true;
             })));
-        actor.abilities().add(new AbilityInstance(postLethalEvent("b_immunity", AbilityTrigger.ON_MORNING,
+        PlayerTestAccess.addAbility(actor, new AbilityInstance(postLethalEvent("b_immunity", AbilityTrigger.ON_MORNING,
             (context, intent, output) -> {
                 output.status(new StatusApplication(actor.id(), target.id(), CoreStatuses.POISON_PROTECTION, 1));
                 return true;
@@ -227,13 +228,13 @@ class RuleResolutionBudgetTest {
         var clock = new AtomicLong();
         var calls = new ArrayList<String>();
         var observations = new ArrayList<ResolutionObserver.Observation>();
-        owner.abilities().add(new AbilityInstance(postLethalEvent("a_slow", AbilityTrigger.ON_MORNING,
+        PlayerTestAccess.addAbility(owner, new AbilityInstance(postLethalEvent("a_slow", AbilityTrigger.ON_MORNING,
             (context, intent, output) -> {
                 calls.add("slow");
                 clock.addAndGet(8);
                 return true;
             })));
-        owner.abilities().add(new AbilityInstance(postLethalEvent("b_following", AbilityTrigger.ON_MORNING,
+        PlayerTestAccess.addAbility(owner, new AbilityInstance(postLethalEvent("b_following", AbilityTrigger.ON_MORNING,
             (context, intent, output) -> {
                 calls.add("following");
                 return true;
@@ -289,7 +290,7 @@ class RuleResolutionBudgetTest {
             };
         };
         var ability = new AbilityInstance(postLethalEvent("exact", AbilityTrigger.ON_MORNING, effect));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var limits = new ResolutionLimits(10_000, 100_000, 1_000, operationsPerTick, 100);
         var coordinator = new RuleResolutionCoordinator(session, limits);
         coordinator.enqueueBatch(List.of(new GameEvent.MorningStarted(0)));
@@ -328,7 +329,7 @@ class RuleResolutionBudgetTest {
                     calls.add(context.player(intent.actorId()).seatIndex() + ":" + id);
                     return true;
                 });
-                player.abilities().add(new AbilityInstance(definition));
+                PlayerTestAccess.addAbility(player, new AbilityInstance(definition));
             }
         }
         var coordinator = new RuleResolutionCoordinator(session, new ResolutionLimits(budget, 100_000, 1_000));
@@ -358,7 +359,7 @@ class RuleResolutionBudgetTest {
             base.trigger(), base.actionWindow(), base.resolutionTiming(), base.resolutionStep(), base.deliveryTiming(),
             ConsumptionTiming.ON_SUCCESS, base.resetPolicy(), base.ownerLifePolicy(), base.pendingDeathPolicy(),
             -1, base.targetRule(), base.effect()));
-        owner.abilities().add(ability);
+        PlayerTestAccess.addAbility(owner, ability);
         var coordinator = new RuleResolutionCoordinator(session, new ResolutionLimits(2, 8, 100));
         coordinator.enqueueBatch(List.of(new GameEvent.AbilityResolved(owner.id(), ability.instanceId(), "seed", List.of())));
         for (int tick = 0; tick < 20; tick++) coordinator.pumpForTick(tick);
@@ -376,7 +377,7 @@ class RuleResolutionBudgetTest {
             SessionTestAccess.beginFreeDay(session, 0);
             var calls = new AtomicInteger();
             for (var player : session.players()) {
-                player.abilities().add(new AbilityInstance(postLethalEvent("morning", AbilityTrigger.ON_MORNING,
+                PlayerTestAccess.addAbility(player, new AbilityInstance(postLethalEvent("morning", AbilityTrigger.ON_MORNING,
                     (context, intent, output) -> { calls.incrementAndGet(); return true; })));
             }
             session.resolveEvent(new GameEvent.MorningStarted(0));

@@ -1,27 +1,36 @@
 package net.methanium.veiled.infrastructure.persistence.h2;
 
 import com.google.gson.JsonObject;
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
+import java.security.DigestOutputStream;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.MapCartographyFiles;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 final class NamedDraftCartography {
     static final String TABLE = """
@@ -33,10 +42,23 @@ final class NamedDraftCartography {
             CONSTRAINT cartography_page_map FOREIGN KEY (map_id) REFERENCES public.map_catalog(map_id)
         )
         """;
+    static final String PAGE_INDEX_TABLE = """
+        CREATE CACHED TABLE IF NOT EXISTS map_storage.cartography_page_indexed (
+            map_id UUID NOT NULL,
+            page_id VARCHAR(80) NOT NULL,
+            page_ordinal BIGINT NOT NULL,
+            slot_layout INTEGER NOT NULL,
+            slot_digest CHAR(64) NOT NULL,
+            CONSTRAINT cartography_page_indexed_key PRIMARY KEY (map_id, page_id),
+            CONSTRAINT cartography_page_indexed_ordinal UNIQUE (map_id, page_ordinal),
+            CONSTRAINT cartography_page_indexed_map FOREIGN KEY (map_id) REFERENCES public.map_catalog(map_id)
+        )
+        """;
 
     private static final String FIELD = "draftCartography";
     private static final int ARCHIVE_FORMAT = 1;
     private static final int BLOCK_FORMAT = 2;
+    private static final int INDEXED_BLOCK_FORMAT = 3;
 
     record Page(String id, CartographyArchiveRef archive) {
         Page {
@@ -46,7 +68,7 @@ final class NamedDraftCartography {
 
     record Color(String name, int argb) {}
 
-    sealed interface Document permits Root, BlockRoot {
+    sealed interface Document permits Root, BlockRoot, IndexedRoot {
         String base();
         int automatic();
         String fallback();
@@ -67,6 +89,18 @@ final class NamedDraftCartography {
             colors = List.copyOf(colors);
             pages = List.copyOf(pages);
             requireRoot(format, BLOCK_FORMAT, base, automatic, fallback, colors, pages, DraftCartographyBlocks.Page::id);
+            if (pages.stream().anyMatch(page -> page.layout() != DraftCartographyIndex.HISTORICAL))
+                throw new IllegalArgumentException("Invalid historical cartography root");
+        }
+    }
+
+    record IndexedRoot(int format, String base, int automatic, String fallback, List<Color> colors,
+            int pageCount, String pageDigest) implements Document {
+        IndexedRoot {
+            colors = List.copyOf(colors);
+            requireSettings(format, INDEXED_BLOCK_FORMAT, base, automatic, fallback, colors);
+            if (pageCount < 1 || !DraftCartographyIndex.validDigest(pageDigest))
+                throw new IllegalArgumentException("Invalid cartography draft page index reference");
         }
     }
 
@@ -74,12 +108,18 @@ final class NamedDraftCartography {
 
     private static <T> void requireRoot(int format, int expected, String base, int automatic, String fallback,
             List<Color> colors, List<T> pages, Function<T, String> id) {
-        if (format != expected || automatic < 0 || automatic > 1 || colors.size() > 64
-                || pages.isEmpty() || pages.size() > CartographyLimits.PAGES
+        requireSettings(format, expected, base, automatic, fallback, colors);
+        if (pages.isEmpty() || pages.size() > CartographyLimits.PAGES
                 || pages.stream().map(id).distinct().count() != pages.size()
                 || pages.stream().map(id).noneMatch(base::equals)) {
             throw new IllegalArgumentException("Invalid named draft cartography root");
         }
+    }
+
+    private static void requireSettings(int format, int expected, String base, int automatic, String fallback,
+            List<Color> colors) {
+        if (format != expected || !CartographyValidator.validId(base) || automatic < 0 || automatic > 1 || colors.size() > 64)
+            throw new IllegalArgumentException("Invalid named draft cartography root");
         CartographyDefinition.PageFallback.valueOf(fallback);
     }
 
@@ -101,23 +141,45 @@ final class NamedDraftCartography {
         long format = StrictJson.integer(root, "format");
         if (format == ARCHIVE_FORMAT) return StrictJson.decode(root, Root.class);
         if (format == BLOCK_FORMAT) return StrictJson.decode(root, BlockRoot.class);
+        if (format == INDEXED_BLOCK_FORMAT) return StrictJson.decode(root, IndexedRoot.class);
         throw new IOException("Unsupported named draft cartography root format");
     }
 
-    static CartographyDefinition open(Connection connection, UUID map, Document root) throws IOException, SQLException {
-        var pages = switch (root) {
-            case Root legacy -> openArchives(connection, map, legacy);
-            case BlockRoot indexed -> DraftCartographyBlocks.open(connection, map, indexed.pages());
-        };
+    static CartographyReadLease open(Connection connection, UUID map, Document root) throws IOException, SQLException {
         var palette = new HashMap<String, Integer>();
         for (var color : root.colors()) {
             if (palette.putIfAbsent(color.name(), color.argb()) != null) throw new IOException("Duplicate named draft palette name");
         }
-        return new CartographyDefinition(root.base(), root.automatic() == 1,
-            CartographyDefinition.PageFallback.valueOf(root.fallback()), pages, palette);
+        var releases = new ArrayDeque<Runnable>();
+        try {
+            var pages = switch (root) {
+                case Root legacy -> openArchives(connection, map, legacy, releases);
+                case BlockRoot _, IndexedRoot _ -> {
+                    var opened = DraftCartographyBlocks.open(connection, map, pageIndex(connection, map, root));
+                    releases.add(opened.close());
+                    yield opened.pages();
+                }
+            };
+            var document = new CartographyDefinition(root.base(), root.automatic() == 1,
+                CartographyDefinition.PageFallback.valueOf(root.fallback()), pages, palette);
+            return CartographyReadLease.owned(document, () -> retire(map, releases));
+        } catch (IOException | SQLException | RuntimeException | Error failure) {
+            if (!releases.isEmpty()) retire(map, releases);
+            throw failure;
+        }
     }
 
-    private static List<MapPage> openArchives(Connection connection, UUID map, Root root) throws IOException, SQLException {
+    private static CompletableFuture<Void> retire(UUID map, ArrayDeque<Runnable> releases) {
+        return DetachedStorageDrain.releaseAfterRetrying("draft cartography " + map, CompletableFuture.completedFuture(null), () -> {
+            while (!releases.isEmpty()) {
+                releases.getFirst().run();
+                releases.removeFirst();
+            }
+        }).settled();
+    }
+
+    private static List<MapPage> openArchives(Connection connection, UUID map, Root root, ArrayDeque<Runnable> releases)
+            throws IOException, SQLException {
         var pages = new ArrayList<MapPage>(root.pages().size());
         for (var entry : root.pages()) {
             var archive = entry.archive();
@@ -125,7 +187,9 @@ final class NamedDraftCartography {
                 SELECT content FROM map_storage.cartography_page WHERE map_id = ? AND page_hash = ?
                 """, row -> {
                     try (var input = row.getBinaryStream(1)) {
-                        var book = CartographyArchive.read(input, archive);
+                        var opened = CartographyArchive.openVerified(input, archive);
+                        releases.add(opened::close);
+                        var book = opened.document();
                         if (book.pages().size() != 1 || !entry.id().equals(book.basePageId())) {
                             throw new IOException("Named draft archive contains a different page");
                         }
@@ -145,17 +209,86 @@ final class NamedDraftCartography {
         if (replay && previousRoot instanceof Root legacy) {
             return checkpointArchives(connection, map, definition, previous, legacy);
         }
+        int format = replay && previousRoot instanceof BlockRoot block ? block.format() : INDEXED_BLOCK_FORMAT;
+        var metadata = indexedMetadata(connection, map, definition, previous, previousRoot, true, format);
+        if (previousRoot instanceof Root) prune(connection, map, List.of());
+        return metadata;
+    }
+
+    static String indexedMetadata(Connection connection, UUID map, MapDefinition definition, CartographyDefinition previous,
+            Document previousRoot, boolean persist) throws IOException, SQLException {
+        return indexedMetadata(connection, map, definition, previous, previousRoot, persist, INDEXED_BLOCK_FORMAT);
+    }
+
+    private static String indexedMetadata(Connection connection, UUID map, MapDefinition definition, CartographyDefinition previous,
+            Document previousRoot, boolean persist, int format) throws IOException, SQLException {
         var metadata = MapCartographyFiles.metadata(definition, null);
         var book = definition.cartography();
-        var before = previousRoot instanceof BlockRoot indexed ? indexed.pages() : List.<DraftCartographyBlocks.Page>of();
-        var pages = DraftCartographyBlocks.checkpoint(connection, map, book, previous, before);
-        if (book != null) {
-            var root = new BlockRoot(BLOCK_FORMAT, book.basePageId(), book.automaticPageSelection() ? 1 : 0,
-                book.fallback().name(), colors(book), pages);
+        var before = pageIndex(connection, map, previousRoot);
+        int layout = format == BLOCK_FORMAT ? DraftCartographyIndex.HISTORICAL : DraftCartographyIndex.SPARSE;
+        var pages = DraftCartographyBlocks.checkpoint(connection, map, book, previous, before, persist, layout);
+        if (persist && format == INDEXED_BLOCK_FORMAT)
+            storePageIndex(connection, map, previousRoot instanceof IndexedRoot ? before : List.of(), pages);
+        if (book != null && format == INDEXED_BLOCK_FORMAT) {
+            var root = new IndexedRoot(format, book.basePageId(), book.automaticPageSelection() ? 1 : 0,
+                book.fallback().name(), colors(book), pages.size(), pageDigest(pages));
             metadata.add(FIELD, StrictJson.GSON.toJsonTree(root));
+        } else if (book != null) {
+            var root = new BlockRoot(format, book.basePageId(), book.automaticPageSelection() ? 1 : 0,
+                book.fallback().name(), colors(book), pages);
+            var encoded = StrictJson.GSON.toJsonTree(root).getAsJsonObject();
+            for (var page : encoded.getAsJsonArray("pages")) page.getAsJsonObject().remove("layout");
+            metadata.add(FIELD, encoded);
         }
-        if (previousRoot instanceof Root) prune(connection, map, List.of());
         return NamedMapDrafts.encodeMetadata(metadata, definition.id());
+    }
+
+    private static List<DraftCartographyBlocks.Page> pageIndex(Connection connection, UUID map, Document root)
+            throws SQLException, IOException {
+        if (root instanceof BlockRoot legacy) return legacy.pages();
+        if (!(root instanceof IndexedRoot indexed)) return List.of();
+        int[] ordinal = {0};
+        var pages = Jdbc.rows(connection, """
+            SELECT page_ordinal, page_id, slot_layout, slot_digest FROM map_storage.cartography_page_indexed
+            WHERE map_id = ? ORDER BY page_ordinal
+            """, row -> {
+                if (row.getLong(1) != ordinal[0]++ || ordinal[0] > indexed.pageCount())
+                    throw new SQLException("Cartography draft page ordering differs from its index");
+                return new DraftCartographyBlocks.Page(row.getString(2), row.getString(4), row.getInt(3));
+            }, map);
+        if (pages.size() != indexed.pageCount() || !pageDigest(pages).equals(indexed.pageDigest())
+                || pages.stream().noneMatch(page -> indexed.base().equals(page.id()))) {
+            throw new IOException("Cartography draft page index differs from its stored root");
+        }
+        return pages;
+    }
+
+    private static void storePageIndex(Connection connection, UUID map, List<DraftCartographyBlocks.Page> before,
+            List<DraftCartographyBlocks.Page> pages) throws SQLException {
+        boolean sameOrder = before.size() == pages.size();
+        for (int i = 0; sameOrder && i < pages.size(); i++) sameOrder = before.get(i).id().equals(pages.get(i).id());
+        if (!sameOrder) Jdbc.update(connection, "DELETE FROM map_storage.cartography_page_indexed WHERE map_id = ?", map);
+
+        for (int i = 0; i < pages.size(); i++) {
+            var page = pages.get(i);
+            if (sameOrder && page.equals(before.get(i))) continue;
+            Jdbc.update(connection, """
+                MERGE INTO map_storage.cartography_page_indexed (map_id, page_id, page_ordinal, slot_layout, slot_digest)
+                KEY (map_id, page_id) VALUES (?, ?, ?, ?, ?)
+                """, map, page.id(), (long) i, page.layout(), page.index());
+        }
+    }
+
+    private static String pageDigest(List<DraftCartographyBlocks.Page> pages) throws IOException {
+        var digest = PackageHashes.sha256Digest();
+        try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+            for (var page : pages) {
+                output.writeUTF(page.id());
+                output.writeInt(page.layout());
+                output.writeUTF(page.index());
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     static String checkpointArchives(Connection connection, UUID map, MapDefinition definition, CartographyDefinition previous,

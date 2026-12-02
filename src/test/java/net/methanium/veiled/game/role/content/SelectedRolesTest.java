@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.content;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import static net.methanium.veiled.game.fixtures.TestSessionFactory.recordSuccessfulExecution;
@@ -186,10 +187,10 @@ class SelectedRolesTest {
         var patron = session.players().get(1);
         var choose = ability(heir, "heir_patron");
         apply(session, session.executeTriggered(new AbilityIntent(heir.id(), choose.instanceId(), target(session, 1)), new GameEvent.GameStarted()));
-        patron.setTeamOverride(Team.BAD);
+        PlayerTestAccess.setTeamOverride(patron, Team.BAD);
         var death = session.deaths().resolve(patron.id(), DeathCause.ABILITY);
         session.roles().transform(patron.id(), session.content().role("soldier"));
-        patron.setTeamOverride(Team.GOOD);
+        PlayerTestAccess.setTeamOverride(patron, Team.GOOD);
         apply(session, trigger(session, 0, "heir_inherit", new GameEvent.PlayerDied(death)));
         assertEquals(Team.BAD, heir.effectiveTeam());
         assertEquals("heir", heir.role().definition().id());
@@ -390,7 +391,7 @@ class SelectedRolesTest {
     @Test void registrarSeesReversedRoleChangesButNotAllegianceChanges() {
         var session = session("registrar", "monk", "imp", "soldier");
         var target = session.players().get(1);
-        target.setTeamOverride(Team.BAD);
+        PlayerTestAccess.setTeamOverride(target, Team.BAD);
         assertFalse(resolve(session, 0, "registrar_info", target(session, 1)).effects().observations().getFirst().mechanicalValue().booleanValue());
         session.roles().transform(target.id(), session.content().role("monk"));
         assertFalse(resolve(session, 0, "registrar_info", target(session, 1)).effects().observations().getFirst().mechanicalValue().booleanValue());

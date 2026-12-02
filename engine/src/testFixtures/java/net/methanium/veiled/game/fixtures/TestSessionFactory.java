@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.fixtures;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.history.life.ExecutionRecord;
 import net.methanium.veiled.game.history.role.RoleSnapshot;
 
@@ -85,7 +86,7 @@ public final class TestSessionFactory {
     public static GameSession createNightSelection(int count) {
         var session = createForNightTest(count);
         net.methanium.veiled.game.content.role.definition.RoleRegistry.initialize();
-        for (var player : session.players()) player.setRole(new net.methanium.veiled.game.content.role.definition.RoleInstance(
+        for (var player : session.players()) PlayerTestAccess.setRole(player, new net.methanium.veiled.game.content.role.definition.RoleInstance(
             net.methanium.veiled.game.content.role.definition.RoleRegistry.get("soldier")));
         SessionTestAccess.beginInitialNight(session, 0L);
         return session;
@@ -136,7 +137,7 @@ public final class TestSessionFactory {
         GameSession session = create(MatchId.create(), config, configuration, ids, map, roster,
             net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), seed, content);
         for (int index = 0; index < ids.size(); index++) {
-            session.player(ids.get(index)).setRole(new net.methanium.veiled.game.content.role.definition.RoleInstance(roles.get(index)));
+            PlayerTestAccess.setRole(session.player(ids.get(index)), new net.methanium.veiled.game.content.role.definition.RoleInstance(roles.get(index)));
         }
         return session;
     }

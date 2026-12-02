@@ -282,6 +282,11 @@ final class LobbySceneController {
         if (attempt != null && attempt.world != null) {
             artifacts = worlds.detachPrimaryLobbyForShutdown(attempt.world, attempt.pin).settled();
             attempt = null;
+        } else if (attempt != null && attempt.pin != null) {
+            var finished = attempt.preparation == null ? CompletableFuture.<Void>completedFuture(null)
+                : CompletableFuture.allOf(attempt.settled, attempt.workersFinished, attempt.artifactCleanup);
+            artifacts = DetachedStorageDrain.releaseAfterRetrying("primary lobby artifacts", finished, attempt.pin).settled();
+            attempt = null;
         } else if (!cleanupAttempt()) {
             throw new IllegalStateException("Primary lobby owner-thread cleanup is incomplete");
         }

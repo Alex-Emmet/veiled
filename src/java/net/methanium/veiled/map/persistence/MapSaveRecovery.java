@@ -1,6 +1,13 @@
 package net.methanium.veiled.map.persistence;
 
+import java.io.IOException;
+import java.lang.ref.WeakReference;
+import java.nio.file.Files;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.publication.PublicationRecoveryEvidence;
+import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 
@@ -17,19 +24,47 @@ public final class MapSaveRecovery {
     private String directoryFailure;
     private final java.util.Map<String, String> transactionBlocks = new java.util.LinkedHashMap<>();
     private boolean transactionJournalReadable = true;
-    private record VerifiedMetadata(net.methanium.veiled.map.model.MapDefinition requested,
-            MapRepository.PersistedDefinition receipt, boolean notCommitted) {}
+    private record VerifiedMetadata(MapDefinition metadata, String cartographyHash, WeakReference<MapDefinition> admitted,
+            boolean adoptable, boolean notCommitted, boolean draft) {
+        boolean matches(MapDefinition request) {
+            if (admitted.get() == request) return true;
+            if (!metadata.equals(request.withCartography(null))) return false;
+            return request.hasCartography() ? cartographyHash != null
+                && cartographyHash.equals(CartographyArchive.contentHash(request.cartography())) : cartographyHash == null;
+        }
+
+        VerifiedMetadata bind(MapDefinition request) throws IOException {
+            if (matches(request) || cartographyHash == null || !request.hasCartography()
+                    || !metadata.equals(request.withCartography(null))) return this;
+            return cartographyHash.equals(encodeCartographyHash(request.cartography()))
+                ? new VerifiedMetadata(metadata, cartographyHash, new WeakReference<>(request), adoptable, notCommitted, draft) : this;
+        }
+    }
+
     private final java.util.Map<String, VerifiedMetadata> verifiedMetadata = new java.util.LinkedHashMap<>();
 
-    public net.methanium.veiled.map.publication.PublicationRecoveryEvidence evidence(
-            net.methanium.veiled.map.model.MapDefinition requested) {
+    public PublicationRecoveryEvidence evidence(MapDefinition requested) {
         var verified = verifiedMetadata.get(requested.id());
-        if (verified == null || !verified.requested().equals(requested))
-            return net.methanium.veiled.map.publication.PublicationRecoveryEvidence.UNKNOWN;
-        if (verified.receipt() == null && !verified.notCommitted())
-            return net.methanium.veiled.map.publication.PublicationRecoveryEvidence.UNKNOWN;
-        return new net.methanium.veiled.map.publication.PublicationRecoveryEvidence(verified.receipt(),
-            verified.notCommitted(), !blocksMap(requested.id()));
+        if (verified == null || !verified.matches(requested) || !verified.adoptable() && !verified.notCommitted())
+            return PublicationRecoveryEvidence.UNKNOWN;
+        var receipt = verified.adoptable() ? new MapRepository.PersistedDefinition(requested, verified.draft()) : null;
+        return new PublicationRecoveryEvidence(receipt, verified.notCommitted(), !blocksMap(requested.id()));
+    }
+
+    private static String cartographyHash(CartographyDefinition book) throws IOException {
+        if (book == null) return null;
+        var hash = CartographyArchive.contentHash(book);
+        return hash != null ? hash : encodeCartographyHash(book);
+    }
+
+    private static String encodeCartographyHash(CartographyDefinition book) throws IOException {
+        var temporary = Files.createTempFile("veiled-recovery-cartography-", ".bin");
+        try {
+            CartographyArchive.write(temporary, book);
+            return PackageHashes.sha256(temporary);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
     }
 
     public RecoveryReport report() { return new RecoveryReport(recovered, abandoned, currentBlockers()); }
@@ -62,8 +97,12 @@ public final class MapSaveRecovery {
     }
 
     public void recover(String mapId) {
+        recover(mapId, null);
+    }
+
+    private void recover(String mapId, MapDefinition requested) {
         MapSaveTransactionStore.LoadReport loaded;
-        try { loaded = transactions.loadReport(); }
+        try { loaded = transactions.loadReport(mapId); }
         catch (RuntimeException failure) {
             transactionJournalReadable = false;
             directoryFailure = "Cannot read save transaction directory: " + failure.getMessage();
@@ -71,22 +110,43 @@ public final class MapSaveRecovery {
                 "Map save recovery is blocked. Save transactions and artifacts were retained", failure);
             return;
         }
-        acceptCompleteScan(loaded);
-        for (MapSaveTransaction transaction : loaded.transactions()) {
-            if (mapId != null && !transaction.mapId().equals(mapId)) continue;
-            try {
-                recoverTransaction(transaction);
-            } catch (RuntimeException failure) {
-                transactionBlocks.put(transaction.mapId(), "Recovery blocked: " + failure.getMessage());
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Map save recovery is blocked for {}. Its transaction and artifacts were retained",
-                    transaction.mapId(), failure);
+        try (loaded) {
+            acceptCompleteScan(loaded);
+            if (mapId == null && transactionJournalReadable) {
+                var stages = loaded.transactions().stream().map(MapSaveTransaction::nativeCheckpoint)
+                    .filter(java.util.Objects::nonNull).map(MapSaveTransaction.NativeCheckpoint::stagingDirectory)
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                maps.reconcileOrphanedDraftCheckpoints(stages);
+                transactions.removeOrphanedArchives();
+            }
+            boolean found = false;
+            for (MapSaveTransaction transaction : loaded.transactions()) {
+                if (mapId != null && !transaction.mapId().equals(mapId)) continue;
+                found = true;
+                try {
+                    recoverTransaction(transaction, requested);
+                } catch (RuntimeException failure) {
+                    transactionBlocks.put(transaction.mapId(), "Recovery blocked: " + failure.getMessage());
+                    net.methanium.veiled.Veiled.LOGGER.error(
+                        "Map save recovery is blocked for {}. Its transaction and artifacts were retained",
+                        transaction.mapId(), failure);
+                }
+            }
+            if (!found && requested != null && !blocksMap(mapId)) {
+                var proof = verifiedMetadata.get(mapId);
+                if (proof != null) {
+                    try {
+                        verifiedMetadata.put(mapId, proof.bind(requested));
+                    } catch (IOException | RuntimeException failure) {
+                        net.methanium.veiled.Veiled.LOGGER.warn("Could not verify recovered cartography for {}", mapId, failure);
+                    }
+                }
             }
         }
     }
 
     public record DetachedResult(MapSaveRecovery diagnostics, MapStore.LoadedMaps metadata, String mapId) {}
-    public java.util.concurrent.Callable<DetachedResult> detached(String mapId) {
+    public java.util.concurrent.Callable<DetachedResult> detached(String mapId, MapDefinition requested) {
         var scan = journalProblems; var directory = directoryFailure;
         var blocks = java.util.Map.copyOf(transactionBlocks);
         var previousRecovered = java.util.Set.copyOf(recovered); var previousAbandoned = java.util.Set.copyOf(abandoned);
@@ -97,7 +157,7 @@ public final class MapSaveRecovery {
             worker.journalProblems = scan; worker.directoryFailure = directory;
             worker.transactionBlocks.putAll(blocks); worker.recovered.addAll(previousRecovered); worker.abandoned.addAll(previousAbandoned);
             worker.verifiedMetadata.putAll(previousEvidence);
-            if (mapId == null) worker.recover(); else worker.recover(mapId);
+            if (mapId == null) worker.recover(); else worker.recover(mapId, requested);
             return new DetachedResult(worker, detachedMaps.loadDetached(), mapId);
         };
     }
@@ -163,37 +223,44 @@ public final class MapSaveRecovery {
         }
     }
 
-    private void recoverTransaction(MapSaveTransaction transaction) {
+    private void recoverTransaction(MapSaveTransaction transaction, MapDefinition requested) {
         final MapSaveTransaction original = transaction;
         verifiedMetadata.remove(transaction.mapId());
         boolean committed;
         try {
-            var identities = maps.persistedIdentities(transaction.mapId());
-            boolean conflictingIdentity = identities.stream().anyMatch(identity ->
-                identity.revision() == original.targetRevision()
-                    && !original.templateId().equals(identity.templateId()));
-            if (conflictingIdentity) throw new IllegalStateException("Persisted metadata conflicts with save transaction");
-            committed = identities.stream().anyMatch(identity ->
-                original.templateId().equals(identity.templateId())
-                    && original.targetRevision() == identity.revision()
-                    && original.targetDefinition().artifactRevision() == identity.artifactRevision());
+            var checkpoint = original.nativeCheckpoint();
+            if (checkpoint != null) {
+                committed = maps.draftCheckpointCommitted(transaction.mapId(), checkpoint);
+            } else {
+                var identities = maps.persistedIdentities(transaction.mapId());
+                boolean conflictingIdentity = identities.stream().anyMatch(identity ->
+                    identity.revision() == original.targetRevision() && !original.templateId().equals(identity.templateId()));
+                if (conflictingIdentity) throw new IllegalStateException("Persisted metadata conflicts with save transaction");
+                committed = identities.stream().anyMatch(identity ->
+                    original.templateId().equals(identity.templateId())
+                        && original.targetRevision() == identity.revision()
+                        && original.targetDefinition().artifactRevision() == identity.artifactRevision());
+            }
             maps.reload();
-            MapRepository.PersistedDefinition receipt = null;
-            if (committed) {
+            boolean adoptable = false;
+            if (committed && checkpoint != null) {
+                maps.verifyCheckpointDraft(original.targetDefinition());
+                adoptable = true;
+            } else if (committed) {
                 try {
-                    var persisted = maps.persistedDefinitions(transaction.mapId()).stream()
-                        .filter(definition -> definition.equals(original.targetDefinition())).findFirst();
-                    if (persisted.isPresent()) receipt = new MapRepository.PersistedDefinition(persisted.get(),
-                        transaction.kind() == MapSaveTransaction.SaveKind.DRAFT);
+                    adoptable = maps.matchesPersistedDefinition(original.targetDefinition());
                 } catch (RuntimeException unavailable) {
                     // Invalid gameplay settings do not undo a verified committed artifact identity.
                     net.methanium.veiled.Veiled.LOGGER.debug("Committed metadata receipt is unavailable for {}", transaction.mapId(), unavailable);
                 }
             }
-            verifiedMetadata.put(transaction.mapId(), new VerifiedMetadata(original.targetDefinition(), receipt, !committed));
-        } catch (RuntimeException failure) {
-            transactionBlocks.put(transaction.mapId(), "Cannot establish committed metadata: " + failure.getMessage());
-            throw failure;
+
+            var target = original.targetDefinition();
+            var admitted = requested != null && target.equals(requested) ? requested : null;
+            verifiedMetadata.put(transaction.mapId(), new VerifiedMetadata(target.withCartography(null), cartographyHash(target.cartography()),
+                new WeakReference<>(admitted), adoptable, !committed, transaction.kind() == MapSaveTransaction.SaveKind.DRAFT));
+        } catch (IOException | RuntimeException failure) {
+            throw new IllegalStateException("Cannot establish committed metadata: " + failure.getMessage(), failure);
         }
         long artifactRevision = transaction.targetDefinition().artifactRevision();
         boolean sharedArtifacts = artifactRevision != transaction.targetRevision();

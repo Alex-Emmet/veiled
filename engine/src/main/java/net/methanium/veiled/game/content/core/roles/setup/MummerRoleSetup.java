@@ -3,6 +3,8 @@ package net.methanium.veiled.game.content.core.roles.setup;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.content.role.setup.RoleSetupHook;
+import net.methanium.veiled.game.content.role.apparent.ApparentRoleProfiles;
+import net.methanium.veiled.game.mechanics.ability.policy.AbilityExecutionMode;
 
 public final class MummerRoleSetup {
     private MummerRoleSetup() {}
@@ -25,12 +27,7 @@ public final class MummerRoleSetup {
         var apparent = transformed
             ? session.absentGoodRoles().transformedAppearance(player.id(), instance.definition(), player.roleGeneration())
             : session.absentGoodRoles().startingAppearance(player.id());
-        instance.setApparentDefinition(apparent);
-        instance.setFunctionalDefinition(apparent);
-        player.nextRoleGeneration();
-        for (var ability : player.abilities()) session.actions().invalidateAbility(ability.instanceId());
-        player.abilities().clear();
-        for (String id : apparent.abilityIds()) player.abilities().add(session.newAbilityInstance(player, session.content().ability(id)));
+        ApparentRoleProfiles.installSetupProfile(session, player, apparent, AbilityExecutionMode.NORMAL);
         if (transformed) apparent.setupHook().onTransformInto(session, player, instance);
         else apparent.setupHook().initialSetup(session, player, instance);
     }

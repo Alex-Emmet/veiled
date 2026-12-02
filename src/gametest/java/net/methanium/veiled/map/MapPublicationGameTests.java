@@ -21,10 +21,13 @@ import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
+import net.methanium.veiled.map.runtime.EditorWorldMutationTracker;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+import net.methanium.veiled.infrastructure.world.runtime.MinecraftDynamicDimensionBackend;
+import net.methanium.veiled.infrastructure.world.runtime.MinecraftServerLevelLifecycle;
 
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationBudget;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationCoordinator;
@@ -46,6 +49,8 @@ import net.methanium.veiled.server.runtime.ServerNextTickQueue;
 import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.block.Blocks;
 
 public final class MapPublicationGameTests {
@@ -75,6 +80,71 @@ public final class MapPublicationGameTests {
 
     @GameTest
     public void staleCartographyWorkerReportCannotAuthorizePublication(GameTestHelper helper) { save(helper, "cartography_stale"); }
+
+    @GameTest(maxTicks = 50000)
+    public void editorEntityChangesAdvanceContentAndSurviveSnapshot(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        String id = "entities_" + UUID.randomUUID().toString().replace("-", "");
+        var root = FabricLoader.getInstance().getGameDir().resolve("veiled-worlds/gametest/" + id);
+        var templates = new WorldTemplateStore(root.resolve("templates"));
+        var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
+            templates, root.resolve("runtime"));
+        var level = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id);
+        level.setChunkForced(0, 0, true);
+        var draft = new MapDraft(id, id, id, new CircularPlayArea(0, 0, 8));
+        var runtime = new RuntimeMap(draft.build(), id, level, WorldPurpose.EDIT);
+        var runtimes = new EditorRuntimeRegistry();
+        var editor = UUID.randomUUID();
+        runtimes.bind(editor, runtime);
+        var workspace = new MapEditorWorkspace(UUID.randomUUID(), new net.methanium.veiled.map.authoring.MapEditorDocument(draft));
+        workspace.ready(runtime);
+
+        var stand = new ArmorStand(level, 0.5, 100, 0.5);
+        stand.setNoGravity(true);
+        var geometry = EditorWorldMutationTracker.geometry(level);
+        long[] geometryRevision = {0};
+        long[] baseline = {0};
+        String reopenedId = id + "_reopened";
+        net.minecraft.server.level.ServerLevel[] reopened = {null};
+        helper.startSequence().thenWaitUntil(() -> {
+            helper.assertTrue(level.getChunkSource().getChunkNow(0, 0) != null, "Waiting for the editor chunk");
+        }).thenExecute(() -> {
+            workspace.markSaved(1, runtimes.worldRevision(runtime));
+            geometryRevision[0] = geometry.dirty.revision();
+            helper.assertTrue(level.addFreshEntity(stand), "Could not add an entity to the editor world");
+        }).thenWaitUntil(() -> {
+            var worldRevision = runtimes.worldRevision(runtime);
+            helper.assertTrue(workspace.hasWorldChanges(worldRevision), "Entity-only changes should make the world dirty");
+            helper.assertTrue(workspace.hasUnsavedChanges(worldRevision), "Entity-only changes should admit a checkpoint");
+        }).thenExecute(() -> {
+            baseline[0] = runtimes.worldRevision(runtime);
+            EditorWorldMutationTracker.protect(level);
+        }).thenExecuteAfter(2, () -> {
+            try {
+                helper.assertTrue(runtimes.worldRevision(runtime) == baseline[0], "Protected ticks changed the saved-content revision");
+            } finally {
+                EditorWorldMutationTracker.unprotect(level);
+            }
+            stand.setCustomName(Component.literal("Saved entity"));
+        }).thenWaitUntil(() -> {
+            helper.assertTrue(runtimes.worldRevision(runtime) > baseline[0], "Waiting for edited entity data to invalidate the baseline");
+        }).thenExecute(() -> {
+            helper.assertTrue(geometry.dirty.revision() == geometryRevision[0], "Entity changes invalidated block geometry");
+            backend.publishTemplateRevision(id, 1, id);
+            reopened[0] = backend.cloneWorld(new WorldSource.Template(id, 1, true), reopenedId);
+            reopened[0].setChunkForced(0, 0, true);
+        }).thenWaitUntil(() -> {
+            var saved = reopened[0].getEntity(stand.getUUID());
+            helper.assertTrue(saved != null, "Waiting for the saved entity to load after reopening");
+            helper.assertTrue(Component.literal("Saved entity").equals(saved.getCustomName()), "Saved entity data changed while reopening");
+        }).thenExecute(() -> {
+            runtimes.remove(editor);
+            runtimes.released(runtime);
+            backend.deleteWorld(reopenedId);
+            backend.deleteWorld(id);
+            backend.shutdown();
+        }).thenSucceed();
+    }
 
     private static void save(GameTestHelper helper, String scenario) {
         var player = helper.makeMockServerPlayerInLevel();

@@ -59,6 +59,7 @@ public final class ClientEditorOverlays {
     private boolean categoriesFailed;
     private long categoryGeneration;
     private String graphPage;
+    private Graph graphQuery;
     private EditorCartographyQueryCodec.LinkGraph graph;
     private boolean graphFailed;
     private LinkKey linkQuery;
@@ -82,6 +83,7 @@ public final class ClientEditorOverlays {
         categories = null;
         categoriesFailed = false;
         graphPage = null;
+        graphQuery = null;
         graph = null;
         graphFailed = false;
         linkQuery = null;
@@ -164,8 +166,16 @@ public final class ClientEditorOverlays {
     public boolean categoriesFailed() { return categoriesFailed; }
     public long categoryGeneration() { return categoryGeneration; }
 
-    public EditorCartographyQueryCodec.LinkGraph graph(String page) {
-        if (graphPage == null) graphPage = page;
+    public EditorCartographyQueryCodec.LinkGraph graph(String page, CartographyDefinition headers) {
+        var wanted = new Graph(headers.pages().stream().limit(net.methanium.veiled.network.payload.cartography.EditorCartographyQueries.MAX_GRAPH_PAGES)
+            .map(MapPage::id).toList());
+        if (!wanted.equals(graphQuery) || !page.equals(graphPage)) {
+            graphPage = page;
+            graphQuery = wanted;
+            graph = null;
+            graphFailed = false;
+            if (reads.pending() != null && reads.pending().query() instanceof Graph) resetRequest();
+        }
         return graph;
     }
 
@@ -207,7 +217,7 @@ public final class ClientEditorOverlays {
 
     public long regionGeneration() { return regionReads.sequence(); }
 
-    public void selectRegions(String page) { regionReads.select(page); }
+    public void selectRegions(String page, int offset) { regionReads.select(page, offset); }
 
     public MapPage regionPage(MapPage page) { return regionReads.project(page); }
 
@@ -279,7 +289,7 @@ public final class ClientEditorOverlays {
             query = categoryQuery.query();
             page = categoryQuery.page();
         } else if (graphPage != null && graph == null && !graphFailed) {
-            query = new Graph();
+            query = graphQuery;
             page = graphPage;
         } else if (linkQuery != null && links == null && !linksFailed) {
             query = linkQuery.query();
@@ -326,7 +336,7 @@ public final class ClientEditorOverlays {
         reads.send(new Request(session, revision, UUID.randomUUID(), page, query));
     }
 
-    public void receive(Reply reply, CartographyDefinition headers) {
+    public void receive(Reply reply) {
         var request = reply.request();
         if (!reads.beginDecode(request)) return;
         switch (request.query()) {
@@ -335,7 +345,7 @@ public final class ClientEditorOverlays {
                     if (reads.complete(request, failure)) regionReads.receive(request, result);
                 });
             case Position ignored -> ClientCartographyNetworking.decodePage(
-                () -> EditorCartographyQueryCodec.readPosition(reply.bytes(), headers), (result, failure) -> {
+                () -> EditorCartographyQueryCodec.readPosition(reply.bytes()), (result, failure) -> {
                     if (reads.complete(request, failure)) regionReads.receive(request, result);
                 });
             case Connections query -> ClientCartographyNetworking.decodePage(
@@ -354,8 +364,8 @@ public final class ClientEditorOverlays {
                     inbound.rows().addAll(result.rows());
                     if (inbound.rows().size() == result.total()) finishInbound(List.copyOf(inbound.rows()), null);
                 });
-            case Graph ignored -> ClientCartographyNetworking.decodePage(
-                () -> EditorCartographyQueryCodec.readGraph(reply.bytes(), headers), (result, failure) -> {
+            case Graph query -> ClientCartographyNetworking.decodePage(
+                () -> EditorCartographyQueryCodec.readGraph(reply.bytes(), query), (result, failure) -> {
                     if (!reads.complete(request, failure)) return;
                     graph = result;
                     linkGeneration++;

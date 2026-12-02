@@ -33,6 +33,9 @@ import net.methanium.veiled.network.receiver.spatial.*;
 
 
 import static org.junit.jupiter.api.Assertions.*;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.stream.IntStream;
 import java.util.*;
 import io.netty.buffer.Unpooled;
 import net.methanium.veiled.map.authoring.MapEditorAction;
@@ -46,6 +49,22 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 
 class CartographyCodecTest {
+    @Test void legacyPreviewRejectsUnrepresentableCartographyBeforeWriting() {
+        var base = CartographyFixtures.page("base");
+        var wider = new MapPage(base.id(), base.displayName(), CartographyLimits.HISTORICAL_PAGE_DIMENSION + 1,
+            base.height(), base.projection(), base.drawing(), base.hotspots(), base.worldRegions());
+        var many = IntStream.rangeClosed(0, CartographyLimits.PAGES).mapToObj(index -> CartographyFixtures.page("page_" + index)).toList();
+        var wideBook = new CartographyDefinition(base.id(), false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(wider));
+        var manyPages = new CartographyDefinition("page_0", false, CartographyDefinition.PageFallback.BASE_PAGE, many);
+
+        for (var unsupported : List.of(wideBook, manyPages)) {
+            var bytes = new ByteArrayOutputStream();
+            assertFalse(CartographyCodec.fitsLegacy(unsupported));
+            assertThrows(IOException.class, () -> CartographyCodec.write(unsupported, bytes, 4096));
+            assertEquals(0, bytes.size());
+        }
+    }
+
     @Test void familyCatalogueFieldsRoundTripWithoutChangingLegacyLocalEntries() {
         var buffer=new RegistryFriendlyByteBuf(Unpooled.buffer(),RegistryAccess.EMPTY);
         try {

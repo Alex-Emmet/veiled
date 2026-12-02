@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.attack;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.game.mechanics.death.life.*;
@@ -60,12 +61,12 @@ class ShabalothTest {
     void killTargetsBothSelectedPlayers() {
         GameSession session = TestSessionFactory.create(3);
         var shabaloth = session.players().getFirst();
-        shabaloth.setRole(new RoleInstance(RoleRegistry.get("shabaloth")));
+        PlayerTestAccess.setRole(shabaloth, new RoleInstance(RoleRegistry.get("shabaloth")));
         for (var player : session.players().subList(1, 3)) {
-            player.setRole(new RoleInstance(RoleRegistry.get("washerwoman")));
+            PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get("washerwoman")));
         }
         var ability = new AbilityInstance(AbilityRegistry.get("shabaloth_kill"));
-        shabaloth.abilities().add(ability);
+        PlayerTestAccess.addAbility(shabaloth, ability);
         var targets = session.players().subList(1, 3).stream().map(player -> player.id()).toList();
         var intent = new AbilityIntent(shabaloth.id(), ability.instanceId(), new AbilityTarget.PlayerListTarget(targets));
         var effects = new ResolutionAccumulator();
@@ -83,8 +84,8 @@ class ShabalothTest {
         var victimB = session.players().get(3);
         var kill = session.newAbilityInstance(shabaloth, AbilityRegistry.get("shabaloth_kill"));
         var revival = session.newAbilityInstance(shabaloth, AbilityRegistry.get("shabaloth_revival"));
-        shabaloth.abilities().add(kill);
-        shabaloth.abilities().add(revival);
+        PlayerTestAccess.addAbility(shabaloth, kill);
+        PlayerTestAccess.addAbility(shabaloth, revival);
         recordShabalothKill(session, shabaloth.id(), oldVictim.id());
         assertFalse(oldVictim.alive());
         SessionTestAccess.beginLaterNight(session, 0);
@@ -110,7 +111,7 @@ class ShabalothTest {
         var shabaloth = session.players().get(0);
         var oldVictim = session.players().get(1);
         var revival = session.newAbilityInstance(shabaloth, AbilityRegistry.get("shabaloth_revival"));
-        shabaloth.abilities().add(revival);
+        PlayerTestAccess.addAbility(shabaloth, revival);
         recordShabalothKill(session, shabaloth.id(), oldVictim.id());
         SessionTestAccess.advanceRound(session);
         session.deaths().resolve(shabaloth.id(), DeathCause.ABILITY);
@@ -132,7 +133,7 @@ class ShabalothTest {
             var superseded = session.players().get(4);
             var current = session.players().get(5);
             var revival = session.newAbilityInstance(owner, AbilityRegistry.get("shabaloth_revival"));
-            owner.abilities().add(revival);
+            PlayerTestAccess.addAbility(owner, revival);
             var source = new DeathSource(owner.id(), "shabaloth_kill", AttackKind.DEMON_NIGHT_KILL,
                 Team.BAD, RoleArchetype.INSTIGATOR);
             for (int index = 0; index < 40; index++) {
@@ -183,9 +184,9 @@ class ShabalothTest {
 
     private static GameSession revivalSession() {
         GameSession session = TestSessionFactory.create(6);
-        session.players().getFirst().setRole(new RoleInstance(RoleRegistry.get("shabaloth")));
+        PlayerTestAccess.setRole(session.players().getFirst(), new RoleInstance(RoleRegistry.get("shabaloth")));
         for (var player : session.players().subList(1, 6)) {
-            player.setRole(new RoleInstance(RoleRegistry.get("washerwoman")));
+            PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get("washerwoman")));
         }
         return session;
     }

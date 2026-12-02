@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.error.GameRuleException;
 
 import net.methanium.veiled.game.knowledge.information.value.*;
@@ -47,7 +48,7 @@ class HistoricalInformationRolesTest {
             var actor = session.players().getFirst();
             var target = session.players().get(1);
             var ability = session.newAbilityInstance(actor, AbilityRegistry.get(role + "_info"));
-            actor.abilities().add(ability);
+            PlayerTestAccess.addAbility(actor, ability);
             target.markDead();
             for (UUID invalid : List.of(actor.id(), target.id(), UUID.randomUUID())) {
                 assertThrows(net.methanium.veiled.game.session.error.GameRuleException.class, () -> session.actions().select(
@@ -152,7 +153,7 @@ class HistoricalInformationRolesTest {
             AbilityDecisionRecord.DecisionKind.SELECTED, new AbilityTarget.PlayerTarget(subject.id()), AbilityTrigger.ACTIVE_DAY));
         session.ledger().abilityDecision(new FactContext(99, MatchPhase.NIGHT_SELECTION, 0), new AbilityDecisionRecord(subject.id(), UUID.randomUUID(), "monk_protect",
             AbilityDecisionRecord.DecisionKind.SELECTED, new AbilityTarget.PlayerTarget(subject.id()), AbilityTrigger.ACTIVE_NIGHT));
-        subject.setRole(new RoleInstance(RoleRegistry.get("soldier")));
+        PlayerTestAccess.setRole(subject, new RoleInstance(RoleRegistry.get("soldier")));
         subject.markDead();
         assertEquals(List.of(second, first), new MatchHistoryQueries(session.ledger()).selectedNightPlayers(0, subject.id()));
         assertEquals(InformationValue.players(List.of(second, first)), execute(session, "infiltrator_info", subject.id())
@@ -179,7 +180,7 @@ class HistoricalInformationRolesTest {
     private AbilityResolution execute(GameSession session, String id, UUID target) {
         var actor = session.players().getFirst();
         var ability = session.newAbilityInstance(actor, AbilityRegistry.get(id));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var result = new AbilityExecutor(session).execute(
             new AbilityIntent(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target)), null);
         assertTrue(result.successful());

@@ -493,8 +493,11 @@ public final class PublishedCartographyService {
         if (lease == null && needsInstalledLease(transfer.source)) return true;
 
         var work = CartographyEncoding.viewport(inputs.server()).submitCancellable(() -> switch (request.query()) {
+            case LiveMapPagesProtocol.Headers headers -> LiveMapPagesCodec.headers(book, headers);
+            case LiveMapPagesProtocol.Header header -> LiveMapPagesCodec.header(book, header);
             case LiveMapPagesProtocol.Raster raster -> LiveMapPagesCodec.raster(page, raster);
             case LiveMapPagesProtocol.Overlay overlay -> LiveMapPagesCodec.overlays(page, overlay);
+            case LiveMapPagesProtocol.HotspotHit hit -> LiveMapPagesCodec.hotspotHit(page, hit);
             case LiveMapPagesProtocol.Connections links ->
                 LiveMapPagesCodec.connections(book.indexedPages().connections(page.id(), links.offset(), links.limit()));
             case LiveMapPagesProtocol.Diagnostics ignored -> transfer.source.pagedRemote()

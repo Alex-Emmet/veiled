@@ -21,6 +21,18 @@ test { useJUnitPlatform() }
 apply from: new File(projectDir, '../gradle/test-execution.gradle')
 
 def toolchain = javaToolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
+def roleMutationOwners = [
+    'participant.player.GamePlayer',
+    'content.setup.MatchSetupService',
+    'content.role.transition.RoleAcquisitionService',
+    'content.role.transition.RoleService',
+    'content.role.transition.RoleTransitionService',
+    'content.role.apparent.ApparentRoleProfiles',
+    'content.core.abilities.policy.GoonRecruitment',
+    'content.core.roles.state.BorrowedAbilityGrants',
+    'content.core.roles.state.GrantedInstigatorAbilities',
+    'content.core.roles.state.SelectedRoleState'
+].collect { 'net.methanium.veiled.game.' + it }
 def verifyArchitecture = { source ->
     def result = providers.exec {
         executable = toolchain.get().file('bin/jdeps').asFile
@@ -36,6 +48,8 @@ def verifyArchitecture = { source ->
         def origin = edge.group(1)
         def target = edge.group(2)
         if (!origin.startsWith('net.methanium.veiled.')) return false
+        if (source == sourceSets.main && target == 'net.methanium.veiled.game.participant.player.GamePlayer$RoleMutation' &&
+                !roleMutationOwners.contains(origin)) return true
         return (line =~ forbidden).find() || (origin.startsWith('net.methanium.veiled.game.') &&
             ['java.nio.file.', 'java.awt.', 'javax.imageio.'].any { target.startsWith(it) })
     }

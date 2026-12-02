@@ -60,26 +60,35 @@ class ClientNavigationCacheTest {
             byte[] header = artifact.header();
             int pageSize = NavigationTransferData.PRELOAD_PAGE_BYTES;
             assertTrue(data.length > pageSize);
-            try (var cache = new ClientNavigationCache(storage, accounting);
+            try (var cache = new ClientNavigationCache(storage, accounting, () -> 10L << 20);
                     var download = new ClientPagedDownload(cache, hash, header, data.length)) {
+                assertTrue(download.admit(cancellation));
                 for (int offset = 0; offset < data.length; offset += pageSize) {
                     int end = Math.min(offset + pageSize, data.length);
-                    try (var bytes = NavigationBytes.copyOf(Arrays.copyOfRange(data, offset, end), accounting);
-                            var preloaded = download.append(offset / pageSize, bytes, cancellation)) {
+                    try (var bytes = NavigationBytes.copyOf(Arrays.copyOfRange(data, offset, end), accounting)) {
+                        var preloaded = download.append(offset / pageSize, bytes, cancellation);
                         if (end < data.length) {
                             assertNull(preloaded);
                             assertNull(cache.loadPaged(hash, header, data.length, cancellation));
                         } else {
-                            assertEquals(page, preloaded.sharded().lookup(key, checkpoint).page());
+                            try (var read = preloaded.retain()) {
+                                assertEquals(page, read.file().sharded().lookup(key, checkpoint).page());
+                            } finally {
+                                preloaded.retire().get(5, TimeUnit.SECONDS);
+                            }
                         }
                     }
                 }
             }
-            try (var cache = new ClientNavigationCache(storage, accounting);
-                    var warm = cache.loadPaged(hash, header, data.length, cancellation)) {
-                assertEquals(page, warm.sharded().lookup(key, checkpoint).page());
-                var absence = ShardedNavigationPage.Key.nodes(NavigationPageId.at(-1, 0, 0), 0);
-                assertEquals(key, warm.sharded().lookup(absence, checkpoint).successor());
+            try (var cache = new ClientNavigationCache(storage, accounting)) {
+                var warm = cache.loadPaged(hash, header, data.length, cancellation);
+                try (var read = warm.retain()) {
+                    assertEquals(page, read.file().sharded().lookup(key, checkpoint).page());
+                    var absence = ShardedNavigationPage.Key.nodes(NavigationPageId.at(-1, 0, 0), 0);
+                    assertEquals(key, read.file().sharded().lookup(absence, checkpoint).successor());
+                } finally {
+                    warm.retire().get(5, TimeUnit.SECONDS);
+                }
             }
             verifyClosedReaderRecovery(storage, accounting, hash, header, data.length, key, page);
             var cached = storage.resolve(hash + ".bin");

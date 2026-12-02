@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class CartographyArchiveRasterDetailsTest {
-    private static final int WIDTH = CartographyLimits.PAGE_DIMENSION;
+    private static final int WIDTH = CartographyLimits.HISTORICAL_PAGE_DIMENSION;
     private static final int HEIGHT = 521;
     private static final int OCHRE = 0xFFBB7700;
     private static final int BLUE = 0xFF3355BB;
@@ -39,7 +39,7 @@ class CartographyArchiveRasterDetailsTest {
         var archived = restored.pages().getFirst().drawing().pixels();
 
         assertNotNull(archived.details());
-        for (int detail = 0; detail <= RasterPageAddress.MAX_DETAIL; detail++) {
+        for (int detail = 0; detail <= archived.details().maxDetail(); detail++) {
             var coordinate = new RasterPageAddress(0, 0, detail);
             assertNotNull(coordinate.read(pixels));
             assertEquals(coordinate.read(pixels), coordinate.read(archived), "Detail " + detail);
@@ -60,7 +60,7 @@ class CartographyArchiveRasterDetailsTest {
     @Test
     void addressedCoarseTileSkipsTheBaseRasterThroughTheRemoteReader() throws IOException {
         Path path = root.resolve("remote.bin");
-        CartographyArchive.write(path, book(fixture()));
+        CartographyArchive.write(path, book(fixture()), CartographyArchiveRef.INDEXED_FORMAT);
         long baseEnd;
         try (var file = new RandomAccessFile(path.toFile(), "r")) {
             baseEnd = baseRasterEnd(file);
@@ -69,7 +69,7 @@ class CartographyArchiveRasterDetailsTest {
         try (var opened = CartographyArchive.openVerified(reference(path), source)) {
             source.offsets.clear();
             var raster = opened.document().pages().getFirst().drawing().pixels();
-            var coarse = new RasterPageAddress(0, 0, RasterPageAddress.MAX_DETAIL);
+            var coarse = new RasterPageAddress(0, 0, RasterPageAddress.HISTORICAL_MAX_DETAIL);
             assertEquals(coarse.read(fixture()), coarse.read(raster));
             assertEquals(2, source.offsets.size());
             assertTrue(source.offsets.stream().allMatch(offset -> offset >= baseEnd));
@@ -80,7 +80,7 @@ class CartographyArchiveRasterDetailsTest {
     @Test
     void rejectsChangedDetailEvenWhenTheNewBytesAuthenticate() throws IOException {
         Path path = root.resolve("miscolored.bin");
-        CartographyArchive.write(path, book(fixture()));
+        CartographyArchive.write(path, book(fixture()), CartographyArchiveRef.INDEXED_FORMAT);
         try (var file = new RandomAccessFile(path.toFile(), "rw")) {
             file.seek(baseRasterEnd(file));
             for (int section = 0; section < 3; section++) file.seek(file.readLong());
@@ -110,6 +110,37 @@ class CartographyArchiveRasterDetailsTest {
             new MapProjection(0, 0, 0, 0, 1, 1), MapDrawing.empty(), List.of(), List.of());
         var invalid = new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page));
         assertThrows(IOException.class, () -> CartographyArchive.write(root.resolve("invalid.bin"), invalid));
+    }
+
+    @Test
+    void sparseArchiveAndViewportAddressKeepWideTileCoordinatesDistinct() throws IOException {
+        int width = 64_000;
+        var spans = List.of(new PixelSpan(8_192, 0, 1, BLUE), new PixelSpan(0, 32, 1, OCHRE),
+            new PixelSpan(40_001, 33, 1, BLUE));
+        var pixels = PixelLayer.empty().paint(spans, width, width);
+        var page = new MapPage("wide", "Wide", width, width, new MapProjection(0, 0, 0, 0, 1, 1),
+            new MapDrawing(pixels, List.of()), List.of(), List.of());
+        var archive = new CartographyDefinition("wide", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page));
+        Path path = root.resolve("sparse.bin");
+        CartographyArchive.write(path, archive, CartographyArchiveRef.SPARSE_FORMAT);
+        try (var opened = CartographyArchive.openVerified(path, reference(path))) {
+            var restored = opened.document().page("wide").drawing().pixels();
+            assertEquals(BLUE, restored.sample(8_192, 0));
+            assertEquals(OCHRE, restored.sample(0, 32));
+            assertEquals(BLUE, restored.sample(40_001, 33));
+            CartographyArchive.validateDerived(opened.document(), () -> {});
+        }
+
+        assertEquals(spans, PixelCodec.decompress(PixelCodec.compress(spans)));
+        var raster = new net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Raster(
+            List.of(new RasterPageAddress(1_250, 1, 0)));
+        var buffer = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try {
+            net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.writeRaster(buffer, raster);
+            assertEquals(raster, net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.readRaster(buffer));
+        } finally {
+            buffer.release();
+        }
     }
 
     private static long baseRasterEnd(RandomAccessFile file) throws IOException {
@@ -152,7 +183,7 @@ class CartographyArchiveRasterDetailsTest {
         ink.add(new PixelSpan(0, 0, 1, BLUE));
         ink.add(new PixelSpan(3, 3, 1, BLUE));
         ink.add(new PixelSpan(65, 1, 1, BLUE));
-        for (int shift = 0; shift < RasterPageAddress.MAX_DETAIL; shift++) {
+        for (int shift = 0; shift < RasterPageAddress.HISTORICAL_MAX_DETAIL; shift++) {
             int sample = 1 << shift;
             ink.add(new PixelSpan(sample, sample, 1, OCHRE));
         }

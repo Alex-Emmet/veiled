@@ -51,6 +51,7 @@ final class ClientEditorRegions {
 
     private final List<MapWorldRegion> regions = new ArrayList<>();
     private String page;
+    private int first;
     private boolean complete;
     private boolean regionsFailed;
     private MapPage projectedInput;
@@ -66,6 +67,7 @@ final class ClientEditorRegions {
         cancelOpening();
         regions.clear();
         page = null;
+        first = 0;
         complete = false;
         regionsFailed = false;
         projected = projectedInput = null;
@@ -74,9 +76,10 @@ final class ClientEditorRegions {
         sequence++;
     }
 
-    void select(String pageId) {
-        if (Objects.equals(page, pageId)) return;
+    void select(String pageId, int offset) {
+        if (Objects.equals(page, pageId) && first == offset) return;
         page = pageId;
+        first = offset;
         regions.clear();
         projected = projectedInput = null;
         complete = false;
@@ -120,16 +123,17 @@ final class ClientEditorRegions {
             if (opening.current().getAsBoolean()) return opening.read();
             cancelOpening();
         }
-        if (page != null && !complete && !regionsFailed) return new Read(page, new Regions(regions.size()));
+        if (page != null && !complete && !regionsFailed) return new Read(page, new Regions(first + regions.size()));
         return inspector.next();
     }
 
     Read nextPresence() { return presence.next(); }
 
     void receive(Request request, RegionPage result) {
-        if (!Objects.equals(page, request.page()) || result.offset() != regions.size()) return;
+        if (!Objects.equals(page, request.page()) || result.offset() != first + regions.size()) return;
         regions.addAll(result.rows());
-        if (regions.size() == result.total()) {
+        if (result.total() > net.methanium.veiled.map.cartography.validation.CartographyLimits.WORLD_REGIONS
+                || first + regions.size() == result.total()) {
             complete = true;
             sequence++;
         }

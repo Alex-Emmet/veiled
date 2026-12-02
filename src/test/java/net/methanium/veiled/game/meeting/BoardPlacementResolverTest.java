@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.meeting;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.GameSession;
@@ -53,7 +54,7 @@ class BoardPlacementResolverTest {
         GameSession session = TestSessionFactory.create(5);
         var advocate = session.players().getFirst();
         UUID nominee = session.players().get(1).id();
-        advocate.setRole(new RoleInstance(new RoleDefinition("test_advocate", "", "", Team.GOOD,
+        PlayerTestAccess.setRole(advocate, new RoleInstance(new RoleDefinition("test_advocate", "", "", Team.GOOD,
             RoleArchetype.VILLAGER, List.of(), RosterModifiers.NONE, List.of(),
             List.of(RoleModifierBinding.persistsAfterDeath("test_advocate_block", context -> Optional.of(
                 new BoardQualificationBlock(advocate.id(), "test_advocate", "advocate_requires_base_yes",

@@ -1,5 +1,6 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 import net.methanium.veiled.server.item.inventory.*;
 
 import net.methanium.veiled.client.session.*;
@@ -32,7 +33,7 @@ public final class ObserverReferenceClientGameTest implements FabricClientGameTe
                 world.runOnServer(server -> {
                     var manager = ServerRuntime.get(server);
                     match[0] = new ObserverTestMatch(manager, server.overworld(), spawn, List.of(participant));
-                    match[0].session.player(participant).setTeamOverride(net.methanium.veiled.game.content.role.definition.Team.BAD);
+                    RoleMutation.changeTeam(match[0].session.player(participant), net.methanium.veiled.game.content.role.definition.Team.BAD);
                     manager.observerLifecycle().observe(server.getPlayerList().getPlayer(playerId), ObserverMode.NORMAL);
                 });
                 context.waitFor(client -> ClientAudienceState.inObservedMatch() && ClientRoomState.view() != null);
@@ -70,7 +71,7 @@ public final class ObserverReferenceClientGameTest implements FabricClientGameTe
                     var manager = ServerRuntime.get(server);
                     var player = server.getPlayerList().getPlayer(playerId);
                     manager.observerLifecycle().observe(player, ObserverMode.NORMAL);
-                    match[0].session.player(participant).setTeamOverride(net.methanium.veiled.game.content.role.definition.Team.GOOD);
+                    RoleMutation.changeTeam(match[0].session.player(participant), net.methanium.veiled.game.content.role.definition.Team.GOOD);
                     manager.tick();
                 });
                 context.waitFor(client -> {

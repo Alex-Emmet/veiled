@@ -43,12 +43,13 @@ public final class EditorCartographyQueryCodec {
     public record LinkGraph(List<LinkPair> pairs, Set<String> reachable) {}
     public record LinkPair(String sourcePageId, String targetPageId, int count) {}
     public record LinkPage(int offset, int total, List<LinkRow> rows) {}
-    public record LinkRow(String sourcePageId, String targetPageId, String hotspotId, String label,
-            MapPoint focus, int priority, boolean reciprocal) {}
+    public record LinkRow(String sourcePageId, String targetPageId, String sourceName, String targetName, String hotspotId,
+            String label, MapPoint focus, int priority, boolean reciprocal) {}
     public record InboundLink(String sourcePageId, MapHotspot hotspot) {}
     public record InboundPage(int offset, int total, List<InboundLink> rows) {}
     public record RegionPage(int offset, int total, List<MapWorldRegion> rows) {}
-    public record PositionResult(String resolvedPage, MapPlayerMarker.Presence presence, String previewPage) {}
+    public record PositionResult(String resolvedPage, MapPlayerMarker.Presence presence, String previewPage,
+            EditorCartographyPagesCodec.HeaderRow resolvedHeader, EditorCartographyPagesCodec.HeaderRow previewHeader) {}
 
     public static final class DocumentReads {
         private WeakReference<CartographyDefinition> document = new WeakReference<>(null);
@@ -66,7 +67,7 @@ public final class EditorCartographyQueryCodec {
                 document = new WeakReference<>(book);
             }
             int start = Math.min(query.offset(), categories.size());
-            int end = Math.min(start + EditorCartographyQueries.CATEGORY_ROWS, categories.size());
+            int end = start + Math.min(categories.size() - start, EditorCartographyQueries.CATEGORY_ROWS);
             return new CategoryPage(start, categories.size(), categories.subList(start, end));
         }
     }
@@ -78,7 +79,7 @@ public final class EditorCartographyQueryCodec {
             case Viewport viewport -> LiveMapPagesCodec.overlays(book.page(page), viewport.window());
             case Lookup lookup -> writeLookup(book.page(page), lookup);
             case Categories categories -> writeCategories(reads.categories(book, categories));
-            case Graph ignored -> writeGraph(reads.links.graph(book), book);
+            case Graph graph -> writeGraph(reads.links.graph(book), graph.pages());
             case Links links -> writeLinks(reads.links.links(book, links));
             case Inbound inbound -> writeInbound(reads.links.inbound(book, page, inbound));
             case Connections connections -> LiveMapPagesCodec.connections(
@@ -124,38 +125,47 @@ public final class EditorCartographyQueryCodec {
         });
     }
 
-    private static byte[] writeGraph(LinkGraph graph, CartographyDefinition book) {
+    private static byte[] writeGraph(LinkGraph graph, List<String> pages) {
+        var ordinals = new java.util.HashMap<String, Integer>();
+        for (int i = 0; i < pages.size(); i++) ordinals.put(pages.get(i), i);
+        var reachable = pages.stream().filter(graph.reachable()::contains).toList();
+        var pairs = graph.pairs().stream().filter(pair -> ordinals.containsKey(pair.sourcePageId())
+                && (pair.targetPageId().isEmpty() || ordinals.containsKey(pair.targetPageId()))).toList();
         return encodeEditor(out -> {
-            out.writeVarInt(graph.reachable().size());
-            for (var id : graph.reachable().stream().sorted().toList()) out.writeUtf(id, CartographyLimits.ID_LENGTH);
-            out.writeVarInt(graph.pairs().size());
-            for (var pair : graph.pairs()) {
-                int source = book.indexedPages().pageOrdinal(pair.sourcePageId());
-                int target = book.indexedPages().pageOrdinal(pair.targetPageId());
-                out.writeByte(source).writeByte(target);
+            out.writeVarInt(pages.size());
+            for (var id : pages) out.writeUtf(id, CartographyLimits.ID_LENGTH);
+            out.writeVarInt(reachable.size());
+            for (var id : reachable) out.writeByte(ordinals.get(id));
+            out.writeVarInt(pairs.size());
+            for (var pair : pairs) {
+                out.writeByte(ordinals.get(pair.sourcePageId())).writeByte(ordinals.getOrDefault(pair.targetPageId(), -1));
                 out.writeVarInt(pair.count());
             }
         });
     }
 
-    public static LinkGraph readGraph(byte[] bytes, CartographyDefinition headers) {
+    public static LinkGraph readGraph(byte[] bytes, Graph requested) {
         return decode(bytes, in -> {
-            int reachable = MapElementCodec.count(in, CartographyLimits.PAGES);
+            int pageCount = MapElementCodec.count(in, EditorCartographyQueries.MAX_GRAPH_PAGES);
+            var pages = new ArrayList<String>(pageCount);
+            for (int index = 0; index < pageCount; index++) pages.add(in.readUtf(CartographyLimits.ID_LENGTH));
+            if (!pages.equals(requested.pages())) throw new IllegalArgumentException("Invalid editor graph page scope");
+
+            int reachable = MapElementCodec.count(in, pageCount);
             var ids = new HashSet<String>();
-            for (int i = 0; i < reachable; i++) {
-                String id = in.readUtf(CartographyLimits.ID_LENGTH);
-                if (headers.page(id) == null || !ids.add(id)) throw new IllegalArgumentException("Invalid graph reachability");
+            for (int index = 0; index < reachable; index++) {
+                int ordinal = in.readUnsignedByte();
+                if (ordinal >= pages.size() || !ids.add(pages.get(ordinal))) throw new IllegalArgumentException("Invalid graph reachability");
             }
-            int count = MapElementCodec.count(in, EditorCartographyQueries.MAX_LINKS);
+            int count = MapElementCodec.count(in, pageCount * (pageCount + 1));
             var pairs = new ArrayList<LinkPair>(count);
-            for (int i = 0; i < count; i++) {
+            for (int index = 0; index < count; index++) {
                 int source = in.readByte(), target = in.readByte();
-                if (source < 0 || source >= headers.pages().size() || target < -1 || target >= headers.pages().size())
+                if (source < 0 || source >= pages.size() || target < -1 || target >= pages.size())
                     throw new IllegalArgumentException("Invalid editor graph endpoint");
-                String destination = target < 0 ? "" : headers.pages().get(target).id();
-                int links = MapElementCodec.count(in, CartographyLimits.HOTSPOTS);
+                int links = MapElementCodec.count(in, Integer.MAX_VALUE);
                 if (links == 0) throw new IllegalArgumentException("Invalid editor graph count");
-                pairs.add(new LinkPair(headers.pages().get(source).id(), destination, links));
+                pairs.add(new LinkPair(pages.get(source), target < 0 ? "" : pages.get(target), links));
             }
             return new LinkGraph(List.copyOf(pairs), Set.copyOf(ids));
         });
@@ -172,6 +182,8 @@ public final class EditorCartographyQueryCodec {
         return writeRows(page.offset(), page.total(), page.rows(), (out, row) -> {
             out.writeUtf(row.sourcePageId(), CartographyLimits.ID_LENGTH);
             out.writeUtf(row.targetPageId(), CartographyLimits.ID_LENGTH);
+            out.writeUtf(row.sourceName(), CartographyLimits.NAME_LENGTH);
+            out.writeUtf(row.targetName(), CartographyLimits.NAME_LENGTH);
             out.writeUtf(row.hotspotId(), CartographyLimits.ID_LENGTH);
             out.writeUtf(row.label(), CartographyLimits.NAME_LENGTH);
             MapElementCodec.point(out, row.focus());
@@ -188,10 +200,12 @@ public final class EditorCartographyQueryCodec {
             for (int i = 0; i < window.count(); i++) {
                 String source = in.readUtf(CartographyLimits.ID_LENGTH);
                 String target = in.readUtf(CartographyLimits.ID_LENGTH);
+                String sourceName = in.readUtf(CartographyLimits.NAME_LENGTH);
+                String targetName = in.readUtf(CartographyLimits.NAME_LENGTH);
                 String id = in.readUtf(CartographyLimits.ID_LENGTH);
                 if (!CartographyValidator.validId(source) || !CartographyValidator.validId(target) || !CartographyValidator.validId(id))
                     throw new IllegalArgumentException("Invalid editor link identity");
-                rows.add(new LinkRow(source, target, id, in.readUtf(CartographyLimits.NAME_LENGTH),
+                rows.add(new LinkRow(source, target, sourceName, targetName, id, in.readUtf(CartographyLimits.NAME_LENGTH),
                     MapElementCodec.point(in), in.readInt(), in.readBoolean()));
             }
             return new LinkPage(window.offset(), window.total(), List.copyOf(rows));
@@ -236,7 +250,7 @@ public final class EditorCartographyQueryCodec {
     public static RegionPage readRegions(byte[] bytes, Regions request) {
         return decode(bytes, in -> {
             int limit = EditorCartographyPages.MAX_ROWS;
-            var window = RowWindow.read(in, CartographyLimits.WORLD_REGIONS, limit);
+            var window = RowWindow.read(in, Integer.MAX_VALUE, limit);
             if (!window.matches(request.offset(), limit, false)) throw new IllegalArgumentException("Invalid editor region window");
             var regions = new ArrayList<MapWorldRegion>(window.count());
             for (int i = 0; i < window.count(); i++) regions.add(MapWorldRegionCodec.readRegion(in));
@@ -252,22 +266,22 @@ public final class EditorCartographyQueryCodec {
             var changed = CartographyEdits.putRegion(book.page(pageId), position.replacement());
             preview = MapPageResolver.resolveWithRegionPage(book, pageId, position.x(), position.y(), position.z(), changed);
         }
-        String replacementPage = preview;
+        var resolvedHeader = EditorCartographyPagesCodec.headerRow(book, book.page(resolved));
+        var previewHeader = preview.isEmpty() ? null : EditorCartographyPagesCodec.headerRow(book, book.page(preview));
         return encodeEditor(out -> {
-            out.writeUtf(resolved, CartographyLimits.ID_LENGTH);
             out.writeEnum(presence);
-            out.writeUtf(replacementPage, CartographyLimits.ID_LENGTH);
+            EditorCartographyPagesCodec.writeHeader(out, resolvedHeader);
+            EditorCartographyPagesCodec.writeHeader(out, previewHeader);
         });
     }
 
-    public static PositionResult readPosition(byte[] bytes, CartographyDefinition headers) {
+    public static PositionResult readPosition(byte[] bytes) {
         return decode(bytes, in -> {
-            String resolved = in.readUtf(CartographyLimits.ID_LENGTH);
             var presence = in.readEnum(MapPlayerMarker.Presence.class);
-            String preview = in.readUtf(CartographyLimits.ID_LENGTH);
-            if (headers.page(resolved) == null || !preview.isEmpty() && headers.page(preview) == null)
-                throw new IllegalArgumentException("Invalid editor resolved page");
-            return new PositionResult(resolved, presence, preview.isEmpty() ? null : preview);
+            var resolved = EditorCartographyPagesCodec.readHeader(in);
+            var preview = EditorCartographyPagesCodec.readHeader(in);
+            if (resolved == null) throw new IllegalArgumentException("Invalid editor resolved page");
+            return new PositionResult(resolved.page().id(), presence, preview == null ? null : preview.page().id(), resolved, preview);
         });
     }
 

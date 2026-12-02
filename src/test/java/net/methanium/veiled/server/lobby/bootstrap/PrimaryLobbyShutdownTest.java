@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
@@ -19,13 +20,16 @@ import org.junit.jupiter.api.io.TempDir;
 
 class PrimaryLobbyShutdownTest {
     @Test
-    void saveReopensOnlyAfterDetachedArtifactReturnsAndClosesItsPin(@TempDir Path save) throws Exception {
+    void saveReopensOnlyAfterDetachedArtifactReturnsAndItsPinCloseRetries(@TempDir Path save) throws Exception {
         var attempt = new PrimaryLobbyAttempt(Duration.ofSeconds(5), Duration.ofSeconds(5));
         var next = new PrimaryLobbyAttempt(Duration.ofSeconds(5), Duration.ofSeconds(5));
         var installer = new PrimaryLobbyInstaller(save, null, save.resolveSibling("worlds"), attempt.pins);
         var bootstrap = new PrimaryLobbyBootstrap(save, attempt, installer, null, null, 0, null);
         var readStarted = new CountDownLatch(1);
         var releaseWorker = new CountDownLatch(1);
+        var closeFailed = new CountDownLatch(1);
+        var releaseRetry = new CountDownLatch(1);
+        var firstClose = new AtomicBoolean(true);
         var owner = Thread.currentThread();
         var pin = attempt.pins.pin("lobby", 1);
         PrimaryLobbyBootstrap.claim(save, attempt);
@@ -40,21 +44,28 @@ class PrimaryLobbyShutdownTest {
             try {
                 assertTrue(readStarted.await(5, TimeUnit.SECONDS));
                 mailbox.close();
-                var drain = DetachedStorageDrain.releaseAfter("test artifact", mailbox.settled(), () -> {
+                var drain = DetachedStorageDrain.releaseAfterRetrying("test artifact", mailbox.settled(), () -> {
                     assertFalse(Thread.currentThread() == owner, "Storage cleanup must use the detached worker");
+                    if (firstClose.getAndSet(false)) {
+                        closeFailed.countDown();
+                        throw new java.io.IOException("Transient pin close failure");
+                    }
+                    assertTrue(releaseRetry.await(5, TimeUnit.SECONDS));
                     pin.close();
                 });
                 var released = bootstrap.releaseWhenClosed(drain.settled(),
                     () -> assertFalse(attempt.pins.pinned("lobby", 1)));
 
-                assertFalse(released.isDone());
-                assertTrue(attempt.pins.pinned("lobby", 1));
-                assertThrows(IllegalStateException.class, () -> PrimaryLobbyBootstrap.claim(save, next));
+                assertClaimHeld(save, attempt, next, released);
                 releaseWorker.countDown();
+                assertTrue(closeFailed.await(5, TimeUnit.SECONDS));
+                assertClaimHeld(save, attempt, next, released);
+                releaseRetry.countDown();
                 released.get(5, TimeUnit.SECONDS);
                 PrimaryLobbyBootstrap.claim(save, next);
             } finally {
                 releaseWorker.countDown();
+                releaseRetry.countDown();
                 bootstrap.beginClose().workerFinished().get(5, TimeUnit.SECONDS);
             }
         } finally {
@@ -64,6 +75,13 @@ class PrimaryLobbyShutdownTest {
             PrimaryLobbyBootstrap.forget(save, next);
             next.worker.close();
         }
+    }
+
+    private static void assertClaimHeld(Path save, PrimaryLobbyAttempt attempt, PrimaryLobbyAttempt next,
+            CompletableFuture<Void> released) {
+        assertFalse(released.isDone());
+        assertTrue(attempt.pins.pinned("lobby", 1));
+        assertThrows(IllegalStateException.class, () -> PrimaryLobbyBootstrap.claim(save, next));
     }
 
     @Test

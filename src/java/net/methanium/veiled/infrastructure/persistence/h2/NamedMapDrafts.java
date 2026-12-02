@@ -13,16 +13,20 @@ import java.sql.Driver;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.model.MapIds;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.MapCartographyFiles;
 import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 final class NamedMapDrafts {
     private static final String TABLE = """
@@ -36,7 +40,13 @@ final class NamedMapDrafts {
         )
         """;
 
-    record Entry(String name, Revision head, MapDefinition draft) {}
+    record Entry(String name, Revision head, OpenedDraft openedDraft) {
+        MapDefinition draft() { return openedDraft == null ? null : openedDraft.definition(); }
+    }
+
+    record OpenedDraft(MapDefinition definition, CartographyReadLease cartography) implements AutoCloseable {
+        @Override public void close() { cartography.retire(); }
+    }
 
     record Draft(String json, Path archive) implements AutoCloseable {
         InputStream open() throws IOException { return archive == null ? null : Files.newInputStream(archive); }
@@ -50,25 +60,37 @@ final class NamedMapDrafts {
     }
 
     static List<Entry> entries(H2SourceDatabase db) throws SQLException {
-        return readDrafts(db, connection -> Jdbc.rows(connection, ENTRY, row -> entry(connection, row)));
+        return readDrafts(db, (connection, opened) -> Jdbc.rows(connection, ENTRY, row -> entry(connection, row, opened)));
     }
 
     static Entry entry(H2SourceDatabase db, String name) throws SQLException {
-        return readDrafts(db, connection -> Jdbc.one(connection, ENTRY + " WHERE n.name = ?", row -> entry(connection, row), name));
+        return readDrafts(db, (connection, opened) ->
+            Jdbc.one(connection, ENTRY + " WHERE n.name = ?", row -> entry(connection, row, opened), name));
     }
 
-    static MapDefinition persistedDraft(H2SourceDatabase db, String name) throws SQLException {
-        return readDrafts(db, connection -> Jdbc.one(connection, """
+    static OpenedDraft openPersistedDraft(H2SourceDatabase db, String name) throws SQLException {
+        return readDrafts(db, (connection, opened) -> Jdbc.one(connection, """
             SELECT map_id, draft_json, draft_revision, cartography FROM map_storage.named_map WHERE name = ?
-            """, row -> decode(connection, row, name), name));
+            """, row -> decode(connection, row, name, opened), name));
     }
 
-    private static <T> T readDrafts(H2SourceDatabase db, H2SourceDatabase.Task<T> reader) throws SQLException {
-        return db.read(connection -> {
-            connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
-            connection.setAutoCommit(false);
-            return reader.run(connection);
-        });
+    @FunctionalInterface
+    private interface DraftRead<T> {
+        T run(Connection connection, List<OpenedDraft> opened) throws SQLException;
+    }
+
+    private static <T> T readDrafts(H2SourceDatabase db, DraftRead<T> reader) throws SQLException {
+        var opened = new ArrayList<OpenedDraft>();
+        try {
+            return db.read(connection -> {
+                connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+                connection.setAutoCommit(false);
+                return reader.run(connection, opened);
+            });
+        } catch (SQLException | RuntimeException | Error failure) {
+            opened.forEach(OpenedDraft::close);
+            throw failure;
+        }
     }
 
     private static final String ENTRY = """
@@ -76,12 +98,13 @@ final class NamedMapDrafts {
         FROM map_storage.named_map n JOIN map_catalog m ON m.map_id = n.map_id
         """;
 
-    private static Entry entry(Connection connection, ResultSet row) throws SQLException {
+    private static Entry entry(Connection connection, ResultSet row, List<OpenedDraft> opened) throws SQLException {
         String name = row.getString("name");
-        return new Entry(name, new Revision(row.getObject("map_id", UUID.class), row.getLong("draft_ordinal")), decode(connection, row, name));
+        return new Entry(name, new Revision(row.getObject("map_id", UUID.class), row.getLong("draft_ordinal")), decode(connection, row, name, opened));
     }
 
-    private static MapDefinition decode(Connection connection, ResultSet row, String name) throws SQLException {
+    private static OpenedDraft decode(Connection connection, ResultSet row, String name, List<OpenedDraft> openedDrafts)
+            throws SQLException {
         String json = row.getString("draft_json");
         long revision = row.getLong("draft_revision");
         try (var archive = row.getBinaryStream("cartography")) {
@@ -94,11 +117,25 @@ final class NamedMapDrafts {
             if (definition.revision() != revision || (reference == null) != (archive == null) || root != null && archive != null) {
                 throw new IOException("Invalid draft identity or archive");
             }
+            CartographyReadLease cartography;
             if (root != null) {
-                return definition.withCartography(NamedDraftCartography.open(connection, row.getObject("map_id", UUID.class), root));
+                cartography = NamedDraftCartography.open(connection, row.getObject("map_id", UUID.class), root);
+            } else if (reference != null) {
+                var opened = CartographyArchive.openVerified(archive, reference);
+                cartography = CartographyReadLease.owned(opened.document(),
+                    () -> DetachedStorageDrain.releaseAfterRetrying("draft cartography " + name,
+                        CompletableFuture.completedFuture(null), opened).settled());
+            } else {
+                cartography = CartographyReadLease.resident(definition.cartography());
             }
-            return reference == null ? definition : definition.withCartography(
-                CartographyArchive.read(archive, reference));
+            try {
+                var opened = new OpenedDraft(definition.withCartography(cartography.document()), cartography);
+                openedDrafts.add(opened);
+                return opened;
+            } catch (RuntimeException | Error failure) {
+                cartography.retire();
+                throw failure;
+            }
         } catch (IOException | RuntimeException failure) {
             throw new SQLException("Invalid draft for " + name, failure);
         }
@@ -172,18 +209,6 @@ final class NamedMapDrafts {
         }));
     }
 
-    static List<Change> destinationChanges(List<Destination> previous, MapDefinition draft) {
-        var remaining = new java.util.HashMap<UUID, Destination>();
-        for (var destination : previous) remaining.put(destination.id(), destination);
-
-        var changes = new java.util.ArrayList<Change>();
-        for (var destination : LegacySourceReader.destinations(draft)) {
-            if (!destination.equals(remaining.remove(destination.id()))) changes.add(new Put(destination));
-        }
-        for (UUID removed : remaining.keySet()) changes.add(new Delete(Kind.DESTINATION, removed));
-        return changes;
-    }
-
     static void save(Connection tx, UUID source, MapDefinition draft, Draft document, InputStream archive) throws SQLException {
         lockWritable(tx, source, draft.id());
         try (var statement = Jdbc.prepare(tx, """
@@ -204,14 +229,26 @@ final class NamedMapDrafts {
 
     private record StoredDraft(String json, long revision) {}
 
+    static String checkpointIdentity(H2SourceDatabase database, UUID source, MapDefinition draft, MapDefinition previous)
+            throws SQLException {
+        return readDrafts(database, (tx, ignored) -> {
+            var stored = storedDraft(tx, source, draft.id());
+            try {
+                var metadata = storedMetadata(stored);
+                var root = metadata == null ? null : NamedDraftCartography.root(metadata);
+                return NamedDraftCartography.indexedMetadata(tx, source, draft, retainedCartography(previous, stored), root, false);
+            } catch (IOException failure) {
+                throw new SQLException("Could not fingerprint draft metadata for " + draft.id(), failure);
+            }
+        });
+    }
+
     static void checkpoint(Connection tx, UUID source, MapDefinition draft, MapDefinition previous) throws SQLException {
         lockWritable(tx, source, draft.id());
-        var stored = Jdbc.one(tx, """
-            SELECT draft_json, draft_revision FROM map_storage.named_map WHERE name = ? AND map_id = ?
-            """, row -> new StoredDraft(row.getString(1), row.getLong(2)), draft.id(), source);
+        var stored = storedDraft(tx, source, draft.id());
         if (stored == null || stored.revision() > draft.revision()) throw new SQLException("Draft metadata conflict for " + draft.id());
         try {
-            var metadata = stored.json() == null ? null : StrictJson.parse(stored.json().getBytes(StandardCharsets.UTF_8));
+            var metadata = storedMetadata(stored);
             var originalArchive = metadata == null ? null : MapCartographyFiles.reference(metadata);
             if (stored.revision() == draft.revision() && originalArchive != null) {
                 try (var original = encode(draft, originalArchive.format())) {
@@ -220,8 +257,8 @@ final class NamedMapDrafts {
                 throw new SQLException("Draft metadata conflict for " + draft.id());
             }
             var root = metadata == null ? null : NamedDraftCartography.root(metadata);
-            var retained = previous != null && previous.revision() == stored.revision() ? previous.cartography() : null;
-            String json = NamedDraftCartography.checkpoint(tx, source, draft, retained, root, stored.revision() == draft.revision());
+            String json = NamedDraftCartography.checkpoint(tx, source, draft, retainedCartography(previous, stored),
+                root, stored.revision() == draft.revision());
             if (!json.equals(stored.json()) && Jdbc.update(tx, """
                     UPDATE map_storage.named_map SET draft_json = ?, draft_revision = ?, cartography = NULL
                     WHERE name = ? AND map_id = ? AND draft_revision < ?
@@ -231,6 +268,21 @@ final class NamedMapDrafts {
         } catch (IOException failure) {
             throw new SQLException("Could not checkpoint draft cartography for " + draft.id(), failure);
         }
+    }
+
+    private static StoredDraft storedDraft(Connection tx, UUID source, String name) throws SQLException {
+        return Jdbc.one(tx, """
+            SELECT draft_json, draft_revision FROM map_storage.named_map WHERE name = ? AND map_id = ?
+            """, row -> new StoredDraft(row.getString(1), row.getLong(2)), name, source);
+    }
+
+    private static JsonObject storedMetadata(StoredDraft stored) throws IOException {
+        return stored == null || stored.json() == null ? null : StrictJson.parse(stored.json().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static net.methanium.veiled.map.cartography.model.CartographyDefinition retainedCartography(MapDefinition previous,
+            StoredDraft stored) {
+        return previous != null && stored != null && previous.revision() == stored.revision() ? previous.cartography() : null;
     }
 
     private static void lockWritable(Connection tx, UUID source, String name) throws SQLException {

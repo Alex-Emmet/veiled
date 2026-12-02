@@ -2,6 +2,8 @@ package net.methanium.veiled.game.role.attack;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
 import net.methanium.veiled.game.mechanics.death.rules.*;
+import net.methanium.veiled.game.content.role.definition.RoleInstance;
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 import net.methanium.veiled.game.knowledge.information.value.*;
@@ -78,14 +80,16 @@ class HydraSuccessionTest {
         SessionTestAccess.beginFreeDay(session, 0);
         var hydra = session.players().getFirst();
         var role = hydra.role().definition();
-        hydra.role().setCurrentDefinition(new net.methanium.veiled.game.content.role.definition.RoleDefinition(role.id(), role.text(),
+        var intercepted = new net.methanium.veiled.game.content.role.definition.RoleDefinition(role.id(), role.text(),
             role.team(), role.archetype(), role.abilityIds(), role.rosterModifier(), role.voteModifiers(),
             role.boardQualificationRules(), List.of(net.methanium.veiled.game.content.role.definition.RoleModifierBinding.aliveOnly("test_hydra_interceptor",
                 (context, request) -> request.cause() == DeathCause.EXECUTION
                     ? new net.methanium.veiled.game.mechanics.death.rules.DeathInterception.Cancelled()
                     : new net.methanium.veiled.game.mechanics.death.rules.DeathInterception.Unchanged(request))),
             role.registrationModifiers(), role.lethalImmunities(), role.scores(), role.setupHook(),
-            role.winRules(), role.winSuppressions()));
+            role.winRules(), role.winSuppressions());
+        PlayerTestAccess.setRole(hydra, new RoleInstance(hydra.role().startingDefinition(), intercepted,
+            hydra.role().apparentDefinition()));
         assertFalse(session.executePlayerRecord(hydra.id()).died());
         assertTrue(hydra.alive());
         assertTrue(session.ledger().knowledgeGrants().isEmpty());
@@ -206,11 +210,12 @@ class HydraSuccessionTest {
     @Test
     void noSuccessorLeavesHolderForLaterRevival() {
         var session = hydraSession("hydra", "chef", "slayer", "soldier");
-        SessionTestAccess.beginFreeDay(session, 0);
+        SessionTestAccess.beginLaterNight(session, 0);
         var hydra = session.players().getFirst();
         session.executePlayerRecord(hydra.id());
         assertEquals(4, session.ledger().knowledgeGrants().size());
         assertTrue(HydraRules.isActiveHolder(session, hydra.id()));
+        assertNull(session.outcome());
         session.life().revive(hydra.id());
         SessionTestAccess.beginLaterNight(session, 1);
         assertEquals(1, session.collectiveNightActions().viewsFor(hydra.id()).size());

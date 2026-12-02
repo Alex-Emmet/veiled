@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.role.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -113,9 +114,9 @@ class RavenkeeperTest {
     void connectedOwnerKeepsRequiredPromptAfterTimeout() {
         GameSession session = TestSessionFactory.create(2);
         GamePlayer owner = session.players().getFirst();
-        session.players().get(1).setRole(new RoleInstance(RoleRegistry.get("chef")));
-        owner.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
-        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
+        PlayerTestAccess.setRole(session.players().get(1), new RoleInstance(RoleRegistry.get("chef")));
+        PlayerTestAccess.setRole(owner, new RoleInstance(RoleRegistry.get("ravenkeeper")));
+        PlayerTestAccess.addAbility(owner, new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         owner.markDead();
         session.resolveEvent(new GameEvent.PlayerDied(new DeathRecord(
             owner.id(), DeathCause.NIGHT_KILL, 1, MatchPhase.NIGHT_RESOLUTION, List.of())));
@@ -131,9 +132,9 @@ class RavenkeeperTest {
         var session = TestSessionFactory.create(2);
         var owner = session.players().getFirst();
         var target = session.players().get(1);
-        owner.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
-        target.setRole(new RoleInstance(RoleRegistry.get("chef")));
-        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
+        PlayerTestAccess.setRole(owner, new RoleInstance(RoleRegistry.get("ravenkeeper")));
+        PlayerTestAccess.setRole(target, new RoleInstance(RoleRegistry.get("chef")));
+        PlayerTestAccess.addAbility(owner, new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         owner.markDead();
         return new Fixture(session, owner, target);
     }
@@ -142,10 +143,10 @@ class RavenkeeperTest {
         var session = TestSessionFactory.create(3);
         var owner = session.players().getFirst();
         var target = session.players().get(1);
-        owner.setRole(new RoleInstance(RoleRegistry.get("ravenkeeper")));
-        target.setRole(new RoleInstance(RoleRegistry.get("monk")));
-        session.players().get(2).setRole(new RoleInstance(RoleRegistry.get("chef")));
-        owner.abilities().add(new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
+        PlayerTestAccess.setRole(owner, new RoleInstance(RoleRegistry.get("ravenkeeper")));
+        PlayerTestAccess.setRole(target, new RoleInstance(RoleRegistry.get("monk")));
+        PlayerTestAccess.setRole(session.players().get(2), new RoleInstance(RoleRegistry.get("chef")));
+        PlayerTestAccess.addAbility(owner, new AbilityInstance(AbilityRegistry.get("ravenkeeper_info")));
         owner.markDead();
         target.markDead();
         return new Fixture(session, owner, target);

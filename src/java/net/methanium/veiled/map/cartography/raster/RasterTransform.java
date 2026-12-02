@@ -1,39 +1,32 @@
 package net.methanium.veiled.map.cartography.raster;
 
 import static net.methanium.veiled.map.cartography.raster.PixelTile.SIZE;
-import static net.methanium.veiled.map.cartography.validation.CartographyLimits.PAGE_DIMENSION;
-
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.BitSet;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import net.methanium.veiled.map.cartography.model.MapPageWindow;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 
 final class RasterTransform {
-    private static final int SIDE = PAGE_DIMENSION / SIZE;
+    private static final int MAX_OUTPUT_TILES = 65_536;
 
     private record Axis(int size, int offset, double scale, boolean translated) {
-        int edge(int source) {
-            long mapped = translated ? (long) source - offset : (int) Math.ceil(source * scale);
+        int edge(long source) {
+            long mapped = translated ? source - offset : (long) Math.ceil(source * scale);
             return (int) Math.clamp(mapped, 0, size);
         }
 
-        int[] sourceCells() {
-            var coordinates = new int[size];
+        int sourceCell(int cell) {
             if (translated) {
-                for (int cell = 0; cell < size; cell++) {
-                    long source = (long) cell + offset;
-                    coordinates[cell] = source >= 0 && source < PAGE_DIMENSION ? (int) source : -1;
-                }
-            } else {
-                int source = 0;
-                for (int cell = 0; cell < size; cell++) {
-                    while (source < PAGE_DIMENSION && edge(source + 1) <= cell) source++;
-                    coordinates[cell] = source < PAGE_DIMENSION ? source : -1;
-                }
+                long source = (long) cell + offset;
+                return source >= 0 && source < Integer.MAX_VALUE ? (int) source : -1;
             }
-            return coordinates;
+            int source = (int) Math.clamp((long) Math.floor(cell / scale), 0, Integer.MAX_VALUE - 1L);
+            while (source > 0 && edge(source) > cell) source--;
+            while (source < Integer.MAX_VALUE - 1 && edge((long) source + 1) <= cell) source++;
+            return edge((long) source + 1) > cell ? source : -1;
         }
     }
 
@@ -61,30 +54,32 @@ final class RasterTransform {
     }
 
     PixelLayer apply(PixelLayer source) {
-        var candidates = new BitSet(SIDE * SIDE);
+        var candidates = new TreeSet<TileAddress>();
         inspect(source, candidates);
         if (candidates.isEmpty()) return PixelLayer.empty();
 
-        int[] columns = horizontal.sourceCells();
-        int[] rows = vertical.sourceCells();
         var samples = new PixelSampler(source);
-        var transformed = new ArrayList<PixelTile>();
+        var transformed = new ArrayList<PixelTile>(candidates.size());
         int[] pixels = new int[PixelTile.CELLS];
-        for (int tile = candidates.nextSetBit(0); tile >= 0; tile = candidates.nextSetBit(tile + 1)) {
+        int[] columns = new int[SIZE];
+        for (var address : candidates) {
             checkInterrupted();
-            int tileX = tile % SIDE, tileY = tile / SIDE;
-            int left = tileX * SIZE, top = tileY * SIZE;
+            int tileX = Math.toIntExact(address.x()), tileY = Math.toIntExact(address.y());
+            int left = Math.multiplyExact(tileX, SIZE), top = Math.multiplyExact(tileY, SIZE);
+            int width = Math.min(SIZE, horizontal.size() - left);
+            int height = Math.min(SIZE, vertical.size() - top);
+            for (int x = 0; x < width; x++) columns[x] = horizontal.sourceCell(left + x);
             Arrays.fill(pixels, 0);
             boolean painted = false;
-            for (int y = top; y < Math.min(top + SIZE, rows.length); y++) {
-                int sourceY = rows[y];
+            for (int y = 0; y < height; y++) {
+                int sourceY = vertical.sourceCell(top + y);
                 if (sourceY < 0) continue;
-                int offset = (y - top) * SIZE;
-                for (int x = left; x < Math.min(left + SIZE, columns.length); x++) {
+                int offset = y * SIZE;
+                for (int x = 0; x < width; x++) {
                     int sourceX = columns[x];
                     if (sourceX < 0) continue;
                     int color = samples.sample(sourceX, sourceY);
-                    pixels[offset + x - left] = color;
+                    pixels[offset + x] = color;
                     painted |= color != 0;
                 }
             }
@@ -93,23 +88,18 @@ final class RasterTransform {
         return new PixelLayer(transformed);
     }
 
-    private PixelLayer.PaintedCells inspect(PixelLayer source, BitSet candidates) {
+    private PixelLayer.PaintedCells inspect(PixelLayer source, Set<TileAddress> candidates) {
         long before = 0;
         long after = 0;
         long spans = 0;
         for (var tile : source.tiles()) {
             checkInterrupted();
-            int sourceLeft = tile.tileX() * SIZE;
-            int sourceTop = tile.tileY() * SIZE;
-            if (candidates != null) {
-                int left = horizontal.edge(sourceLeft), right = horizontal.edge(sourceLeft + SIZE);
-                int top = vertical.edge(sourceTop), bottom = vertical.edge(sourceTop + SIZE);
-                if (left < right && top < bottom) {
-                    for (int y = top / SIZE; y <= (bottom - 1) / SIZE; y++) {
-                        candidates.set(y * SIDE + left / SIZE, y * SIDE + (right - 1) / SIZE + 1);
-                    }
-                }
-                if (!limitSpans) continue;
+            long sourceLeft = (long) tile.tileX() * SIZE;
+            long sourceTop = (long) tile.tileY() * SIZE;
+            if (candidates != null && !limitSpans) {
+                addTiles(candidates, horizontal.edge(sourceLeft), horizontal.edge(sourceLeft + SIZE),
+                    vertical.edge(sourceTop), vertical.edge(sourceTop + SIZE));
+                continue;
             }
             int[] colors = tile.decode();
             for (int row = 0; row < SIZE; row++) {
@@ -120,7 +110,7 @@ final class RasterTransform {
                     int end = column + 1;
                     while (end < SIZE && colors[row * SIZE + end] == color) end++;
                     if (color != 0) {
-                        before += end - column;
+                        before = Math.addExact(before, end - column);
                         int left = horizontal.edge(sourceLeft + column);
                         int right = horizontal.edge(sourceLeft + end);
                         if (left < right && top < bottom) {
@@ -128,7 +118,8 @@ final class RasterTransform {
                             if (limitSpans && spans > CartographyLimits.PIXEL_SPANS) {
                                 throw new IllegalArgumentException("Resized drawing exceeds the pixel span budget");
                             }
-                            after += (long) (right - left) * (bottom - top);
+                            after = Math.addExact(after, (long) (right - left) * (bottom - top));
+                            if (candidates != null) addTiles(candidates, left, right, top, bottom);
                         }
                     }
                     column = end;
@@ -136,6 +127,19 @@ final class RasterTransform {
             }
         }
         return new PixelLayer.PaintedCells(before, after);
+    }
+
+    private static void addTiles(Set<TileAddress> candidates, int left, int right, int top, int bottom) {
+        if (left >= right || top >= bottom) return;
+        int lastX = (right - 1) / SIZE, lastY = (bottom - 1) / SIZE;
+        for (int y = top / SIZE; y <= lastY; y++) {
+            checkInterrupted();
+            for (int x = left / SIZE; x <= lastX; x++) {
+                candidates.add(new TileAddress(x, y));
+                if (candidates.size() > MAX_OUTPUT_TILES)
+                    throw new IllegalArgumentException("Transformed drawing exceeds the output tile budget");
+            }
+        }
     }
 
     static void checkInterrupted() {

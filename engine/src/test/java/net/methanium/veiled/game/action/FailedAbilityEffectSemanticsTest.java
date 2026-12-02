@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.action;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.death.life.*;
 import net.methanium.veiled.game.mechanics.death.model.*;
 import net.methanium.veiled.game.mechanics.death.rules.*;
@@ -80,7 +81,7 @@ class FailedAbilityEffectSemanticsTest {
                 var dead = session.players().getLast();
                 dead.markDead();
                 var ability = new AbilityInstance(AbilityRegistry.get("imp_kill"));
-                actor.abilities().add(ability);
+                PlayerTestAccess.addAbility(actor, ability);
                 var key = new MemoryKey<>("failed_test", Integer.class);
                 actor.role().memory().set(key, 7);
                 TestSessionFactory.applyStatus(session, new StatusApplication(actor.id(), actor.id(), CoreStatuses.POISONED,
@@ -193,7 +194,7 @@ class FailedAbilityEffectSemanticsTest {
                 return true;
             });
         var ability = new AbilityInstance(definition);
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         TestSessionFactory.applyStatus(session, new StatusApplication(actor.id(), actor.id(), CoreStatuses.POISONED,
             0, new StatusLifetime.SourceDeath()));
         var result = new AbilityExecutor(session).execute(new AbilityIntent(actor.id(), ability.instanceId(), new AbilityTarget.NoTarget()), null);
@@ -211,7 +212,7 @@ class FailedAbilityEffectSemanticsTest {
             var actor = session.players().getFirst();
             var target = session.players().get(1);
             var ability = new AbilityInstance(AbilityRegistry.get("imp_kill"));
-            actor.abilities().add(ability);
+            PlayerTestAccess.addAbility(actor, ability);
             var defense = new ResolutionAccumulator();
             if (redirect) defense.redirectLethal(new LethalRedirectEffect(actor.id(), target.id(), actor.id(),
                 "imp_kill", LethalAttackScope.ANY));
@@ -236,8 +237,8 @@ class FailedAbilityEffectSemanticsTest {
                 output.transform(new RoleTransformEffect(actor.id(), actor.id(), "monk"));
                 return false;
             }));
-        actor.abilities().add(source);
-        actor.abilities().add(new AbilityInstance(net.methanium.veiled.game.fixtures.RoleAbilityTestSupport.postLethalEvent("reaction", AbilityTrigger.ON_ABILITY_RESOLVED,
+        PlayerTestAccess.addAbility(actor, source);
+        PlayerTestAccess.addAbility(actor, new AbilityInstance(net.methanium.veiled.game.fixtures.RoleAbilityTestSupport.postLethalEvent("reaction", AbilityTrigger.ON_ABILITY_RESOLVED,
             (context, intent, output) -> { calls.incrementAndGet(); return true; })));
         var result = new AbilityExecutor(session).execute(new AbilityIntent(actor.id(), source.instanceId(), new AbilityTarget.NoTarget()), null);
         session.applyAbilityResolutions(List.of(result));

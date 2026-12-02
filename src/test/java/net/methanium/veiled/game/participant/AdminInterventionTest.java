@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.participant;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.session.state.SessionTestAccess;
@@ -9,8 +10,10 @@ import net.methanium.veiled.game.fixtures.TestSessionFactory;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
+import net.methanium.veiled.game.mechanics.ability.definition.AbilityDefinition;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityNature;
 import net.methanium.veiled.game.mechanics.ability.definition.AutomaticPassPolicy;
+import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
 import net.methanium.veiled.game.content.role.transition.policy.AcquisitionDescriptor.Kind;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 
@@ -27,9 +30,125 @@ import net.methanium.veiled.game.content.role.roster.model.*;
 import net.methanium.veiled.game.content.role.roster.search.*;
 import net.methanium.veiled.game.content.role.roster.calibration.*;
 import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
+import net.methanium.veiled.game.content.core.roles.state.SelectedRoleState;
+import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.prompt.PendingAbilityPrompt;
+import net.methanium.veiled.game.mechanics.prompt.PromptRoute;
+import net.methanium.veiled.game.role.attack.HydraTestSupport;
+import net.methanium.veiled.server.match.MatchAdministrationServices;
 
 class AdminInterventionTest {
     private final AdminActor administrator = new AdminActor(null, "console");
+
+    @Test void bulkNightRecoversMissingIndividualAndCollectiveDecisionsInOrder() {
+        var session = HydraTestSupport.hydraSession("hydra", "baron", "monk", "chef", "soldier");
+        SessionTestAccess.beginLaterNight(session, 0);
+        HydraTestSupport.choose(session, 0, 3);
+        var hydra = session.players().getFirst();
+        var baron = session.players().get(1);
+        var monk = session.players().get(2);
+        var target = new AbilityTarget.PlayerListTarget(List.of(session.players().get(3).id()));
+        var services = administration(session, true);
+
+        assertEquals(AdminResult.Code.APPLIED, services.forceNightProgress(administrator).code());
+        assertEquals(MatchPhase.NIGHT_RESOLUTION, session.phase());
+        assertEquals(target, session.collectiveNightActions().viewsFor(hydra.id()).getFirst().target());
+        var facts = session.ledger().factValues(AdminDecisionAccepted.class);
+        assertEquals(List.of(monk.id(), baron.id()), facts.stream().map(fact -> fact.decision().owner()).toList());
+        assertEquals(List.of(AdminDecisionRef.NightKind.ABILITY, AdminDecisionRef.NightKind.COLLECTIVE),
+            facts.stream().map(fact -> ((AdminDecisionRef.Night) fact.decision()).kind()).toList());
+        assertTrue(facts.stream().allMatch(fact -> fact.administrator().equals(administrator)));
+        assertFalse(services.forceNightProgress(administrator).changed());
+        assertEquals(facts, session.ledger().factValues(AdminDecisionAccepted.class));
+    }
+
+    @Test void phaseSkipRecoversMissingInputWithTheSameTypedActor() {
+        var session = monkDecision().session();
+        assertTrue(administration(session, true).skipPhase(administrator).changed());
+        var facts = session.ledger().factValues(AdminDecisionAccepted.class);
+        assertEquals(1, facts.size());
+        assertEquals(administrator, facts.getFirst().administrator());
+        assertEquals(session.players().getFirst().id(), facts.getFirst().decision().owner());
+    }
+
+    @Test void bulkPromptRecoveryPreservesPolicyOrderAndSeededTargets() {
+        var legacy = pendingNightPrompts();
+        assertEquals(2, legacy.prompts().forceResolveAccordingToPolicy());
+        var actual = pendingNightPrompts();
+        assertEquals(AdminResult.Code.APPLIED, administration(actual, true).forceNightProgress(administrator).code());
+
+        assertEquals(patronSeats(legacy), patronSeats(actual));
+        var facts = actual.ledger().factValues(AdminDecisionAccepted.class);
+        assertEquals(List.of(actual.players().get(1).id(), actual.players().getFirst().id()),
+            facts.stream().map(fact -> fact.decision().owner()).toList());
+        assertTrue(facts.stream().allMatch(fact -> fact.administrator().equals(administrator)));
+        assertEquals(legacy.random().choose(List.of(1, 2, 3, 4)), actual.random().choose(List.of(1, 2, 3, 4)));
+    }
+
+    @Test void bulkPromptRecoveryLeavesNewlyOpenedInputForTheNextInvocation() {
+        var session = pendingNightPrompts();
+        var owner = session.players().getFirst();
+        var first = session.content().ability("heir_patron");
+        var dependent = new AbilityDefinition("dependent_recovery", first.nameTranslationKey(),
+            first.descriptionTranslationKey(), AbilityTrigger.ON_ABILITY_RESOLVED, first.input(), first.lifecycle(),
+            (context, intent, effects) -> true, first.availabilityRule(), first.triggerInteraction(),
+            first.promptVisibility(), first.actionVisibility(),
+            (match, actor, ability, event) -> event instanceof GameEvent.AbilityResolved resolved
+                && resolved.actor().equals(actor.id()) && resolved.abilityId().equals(first.id()), first.dysfunctionPolicy());
+        var ability = session.newAbilityInstance(owner, dependent);
+        PlayerTestAccess.addAbility(owner, ability);
+        var services = administration(session, true);
+
+        assertEquals(AdminResult.Code.PENDING, services.forceNightProgress(administrator).code());
+        assertEquals(2, session.ledger().factValues(AdminDecisionAccepted.class).size());
+        var prompts = List.copyOf(session.prompts().pending());
+        assertEquals(1, prompts.size());
+        assertEquals(ability.instanceId(), prompts.getFirst().abilityInstance());
+        assertEquals(AdminResult.Code.APPLIED, services.forceNightProgress(administrator).code());
+        assertEquals(3, session.ledger().factValues(AdminDecisionAccepted.class).size());
+    }
+
+    private static GameSession pendingNightPrompts() {
+        var session = TestSessionFactory.createConfiguredRoles("heir", "chef", "soldier", "imp");
+        SessionTestAccess.beginLaterNight(session, 0);
+        session.forceCloseNightSelection();
+        var prompts = new java.util.ArrayList<PendingAbilityPrompt>();
+        for (int seat : List.of(1, 0)) {
+            var owner = session.players().get(seat);
+            var definition = session.content().ability("heir_patron");
+            var ability = session.newAbilityInstance(owner, definition);
+            PlayerTestAccess.addAbility(owner, ability);
+            prompts.add(new PendingAbilityPrompt(UUID.randomUUID(), owner.id(), ability.instanceId(),
+                new GameEvent.GameStarted(), definition.targetSpec(), definition.promptVisibility(), Long.MAX_VALUE,
+                owner.roleGeneration(), PromptRoute.TRIGGER_NOW));
+        }
+        session.prompts().openBatch(prompts);
+        return session;
+    }
+
+    private static List<Integer> patronSeats(GameSession session) {
+        return session.ledger().factValues(SelectedRoleState.Patron.class).stream()
+            .map(fact -> session.player(fact.patron()).seatIndex()).toList();
+    }
+
+    @Test void bulkNightRejectsPausedFrozenUnhealthyAndWrongPhaseCalls() {
+        var freeDay = longFreeDaySession();
+        assertEquals(AdminResult.Code.UNAVAILABLE, administration(freeDay, true).forceNightProgress(administrator).code());
+        assertTrue(freeDay.setPaused(true, 5, administrator).changed());
+        assertEquals(AdminResult.Code.LOCKED, administration(freeDay, true).forceNightProgress(administrator).code());
+
+        var session = monkDecision().session();
+        assertEquals(AdminResult.Code.FAILED, administration(session, false).forceNightProgress(administrator).code());
+        NightAdmissionTestAccess.freeze(session);
+        assertEquals(AdminResult.Code.LOCKED, administration(session, true).forceNightProgress(administrator).code());
+        assertTrue(session.ledger().factValues(AdminDecisionAccepted.class).isEmpty());
+    }
+
+    private static MatchAdministrationServices administration(GameSession session, boolean healthy) {
+        return new MatchAdministrationServices(null, () -> session, () -> session, ignored -> healthy,
+            () -> false, session.host()::requireOwnerThread, null, ignored -> true);
+    }
 
     @Test void answeredNightInputDoesNotParseOrPublishAgain() {
         var fixture = monkDecision();
@@ -52,7 +171,7 @@ class AdminInterventionTest {
     @Test void tokenCannotFollowAnAbilityIntoAnotherNight() {
         var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
         var player = session.players().getFirst();
-        player.abilities().add(new AbilityInstance(session.content().ability("monk_protect")));
+        PlayerTestAccess.addAbility(player, new AbilityInstance(session.content().ability("monk_protect")));
         SessionTestAccess.beginLaterNight(session, 0);
         var token = session.adminDecisions().pending(player.id()).getFirst().token();
         SessionTestAccess.beginLaterNight(session, 0);
@@ -65,7 +184,7 @@ class AdminInterventionTest {
         var player = session.players().getFirst();
         var ability = new AbilityInstance(session.content().ability("po_kill"));
         assertEquals(AutomaticPassPolicy.DISABLED, ability.definition().automaticPassPolicy());
-        player.abilities().add(ability);
+        PlayerTestAccess.addAbility(player, ability);
         SessionTestAccess.beginLaterNight(session, 0);
         var token = session.adminDecisions().pending(player.id()).getFirst().token();
         session.selectAbility(player.id(), ability.instanceId(), new AbilityTarget.PlayerListTarget(List.of()));
@@ -105,7 +224,7 @@ class AdminInterventionTest {
         var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
         var player = session.players().getFirst();
         var ability = new AbilityInstance(session.content().ability("monk_protect"));
-        player.abilities().add(ability);
+        PlayerTestAccess.addAbility(player, ability);
         SessionTestAccess.beginLaterNight(session, 0);
         return new MonkDecision(session, ability);
     }
@@ -200,7 +319,7 @@ class AdminInterventionTest {
         var player = session.players().getFirst();
         var service = new RoleAcquisitionService(session);
         var plan = service.prepare(player.id(), session.content().role("soldier"), TeamPolicy.ROLE_DEFAULT);
-        player.nextRoleGeneration();
+        PlayerTestAccess.nextRoleGeneration(player);
         assertFalse(service.current(plan));
         assertThrows(IllegalStateException.class, () -> service.commit(plan));
         assertEquals("monk", player.role().definition().id());

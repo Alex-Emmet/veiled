@@ -24,7 +24,7 @@ class CartographyEditClientTest {
     private MapEditorView view(UUID session, long revision, boolean configured) {
         return new MapEditorView(session, revision, revision, "map", "Map", "level", null, null, null,
             List.of(), List.of(), List.of(), null, true, false, false, Map.of(), List.of(), false, "",
-            new CartographyEditorSummary(configured, "base", List.of(), revision), net.methanium.veiled.map.model.MapKind.MATCH,
+            new CartographyEditorSummary(configured, "base", 0, revision), net.methanium.veiled.map.model.MapKind.MATCH,
             net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
             net.methanium.veiled.map.authoring.diagnostic.EditorValidationEvidence.EMPTY, null,
             net.methanium.veiled.network.view.cartography.PathSourceRef.EMPTY);

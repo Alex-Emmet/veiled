@@ -24,6 +24,11 @@ public abstract class EditorLevelTickMixin implements FrozenChunkRetirement.Enti
 
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void veiled$freezeSnapshot(BooleanSupplier hasTimeLeft, CallbackInfo ci) {
-        if (EditorWorldMutationTracker.protectedForSave((ServerLevel) (Object) this)) ci.cancel();
+        var level = (ServerLevel) (Object) this;
+        if (EditorWorldMutationTracker.protectedForSave(level)) {
+            ci.cancel();
+            return;
+        }
+        EditorWorldMutationTracker.contentChanged(level);
     }
 }

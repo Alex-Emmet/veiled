@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.action;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.game.mechanics.death.life.*;
@@ -217,9 +218,9 @@ class NightResolverTest {
     @Test
     void terminalCheckWaitsUntilMechanicalStepsFinish() {
         GameSession session = session();
-        session.players().get(0).setRole(new RoleInstance(badRole()));
-        session.players().get(1).setRole(new RoleInstance(goodRole()));
-        session.players().get(2).setRole(new RoleInstance(goodRole()));
+        PlayerTestAccess.setRole(session.players().get(0), new RoleInstance(badRole()));
+        PlayerTestAccess.setRole(session.players().get(1), new RoleInstance(goodRole()));
+        PlayerTestAccess.setRole(session.players().get(2), new RoleInstance(goodRole()));
 
         NightResolver resolver = new NightResolver(
             session, new AbilityExecutor(session), new EffectResolver(session));
@@ -270,7 +271,7 @@ class NightResolverTest {
         GameSession session = TestSessionFactory.create(MatchId.create(), config, rosterConfiguration, ids, map, roster);
         for (int index = 0; index < session.players().size(); index++) {
             var player = session.players().get(index);
-            player.setRole(new RoleInstance(new RoleDefinition(
+            PlayerTestAccess.setRole(player, new RoleInstance(new RoleDefinition(
                 "neutral_" + player.id(), "", "", index == 0 ? Team.BAD : Team.GOOD,
                 index == 0 ? RoleArchetype.INSTIGATOR : RoleArchetype.VILLAGER, List.of(),
                 RosterModifiers.NONE, List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE,

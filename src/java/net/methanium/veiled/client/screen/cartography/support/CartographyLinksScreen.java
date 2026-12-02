@@ -73,7 +73,7 @@ public final class CartographyLinksScreen extends Screen {
         if (links == null) return;
         offset = links.offset();
         maximumOffset = Math.max(0, links.total() - visible);
-        for (int row = 0; row < links.rows().size(); row++) addLink(book, links.rows().get(row), row);
+        for (int row = 0; row < links.rows().size(); row++) addLink(links.rows().get(row), row);
     }
 
     private void buildGraph(CartographyDefinition book) {
@@ -105,13 +105,9 @@ public final class CartographyLinksScreen extends Screen {
         }
     }
 
-    private void addLink(CartographyDefinition book, LinkRow entry, int row) {
-        var source = book.page(entry.sourcePageId());
-        var target = book.page(entry.targetPageId());
-        if (source == null) return;
-
-        String text = Component.translatable("screen.veiled.cartography.link_detail", source.displayName(), entry.label(),
-            target == null ? "?" : target.displayName(), "%.1f".formatted(entry.focus().x()), "%.1f".formatted(entry.focus().y()),
+    private void addLink(LinkRow entry, int row) {
+        String text = Component.translatable("screen.veiled.cartography.link_detail", entry.sourceName(), entry.label(),
+            entry.targetName(), "%.1f".formatted(entry.focus().x()), "%.1f".formatted(entry.focus().y()),
             entry.priority(), Component.translatable(entry.reciprocal()
                 ? "screen.veiled.cartography.return_link" : "screen.veiled.cartography.one_way")).getString();
         var label = Component.literal(font.plainSubstrByWidth(text, width - 32));

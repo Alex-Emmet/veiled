@@ -26,7 +26,6 @@ import net.methanium.veiled.client.boundary.BoundaryRenderer;
 import net.methanium.veiled.client.photography.CapturePurpose;
 import net.methanium.veiled.client.presentation.GuidanceAppearance;
 import net.methanium.veiled.config.model.BoundaryPresentationSettings;
-import net.methanium.veiled.config.persistence.ConfigStore;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.minecraft.client.Minecraft;
@@ -61,7 +60,6 @@ public final class NavigationSurfaceRenderer {
         new RouteSurface.Vertex(new Vec3(1, 0, -RouteSurface.HALF_WIDTH), 1, 1));
     private static final int[] CONNECTOR_INDICES = {0, 1, 2, 1, 3, 2};
     private static final NavigationSurfaceCache cache = new NavigationSurfaceCache();
-    private static final double visibility = ConfigStore.loadNavigationSettings().visibilityDistance();
     private static long resources;
     private static long uploadedBytes;
     private static int pendingRetirement;
@@ -78,7 +76,7 @@ public final class NavigationSurfaceRenderer {
 
     private record Frame(long resources, NavigationSurfaceCache.Key key, RouteSurface.Mesh mesh,
                          boolean omitsGuidance, BoundaryPresentationSettings appearance, float phase,
-                         Vec3 camera, Vec3 player, List<Draw> draws) {}
+                         Vec3 camera, Vec3 player, double visibility, List<Draw> draws) {}
 
     private record Draw(Vec3 origin, double distanceBase, double start, double end, double cameraDistanceSquared,
                         int firstIndex, int indexCount, Vec3 connectorDelta, RouteSurface.Orientation orientation,
@@ -86,12 +84,12 @@ public final class NavigationSurfaceRenderer {
 
     private record DrawInfo(Vector4f tint, float repeats, float phase, float contrast,
                             Vector3f player, float start, float end, Vec3 connectorDelta,
-                            RouteSurface.Orientation orientation) implements DynamicGpuDataStorage.DynamicGpuData {
+                            RouteSurface.Orientation orientation, float visibility) implements DynamicGpuDataStorage.DynamicGpuData {
         @Override
         public void write(ByteBuffer bytes) {
             var tangent = orientation == null ? Vec3.ZERO : orientation.tangent();
             Std140Builder.intoBuffer(bytes).putVec4(tint)
-                .putVec4(repeats, phase, contrast, (float) visibility)
+                .putVec4(repeats, phase, contrast, visibility)
                 .putVec4(player.x, player.y, player.z, start)
                 .putVec4(end, (float) connectorDelta.x, (float) connectorDelta.y, (float) connectorDelta.z)
                 .putVec4((float) tangent.x, (float) tangent.y, (float) tangent.z, 0);
@@ -149,6 +147,7 @@ public final class NavigationSurfaceRenderer {
             @Override
             public void onResourceManagerReload(ResourceManager manager) {
                 Minecraft.getInstance().execute(() -> {
+                    NavigationGraphReceiver.reloadSettings();
                     resources++;
                     releaseMeshes();
                 });
@@ -207,6 +206,7 @@ public final class NavigationSurfaceRenderer {
         var mesh = selection == null ? null : selection.mesh();
         var key = selection == null ? desired : selection.key();
         var settings = GuidanceAppearance.SETTINGS;
+        double visibility = NavigationGraphReceiver.settings().visibilityDistance();
         var draws = new ArrayList<Draw>();
         routeStatus = routeArrived ? "arrived" : key == null ? "no valid route" : "pending mesh";
 
@@ -223,7 +223,7 @@ public final class NavigationSurfaceRenderer {
                 } else if (connector != null && connector.from().equals(body)) {
                     double joinDistance = mesh.distance(segment, connector.fraction());
                     if (joinDistance <= selection.coverageEnd()) {
-                        double length = drawConnector(connector, camera, joinDistance, draws);
+                        double length = drawConnector(connector, camera, joinDistance, visibility, draws);
                         progress = joinDistance;
                         limit = Math.min(progress + visibility - length, selection.coverageEnd());
                     }
@@ -257,7 +257,7 @@ public final class NavigationSurfaceRenderer {
         draws.sort(Comparator.comparingDouble(Draw::cameraDistanceSquared).reversed());
         float seconds = (Util.getMillis() % 3_600_000L) / 1000f;
         return new Frame(resources, key, mesh, purpose.omitsGuidance(), settings, GuidanceAppearance.phase(settings, seconds), camera.pos, body,
-            List.copyOf(draws));
+            visibility, List.copyOf(draws));
     }
 
     private static double distanceSquared(AABB bounds, Vec3 point) {
@@ -268,7 +268,7 @@ public final class NavigationSurfaceRenderer {
     }
 
     private static double drawConnector(NavigationPathRenderer.Connector connector, CameraRenderState camera,
-            double joinDistance, List<Draw> draws) {
+            double joinDistance, double visibility, List<Draw> draws) {
         double length = 0;
         var from = connector.from();
         for (var to : connector.passage()) {
@@ -372,7 +372,7 @@ public final class NavigationSurfaceRenderer {
             float phase = draw.elevationCue ? 0 : (float) ((draw.distanceBase % TILE_LENGTH) / TILE_LENGTH) - frame.phase;
             var info = new DrawInfo(color, (float) (unit / TILE_LENGTH), phase,
                 (float) appearance.contrast(), new Vector3f((float) relativePlayer.x, (float) relativePlayer.y, (float) relativePlayer.z),
-                (float) draw.start, (float) draw.end, draw.connectorDelta, draw.orientation);
+                (float) draw.start, (float) draw.end, draw.connectorDelta, draw.orientation, (float) frame.visibility);
             next.add(new PreparedDraw(buffers, transform, uniforms.writeData(info), draw.firstIndex, draw.indexCount));
         }
         prepared = List.copyOf(next);

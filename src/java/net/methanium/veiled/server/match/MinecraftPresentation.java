@@ -50,10 +50,12 @@ public final class MinecraftPresentation implements MatchPresentation {
     private final GameSession session;
     private MatchEndPlan matchEndPlan;
     private FinalHistorySnapshot finalHistory;
+    private boolean historyAccepted;
     private FinalMatchProjection projection;
     private CompletableFuture<FinalMatchProjection.Compact> compactPreparation;
     private long projectionGeneration;
     private long preparationDeadline;
+    private boolean livePreparationStarted;
     private final MinecraftServer server;
     private final MinecraftMatchHost minecraft;
     private final VoicePolicyService voice;
@@ -73,25 +75,29 @@ public final class MinecraftPresentation implements MatchPresentation {
     }
     @Override
     public void sealHistory(FinalHistorySnapshot history) {
-        if (finalHistory != null) {
-            if (finalHistory != history) throw new IllegalStateException("Match history is already frozen");
-            return;
-        }
+        if (finalHistory != null && finalHistory != history)
+            throw new IllegalStateException("Match history is already frozen");
+        if (historyAccepted) return;
+
         var manager = ServerRuntime.find(server);
-        UUID room = manager == null
-            ? new UUID(0, 0) : manager.roomEpoch();
-        var result = history.result();
-        var identity = new FinalMatchProjection.Identity(room, result.matchId(), result.throughFactId(),
-            result.outcomeFactId(), ++projectionGeneration);
-        projection = new FinalMatchProjection(identity, history, session.content());
-        finalHistory = history;
-        compactPreparation = manager == null
-            ? CompletableFuture.failedFuture(new IllegalStateException("Match output owner is unavailable"))
-            : manager.recaps().prepareCompact(projection);
-        if (manager != null) manager.recaps().capture(session, false);
+        if (finalHistory == null) {
+            UUID room = manager == null ? new UUID(0, 0) : manager.roomEpoch();
+            var result = history.result();
+            var identity = new FinalMatchProjection.Identity(room, result.matchId(), result.throughFactId(),
+                result.outcomeFactId(), ++projectionGeneration);
+            projection = new FinalMatchProjection(identity, history, session.content());
+            finalHistory = history;
+        }
+        if (compactPreparation == null) {
+            compactPreparation = manager == null
+                ? CompletableFuture.failedFuture(new IllegalStateException("Match output owner is unavailable"))
+                : manager.recaps().prepareCompact(projection);
+        }
+        if (manager != null) manager.recaps().captureFrozen(session, projection);
+        historyAccepted = true;
     }
 
-    @Override public boolean historySealed() { return finalHistory != null; }
+    @Override public boolean historySealed() { return historyAccepted; }
     public FinalMatchProjection projection() { return projection; }
 
     @Override
@@ -107,12 +113,16 @@ public final class MinecraftPresentation implements MatchPresentation {
 
     @Override
     public void startMatchEndPreparation(FinalHistorySnapshot history) {
-        if (finalHistory != history) throw new IllegalArgumentException("Live result requires frozen history");
+        if (!historyAccepted || finalHistory != history)
+            throw new IllegalArgumentException("Live result requires accepted frozen history");
+        if (livePreparationStarted) return;
         preparationDeadline = System.nanoTime() + RESULT_PREPARATION_NANOS;
+        livePreparationStarted = true;
     }
 
     @Override
     public MatchEndPreparation pollMatchEndPreparation() {
+        if (!livePreparationStarted) throw new IllegalStateException("Live result preparation has not started");
         var compact = projection.compact();
         if (compact == null && System.nanoTime() - preparationDeadline < 0
                 && !compactPreparation.isCompletedExceptionally()) return new MatchEndPreparation.Pending();

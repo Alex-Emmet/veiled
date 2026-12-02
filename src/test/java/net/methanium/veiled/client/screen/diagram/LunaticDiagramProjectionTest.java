@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen.diagram;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import net.methanium.veiled.client.screen.*;
@@ -26,7 +27,7 @@ class LunaticDiagramProjectionTest {
         session.selectedRoles().presentLunatic(session.players().get(0), "imp");
         session.selectedRoles().presentLunatic(session.players().get(2), "imp");
         var observer = session.players().get(1);
-        observer.abilities().add(session.newAbilityInstance(observer, session.content().ability("imp_kill")));
+        PlayerTestAccess.addAbility(observer, session.newAbilityInstance(observer, session.content().ability("imp_kill")));
         SessionTestAccess.beginLunaticNight(session);
         return session;
     }

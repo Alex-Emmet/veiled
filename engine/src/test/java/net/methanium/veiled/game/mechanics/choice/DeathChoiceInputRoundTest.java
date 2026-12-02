@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.mechanics.choice;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import static net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -161,8 +162,8 @@ final class DeathChoiceInputRoundTest {
                         }
                     };
                 };
-                ravenkeeper.abilities().remove(original);
-                ravenkeeper.abilities().add(session.newAbilityInstance(ravenkeeper, new AbilityDefinition(
+                PlayerTestAccess.removeAbility(ravenkeeper, original);
+                PlayerTestAccess.addAbility(ravenkeeper, session.newAbilityInstance(ravenkeeper, new AbilityDefinition(
                     base.id(), base.nameTranslationKey(), base.descriptionTranslationKey(), base.trigger(), base.input(),
                     base.lifecycle(), delayed, base.availabilityRule(), base.triggerInteraction(), base.promptVisibility(),
                     base.actionVisibility(), base.eventRule(), base.dysfunctionPolicy(), base.concepts())));

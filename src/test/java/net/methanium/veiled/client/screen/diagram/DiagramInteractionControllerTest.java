@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen.diagram;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.action.NightAdmissionTestAccess;
 
 import static net.methanium.veiled.client.screen.inventory.ActionTestAccess.*;
@@ -212,7 +213,7 @@ final class DiagramInteractionControllerTest {
         var actor = session.players().getFirst();
         var target = session.players().get(1);
         var ability = session.newAbilityInstance(actor, net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry.get("assassin_kill"));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var controller = new DiagramInteractionController(new ClientActionSink() {
             private UUID internal(UUID id) { return net.methanium.veiled.network.receiver.gameplay.ClientActionHandles.forSession(session).require(session, actor.id(), session.round(), id); }
             @Override public void selectAbility(UUID id, AbilityTarget selected) { session.actions().select(actor.id(), internal(id), selected); }

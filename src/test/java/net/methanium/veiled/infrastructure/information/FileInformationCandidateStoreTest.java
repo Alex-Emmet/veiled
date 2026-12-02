@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.information;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.math.BigInteger;
@@ -277,7 +278,7 @@ class FileInformationCandidateStoreTest {
         for (var original : fixture.players()) {
             var player = new GamePlayer(original.id(), fixture.config().deadYesVoteLimit());
             player.setSeatIndex(original.seatIndex());
-            player.setRole(new RoleInstance(original.role().definition()));
+            PlayerTestAccess.setRole(player, new RoleInstance(original.role().definition()));
             players.put(player.id(), player);
         }
         var host = new EngineTestHost() {

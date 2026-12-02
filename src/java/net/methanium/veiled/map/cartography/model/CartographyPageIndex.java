@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.function.ToIntFunction;
 
 final class CartographyPageIndex extends CartographyPages {
     private final Object regionLock = new Object();
@@ -15,7 +16,7 @@ final class CartographyPageIndex extends CartographyPages {
         super(pages);
     }
 
-    CartographyPageIndex(CartographyPageSection section, Map<String, Integer> ordinals) {
+    CartographyPageIndex(CartographyPageSection section, ToIntFunction<String> ordinals) {
         super(section, ordinals);
     }
 

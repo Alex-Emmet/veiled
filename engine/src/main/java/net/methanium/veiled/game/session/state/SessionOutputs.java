@@ -7,6 +7,8 @@ final class SessionOutputs {
     private final GameSession session;
     private final net.methanium.veiled.game.session.ending.MatchEndState matchEnd = new net.methanium.veiled.game.session.ending.MatchEndState();
     private boolean narrativeDetached;
+    private boolean narrativePrepared;
+    private boolean presentationAccepted;
     private DetachedHistoryWork preparedNarrative;
     private FinalHistorySnapshot finalHistory;
 
@@ -22,36 +24,44 @@ final class SessionOutputs {
 
     net.methanium.veiled.game.session.ending.MatchEndState matchEnd() { return matchEnd; }
 
-    boolean historySealed() { return finalHistory != null; }
+    boolean historySealed() { return presentationAccepted; }
+
+    boolean handoffPrepared() {
+        return presentationAccepted && (narrativePrepared || !narrativePending());
+    }
 
     void sealRecapHistory() {
-        if (historySealed()) { prepareNarrative(); return; }
         if (session.phase() != MatchPhase.GAME_END) throw new IllegalStateException("Cannot seal recap before match end");
-        if (!session.actionExecutions().terminalPrepared() || !session.resolution().terminalCleanupSettled())
-            throw new IllegalStateException("Action finalisation is pending");
-        if (session.outcome() != null && !session.resolution().stable())
-            throw new IllegalStateException("Recap requested before stable finalisation");
-        finalHistory = captureHistory();
-        session.presentation().sealHistory(finalHistory);
+        if (finalHistory == null) {
+            if (!session.actionExecutions().terminalPrepared() || !session.resolution().terminalCleanupSettled())
+                throw new IllegalStateException("Action finalisation is pending");
+            if (session.outcome() != null && !session.resolution().stable())
+                throw new IllegalStateException("Recap requested before stable finalisation");
+            finalHistory = captureHistory();
+        }
+        if (!presentationAccepted) {
+            session.presentation().sealHistory(finalHistory);
+            presentationAccepted = true;
+        }
         prepareNarrative();
     }
 
     boolean narrativePending() {
-        return (session.outcome() != null || historySealed()) && !narrativeDetached
+        return presentationAccepted && !narrativeDetached
             && session.presentation().finalHistoryAvailable();
     }
 
     DetachedHistoryWork detachNarrativeWrite() {
         if (!narrativePending()) return null;
-        if (preparedNarrative == null) session.sealRecapHistory();
-        if (preparedNarrative == null) return null;
+        prepareNarrative();
         narrativeDetached = true;
         return preparedNarrative;
     }
 
-    void prepareNarrative() {
-        if (!narrativePending() || preparedNarrative != null) return;
+    private void prepareNarrative() {
+        if (!narrativePending() || narrativePrepared) return;
         preparedNarrative = session.presentation().prepareFinalHistory();
+        narrativePrepared = true;
     }
 
 }

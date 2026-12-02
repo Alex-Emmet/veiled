@@ -39,7 +39,7 @@ public final class NavigationBytes implements AutoCloseable {
         }
     }
 
-    static NavigationBytes read(FileChannel file, NavigationAccounting accounting, Runnable checkpoint) throws IOException {
+    public static NavigationBytes read(FileChannel file, NavigationAccounting accounting, Runnable checkpoint) throws IOException {
         checkpoint.run();
         long length = file.size();
         if (length > NavigationArtifactCodec.MAX_BYTES)

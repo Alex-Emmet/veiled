@@ -27,7 +27,7 @@ public final class MapDeletionRecovery {
             return java.util.List.copyOf(invalidated);
         }
         MapSaveTransactionStore.LoadReport saveJournal;
-        try { saveJournal = saveTransactions.loadReport(); }
+        try { saveJournal = saveTransactions.loadIdentities(); }
         catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error(
                 "Map deletion cleanup is blocked because the save journal cannot be inspected; tombstones were retained",

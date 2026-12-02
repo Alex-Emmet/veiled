@@ -1,6 +1,7 @@
 package net.methanium.veiled.map.authoring;
 
 import net.methanium.veiled.map.model.MapIds;
+import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
 import net.methanium.veiled.server.runtime.*;
 
@@ -8,6 +9,7 @@ import net.methanium.veiled.map.authoring.capture.CartographyBlockColorSampler;
 import net.methanium.veiled.map.authoring.capture.CartographyTerrainPainter;
 import net.methanium.veiled.map.authoring.target.EditorTarget;
 import net.methanium.veiled.map.cartography.validation.CartographyValidator;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.PlayArea;
@@ -22,6 +24,7 @@ import net.methanium.veiled.map.validation.ValidationReport;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -37,6 +40,7 @@ public final class MapEditorService {
     public synchronized void editPanorama(ServerPlayer actor, UUID attachment, long revision, boolean remove, float yaw) { panoramaCommands.editPanorama(actor, attachment, revision, remove, yaw); }
     private final Map<UUID, MapEditorSession> sessions = new HashMap<>();
     private final Map<String, MapEditorWorkspace> workspaces = new HashMap<>();
+    private final java.util.List<CompletableFuture<Void>> cartographyRetirements = new java.util.ArrayList<>();
     private final Map<UUID, net.methanium.veiled.map.validation.ValidationReport> publishedValidation = new HashMap<>();
     private final Map<UUID, Long> publishedWorldRevisions = new HashMap<>();
     private final MapEditorGeometryCommands geometry;
@@ -109,7 +113,8 @@ public final class MapEditorService {
 
     public synchronized MapDraft createMap(ServerPlayer admin, MapDraft draft) {
         requireCanCreate(admin, draft.id());
-        attach(admin, newWorkspace(draft, 0L, false, editorWorlds.require(admin.getUUID())));
+        attach(admin, newWorkspace(draft, 0L, false, editorWorlds.require(admin.getUUID()),
+            CartographyReadLease.retainDocument(draft.cartography())));
         notifyOpened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
@@ -143,7 +148,7 @@ public final class MapEditorService {
         MapDraft draft = MapDraft.from(map);
         var level = editorWorlds.require(admin.getUUID()).level();
         draft.setVerticalBounds(draft.verticalBounds().clampedTo(level.getMinY(), level.getMaxY()));
-        attach(admin, newWorkspace(draft, map.revision(), true, editorWorlds.require(admin.getUUID())));
+        attach(admin, newWorkspace(draft, map.revision(), true, editorWorlds.require(admin.getUUID()), maps.retainCartography(map)));
         notifyOpened(admin.getUUID(), status(admin.getUUID()));
         return draft;
     }
@@ -271,39 +276,15 @@ public final class MapEditorService {
         return current;
     }
 
-    public synchronized java.util.concurrent.CompletableFuture<Long> transformCartography(ServerPlayer admin, UUID sessionId,
-            long observedRevision, MapEditorAction action, net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor worker) {
-        var current = requireActionSession(admin, sessionId, observedRevision);
-        current.workspace().requireEditable();
-        editorWorlds.requireCurrent(admin);
-        var document = current.document();
-        var input = document.captureCartography();
-        var server = admin.level().getServer();
-        var author = admin.getName().getString();
-        var work = worker.submit(() -> MapEditorCartographyCommands.transform(input, action));
-        if (!work.admitted()) throw VeiledOperationException.translated("screen.veiled.cartography.worker_busy");
-        return work.completion().thenApplyAsync(change -> finishCartographyTransform(admin, current, input, change, author), server);
+    public record CartographyCommit(long revision, Runnable deliverView) {}
+
+    public synchronized CompletableFuture<CartographyCommit> transformCartography(ServerPlayer admin, UUID sessionId,
+            long observedRevision, MapEditorAction action, WorldIoExecutor worker) {
+        return cartography.submit(admin, requireActionSession(admin, sessionId, observedRevision), action, worker);
     }
 
-    private synchronized long finishCartographyTransform(ServerPlayer admin, MapEditorSession session,
-            MapEditorDocument.CartographyInput input, MapEditorDocument.CartographyChange change, String author) {
-        var server = admin.level().getServer();
-        var document = session.document();
-        if (server.getPlayerList().getPlayer(admin.getUUID()) != admin || sessions.get(admin.getUUID()) != session
-                || !VeiledPermissions.canAdminister(admin.createCommandSourceStack()) || !document.owns(input)) {
-            throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
-        }
-        editorWorlds.requireCurrent(admin);
-        session.workspace().requireEditable();
-        if (change != null) {
-            document.commitCartography(input, change, author);
-            try {
-                publishWorkspaceChanged(session.workspace());
-            } catch (RuntimeException failure) {
-                net.methanium.veiled.Veiled.LOGGER.error("Could not publish committed cartography edit for map {}", session.workspace().mapId(), failure);
-            }
-        }
-        return document.draftRevision();
+    boolean ownsSession(MapEditorSession session) {
+        return sessions.get(session.administrator()) == session;
     }
 
     public synchronized void applyAction(ServerPlayer admin, UUID sessionId,
@@ -423,7 +404,7 @@ public final class MapEditorService {
 
     public synchronized MapEditorWorkspace reserveWorkspace(MapDefinition definition) {
         if (workspaces.containsKey(definition.id())) throw new IllegalStateException("Workspace already exists");
-        var workspace = new MapEditorWorkspace(UUID.randomUUID(), new MapEditorDocument(MapDraft.from(definition), definition.revision(), true));
+        var workspace = new MapEditorWorkspace(UUID.randomUUID(), new MapEditorDocument(MapDraft.from(definition), definition.revision(), true, maps.retainCartography(definition)));
         workspaces.put(definition.id(), workspace);
         return workspace;
     }
@@ -433,17 +414,30 @@ public final class MapEditorService {
             throw new IllegalStateException("Workspace still in use");
         if (workspaces.remove(workspace.mapId(), workspace)) {
             workspace.document().discardHistory();
+            var retired = workspace.document().retireCartographyBacking();
+            cartographyRetirements.removeIf(known -> known.isDone() && !known.isCompletedExceptionally());
+            if (!retired.isDone() || retired.isCompletedExceptionally()) cartographyRetirements.add(retired);
             validationProjection.forgetWorkspace(workspace.id());
             workspace.clearPathPreview();
         }
+    }
+
+    public synchronized CompletableFuture<Void> drainCartography() {
+        for (var workspace : java.util.List.copyOf(workspaces.values())) {
+            if (workspace.participants().isEmpty() && workspace.state() != MapEditorWorkspace.State.SAVING)
+                forgetIdleWorkspace(workspace);
+        }
+        cartographyRetirements.removeIf(known -> known.isDone() && !known.isCompletedExceptionally());
+        return CompletableFuture.allOf(cartographyRetirements.toArray(CompletableFuture[]::new));
     }
 
     public synchronized MapEditorWorkspace workspace(UUID id) {
         return workspaces.values().stream().filter(workspace -> workspace.id().equals(id)).findFirst().orElseThrow();
     }
 
-    private MapEditorWorkspace newWorkspace(MapDraft draft, long revision, boolean persisted, RuntimeMap runtime) {
-        var workspace = new MapEditorWorkspace(editorWorlds.workspaceId(runtime), new MapEditorDocument(draft, revision, persisted));
+    private MapEditorWorkspace newWorkspace(MapDraft draft, long revision, boolean persisted, RuntimeMap runtime,
+            CartographyReadLease backing) {
+        var workspace = new MapEditorWorkspace(editorWorlds.workspaceId(runtime), new MapEditorDocument(draft, revision, persisted, backing));
         workspace.ready(runtime);
         workspaces.put(draft.id(), workspace);
         return workspace;
@@ -458,6 +452,7 @@ public final class MapEditorService {
         worldBrush.clear(session.administrator());
         cartography.clearCorner(session.administrator());
         var workspace = session.workspace();
+        cartography.cancel(session);
         workspace.detach(session.administrator());
         if (workspace.participants().isEmpty() && workspace.state() != MapEditorWorkspace.State.SAVING
                 && (workspace.progress() == null || workspace.progress().finalization()

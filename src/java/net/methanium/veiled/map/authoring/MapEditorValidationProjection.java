@@ -62,6 +62,7 @@ final class MapEditorValidationProjection {
         if (previous != null && previous.draftRevision() == draftRevision
                 && previous.runtime() == runtime && previous.worldRevision() == worldRevision
                 && previous.cartography() == cartography
+                && previous.definition().cartography() == definition.cartography()
                 && previous.definition().equals(definition) && previous.compilationIssues().equals(compilation)
                 && java.util.Objects.equals(previous.compilationState(), compilationState)
                 && tick - previous.checkedTick() < 200) return previous;

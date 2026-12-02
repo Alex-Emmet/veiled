@@ -5,6 +5,7 @@ import net.methanium.veiled.map.model.MapIds;
 import net.methanium.veiled.server.runtime.*;
 
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.server.lobby.codec.LobbyMapReader;
@@ -36,7 +37,13 @@ public final class MapStore {
         public boolean hasParsedDefinition() { return parsed != null; }
     }
     public record LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy,
-            List<MapDefinition> drafts, List<MapLoadProblem> problems) {}
+            List<MapDefinition> drafts, List<MapLoadProblem> problems,
+            java.util.Map<MapDefinition, CartographyReadLease> draftBackings) {
+        public LoadedMaps(List<MapDefinition> current, List<MapDefinition> legacy,
+                List<MapDefinition> drafts, List<MapLoadProblem> problems) {
+            this(current, legacy, drafts, problems, java.util.Map.of());
+        }
+    }
     public record PersistedMapIdentity(String mapId, String templateId, long revision,
             long artifactRevision, String filename) {}
     private static final Gson GSON = MapJson.create();
@@ -244,13 +251,19 @@ public final class MapStore {
 
     /** Recovery must inspect disk, even if a post-rename failure left the repository cache stale. */
     public List<MapDefinition> persistedDefinitions(String id) throws IOException {
+        return persistedDefinitions(id, null);
+    }
+
+    private List<MapDefinition> persistedDefinitions(String id, java.util.IdentityHashMap<MapDefinition, CartographyReadLease> backings)
+            throws IOException {
         MapIds.require(id);
         var definitions = new ArrayList<MapDefinition>();
         for (String filename : List.of("map.json", "draft.json")) {
             Path file = directory.resolve(id).resolve(filename);
             try { Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class); }
             catch (java.nio.file.NoSuchFileException missing) { continue; }
-            var definition = readMap(directory.resolve(id), filename);
+            var definition = backings == null ? readMap(directory.resolve(id), filename)
+                : readOwnedMap(directory.resolve(id), filename, backings);
             if (filename.equals("draft.json")) requireDraftStructure(definition);
             else if (!validation.validateDefinition(definition).valid()) {
                 throw new IOException("Invalid committed map metadata: " + file);
@@ -258,6 +271,15 @@ public final class MapStore {
             definitions.add(definition);
         }
         return List.copyOf(definitions);
+    }
+
+    boolean matchesPersistedDefinition(MapDefinition expected) throws IOException {
+        var backings = new java.util.IdentityHashMap<MapDefinition, CartographyReadLease>();
+        try {
+            return persistedDefinitions(expected.id(), backings).stream().anyMatch(expected::equals);
+        } finally {
+            backings.values().forEach(CartographyReadLease::retire);
+        }
     }
 
     public List<PersistedMapIdentity> persistedIdentities(String id) throws IOException {
@@ -321,6 +343,20 @@ public final class MapStore {
     }
 
     public LoadedMaps loadAll() throws IOException {
+        return loadAll(null);
+    }
+
+    LoadedMaps loadOwnedDrafts() throws IOException {
+        var backings = new java.util.IdentityHashMap<MapDefinition, CartographyReadLease>();
+        try {
+            return loadAll(backings);
+        } catch (IOException | RuntimeException | Error failure) {
+            backings.values().forEach(CartographyReadLease::retire);
+            throw failure;
+        }
+    }
+
+    private LoadedMaps loadAll(java.util.IdentityHashMap<MapDefinition, CartographyReadLease> draftBackings) throws IOException {
         if (!readOnly) Files.createDirectories(directory);
         else if (!Files.isDirectory(directory)) throw new IOException("Missing installed map directory");
 
@@ -334,7 +370,7 @@ public final class MapStore {
                 if (Files.isRegularFile(draftFile)) {
                     MapDefinition parsedDraft = null;
                     try {
-                        parsedDraft = readMap(path, "draft.json");
+                        parsedDraft = draftBackings == null ? readMap(path, "draft.json") : readOwnedMap(path, "draft.json", draftBackings);
                         requireDraftStructure(parsedDraft);
                         drafts.add(parsedDraft);
                     } catch (IOException | RuntimeException exception) {
@@ -371,7 +407,8 @@ public final class MapStore {
                     Veiled.LOGGER.warn("Map metadata could not be loaded: {}", file, exception);
                 }
             }
-            return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy), List.copyOf(drafts), List.copyOf(problems));
+            return new LoadedMaps(List.copyOf(maps), List.copyOf(legacy), List.copyOf(drafts), List.copyOf(problems),
+                draftBackings == null ? java.util.Map.of() : java.util.Collections.unmodifiableMap(draftBackings));
         }
     }
 
@@ -492,6 +529,24 @@ public final class MapStore {
         if (source == null || !source.isJsonObject() || !source.getAsJsonObject().has("destinationBindings"))
             throw new com.google.gson.JsonParseException("Current path source requires destination bindings");
         return source.getAsJsonObject();
+    }
+
+    private MapDefinition readOwnedMap(Path directory, String file, java.util.IdentityHashMap<MapDefinition, CartographyReadLease> backings)
+            throws IOException {
+        var json = StrictJson.read(directory.resolve(file), MAX_DOCUMENT_BYTES);
+        var reference = MapCartographyFiles.reference(json);
+        var metadata = decodeMetadata(json, directory.getFileName().toString(), readOnly);
+        if (reference == null) return metadata;
+
+        var backing = MapCartographyFiles.open(metadata, reference, directory);
+        try {
+            var definition = metadata.withCartography(backing.document());
+            backings.put(definition, backing);
+            return definition;
+        } catch (RuntimeException | Error failure) {
+            backing.retire();
+            throw failure;
+        }
     }
 
     private MapDefinition readMap(Path mapDirectory, String filename) throws IOException {

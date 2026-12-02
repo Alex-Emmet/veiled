@@ -488,9 +488,7 @@ public final class GameSession {
             host.tickMatchAdapters(this);
             resolution().publishProgress();
         });
-        photography().advanceDevelopment(matchTick, itemSystems.allowanceForTick(matchTick));
-        photography().acknowledgeChangedPhotographItems(
-            host.synchronizeTransformedItems(this, photography().changedPhotographItems()));
+        SessionSystems.finishItemTick(this, itemSystems, matchTick);
     }
 
     public void advanceGameEndClock(long currentTick) { lifecycle.advanceGameEndClock(clock, currentTick, participants.awaitingActivation()); }
@@ -541,9 +539,11 @@ public final class GameSession {
 
     public void clearNightDecision(UUID actor, UUID abilityInstance) { playerActions.clearNightDecision(actor, abilityInstance); }
 
-    public void skipPhase() {
-        views.mutate(lifecycle::skipPhase);
+    public net.methanium.veiled.game.participant.admin.AdminResult skipPhase(net.methanium.veiled.game.participant.admin.AdminActor actor) {
+        return lifecycle.skipPhase(actor);
     }
+
+    public void closeReadyNightForAdministration() { lifecycle.closeReadyNightForAdministration(); }
 
     public void forceCloseNightSelection() {
         lifecycle.forceCloseNightSelection();
@@ -636,6 +636,7 @@ public final class GameSession {
     public GameOutcome outcome() { return outcome.outcome(); }
     public net.methanium.veiled.game.mechanics.win.model.WinDecision committedWinDecision() { return outcome.committedDecision(); }
     public boolean historySealed() { return outputs.historySealed(); }
+    boolean historyHandoffPrepared() { return outputs.handoffPrepared(); }
     public net.methanium.veiled.game.history.output.FinalHistorySnapshot historySnapshot() { return outputs.historySnapshot(); }
     public net.methanium.veiled.game.session.ending.MatchEndState matchEnd() { return outputs.matchEnd(); }
     public void sealRecapHistory() { outputs.sealRecapHistory(); }

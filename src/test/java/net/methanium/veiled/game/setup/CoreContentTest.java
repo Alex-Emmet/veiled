@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.setup;
 
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.mechanics.win.rules.*;
 
 import net.methanium.veiled.game.knowledge.information.delivery.*;
@@ -242,9 +243,9 @@ class CoreContentTest {
         RoleRegistry.initialize();
         GameSession session = TestSessionFactory.create(5);
         var actor = session.players().getFirst();
-        actor.setRole(new net.methanium.veiled.game.content.role.definition.RoleInstance(RoleRegistry.get("juggler")));
+        PlayerTestAccess.setRole(actor, new net.methanium.veiled.game.content.role.definition.RoleInstance(RoleRegistry.get("juggler")));
         var ability = new net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance(AbilityRegistry.get("juggler_guesses"));
-        actor.abilities().add(ability);
+        PlayerTestAccess.addAbility(actor, ability);
         var spec = ability.definition().effectiveTargetSpec(
             new net.methanium.veiled.game.mechanics.ability.target.TargetSpecContext(session, actor, ability));
 

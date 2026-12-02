@@ -2,6 +2,7 @@ package net.methanium.veiled.server.runtime;
 
 import net.methanium.veiled.server.*;
 
+import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.MapDeletionRecovery;
 import net.methanium.veiled.map.persistence.MapDeletionTransactionStore;
 import net.methanium.veiled.map.persistence.MapRepository;
@@ -59,7 +60,12 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
     }
 
     public java.util.concurrent.CompletableFuture<Void> recoverReserved(net.methanium.veiled.map.persistence.MapStorageCoordinator.Reservation reservation, String mapId) {
-        var work = recovery.detached(mapId);
+        return recoverReserved(reservation, mapId, null);
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> recoverReserved(
+            MapStorageCoordinator.Reservation reservation, String mapId, MapDefinition requested) {
+        var work = recovery.detached(mapId, requested);
         record Result(net.methanium.veiled.map.persistence.MapSaveRecovery.DetachedResult recovery, DeletionRecoveryResult deletions) {}
         return mapStorage.submit(reservation, () -> {
             var recovered = work.call();
@@ -78,6 +84,10 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
 
     @Override public java.util.concurrent.CompletableFuture<Boolean> reconcile(MapStorageCoordinator.Reservation reservation, String mapId) {
         return recoverReserved(reservation, mapId).thenApply(ignored -> true);
+    }
+
+    @Override public java.util.concurrent.CompletableFuture<Boolean> reconcile(MapStorageCoordinator.Reservation reservation, MapDefinition requested) {
+        return recoverReserved(reservation, requested.id(), requested).thenApply(ignored -> true);
     }
 
     @Override public net.methanium.veiled.map.publication.PublicationRecoveryEvidence evidence(net.methanium.veiled.map.model.MapDefinition requested) {
