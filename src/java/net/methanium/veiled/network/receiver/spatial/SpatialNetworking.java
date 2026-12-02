@@ -71,6 +71,7 @@ public final class SpatialNetworking {
 
     public static void registerTypes() {
         PayloadTypeRegistry.clientboundPlay().register(LocalLanternProxyPayload.TYPE, LocalLanternProxyPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(LanternEmitterPayload.TYPE, LanternEmitterPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(LiveMapPagesProtocol.Root.TYPE, LiveMapPagesProtocol.Root.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(UpcomingCartographyUnavailablePayload.TYPE, UpcomingCartographyUnavailablePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(LiveMapPagesProtocol.Reply.TYPE, LiveMapPagesProtocol.Reply.CODEC);

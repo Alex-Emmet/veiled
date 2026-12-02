@@ -40,6 +40,11 @@ float grain(vec2 pixel, float time) {
     return fract((p.x + p.y) * p.z);
 }
 
+vec3 veiledDisplayLinear(vec3 response) {
+    response = max(response, vec3(0.0));
+    return response / (1.0 + max(max(response.r, response.g), response.b));
+}
+
 void main() {
     vec2 texel = 1.0 / vec2(textureSize(colortex0, 0));
     vec2 sceneUv = clamp(uv + taaCurrentJitterUv(), texel * 0.5, 1.0 - texel * 0.5);
@@ -66,7 +71,7 @@ void main() {
             darknessFactor * smoothstep(2.0, 15.0, distanceToCamera));
     }
 
-    vec3 display = toSrgb(response / (1.0 + max(max(response.r, response.g), response.b)));
+    vec3 display = toSrgb(veiledDisplayLinear(response));
 #ifdef FILM_GRAIN
     float tick = frameTimeCounter * 28.0;
     vec2 pixel = floor(gl_FragCoord.xy);

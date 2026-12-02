@@ -6,7 +6,9 @@ import net.methanium.veiled.server.runtime.*;
 
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import java.util.function.Consumer;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.validation.ValidationReport;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.minecraft.commands.CommandSourceStack;
@@ -96,14 +98,21 @@ final class MapCommandValidation {
     }
 
     static void validateDraft(CommandSourceStack source, ServerPlayer player) {
-        var status = CommandManagers.require(source).mapAdmin().status(player.getUUID());
-        if (status == null) throw VeiledOperationException.translated("error.veiled.map.no_edit_in_progress");
-        if (status.validation().issues().isEmpty()) {
-            CommandOutput.sendTranslated(source, "command.veiled.maps.draft_valid");
-            return;
-        }
-        for (var issue : status.validation().issues()) {
-            CommandOutput.send(source, Component.translatable(issue.translationKey(), issue.arguments().toArray()));
-        }
+        inspectDraft(source, player, report -> {
+            if (report.issues().isEmpty()) {
+                CommandOutput.sendTranslated(source, "command.veiled.maps.draft_valid");
+                return;
+            }
+            for (var issue : report.issues()) {
+                CommandOutput.send(source, Component.translatable(issue.translationKey(), issue.arguments().toArray()));
+            }
+        });
+    }
+
+    static void inspectDraft(CommandSourceStack source, ServerPlayer player, Consumer<ValidationReport> inspected) {
+        CommandManagers.require(source).mapAdmin().validateDraftReport(player).whenCompleteAsync((report, failure) -> {
+            if (failure == null) inspected.accept(report);
+            else CommandRunner.reportFailure(source, "Validate map draft", failure);
+        }, source.getServer());
     }
 }

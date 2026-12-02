@@ -310,7 +310,7 @@ public final class DeferredChoiceService {
                 || choice.capability.definition().actionVisibility() != ActionVisibility.PUBLIC) return;
         if (!(choice.input.trigger() instanceof GameEvent.PlayerDied) && choice.state != State.RESOLVED) return;
         var selected = choice.commitment.context();
-        session.ledger().publicAction(session.factContext(), new PublicActionRecord(selected.round(),
+        session.ledger().publicChoiceActionOnce(choice.commitment.id(), session.factContext(), new PublicActionRecord(selected.round(),
             selected.tick(), choice.owner(), choice.capability.definition().id(), target.value()));
         choice.published = true;
     }
@@ -318,8 +318,8 @@ public final class DeferredChoiceService {
     public void revealConcealedSelections() {
         for (var choice : obligations.values()) {
             if (!choice.revealAtMorning) continue;
-            choice.revealAtMorning = false;
             publishSelection(choice);
+            choice.revealAtMorning = false;
         }
     }
 

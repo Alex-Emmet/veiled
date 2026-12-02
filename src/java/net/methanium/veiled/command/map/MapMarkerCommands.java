@@ -58,9 +58,10 @@ final class MapMarkerCommands {
                 var region = net.methanium.veiled.map.authoring.target.EditorTargets.get(draft, marker);
                 CommandOutput.sendTranslated(source, "command.veiled.maps.marker_details", marker.validationPath(),
                     region.x(), region.y(), region.z(), region.radius(), region.yaw(), region.pitch());
-                admin.validateDraftReport(player).issues().stream().filter(issue -> issue.path().startsWith(marker.validationPath()))
+                MapCommandValidation.inspectDraft(source, player, report -> report.issues().stream()
+                    .filter(issue -> issue.path().startsWith(marker.validationPath()))
                     .forEach(issue -> CommandOutput.send(source, net.minecraft.network.chat.Component.translatable(
-                        issue.translationKey(), issue.arguments().toArray())));
+                        issue.translationKey(), issue.arguments().toArray()))));
             })));
     }
 

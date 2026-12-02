@@ -4,7 +4,6 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.methanium.veiled.client.atmosphere.temporal.ActorTemporalFrame;
 import net.minecraft.client.model.geom.ModelPart;
 import org.spongepowered.asm.mixin.Mixin;
@@ -20,13 +19,8 @@ abstract class ActorModelPartMixin {
             return;
         }
 
-        var state = CapturedRenderingState.INSTANCE;
-        int previous = state.getCurrentRenderedBlockEntity();
-        state.setCurrentBlockEntity(tag);
-        try {
+        try (var vertexTag = ActorTemporalFrame.pushVertexTag(tag)) {
             original.call(pose, buffer, light, overlay, color);
-        } finally {
-            state.setCurrentBlockEntity(previous);
         }
     }
 }

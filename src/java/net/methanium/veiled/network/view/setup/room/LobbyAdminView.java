@@ -27,7 +27,7 @@ public record LobbyAdminView(NextRestart nextRestart, long inventoryGeneration, 
     }
 
     public enum Stability { NOT_OBSERVED, OBSERVING, CHECKPOINTED }
-    public enum PreparationStep { NONE, VERIFYING_ARTIFACTS, LOADING_CHUNKS, ATTACHING_SCENE }
+    public enum PreparationStep { NONE, VERIFYING_ARTIFACTS, LOADING_CHUNKS, ATTACHING_SCENE, VALIDATING_WORLD }
     public enum Finalization { NOT_REQUIRED, PENDING, RUNNING, RETRY_WAIT, COMPLETE, ATTENTION_REQUIRED }
 
     public LobbyAdminView {

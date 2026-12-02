@@ -23,8 +23,7 @@ public final class ClientShaderHistory {
         if (world != observedWorld.get() || connection != observedConnection.get()) {
             observedWorld = new WeakReference<>(world);
             observedConnection = new WeakReference<>(connection);
-            opticalEpoch++;
-            invalidate();
+            invalidateOpticalScene();
         }
         return value;
     }
@@ -37,10 +36,14 @@ public final class ClientShaderHistory {
     public static Vector2f cloudShapeEpoch() { return cloudShapeEpoch; }
 
     public static void resourcesReloaded() {
-        opticalEpoch++;
-        invalidate();
+        invalidateOpticalScene();
         if (++cloudEpoch == 0) cloudEpoch = 1;
         cloudShapeEpoch = new Vector2f(cloudEpoch & 0xffff, cloudEpoch >>> 16);
+    }
+
+    public static void invalidateOpticalScene() {
+        if (++opticalEpoch == 0) opticalEpoch = 1;
+        invalidate();
     }
 
     public static void invalidate() {

@@ -103,8 +103,8 @@ public final class MinecraftMatchHost implements MatchHost {
             delivery.tick(session, server.getTickCount());
         }
         try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_LANTERN_LIGHTS)) {
-            var lanternHands = lanternLights.tick(session, runtimeLevel(), this::player);
-            if (viewPublisher != null) viewPublisher.publishLanternHands(lanternHands);
+            var lanternFrame = lanternLights.tick(session, runtimeLevel(), this::player);
+            if (viewPublisher != null) viewPublisher.publishLanterns(lanternFrame);
         }
         try (var ignored = PerformanceTimer.start(PerformanceStage.MATCH_SHOP_DELIVERY)) {
             drainShopEvents(session);

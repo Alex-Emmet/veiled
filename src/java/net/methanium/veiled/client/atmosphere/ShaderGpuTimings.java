@@ -9,11 +9,11 @@ public final class ShaderGpuTimings implements AutoCloseable {
     private static final int CAPACITY = 24;
     private static final int SAMPLE_INTERVAL = 30;
 
-    private final int[] queries = new int[CAPACITY * 2];
-    private final String[] stages = new String[CAPACITY];
-    private final long[] frames = new long[CAPACITY];
+    private final Thread owner = Thread.currentThread();
+    private final QueryRing world = new QueryRing();
+    private final QueryRing details = new QueryRing();
     private long frame;
-    private int head, pending, skipped;
+    private boolean inWorld, closed;
 
     public static ShaderGpuTimings create() {
         if (!Boolean.getBoolean("veiled.shader.timings") || !GL.getCapabilities().OpenGL33
@@ -23,45 +23,50 @@ public final class ShaderGpuTimings implements AutoCloseable {
         return new ShaderGpuTimings();
     }
 
-    private ShaderGpuTimings() {
-        GL15C.glGenQueries(queries);
+    private ShaderGpuTimings() {}
+
+    public boolean beginWorld() {
+        checkThread();
+        if (closed || inWorld) return false;
+        inWorld = true;
+        frame++;
+        world.poll();
+        details.poll();
+        if (sampleFrame()) world.begin("world", frame);
+        return true;
     }
 
-    public void beginFrame() {
-        frame++;
-        while (pending != 0 && GL15C.glGetQueryObjecti(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT_AVAILABLE) != 0) {
-            long start = GL33C.glGetQueryObjectui64(queries[head * 2], GL15C.GL_QUERY_RESULT);
-            long end = GL33C.glGetQueryObjectui64(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT);
-            LogUtils.getLogger().info("Veiled shader GPU frame {} stage {} time {} ns", frames[head], stages[head], end - start);
-            head = (head + 1) % CAPACITY;
-            pending--;
-        }
-        if (sampleFrame() && skipped != 0) {
-            LogUtils.getLogger().info("Veiled shader GPU timing samples skipped {}", skipped);
-            skipped = 0;
-        }
+    public void endWorld(boolean complete) {
+        checkThread();
+        if (!inWorld) return;
+        details.end(false);
+        world.end(complete);
+        inWorld = false;
     }
 
     public boolean sampleFrame() {
-        return frame % SAMPLE_INTERVAL == 0;
+        return inWorld && frame % SAMPLE_INTERVAL == 0;
+    }
+
+    public void beginDetail(String stage) {
+        checkThread();
+        if (sampleFrame()) details.begin(stage, frame);
+    }
+
+    public void endDetail() {
+        checkThread();
+        details.end(true);
     }
 
     public void measure(String stage, Runnable render) {
-        if (!sampleFrame() || pending == CAPACITY) {
-            if (sampleFrame()) skipped++;
-            render.run();
-            return;
-        }
-
-        int index = (head + pending) % CAPACITY;
-        GL33C.glQueryCounter(queries[index * 2], GL33C.GL_TIMESTAMP);
+        checkThread();
+        boolean started = sampleFrame() && details.begin(stage, frame);
+        boolean complete = false;
         try {
             render.run();
+            complete = true;
         } finally {
-            GL33C.glQueryCounter(queries[index * 2 + 1], GL33C.GL_TIMESTAMP);
-            stages[index] = stage;
-            frames[index] = frame;
-            pending++;
+            if (started) details.end(complete);
         }
     }
 
@@ -69,8 +74,72 @@ public final class ShaderGpuTimings implements AutoCloseable {
         LogUtils.getLogger().info("Veiled shader CPU frame {} stage {} time {} ns", frame, stage, elapsed);
     }
 
+    private void checkThread() {
+        if (owner != Thread.currentThread()) throw new IllegalStateException("GPU timings require the render thread");
+    }
+
     @Override
     public void close() {
-        GL15C.glDeleteQueries(queries);
+        checkThread();
+        if (closed) return;
+        endWorld(false);
+        closed = true;
+        world.close();
+        details.close();
+    }
+
+    private static final class QueryRing {
+        private final int[] queries = new int[CAPACITY * 2];
+        private final String[] stages = new String[CAPACITY];
+        private final long[] frames = new long[CAPACITY];
+        private int head, pending, skipped, aborted;
+        private int open = -1;
+
+        QueryRing() {
+            GL15C.glGenQueries(queries);
+        }
+
+        boolean begin(String stage, long frame) {
+            if (open >= 0 || pending == CAPACITY) {
+                skipped++;
+                return false;
+            }
+            open = (head + pending++) % CAPACITY;
+            stages[open] = stage;
+            frames[open] = frame;
+            GL33C.glQueryCounter(queries[open * 2], GL33C.GL_TIMESTAMP);
+            return true;
+        }
+
+        void end(boolean complete) {
+            if (open < 0) return;
+            GL33C.glQueryCounter(queries[open * 2 + 1], GL33C.GL_TIMESTAMP);
+            if (!complete) {
+                stages[open] = null;
+                aborted++;
+            }
+            open = -1;
+        }
+
+        void poll() {
+            while (pending != 0 && head != open
+                    && GL15C.glGetQueryObjecti(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT_AVAILABLE) != 0) {
+                if (stages[head] != null) {
+                    long start = GL33C.glGetQueryObjectui64(queries[head * 2], GL15C.GL_QUERY_RESULT);
+                    long end = GL33C.glGetQueryObjectui64(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT);
+                    LogUtils.getLogger().info("Veiled shader GPU frame {} stage {} time {} ns", frames[head], stages[head], end - start);
+                }
+                head = (head + 1) % CAPACITY;
+                pending--;
+            }
+            if (skipped != 0 || aborted != 0) {
+                LogUtils.getLogger().info("Veiled shader GPU timing samples skipped {}, aborted {}", skipped, aborted);
+                skipped = aborted = 0;
+            }
+        }
+
+        void close() {
+            GL15C.glDeleteQueries(queries);
+        }
     }
 }

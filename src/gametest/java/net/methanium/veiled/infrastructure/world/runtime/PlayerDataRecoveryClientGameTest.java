@@ -2,11 +2,14 @@ package net.methanium.veiled.infrastructure.world.runtime;
 
 import net.methanium.veiled.server.*;
 
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -16,27 +19,56 @@ import net.methanium.veiled.infrastructure.world.runtime.RuntimeDimensionIds;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.util.DirectoryLock;
+import net.minecraft.world.level.storage.LevelResource;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class PlayerDataRecoveryClientGameTest implements FabricClientGameTest {
+    private static volatile WriterGate writerGate;
+
+    public static void beforeWrite(Path directory) {
+        var gate = writerGate;
+        if (gate == null || !directory.equals(gate.playerDirectory())) return;
+        gate.entered().countDown();
+        try {
+            if (!gate.resume().await(60, TimeUnit.SECONDS)) throw new AssertionError("Player writer gate timed out");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted while holding the final player writer", interrupted);
+        }
+    }
+
+    private record WriterGate(Path playerDirectory, CountDownLatch entered, CountDownLatch resume) {}
+
     @Override
     public void runTest(ClientGameTestContext context) {
         try {
             TestWorldSave save;
             UUID playerId;
             Path playerFile;
-            try (TestSingleplayerContext world = context.worldBuilder().create()) {
-                context.waitFor(client -> client.player != null);
-                playerId = context.computeOnClient(client -> client.player.getUUID());
-                Path playerDirectory = world.getServer().computeOnServer(server ->
-                    ((net.methanium.veiled.mixin.persistence.PlayerDataStorageAccess)
-                        ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList())
-                            .veiled$playerDataStorage()).veiled$playerDirectory().toPath());
-                playerFile = playerDirectory.resolve(playerId + ".dat");
-                world.getServer().runCommand("save-all flush");
-                save = world.getWorldSave();
-            }
+            Path saveDirectory;
+            try {
+                try (TestSingleplayerContext world = context.worldBuilder().create()) {
+                    context.waitFor(client -> client.player != null);
+                    playerId = context.computeOnClient(client -> client.player.getUUID());
+                    Path playerDirectory = world.getServer().computeOnServer(server ->
+                        ((net.methanium.veiled.mixin.persistence.PlayerDataStorageAccess)
+                            ((net.methanium.veiled.mixin.persistence.PlayerListDataAccess) server.getPlayerList())
+                                .veiled$playerDataStorage()).veiled$playerDirectory().toPath());
+                    saveDirectory = world.getServer().computeOnServer(server -> server.getWorldPath(LevelResource.ROOT));
+                    playerFile = playerDirectory.resolve(playerId + ".dat");
+                    save = world.getWorldSave();
+                    writerGate = new WriterGate(playerDirectory, new CountDownLatch(1), new CountDownLatch(1));
+                }
 
+                if (!writerGate.entered().await(5, TimeUnit.SECONDS)) throw new AssertionError("Final writer did not start");
+                if (!locked(saveDirectory)) throw new AssertionError("The save can be opened while the final writer is held");
+            } finally {
+                var gate = writerGate;
+                writerGate = null;
+                if (gate != null) gate.resume().countDown();
+            }
+            waitForUnlock(saveDirectory);
             waitForFile(playerFile, Duration.ofSeconds(5));
             CompoundTag tag = NbtIo.readCompressed(playerFile, NbtAccounter.unlimitedHeap());
             tag.putString("Dimension", "veiled:runtime/stale_login_test");
@@ -82,6 +114,23 @@ public final class PlayerDataRecoveryClientGameTest implements FabricClientGameT
         } catch (Exception exception) {
             throw new IllegalStateException("Player-data recovery GameTest failed", exception);
         }
+    }
+
+    private static boolean locked(Path saveDirectory) throws Exception {
+        try {
+            return DirectoryLock.isLocked(saveDirectory);
+        } catch (OverlappingFileLockException heldInThisProcess) {
+            return true;
+        }
+    }
+
+    private static void waitForUnlock(Path saveDirectory) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (System.nanoTime() < deadline) {
+            if (!locked(saveDirectory)) return;
+            Thread.sleep(25L);
+        }
+        throw new AssertionError("Save lock remained held after the writer finished");
     }
 
     private static void waitForFile(Path path, Duration timeout) throws Exception {

@@ -6,6 +6,7 @@ import net.methanium.veiled.server.lifecycle.DrainOutcome;
 import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 
 import net.methanium.veiled.infrastructure.world.WorldSource;
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
 import net.methanium.veiled.infrastructure.world.WorldState;
 
 import net.minecraft.server.level.ServerLevel;
@@ -13,6 +14,7 @@ import java.util.Set;
 
 public interface DynamicDimensionBackend {
     default void tick() {}
+    default void tick(WorldWorkBudget budget) { tick(); }
     default void shutdown() {}
     default void beginShutdown() {}
     default DrainOutcome finishShutdown(ShutdownDeadline deadline) { return DrainOutcome.settled("dimension backend"); }
@@ -36,6 +38,9 @@ public interface DynamicDimensionBackend {
         var settled = result.handle((level, failure) -> (Void) null);
         return new CloneWork(result, settled, settled);
     }
+    enum RetirementStage { SOURCE_SNAPSHOT, PREPARING_FLUSH, ATTACHED, UNREGISTERED, STORAGE }
+
+    default RetirementStage retirementStage(String id) { return RetirementStage.ATTACHED; }
     boolean ownsRuntime(String id, ServerLevel level);
     void saveWorld(String id);
     void deleteWorld(String id);
@@ -43,6 +48,7 @@ public interface DynamicDimensionBackend {
         deleteWorld(id);
         return true;
     }
+    default boolean advanceDeleteWorld(String id, WorldWorkBudget budget) { return advanceDeleteWorld(id); }
     default void rollbackClone(String runtimeId, ServerLevel level) { deleteWorld(runtimeId); }
     default java.util.concurrent.CompletableFuture<Void> rollbackCloneTracked(String runtimeId, ServerLevel level) {
         rollbackClone(runtimeId, level);

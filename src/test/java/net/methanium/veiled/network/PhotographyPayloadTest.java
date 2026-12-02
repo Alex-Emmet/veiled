@@ -1,5 +1,7 @@
 package net.methanium.veiled.network;
 
+import static net.methanium.veiled.network.PayloadCodecAssertions.assertRoundTrip;
+
 import net.methanium.veiled.network.codec.cartography.*;
 import net.methanium.veiled.network.codec.common.*;
 import net.methanium.veiled.network.codec.gameplay.*;
@@ -27,10 +29,7 @@ import net.methanium.veiled.network.receiver.spatial.*;
 
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import io.netty.buffer.Unpooled;
 import java.util.UUID;
-import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 
 class PhotographyPayloadTest {
@@ -85,13 +84,4 @@ class PhotographyPayloadTest {
             "message.veiled.photograph.upload_required");
         assertRoundTrip(net.methanium.veiled.network.payload.photography.PhotographResultPayload.CODEC, payload);
     }
-    private static <T> void assertRoundTrip(net.minecraft.network.codec.StreamCodec<RegistryFriendlyByteBuf, T> codec, T payload) {
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
-        try {
-            codec.encode(buffer, payload);
-            assertEquals(payload, codec.decode(buffer));
-            assertEquals(0, buffer.readableBytes());
-        } finally { buffer.release(); }
-    }
-
 }

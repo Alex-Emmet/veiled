@@ -14,9 +14,9 @@ public final class GameManagerAssembly {
             var content = ContentServices.create(rollback);
             var storage = StorageServices.create(server, context, rollback);
             var mapStorage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
-            var storageOwner = rollback.own(() -> { if (mapStorage.busy()) return false; mapStorage.close(); return true; });
+            var storageOwner = rollback.own("map storage", () -> { if (mapStorage.busy()) return false; mapStorage.close(); return true; });
             var hostedMaps = context == null ? null : new net.methanium.veiled.server.hosting.map.HostedMapService(server, context, storage::loadLegacyWaiting, rollback);
-            if (hostedMaps != null) rollback.own(() -> hostedMaps
+            if (hostedMaps != null) rollback.own("hosted maps", () -> hostedMaps
                 .finishShutdown(new ShutdownDeadline(System.nanoTime(), System::nanoTime)).isSettled());
             var world = WorldServices.create(server, context, storage, mapStorage, rollback);
             var editor = EditorServices.create(server, storage.maps(), world.host());

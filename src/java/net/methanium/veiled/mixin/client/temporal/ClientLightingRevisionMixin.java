@@ -1,7 +1,10 @@
 package net.methanium.veiled.mixin.client.temporal;
 
 import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import net.methanium.veiled.client.atmosphere.temporal.ClientLightingChanges.ChangeKind;
+import net.methanium.veiled.client.atmosphere.temporal.ClientLightingChanges.ReactiveRegion;
 import net.methanium.veiled.client.atmosphere.temporal.ClientLightingWork;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
@@ -16,6 +19,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -24,14 +28,39 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class ClientLightingRevisionMixin implements ClientLightingWork {
     @Shadow @Final private Deque<Runnable> lightUpdateQueue;
 
+    @Unique private final Map<Long, ReactiveRegion> veiled$scoped = new LinkedHashMap<>();
+    @Unique private long veiled$transportSequence;
+    @Unique private ReactiveRegion veiled$completed;
+
     @Override
-    public boolean veiled$hasPendingLightWork() {
-        return !lightUpdateQueue.isEmpty() || ((ClientLevel) (Object) this).getChunkSource().getLightEngine().hasLightWork();
+    public boolean veiled$enqueueScopedLight(Runnable update, ReactiveRegion region) {
+        if (veiled$scoped.size() >= 128) return false;
+        long token = ++veiled$transportSequence;
+        veiled$scoped.put(token, region);
+        ((ClientLevel) (Object) this).queueLightUpdate(() -> {
+            try {
+                update.run();
+            } finally {
+                veiled$scoped.remove(token);
+                veiled$completed = region.union(veiled$completed);
+            }
+        });
+        return true;
+    }
+
+    @Override
+    public Snapshot veiled$snapshotLightWork() {
+        var level = (ClientLevel) (Object) this;
+        boolean unscoped = lightUpdateQueue.size() > veiled$scoped.size() || level.getChunkSource().getLightEngine().hasLightWork();
+        var region = veiled$completed;
+        for (var pending : veiled$scoped.values()) region = pending.union(region);
+        veiled$completed = null;
+        return new Snapshot(unscoped, region);
     }
 
     @Inject(method = "pollLightUpdates", at = @At("HEAD"))
     private void veiled$trackLightEngineWork(CallbackInfo callback) {
-        if ((Object) this == Minecraft.getInstance().level && !lightUpdateQueue.isEmpty()) {
+        if ((Object) this == Minecraft.getInstance().level && lightUpdateQueue.size() > veiled$scoped.size()) {
             ClientTemporalFrame.invalidateLighting();
         }
     }

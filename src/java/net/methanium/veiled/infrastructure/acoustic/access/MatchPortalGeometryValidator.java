@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor;
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.runtime.DoorGeometry;
@@ -97,14 +98,14 @@ public final class MatchPortalGeometryValidator {
         public int total() { return doors.size(); }
         public void cancel() { future.cancel(false); }
 
-        public void step(int maxChecks, long maxNanos) {
+        public void step(WorldWorkBudget budget, int maxChecks, long maxNanos) {
             requireServerThread(level);
             if (future.isDone()) return;
             try {
                 requireOwner.run();
                 long started = System.nanoTime();
                 int end = checked + Math.min(maxChecks, doors.size() - checked);
-                while (checked < end && System.nanoTime() - started < maxNanos) {
+                while (checked < end && System.nanoTime() - started < maxNanos && budget.tryProbe()) {
                     var portal = doors.get(checked);
                     validateDoor(level, portal);
                     checked++;

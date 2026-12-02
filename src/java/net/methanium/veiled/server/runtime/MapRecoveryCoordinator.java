@@ -3,6 +3,7 @@ package net.methanium.veiled.server.runtime;
 import net.methanium.veiled.server.*;
 
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.persistence.DeletionRecoveryReport;
 import net.methanium.veiled.map.persistence.MapDeletionRecovery;
 import net.methanium.veiled.map.persistence.MapDeletionTransactionStore;
 import net.methanium.veiled.map.persistence.MapRepository;
@@ -35,22 +36,40 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
         this.worldHost = worldHost; this.mapStorage = mapStorage; this.recovery = recovery;
     }
 
-    private record DeletionRecoveryResult(net.methanium.veiled.map.persistence.MapStore.LoadedMaps metadata,
-            java.util.List<net.methanium.veiled.map.persistence.MapDeletionRecovery.Artifact> invalidated) {}
-    private DeletionRecoveryResult recoverDeletionsDetached() throws java.io.IOException {
+    private record DeletionRecoveryResult(MapStore.LoadedMaps metadata, DeletionRecoveryReport report) {}
+
+    private DeletionRecoveryResult recoverDeletionsDetached(String mapId) throws java.io.IOException {
         var detached = maps.detachedCopy();
-        var invalidated = new net.methanium.veiled.map.persistence.MapDeletionRecovery(detached, templateStore,
-            acousticArtifacts, deletionTransactions, mapSaveTransactions, worldHost.artifactPins()).recover();
-        return new DeletionRecoveryResult(detached.loadDetached(), invalidated);
+        var metadata = detached.loadDetached();
+        try {
+            var report = new MapDeletionRecovery(detached, templateStore, acousticArtifacts, deletionTransactions,
+                mapSaveTransactions, worldHost.artifactPins()).recover(mapId, maps.retainedDeletions());
+            return new DeletionRecoveryResult(metadata, report);
+        } catch (RuntimeException | Error failure) {
+            metadata.draftBackings().values().forEach(net.methanium.veiled.map.cartography.model.CartographyReadLease::retire);
+            throw failure;
+        }
     }
+
     private void installDeletionRecovery(DeletionRecoveryResult result) {
+        maps.installDeletionRecovery(result.report());
         maps.installLoaded(result.metadata());
-        for (var artifact : result.invalidated()) worldHost.invalidatePublishedAcoustics(artifact.templateId(), artifact.revision());
+        for (var artifact : result.report().invalidated())
+            worldHost.invalidatePublishedAcoustics(artifact.templateId(), artifact.revision());
     }
+
+    public java.util.concurrent.CompletableFuture<DeletionRecoveryReport> recoverDeletionReserved(
+            MapStorageCoordinator.Reservation reservation, String mapId) {
+        return mapStorage.submit(reservation, () -> recoverDeletionsDetached(mapId)).thenApplyAsync(result -> {
+            installDeletionRecovery(result);
+            return result.report();
+        }, server);
+    }
+
     public void recoverMapDeletions() {
         var reservation = mapStorage.reserve();
         try {
-            var result = mapStorage.submit(reservation, this::recoverDeletionsDetached);
+            var result = mapStorage.submit(reservation, () -> recoverDeletionsDetached(null));
             server.managedBlock(result::isDone);
             installDeletionRecovery(result.join());
         } finally {
@@ -69,7 +88,7 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
         record Result(net.methanium.veiled.map.persistence.MapSaveRecovery.DetachedResult recovery, DeletionRecoveryResult deletions) {}
         return mapStorage.submit(reservation, () -> {
             var recovered = work.call();
-            return new Result(recovered, mapId == null ? recoverDeletionsDetached() : null);
+            return new Result(recovered, mapId == null ? recoverDeletionsDetached(null) : null);
         }).thenAcceptAsync(result -> {
             recovery.install(result.recovery());
             if (mapId != null && recovery.blocksMap(mapId))

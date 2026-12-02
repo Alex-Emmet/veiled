@@ -23,8 +23,7 @@ import net.methanium.veiled.server.lobby.LobbyHealthCheckpoint;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
 import net.methanium.veiled.server.lobby.PrimaryLobbyHostContract;
 import net.methanium.veiled.server.lobby.PublicLobbyConfig;
-import net.methanium.veiled.server.lifecycle.DrainOutcome;
-import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.Level;
 
@@ -241,21 +240,10 @@ public final class PrimaryLobbyBootstrap {
         if (closeJob == null) {
             beginShutdown();
             attempt.phase = "installer close";
-            closeJob = worker.submit(() -> {
-                installer.close();
-                return null;
-            });
-            worker.drain();
+            var release = DetachedStorageDrain.releaseAfterRetrying("primary lobby installer", worker.drain(), installer);
+            closeJob = new WorldIoExecutor.Submission<>(true, release.settled(), release.settled());
         }
         return closeJob;
-    }
-
-    public DrainOutcome finishShutdown(MinecraftServer server, ShutdownDeadline deadline, DrainOutcome prerequisites) {
-        if (!prerequisites.isSettled()) return DrainOutcome.retained("primary lobby installer", prerequisites.resource());
-
-        var job = beginClose();
-        deadline.await(server, () -> job.workerFinished().isDone() && job.completion().isDone());
-        return pollClose();
     }
 
     CompletableFuture<Void> releaseWhenClosed(Runnable forgetOwner) {
@@ -268,18 +256,5 @@ public final class PrimaryLobbyBootstrap {
 
     CompletableFuture<Void> releaseWhenClosed(CompletableFuture<Void> dependencies, Runnable forgetOwner) {
         return dependencies.thenCompose(ignored -> releaseWhenClosed(forgetOwner));
-    }
-
-    private synchronized DrainOutcome pollClose() {
-        if (closeJob == null || !closeJob.workerFinished().isDone() || !closeJob.completion().isDone()) {
-            return DrainOutcome.retained("primary lobby installer", "The installer worker has yet to return");
-        }
-        try {
-            closeJob.workerFinished().join();
-            closeJob.completion().join();
-            return DrainOutcome.settled("primary lobby installer");
-        } catch (RuntimeException failure) {
-            return DrainOutcome.failed("primary lobby installer", failure);
-        }
     }
 }

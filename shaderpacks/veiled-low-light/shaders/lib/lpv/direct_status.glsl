@@ -9,6 +9,8 @@ uniform usampler3D veiledOpticalValidityTex;
 uniform bool veiledOpticalSceneReady;
 uniform vec2 veiledOpticalWorldHeight;
 uniform int veiledOpticalHistoryGeneration;
+uniform ivec3 veiledDirtySeedMin;
+uniform ivec3 veiledDirtySeedMax;
 
 const int directFlags = 0;
 const int directSeedMaximum = 1;
@@ -31,9 +33,14 @@ const int directCutoutDependency = 17;
 const int directSkyRed = 18;
 const int directSkyGreen = 19;
 const int directSkyBlue = 20;
+const int directEmitterCount = 21;
+const int directIntervalPublished = 22;
+const int directPreviousCertificate = 23;
 
 const uint directReuseSources = 1u;
 const uint directReuseSecondary = 2u;
+const uint directReuseIntervals = 4u;
+const uint directReuseCleanSeeds = 8u;
 
 const uint directMissingBaseline = 1u;
 const uint directUnsupportedTopology = 2u;
@@ -108,6 +115,10 @@ void flagDirectSourceStatus(uint flags) {
     imageAtomicOr(veiledDirectStatus, ivec2(directSourceFlags, 0), flags);
 }
 
+void countDirectEmitter() {
+    imageAtomicAdd(veiledDirectStatus, ivec2(directEmitterCount, 0), 1u);
+}
+
 void flagDirectCutoutDependency() {
     imageAtomicOr(veiledDirectStatus, ivec2(directCutoutDependency, 0), 1u);
 }
@@ -149,8 +160,9 @@ bool publishedDirectSceneMatches(int frame) {
         && readDirectStatus(directSceneGeneration) == uint(veiledOpticalHistoryGeneration);
 }
 
-bool currentSecondarySolveIsComplete() {
-    return readDirectStatus(directFlags) == 0u && readDirectStatus(directStreak) >= directReadyFrames;
+bool currentSecondarySolveIsPublished() {
+    return publishedDirectSceneMatches(frameCounter)
+        && (readDirectStatus(directFlags) == 0u || readDirectStatus(directIntervalPublished) != 0u);
 }
 
 #endif

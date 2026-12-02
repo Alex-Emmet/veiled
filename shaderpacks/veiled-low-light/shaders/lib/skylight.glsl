@@ -1,6 +1,9 @@
 #ifndef VEILED_SKYLIGHT_GLSL
 #define VEILED_SKYLIGHT_GLSL
 
+#include "/lib/color.glsl"
+#include "/lib/lighting/celestial_color.glsl"
+
 uniform float sunAngle;
 uniform float rainStrength;
 uniform int moonPhase;
@@ -47,8 +50,9 @@ vec3 skyIrradiance() {
 #endif
 }
 
-vec3 sunIrradiance() {
-    return daySkyColor * daylight() * mix(1.0, 0.40, rainStrength);
+vec3 sunIrradiance(float sunElevation) {
+    vec3 color = veiledSunColor(sunElevation);
+    return color * (luminance(daySkyColor) / luminance(color)) * daylight() * mix(1.0, 0.40, rainStrength);
 }
 
 vec3 moonIrradiance() {

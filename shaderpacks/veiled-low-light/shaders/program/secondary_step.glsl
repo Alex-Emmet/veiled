@@ -7,6 +7,8 @@ layout(rgba32f) uniform writeonly image3D SECONDARY_OUTPUT;
 void main() {
     if ((readDirectStatus(directReuse) & directReuseSecondary) != 0u) return;
     ivec3 cell = ivec3(gl_GlobalInvocationID);
-    imageStore(SECONDARY_OUTPUT, cell, vec4(secondaryStoredValue(iterateSecondary(cell)), 0.0));
+    vec4 value = secondaryUsesIntervals() ? iterateSecondaryInterval(cell)
+        : vec4(secondaryStoredValue(iterateSecondary(cell)), 0.0);
+    imageStore(SECONDARY_OUTPUT, cell, value);
 }
 #endif

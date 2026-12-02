@@ -93,7 +93,7 @@ public final class MatchJournal implements MatchHistoryOutput {
         }
 
         var sinkDrain = sink.finish();
-        drain = new HistoryDrain(sinkDrain.completion(), sinkDrain.workerFinished(), sinkDrain.resourcesReleased());
+        drain = new HistoryDrain(sinkDrain.completion(), sinkDrain.workerFinished(), sinkDrain.resourcesReleased(), sink::resourceFailure);
         return drain;
     }
 

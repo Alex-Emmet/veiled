@@ -128,11 +128,15 @@ public final class WaitingRoomCoordinator {
     }
     void activated(UUID player, UUID match) {
         var online = ports.match().server().getPlayerList().getPlayer(player);
+        if (online != null) online.setNoGravity(false);
+        installActiveConnection(player, online, match);
+        ports.delivery().voice().refresh();
+    }
+
+    void installActiveConnection(UUID player, ServerPlayer online, UUID match) {
         activePlayers.put(player, new ActiveConnection(online, match)); placed.remove(player); transitioning.remove(player);
         readiness.remove(player);
         shared = null;
-        if (online != null) online.setNoGravity(false);
-        ports.delivery().voice().refresh();
     }
 
     void notifyStartCancelled(UUID initiator, String stage) {
@@ -295,7 +299,7 @@ public final class WaitingRoomCoordinator {
         var assessment = ports.setup().availability().startAssessment();
         boolean ready = assessment.stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR);
         var issues = new ArrayList<>(assessment.stream().filter(issue -> switch (issue.code()) {
-            case "map.selection.missing", "map.capacity.players", "game.cleanup.pending", "game.start.pending",
+            case "map.selection.missing", "map.capacity.players", "game.cleanup.pending", "game.cleanup.capacity", "game.start.pending",
                 "game.setup.saving", "game.setup.storage_uncertain", "game.start.unavailable",
                 "room.tutorial.pending", "room.tutorial.invalid",
                 "room.tutorial.unavailable" -> true;

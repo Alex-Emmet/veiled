@@ -14,6 +14,10 @@ if (!(contract.sourceBinSize instanceof Integer)) {
     throw new GradleException('Missing or invalid LPV source bin size')
 }
 int binSize = contract.sourceBinSize
+if (!(contract.lanternSourceCapacity instanceof Integer)
+        || contract.lanternSourceCapacity < 1 || contract.lanternSourceCapacity > 31) {
+    throw new GradleException('Invalid lantern source capacity')
+}
 if (binSize <= 0 || (binSize & (binSize - 1)) != 0 || (binSize * binSize * binSize) % 32 != 0) {
     throw new GradleException('Invalid LPV source bin size')
 }
@@ -41,11 +45,39 @@ if (!(contract.booleanDefaults instanceof Map) || !contract.booleanDefaults ||
 if (!(contract.profiles instanceof Map) || !contract.profiles) {
     throw new GradleException('Missing renderer profiles')
 }
+def fogVolume = contract.fogVolume
+if (fogVolume.extraSamplers != 2 || !(fogVolume.slices instanceof Integer) || fogVolume.slices < 2 || fogVolume.slices > 64
+        || !(fogVolume.tilesPerRow instanceof Integer) || fogVolume.tilesPerRow < 1
+        || fogVolume.tilesPerRow > fogVolume.slices
+        || !(fogVolume.layouts instanceof List) || fogVolume.layouts.isEmpty()
+        || fogVolume.layouts.any { extent ->
+            !(extent instanceof List) || extent.size() != 2 || extent.any { !(it instanceof Integer) || it < 8 }
+        }) {
+    throw new GradleException('Invalid fog volume layout')
+}
+int fogRows = (fogVolume.slices + fogVolume.tilesPerRow - 1).intdiv(fogVolume.tilesPerRow)
+def fogLayouts = fogVolume.layouts.collect { width, height ->
+    [columns: [width, height], atlas: [width * fogVolume.tilesPerRow, height * fogRows + 1]]
+}
+def requirements = contract.resourceRequirements
+def resourceKeys = ['vertexSamplers', 'fragmentSamplers', 'computeSamplers', 'combinedSamplers',
+    'vertexImages', 'fragmentImages', 'computeImages', 'combinedImages', 'drawBuffers'] as Set
+if (!(requirements instanceof Map) || requirements.keySet() != (['base', 'lpv', 'direct', 'coloredCelestial'] as Set)
+        || requirements.base.keySet() != resourceKeys || requirements.any { name, limits ->
+            !(limits instanceof Map) || !resourceKeys.containsAll(limits.keySet())
+                || limits.values().any { !(it instanceof Integer) || it < 0 }
+        }) {
+    throw new GradleException('Invalid renderer resource requirements')
+}
 
 ext.veiledRendererContract = [
     file: contractFile, flavor: flavor, schema: contract.schemaVersion, abi: contract.rendererAbi,
     defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes, sourceBinSize: binSize,
+    lanternSourceCapacity: contract.lanternSourceCapacity,
+    resourceRequirements: requirements,
+    fogVolume: [extraSamplers: fogVolume.extraSamplers, slices: fogVolume.slices, tilesPerRow: fogVolume.tilesPerRow, layouts: fogLayouts],
     numericOptions: [
+        FOG_VOLUME_LAYOUT: [value: 0, allowed: (0..<fogLayouts.size()).toList()],
         LPV_SIZE: [value: contract.volumeSizes.first(), allowed: contract.volumeSizes],
         SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities],
         REFLECTION_DEPTH: contract.reflectionDepth,

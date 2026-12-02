@@ -1,5 +1,7 @@
 package net.methanium.veiled.network;
 
+import static net.methanium.veiled.network.PayloadCodecAssertions.assertRoundTrip;
+
 import net.methanium.veiled.network.codec.cartography.*;
 import net.methanium.veiled.network.codec.common.*;
 import net.methanium.veiled.network.codec.gameplay.*;
@@ -28,6 +30,7 @@ import net.methanium.veiled.network.receiver.spatial.*;
 
 import io.netty.buffer.Unpooled;
 import java.util.*;
+import net.methanium.veiled.item.LanternObservation;
 import net.methanium.veiled.network.payload.match.StartMatchPayload;
 import net.methanium.veiled.network.payload.match.MatchClientLoadingPayload;
 import net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload;
@@ -55,27 +58,43 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RoomReadinessPayloadTest {
-    @Test void lanternExposurePreservesContextAndSeparatesEligibilityFromProxyInstallation() {
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
-        var match = UUID.randomUUID();
-        var context = UUID.randomUUID();
-        var dimension = Identifier.parse("veiled:runtime/match");
-        var eligible = new LocalLanternProxyPayload.Exposure(UUID.randomUUID(), 3, InteractionHand.MAIN_HAND, null);
-        var proxied = new LocalLanternProxyPayload.Exposure(UUID.randomUUID(), 4, InteractionHand.OFF_HAND, new BlockPos(7, 70, 9));
-        try {
-            var payload = new LocalLanternProxyPayload(match, context, 12, dimension, 15, List.of(eligible, proxied));
-            LocalLanternProxyPayload.CODEC.encode(buffer, payload);
-            assertEquals(payload, LocalLanternProxyPayload.CODEC.decode(buffer));
-            assertFalse(buffer.isReadable());
+    private static final Identifier MATCH_DIMENSION = Identifier.parse("veiled:runtime/match");
 
-            var revoked = new LocalLanternProxyPayload(match, context, 12, dimension, 16, List.of());
-            LocalLanternProxyPayload.CODEC.encode(buffer, revoked);
-            assertEquals(revoked, LocalLanternProxyPayload.CODEC.decode(buffer));
-            assertThrows(IllegalArgumentException.class, () -> new LocalLanternProxyPayload(match, context, 12,
-                dimension, 15, List.of(eligible, eligible)));
-        } finally {
-            buffer.release();
-        }
+    @Test void lanternExposurePreservesContextAndSeparatesEligibilityFromProxyInstallation() {
+        UUID match = UUID.randomUUID(), context = UUID.randomUUID();
+        var eligible = new LocalLanternProxyPayload.Exposure(UUID.randomUUID(), 3, InteractionHand.MAIN_HAND, null, false);
+        var proxied = new LocalLanternProxyPayload.Exposure(UUID.randomUUID(), 4, InteractionHand.OFF_HAND, new BlockPos(7, 70, 9), true);
+        assertRoundTrip(LocalLanternProxyPayload.CODEC,
+            new LocalLanternProxyPayload(match, context, 12, MATCH_DIMENSION, 15, 42, List.of(eligible, proxied)));
+        assertRoundTrip(LocalLanternProxyPayload.CODEC,
+            new LocalLanternProxyPayload(match, context, 12, MATCH_DIMENSION, 16, 42, List.of()));
+        assertThrows(IllegalArgumentException.class, () -> new LocalLanternProxyPayload(match, context, 12,
+            MATCH_DIMENSION, 15, 42, List.of(eligible, eligible)));
+    }
+
+    @Test void lanternEmitterSnapshotPreservesMixedReceiptsAndRequiresCompleteGroups() {
+        UUID match = UUID.randomUUID(), context = UUID.randomUUID();
+        var held = new LanternEmitterPayload.Emitter(UUID.randomUUID(), 2,
+            new LanternEmitterPayload.Anchor(UUID.randomUUID(), 42, InteractionHand.OFF_HAND),
+            new LanternEmitterPayload.SelfItem(UUID.randomUUID(), 7), LanternEmitterPayload.LANTERN);
+        var ground = new LanternEmitterPayload.Emitter(UUID.randomUUID(), 3,
+            new LanternEmitterPayload.Anchor(UUID.randomUUID(), 43, null),
+            new LanternEmitterPayload.ObservedItem(new LanternObservation(UUID.randomUUID(), 3)), LanternEmitterPayload.LANTERN);
+        var proxy = new BlockPos(7, 70, 9);
+        var group = new LanternEmitterPayload.Group(UUID.randomUUID(), 8, proxy, List.of(held.handle(), ground.handle()));
+
+        assertRoundTrip(LanternEmitterPayload.CODEC,
+            new LanternEmitterPayload(match, context, 12, MATCH_DIMENSION, 15, List.of(held, ground), List.of(group)));
+        assertRoundTrip(LanternEmitterPayload.CODEC,
+            new LanternEmitterPayload(match, context, 12, MATCH_DIMENSION, 16, List.of(), List.of()));
+
+        assertThrows(IllegalArgumentException.class, () -> new LanternEmitterPayload(match, context, 12, MATCH_DIMENSION,
+            16, List.of(held), List.of(group)));
+        assertThrows(IllegalArgumentException.class, () -> new LanternEmitterPayload(match, context, 12, MATCH_DIMENSION,
+            16, List.of(held, held), List.of()));
+        var duplicateMember = new LanternEmitterPayload.Group(group.handle(), 8, proxy, List.of(held.handle(), held.handle()));
+        assertThrows(IllegalArgumentException.class, () -> new LanternEmitterPayload(match, context, 12, MATCH_DIMENSION,
+            16, List.of(held, ground), List.of(duplicateMember)));
     }
 
     @Test void portalLoadingPreservesExactDependenciesAndBoundsRequiredCoverage() {

@@ -150,7 +150,7 @@ public final class ParticipantNetworkRuntime {
             ServerPlayNetworking.send(player, previous);
             return;
         }
-        if (!sameWindow(scope, session, header)) {
+        if ((session != null && !ServerRuntime.get(server).playerInputsAllowed(session)) || !sameWindow(scope, session, header)) {
             ServerPlayNetworking.send(player, receipts.complete(header.sequence(), fingerprint, Status.STALE));
             return;
         }
@@ -253,13 +253,14 @@ public final class ParticipantNetworkRuntime {
     public void publishWindow(MinecraftServer server, ServerPlayer player, GameSession session) {
         var scope = scopes.get(player.getUUID());
         if (!current(server, player, scope)) return;
-        updateWindow(scope, session);
+        updateWindow(scope, admittedSession(server, session));
         sendWindow(scope, player);
     }
 
     private void refreshWindows(MinecraftServer server, GameSession session) {
+        var active = admittedSession(server, session);
         for (var scope : scopes.values()) {
-            updateWindow(scope, session);
+            updateWindow(scope, active);
             if (scope.window == null || scope.windowSent || tick % 2 != 0) continue;
             var player = server.getPlayerList().getPlayer(scope.playerId);
             if (!current(server, player, scope)) continue;
@@ -269,6 +270,10 @@ public final class ParticipantNetworkRuntime {
                 if (tick % 20 == 0) Veiled.LOGGER.warn("Could not send gameplay request context", failure);
             }
         }
+    }
+
+    private static GameSession admittedSession(MinecraftServer server, GameSession session) {
+        return session != null && ServerRuntime.get(server).playerInputsAllowed(session) ? session : null;
     }
 
     private static void updateWindow(Scope scope, GameSession session) {

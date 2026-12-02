@@ -110,7 +110,7 @@ final class RuntimePreparationCoordinator {
     private record MatchGeometry(RuntimePositionPlan positions, MatchPortalGeometryValidator.Plan portals,
             java.util.List<net.minecraft.core.BlockPos> borders, Set<Long> borderChunks, CompiledBoundaryVolume boundary) {}
 
-    private final Map<String, State> states = new HashMap<>();
+    private final java.util.SequencedMap<String, State> states = new java.util.LinkedHashMap<>();
     private final MinecraftServer server;
     private final WorldPreparationService preparation;
     private final RuntimeArtifactResidency artifactResidency;
@@ -540,17 +540,19 @@ final class RuntimePreparationCoordinator {
         states.clear();
     }
 
-    void tick() {
-        preparation.tick(server.getTickCount());
+    void tick(net.methanium.veiled.infrastructure.world.WorldWorkBudget budget) {
         spatialRuntimes.forEach((runtimeId, runtime) -> runtime.chunks().tick(runtimeId));
-        for (var entry : java.util.List.copyOf(states.entrySet())) {
+        int owners = states.size();
+        while (owners-- > 0 && !states.isEmpty() && budget.tryProbe()) {
+            var entry = states.firstEntry();
             var owned = entry.getValue();
+            states.putLast(entry.getKey(), owned);
             var spatial = owned.spatial;
             if (spatial != null && !spatial.handle().terminal()) {
                 try {
                     var runtime = spatial.runtime();
                     requireLease(runtime, runtime.purpose());
-                    spatial.tick(preparation, artifactResidency, config.acousticSearchMode(), acousticRuntimeWorkers, spatialRuntimes);
+                    spatial.tick(preparation, artifactResidency, config.acousticSearchMode(), acousticRuntimeWorkers, spatialRuntimes, budget);
                 } catch (RuntimeException failure) {
                     spatial.handle().fail(failure);
                     spatial.handle().cancel();
@@ -560,13 +562,13 @@ final class RuntimePreparationCoordinator {
             if (acousticPreparation != null) acousticPreparation.run();
             var cleanup = owned.cleanup;
             if (cleanup != null) {
-                cleanup.step(config.preparationLimits().borderBlocksPerTick(), config.preparationLimits().borderNanosPerTick());
+                cleanup.step(budget, config.preparationLimits().borderBlocksPerTick(), config.preparationLimits().borderNanosPerTick());
                 if (owned.progress != null) owned.progress.accept(new MatchPreparationProgress(MatchPreparationStage.REMOVING_ROOM_BORDERS, cleanup.processed(), cleanup.total(), "removed=" + cleanup.removed()));
                 if (cleanup.future().isDone() && owned.cleanup == cleanup) owned.cleanup = null;
             }
             var portalValidation = owned.portalValidation;
             if (portalValidation != null) {
-                portalValidation.step(config.preparationLimits().borderBlocksPerTick(), config.preparationLimits().borderNanosPerTick());
+                portalValidation.step(budget, config.preparationLimits().borderBlocksPerTick(), config.preparationLimits().borderNanosPerTick());
                 if (owned.progress != null) owned.progress.accept(new MatchPreparationProgress(MatchPreparationStage.VALIDATING_PORTALS,
                     portalValidation.checked(), portalValidation.total(), ""));
                 if (portalValidation.future().isDone() && owned.portalValidation == portalValidation) owned.portalValidation = null;

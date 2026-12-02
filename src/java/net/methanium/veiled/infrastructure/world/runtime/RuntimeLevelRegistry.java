@@ -12,6 +12,10 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationLimits;
 import net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -43,6 +47,7 @@ final class RuntimeLevelRegistry {
         private final Path root;
         private final String stemSourceId;
         private RuntimeReleaseState releaseState = RuntimeReleaseState.ATTACHED;
+        private RuntimeFlushPreparation closePreparation;
         private RuntimeLevel(ServerLevel level, LevelStorageSource.LevelStorageAccess storage,
                 ResourceKey<Level> key, Path root, String stemSourceId) {
             this.level = level; this.storage = storage; this.key = key; this.root = root; this.stemSourceId = stemSourceId;
@@ -60,15 +65,14 @@ final class RuntimeLevelRegistry {
         final long generation;
         final java.lang.ref.WeakReference<ServerLevel> previousLevel;
         final RuntimeStorageRelease storage;
-        final boolean abandoned;
         final CompletableFuture<Void> settled = new CompletableFuture<>();
+        RuntimeException failure;
         WorldIoExecutor.Submission<Void> cleanup;
 
         ReleasingRuntime(long generation, ServerLevel previousLevel, RuntimeStorageRelease storage) {
             this.generation = generation;
             this.previousLevel = new java.lang.ref.WeakReference<>(previousLevel);
             this.storage = storage;
-            abandoned = previousLevel == null;
         }
     }
 
@@ -79,8 +83,10 @@ final class RuntimeLevelRegistry {
     private final WorldIoExecutor io;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
     private final LinkedHashMap<String, ReleasingRuntime> releasing = new LinkedHashMap<>();
+    private final java.util.SequencedSet<String> abandonedStorage = new java.util.LinkedHashSet<>();
     private long releaseGeneration;
     private final Map<ServerLevel, SourceSnapshot> sourceSnapshots = new java.util.IdentityHashMap<>();
+    private final java.util.SequencedMap<ServerLevel, RuntimeFlushPreparation> snapshotPreparation = new LinkedHashMap<>();
 
     private static final class SourceSnapshot {
         private final boolean noSave;
@@ -113,8 +119,11 @@ final class RuntimeLevelRegistry {
         var release = releasing.get(id);
         return release != null && release.previousLevel.get() == level;
     }
-    boolean hasSourceSnapshot(ServerLevel level) { return sourceSnapshots.containsKey(level); }
-    boolean hasSourceSnapshots() { return !sourceSnapshots.isEmpty(); }
+    boolean hasSourceSnapshot(ServerLevel level) {
+        return sourceSnapshots.containsKey(level) || snapshotPreparation.containsKey(level);
+    }
+
+    boolean hasSourceSnapshots() { return !sourceSnapshots.isEmpty() || !snapshotPreparation.isEmpty(); }
 
     ServerLevel attachRuntime(String targetId, LevelStorageSource.LevelStorageAccess storage,
             ResourceKey<Level> targetKey, LevelStem stem, Path root, String stemSourceId,
@@ -169,7 +178,47 @@ final class RuntimeLevelRegistry {
         }
     }
 
+    RuntimeFlushPreparation beginSourceSnapshot(RuntimeLevel source) {
+        var level = source.level();
+        if (hasSourceSnapshot(level) || source.closePreparation != null)
+            throw new IllegalStateException("Another storage operation owns " + level.dimension().identifier());
+
+        var preparation = new RuntimeFlushPreparation(level, RuntimeFlushPreparation.Purpose.SOURCE_SNAPSHOT,
+            () -> flushWorld(source, PerformanceStage.RUNTIME_SNAPSHOT_FLUSH));
+        snapshotPreparation.put(level, preparation);
+        return preparation;
+    }
+
+    void releaseSourceSnapshot(RuntimeFlushPreparation preparation) {
+        preparation.release();
+        snapshotPreparation.remove(preparation.level(), preparation);
+    }
+
+    void cancelPendingSnapshots() {
+        for (var preparation : java.util.List.copyOf(snapshotPreparation.values())) preparation.cancel();
+    }
+
+    void advanceSourceSnapshots(WorldWorkBudget budget) {
+        int allowance = snapshotPreparation.size();
+        while (allowance-- > 0 && !snapshotPreparation.isEmpty() && budget.tryProbe()) {
+            var entry = snapshotPreparation.firstEntry();
+            var preparation = entry.getValue();
+            snapshotPreparation.putLast(entry.getKey(), preparation);
+            if (!preparation.isPreparing()) continue;
+
+            preparation.advance(budget);
+        }
+    }
+
+    private void flushWorld(RuntimeLevel runtime, PerformanceStage stage) {
+        try (var ignored = PerformanceTimer.start(stage)) {
+            runtime.level().save(null, true, false);
+            runtime.storage().saveDataTag(server.getWorldData());
+        }
+    }
+
     void holdSourceSnapshot(ServerLevel level) {
+        if (snapshotPreparation.containsKey(level)) throw new IllegalStateException("Runtime copy already owns the source");
         if (server.getLevel(level.dimension()) != level) throw new IllegalStateException("Source level is detached");
         SourceSnapshot existing = sourceSnapshots.get(level);
         if (existing != null) {
@@ -199,20 +248,11 @@ final class RuntimeLevelRegistry {
     }
 
     void saveWorld(String id) {
-        try {
-            RuntimeServerThread.require(server);
-            RuntimeLevel runtime = requireRuntime(id);
-            if (sourceSnapshots.containsKey(runtime.level())) throw new IllegalStateException("Runtime is being copied: " + id);
-            try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                    net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_EXPLICIT_SAVE)) {
-                runtime.level().save(null, true, false);
-                runtime.storage().saveDataTag(server.getWorldData());
-            }
-        } catch (Throwable failure) {
-            if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
-            if (failure instanceof Error error) throw error;
-            throw new IllegalStateException(failure);
-        }
+        RuntimeServerThread.require(server);
+        RuntimeLevel runtime = requireRuntime(id);
+        if (hasSourceSnapshot(runtime.level()) || runtime.closePreparation != null)
+            throw new IllegalStateException("Another storage operation owns " + id);
+        flushWorld(runtime, PerformanceStage.RUNTIME_EXPLICIT_SAVE);
     }
 
     void deleteWorld(String id) {
@@ -222,25 +262,38 @@ final class RuntimeLevelRegistry {
         }
     }
 
+    DynamicDimensionBackend.RetirementStage retirementStage(String id) {
+        var runtime = active.get(id);
+        if (runtime == null) return DynamicDimensionBackend.RetirementStage.STORAGE;
+        if (hasSourceSnapshot(runtime.level())) return DynamicDimensionBackend.RetirementStage.SOURCE_SNAPSHOT;
+        return switch (runtime.releaseState) {
+            case ATTACHED -> runtime.closePreparation == null || !runtime.closePreparation.isReady()
+                ? DynamicDimensionBackend.RetirementStage.PREPARING_FLUSH : DynamicDimensionBackend.RetirementStage.ATTACHED;
+            case UNREGISTERED -> DynamicDimensionBackend.RetirementStage.UNREGISTERED;
+            case LEVEL_CLOSED -> DynamicDimensionBackend.RetirementStage.STORAGE;
+        };
+    }
+
     boolean advanceDeleteWorld(String id) {
+        return advanceDeleteWorld(id, WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT));
+    }
+
+    boolean advanceDeleteWorld(String id, WorldWorkBudget budget) {
         RuntimeServerThread.require(server);
         var detached = releasing.get(id);
-        if (detached != null) return advanceStorageRelease(id, detached);
+        if (detached != null) return advanceStorageRelease(id, detached, budget);
         RuntimeLevel runtime = active.get(id);
         if (runtime == null) return true;
         try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_RELEASE)) {
-            return advanceReleaseRuntime(id, runtime);
-        } catch (Throwable failure) {
-            Veiled.LOGGER.error("Failed to release Veiled runtime {} while in state {}", id, runtime.releaseState, failure);
-            if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
-            if (failure instanceof Error error) throw error;
-            throw new IllegalStateException(failure);
+            return advanceReleaseRuntime(id, runtime, budget);
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException("Runtime release failed for " + id, failure);
         }
     }
 
-    private boolean advanceReleaseRuntime(String id, RuntimeLevel runtime) throws IOException {
-        if (sourceSnapshots.containsKey(runtime.level())) throw new IllegalStateException("Runtime is being copied: " + id);
+    private boolean advanceReleaseRuntime(String id, RuntimeLevel runtime, WorldWorkBudget budget) throws IOException {
+        if (hasSourceSnapshot(runtime.level())) throw new IllegalStateException("Runtime is being copied: " + id);
         if (!runtime.level().players().isEmpty()) {
             String occupants = runtime.level().players().stream()
                 .map(player -> player.getGameProfile().name() + "/" + player.getUUID())
@@ -248,16 +301,31 @@ final class RuntimeLevelRegistry {
             throw new IllegalStateException("Cannot unload runtime " + id + " while occupied by [" + occupants + "]");
         }
         if (runtime.releaseState == RuntimeReleaseState.ATTACHED) {
+            if (runtime.closePreparation == null)
+                runtime.closePreparation = new RuntimeFlushPreparation(runtime.level(), RuntimeFlushPreparation.Purpose.RETIREMENT, () -> {});
+            runtime.closePreparation.advance(budget);
+            if (!runtime.closePreparation.isReady()) {
+                if (!runtime.closePreparation.isPreparing()) {
+                    var failed = runtime.closePreparation;
+                    runtime.closePreparation = null;
+                    failed.ready().join();
+                }
+                return false;
+            }
+            if (!budget.tryAction()) return false;
             lifecycle.unregister(runtime.key(), runtime.level());
             runtime.releaseState = RuntimeReleaseState.UNREGISTERED;
             return false;
         }
         if (runtime.releaseState == RuntimeReleaseState.UNREGISTERED) {
+            if (!budget.tryAction()) return false;
             try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                     net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_LEVEL_CLOSE)) {
                 lifecycle.close(runtime.level());
             }
             runtime.releaseState = RuntimeReleaseState.LEVEL_CLOSED;
+            runtime.closePreparation.release();
+            runtime.closePreparation = null;
             return false;
         }
         Path expected = runtimeDirectory(id).toAbsolutePath().normalize();
@@ -274,11 +342,12 @@ final class RuntimeLevelRegistry {
             releasedLevels.put(id, new ReleasedLevelReference(id, server.getTickCount(),
                 runtime.level(), releasedLevelQueue));
         }
-        return advanceStorageRelease(id, detached);
+        return advanceStorageRelease(id, detached, budget);
     }
 
-    private boolean advanceStorageRelease(String id, ReleasingRuntime detached) {
+    private boolean advanceStorageRelease(String id, ReleasingRuntime detached, WorldWorkBudget budget) {
         if (detached.cleanup == null) {
+            if (!budget.tryAction()) return false;
             var work = detached.storage.submit(io);
             if (!work.admitted()) work.completion().join();
             detached.cleanup = work;
@@ -294,6 +363,7 @@ final class RuntimeLevelRegistry {
                 + " at release generation " + detached.generation, failure.getCause());
         }
         if (!releasing.remove(id, detached)) return false;
+        abandonedStorage.remove(id);
         detached.settled.complete(null);
         return true;
     }
@@ -319,7 +389,7 @@ final class RuntimeLevelRegistry {
         }).toList());
         releasing.keySet().forEach(id -> runtimes.add(new DynamicWorldDiagnostics.RuntimeDiagnostic(
             id, "STORAGE_RELEASE", 0, 0, false)));
-        return new DynamicWorldDiagnostics(active.size() + releasing.size(), preparing, sourceSnapshots.size(), registered,
+        return new DynamicWorldDiagnostics(active.size() + releasing.size(), preparing, sourceSnapshots.size() + snapshotPreparation.size(), registered,
             TRACK_RELEASED_LEVELS ? releasedLevels.size() : 0, runtimes, state);
     }
 
@@ -341,6 +411,7 @@ final class RuntimeLevelRegistry {
                 : new RuntimeStorageRelease(expected, trashRoot, storage::close));
         if (releasing.putIfAbsent(id, detached) != null)
             throw new IllegalStateException("Runtime storage cleanup is already owned: " + id);
+        abandonedStorage.add(id);
         return detached.settled.copy();
     }
 
@@ -350,18 +421,23 @@ final class RuntimeLevelRegistry {
             throw new IllegalArgumentException("Primary storage belongs to server lifecycle");
     }
 
-    boolean retryAbandonedStorage() {
-        var pending = releasing.entrySet().stream().filter(entry -> entry.getValue().abandoned).limit(8).toList();
-        for (var entry : pending) {
-            String id = entry.getKey();
-            var detached = entry.getValue();
+    boolean retryAbandonedStorage(WorldWorkBudget budget) {
+        int allowance = Math.min(8, abandonedStorage.size());
+        for (int i = 0; i < allowance && budget.tryProbe(); i++) {
+            String id = abandonedStorage.removeFirst();
+            var detached = releasing.get(id);
+            if (detached == null) continue;
             try {
-                if (advanceStorageRelease(id, detached)) continue;
+                if (advanceStorageRelease(id, detached, budget)) continue;
             } catch (RuntimeException failure) {
-                Veiled.LOGGER.warn("Abandoned runtime {} storage cleanup will retry", id, failure);
+                if (detached.failure == null || detached.failure.getClass() != failure.getClass()
+                        || !java.util.Objects.equals(detached.failure.getMessage(), failure.getMessage())) {
+                    Veiled.LOGGER.warn("Abandoned runtime {} storage cleanup will retry", id, failure);
+                }
+                detached.failure = failure;
             }
-            releasing.putLast(id, detached);
+            abandonedStorage.addLast(id);
         }
-        return releasing.values().stream().noneMatch(detached -> detached.abandoned);
+        return abandonedStorage.isEmpty();
     }
 }

@@ -106,6 +106,7 @@ final class ParallelMapCompilation {
                 if (cancelled.get() && failure == null) failure = new CancellationException("Map compilation cancelled");
                 if (failure == null) {
                     var products = new MapCompilationResult(acousticOutput.topology(), navigationOutput).cleanupAdmission(cleanupAdmission);
+                    products.opticalReport(spool.opticalReport());
                     var report = new PublicationReport(definition.id(), definition.revision(), captureWall,
                         Math.max(pair.acoustic().queueNanos(), pair.navigation().queueNanos()), pair.acoustic().wallNanos(),
                         pair.navigation().wallNanos(), copied, reused, navigationOutput.stats().orElse(null), 0,

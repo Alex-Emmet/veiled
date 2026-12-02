@@ -70,6 +70,7 @@ public final class LobbyStatusProjector {
         var step = status.stage() == null ? PreparationStep.NONE : switch (status.stage()) {
             case VERIFYING_ARTIFACTS -> PreparationStep.VERIFYING_ARTIFACTS;
             case LOADING_CHUNKS -> PreparationStep.LOADING_CHUNKS;
+            case VALIDATING_WORLD -> PreparationStep.VALIDATING_WORLD;
             case ATTACHING_SCENE -> PreparationStep.ATTACHING_SCENE;
         };
         var finalization = switch (lobby.finalizationStatus()) {

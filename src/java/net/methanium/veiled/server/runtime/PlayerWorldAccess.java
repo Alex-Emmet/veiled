@@ -48,6 +48,5 @@ public final class PlayerWorldAccess {
         return canModifyEditorWorld(player) || !connections.veiledParticipant(player);
     }
 
-    public void markEditorWorldChanged(ServerPlayer player) { editorRuntimes.markWorldChanged(player.getUUID()); }
 
 }

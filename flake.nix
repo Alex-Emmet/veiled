@@ -23,6 +23,8 @@
         packages = with pkgs; [
           jdk25
           git
+          nodejs
+          glslang
         ];
 
         JAVA_HOME = pkgs.jdk25.home;

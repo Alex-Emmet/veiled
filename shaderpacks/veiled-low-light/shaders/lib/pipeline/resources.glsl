@@ -57,7 +57,7 @@ const int colortex15Format = RGBA32F;
 const int colortex9Format = RGBA32F;
 const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
-#if defined(VEILED_PRIMARY_CONTACTS) || defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE)
+#if defined(VEILED_SURFACE_AUX)
 const int colortex1Format = RGBA16F;
 const vec4 colortex1ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
@@ -74,6 +74,22 @@ const bool colortex16Clear = false;
 #ifdef VEILED_TEMPORAL_MOTION_ACTIVE
 const int colortex24Format = RGBA32F;
 const vec4 colortex24ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+#endif
+#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+const int colortex25Format = RGBA16F;
+const int colortex26Format = RGBA32F;
+const int colortex27Format = RGBA32F;
+const int colortex28Format = RGBA16F;
+const int colortex29Format = RGBA32F;
+const int colortex30Format = RGBA32F;
+const int colortex31Format = RGBA32F;
+const vec4 colortex25ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+const vec4 colortex26ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+const vec4 colortex27ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+const bool colortex28Clear = false;
+const bool colortex29Clear = false;
+const bool colortex30Clear = false;
+const bool colortex31Clear = false;
 #endif
 
 #endif

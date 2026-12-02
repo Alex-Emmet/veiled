@@ -53,23 +53,26 @@ final class SessionShutdown {
         session.host().requireOwnerThread();
         if (!terminalHistoryRequired()) return true;
         session.matchEnd().admitTermination();
-        if (session.historyHandoffPrepared()) return true;
+        if (session.historyHandoffPrepared() && lifecycle.terminalEntryComplete()) return session.terminalPublicationsSettled();
         if (shutdownAllowance != null && !shutdownAllowance.getAsBoolean()) return false;
 
         lifecycle.beginGameEnd(serverTick);
         if (shutdownAllowance == null) lifecycle.advanceTerminalPreparation(serverTick);
         else lifecycle.prepareTerminalForShutdown(shutdownAllowance);
-        return session.historyHandoffPrepared();
+        return session.historyHandoffPrepared() && lifecycle.terminalEntryComplete() && session.terminalPublicationsSettled();
     }
 
     ShutdownProgress attemptShutdown(BooleanSupplier mayStartParticipant) {
         if (closed) return new ShutdownProgress(true, true, null, null);
         RuntimeException worldFailure = null;
-        if (terminalHistoryRequired() && !session.historyHandoffPrepared()) {
+        if (terminalHistoryRequired() && (!session.historyHandoffPrepared() || !lifecycle.terminalEntryComplete())) {
             if (session.phase() != MatchPhase.GAME_END) session.beginGameEnd();
             else lifecycle.advanceTerminalPreparation(session.sampledServerTick());
-            if (!session.historyHandoffPrepared()) return new ShutdownProgress(false, false, null, null);
+            if (!session.historyHandoffPrepared() || !lifecycle.terminalEntryComplete())
+                return new ShutdownProgress(false, false, null, null);
         }
+        if (terminalHistoryRequired() && !session.terminalPublicationsSettled())
+            return new ShutdownProgress(false, false, null, null);
         if (!journalClosed) {
             try {
                 if (session.journal() != null) {
@@ -146,7 +149,8 @@ final class SessionShutdown {
         if (releaseCriticalComplete() && itemSystemsClosed && detachedCleanup == null) {
             try {
                 detachedCleanup = new DetachedMatchCleanup(session.matchId(), session.seed(), auditStore,
-                    auditLog, session.detachNarrativeWrite(), session.photography().detachCleanup(), journalDrain);
+                    auditLog, session.ledger().latestFactId(), session.detachNarrativeWrite(),
+                    session.photography().detachCleanup(), journalDrain);
             } catch (RuntimeException exception) {
                 worldFailure = appendFailure(worldFailure, exception);
             }

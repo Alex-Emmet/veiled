@@ -52,7 +52,7 @@ public final class HostedMapService implements AutoCloseable {
             snapshot -> capabilities.configuration().adoptHostedSnapshot(snapshot), this::publishCommittedState,
             this::markUncertain,
             () -> closing, server::isSameThread);
-        var storageRollback = rollback.own(() -> room.storage.drain().isDone());
+        var storageRollback = rollback.own("hosted room storage", () -> room.storage.drain().isDone());
         this.server = server;
         this.progress = new net.methanium.veiled.server.hosting.map.HostedMapProgressPublisher(server);
         this.context = context;
@@ -67,7 +67,7 @@ public final class HostedMapService implements AutoCloseable {
                 throw new java.util.concurrent.CompletionException(new net.methanium.veiled.server.hosting.HostedBootstrapResolver.IntentMismatchException());
             var retained = initial.retain();
             room.source = retained;
-            rollback.own(() -> { retained.close(); return true; });
+            rollback.own("hosted map context", () -> { retained.close(); return true; });
             rollback.prioritize(storageRollback);
             // Bootstrap ownership ends here. Match and room sources now retain their own pins.
             initial.close();

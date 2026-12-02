@@ -1,36 +1,35 @@
 package net.methanium.veiled.server.match;
 
-import net.methanium.veiled.game.session.error.GameRuleException;
-
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.server.runtime.*;
-
-import net.methanium.veiled.server.*;
-
 import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchPhase;
 
 public final class MatchActionAdmission {
     private final Supplier<GameSession> session;
     private final Predicate<GameSession> terminating;
     private final Predicate<GameSession> healthy;
+    private final Predicate<GameSession> inputsAllowed;
 
-    public MatchActionAdmission(Supplier<GameSession> session, Predicate<GameSession> terminating, Predicate<GameSession> healthy) {
+    public MatchActionAdmission(Supplier<GameSession> session, Predicate<GameSession> terminating,
+            Predicate<GameSession> healthy, Predicate<GameSession> inputsAllowed) {
         this.session = session;
         this.terminating = terminating;
         this.healthy = healthy;
+        this.inputsAllowed = inputsAllowed;
     }
 
     private GameSession requireSession(UUID matchId) {
         GameSession active = session.get();
         if (active == null) throw new GameRuleException("NO_ACTIVE_GAME");
-        if (active.finished() || terminating.test(active)) throw new GameRuleException("MATCH_TERMINATING");
+        if (active.finished() || active.phase() == MatchPhase.GAME_END || terminating.test(active))
+            throw new GameRuleException("MATCH_TERMINATING");
         if (!active.matchId().value().equals(matchId)) throw new GameRuleException("STALE_MATCH");
         if (!healthy.test(active)) throw new GameRuleException("MATCH_FAULTED");
+        if (!inputsAllowed.test(active)) throw new GameRuleException(active.paused() ? "MATCH_PAUSED" : "MATCH_STARTING");
         return active;
     }
 

@@ -117,6 +117,8 @@ public final class PlayerConnectionCoordinator {
     public long preferenceRevision() { return rosterPersistence.revision(); }
 
     public void toggleHand(UUID playerId, HandState gesture) {
+        var pending = match.pending();
+        if (pending != null && pending.participants().contains(playerId)) throw new GameRuleException("MATCH_STARTING");
         if (match.session() != null) {
             match.requireSession().requirePlayerInputs();
             if (!match.healthy(match.session())) throw new GameRuleException("MATCH_FAULTED");
@@ -407,7 +409,7 @@ public final class PlayerConnectionCoordinator {
         presentation.publishBookReference(player);
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(waitingPlayerCount()));
         GameSession active = match.session();
-        if (!match.mutationsAllowed(active)) {
+        if (pending != null || !match.mutationsAllowed(active)) {
             placeConnectedWaiting(player);
             match.participantConnected(playerId);
             logPlayerInitialized(player);

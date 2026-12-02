@@ -51,16 +51,26 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledOpticalAnimatedAtlas", IrisOpticalScene::usesAnimatedAtlas);
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledOpticalWorldHeight", IrisOpticalScene::worldHeightRange);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTraceSceneReady", IrisOpticalScene::traceable);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorHistoryBlocked", IrisOpticalScene::actorHistoryBlocked);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledWaterLayerClear", ClientTemporalFrame::waterLayerClear);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledReflectionSceneSerial", IrisOpticalScene::reflectionSceneSerial);
+        uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMin", IrisOpticalScene::dirtySeedMin);
+        uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMax", IrisOpticalScene::dirtySeedMax);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledOpticalHistoryGeneration", IrisOpticalScene::historyGeneration);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledHeldLanternProxyHands", ClientLanternProxy::proxyHands);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledHeldLanternFillHands", ClientLanternProxy::fillHands);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledLanternGeneration", IrisOpticalScene::lanternGeneration);
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledCloudShapeEpoch", ClientShaderHistory::cloudShapeEpoch);
-        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledBareHand", HandTemporalFrame::supported);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledHandGuidance", HandTemporalFrame::supported);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledHandMotionValid", () -> HandTemporalFrame.motion().valid());
         uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "veiledHandPreviousView", () -> HandTemporalFrame.motion().currentToPrevious());
         uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "veiledHandPreviousProjection", () -> HandTemporalFrame.motion().previousProjection());
         uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledCameraDelta", () -> ClientTemporalFrame.current().cameraDelta());
         uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledTaaJitterUv", () -> ClientTemporalFrame.current().jitter());
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledReflectionTargetsReady",
+            () -> ClientTemporalFrame.current().reflectionTargetsReady());
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledFogVolumeTargetsReady",
+            () -> ClientTemporalFrame.current().fogVolumeTargetsReady());
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledTaaEpoch", () -> ClientTemporalFrame.current().epoch());
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTaaView", () -> ClientTemporalFrame.current().active());
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTaaConsecutive", () -> ClientTemporalFrame.current().consecutive());

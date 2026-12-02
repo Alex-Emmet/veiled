@@ -33,14 +33,20 @@ bool allowsHeldLight(int item, int hand) {
 #endif
 }
 
-vec3 heldIrradiance(vec3 viewPosition) {
+vec3 heldIrradiance(vec3 viewPosition, float replacementWeight, uint analyticHands) {
     if (!firstPersonCamera || isSpectator) return vec3(0.0);
 
     float main = allowsHeldLight(heldItemId, 1) ? heldLight(heldItemId, heldBlockLightValue,
         length(viewPosition - vec3(0.28, -0.42, 0.0))) : 0.0;
     float other = allowsHeldLight(heldItemId2, 2) ? heldLight(heldItemId2, heldBlockLightValue2,
         length(viewPosition - vec3(-0.28, -0.42, 0.0))) : 0.0;
+    if (heldItemId == 10001 && (analyticHands & 1u) != 0u) main *= 1.0 - replacementWeight;
+    if (heldItemId2 == 10001 && (analyticHands & 2u) != 0u) other *= 1.0 - replacementWeight;
     return blockLightColor * (main + other);
+}
+
+vec3 heldIrradiance(vec3 viewPosition) {
+    return heldIrradiance(viewPosition, 0.0, 0u);
 }
 
 #endif

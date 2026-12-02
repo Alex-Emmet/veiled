@@ -13,6 +13,9 @@ ext.generateVeiledMaterials = { File source, File shaders ->
     def palettes = [[0.73, 0.86, 1.02], [1.0, 0.63, 0.32], [0.48, 0.80, 1.0], [1.0, 0.54, 0.85]]
     def unknown = air + [shape: 'unknown', transmission: [0.0, 0.0, 0.0], emissionColor: palettes[0],
         supported: false, blocks: []]
+    def visibilityKinds = ['unknown', 'voxel', 'baked', 'cutout', 'volume', 'bounded']
+    def transportKinds = ['unknown', 'exact', 'bounded']
+    def emitterKinds = ['unknown', 'quadrature']
     def fields = [Faces: [0, 6], DescriptorIndex: [6, 10], EmissionLevel: [16, 4], DynamicFlags: [20, 8],
         Priority: [28, 4]]
     def pack = { Map values ->
@@ -170,6 +173,23 @@ ext.generateVeiledMaterials = { File source, File shaders ->
         "        case ${11000 + id}: return ${entry.word}u;"
     }.join('\n')
     descriptors.each { index, descriptor ->
+        String shape = descriptor.shape
+        descriptor.visibilityKind = switch (shape) {
+            case 'air', 'opaqueCube', 'invisibleLight' -> 'voxel'
+            case 'boundaryPlane', 'floorTorch' -> 'baked'
+            case 'crossPlane' -> 'cutout'
+            case 'transmittingVolume' -> 'volume'
+            case 'standingLanternApproximation', 'hangingLanternApproximation' -> 'bounded'
+            default -> 'unknown'
+        }
+        descriptor.transportKind = switch (shape) {
+            case 'air', 'opaqueCube', 'transmittingVolume', 'invisibleLight', 'boundaryPlane', 'crossPlane',
+                    'floorTorch', 'standingLanternApproximation', 'hangingLanternApproximation' -> 'exact'
+            case 'slabApproximation', 'stairApproximation', 'waterloggedLight' -> 'bounded'
+            default -> 'unknown'
+        }
+        descriptor.reflectanceKnown = shape in ['air', 'opaqueCube', 'boundaryPlane', 'transmittingVolume', 'invisibleLight']
+        descriptor.emitterKind = descriptor.supported || shape == 'floorTorch' ? 'quadrature' : 'unknown'
         ['transmission', 'reflectance', 'emissionColor'].each { field ->
             if (descriptor[field].any { !Double.isFinite(it as double) || it < 0 || (field != 'emissionColor' && it > 1) }) {
                 throw new GradleException("Invalid optical descriptor ${index} ${field}: ${descriptor[field]}")
@@ -178,7 +198,10 @@ ext.generateVeiledMaterials = { File source, File shaders ->
         if (!(descriptor.shape in shapes)) throw new GradleException("Unknown optical shape for descriptor ${index}")
     }
     int schemaVersion = 3
-    def manifest = [schemaVersion: schemaVersion, surfaceFingerprint: surfaces.fingerprint, fields: fields, descriptors: descriptors.collect { index, descriptor ->
+    double emitterRange = 6.0
+    double emitterMaximum = Math.ceil(palettes.flatten().max().doubleValue() * 3.6 * 1000.0) / 1000.0 + 0.001
+    def manifest = [schemaVersion: schemaVersion, surfaceFingerprint: surfaces.fingerprint, fields: fields,
+        emitterRange: emitterRange, emitterMaximum: emitterMaximum, descriptors: descriptors.collect { index, descriptor ->
         [index: index, materialId: index < 2 ? null : index + 10998] + descriptor
     }]
     String fingerprint = java.security.MessageDigest.getInstance('SHA-256')
@@ -189,14 +212,15 @@ ext.generateVeiledMaterials = { File source, File shaders ->
 
     def vector = { List components -> "vec3(${components.join(', ')})" }
     def descriptorAccessor = { String name, String type, Closure encode ->
-        String branches = descriptors.findAll { index, descriptor -> index != 1 && encode(descriptor) != encode(unknown) }
+        def fallback = encode(descriptors[1])
+        String branches = descriptors.findAll { index, descriptor -> index != 1 && encode(descriptor) != fallback }
             .groupBy { index, descriptor -> encode(descriptor) }.collect { value, matches ->
                 matches.keySet().collect { "        case ${it}u:" }.join('\n') + " return ${value};"
             }.join('\n')
         """${type} material${name}(uint word) {
     switch (materialDescriptorIndex(word)) {
 ${branches}
-        default: return ${encode(unknown)};
+        default: return ${fallback};
     }
 }"""
     }
@@ -206,6 +230,10 @@ ${branches}
     String shapeConstants = shapes.withIndex().collect { shape, index ->
         "const uint OPTICAL_${shape.replaceAll(/([a-z])([A-Z])/, '$1_$2').toUpperCase(Locale.ROOT)} = ${index}u;"
     }.join('\n')
+    String capabilityConstants = [VISIBILITY: visibilityKinds, TRANSPORT: transportKinds, EMITTER: emitterKinds]
+        .collectMany { kind, values -> values.withIndex().collect { value, index ->
+            "const uint OPTICAL_${kind}_${value.toUpperCase(Locale.ROOT)} = ${index}u;"
+        } }.join('\n')
     int emissionShift = fields.EmissionLevel[0]
     int priorityShift = fields.Priority[0]
     File catalogue = new File(shaders, 'lib/lpv/catalogue.glsl')
@@ -220,6 +248,10 @@ uint lpvMaterialStamp() {
 #endif
 
 ${shapeConstants}
+${capabilityConstants}
+
+const float opticalEmitterRange = ${emitterRange};
+const float opticalEmitterMaximum = ${emitterMaximum};
 
 uint materialRecord(int id) {
     switch (id) {
@@ -231,7 +263,10 @@ ${cases}
 ${accessorSource}
 
 ${descriptorAccessor('Shape', 'uint') { shapes.indexOf(it.shape) + 'u' }}
-${descriptorAccessor('SupportsDirect', 'bool') { it.supported }}
+${descriptorAccessor('VisibilityKind', 'uint') { visibilityKinds.indexOf(it.visibilityKind) + 'u' }}
+${descriptorAccessor('TransportKind', 'uint') { transportKinds.indexOf(it.transportKind) + 'u' }}
+${descriptorAccessor('ReflectanceKnown', 'bool') { it.reflectanceKnown }}
+${descriptorAccessor('EmitterKind', 'uint') { emitterKinds.indexOf(it.emitterKind) + 'u' }}
 ${descriptorAccessor('FullCube', 'bool') { it.fullCube }}
 ${descriptorAccessor('Glow', 'uint') { it.glow + 'u' }}
 ${descriptorAccessor('Reflectance', 'vec3') { vector(it.reflectance) }}

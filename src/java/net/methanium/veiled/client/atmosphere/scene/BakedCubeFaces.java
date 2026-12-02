@@ -10,6 +10,7 @@ import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERR
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_QUAD_TEXELS;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_WIDTH;
 
+import com.google.common.hash.Hasher;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -140,6 +141,17 @@ final class BakedCubeFaces implements AutoCloseable {
 
     boolean hasAnimatedSprite(int index) {
         return index > 0 && animated.get(index - 1);
+    }
+
+    boolean isExactCube(int index) {
+        return index > 0 && data[offset(index - 1, SCENE_TERRAIN_HEADER)] == 0;
+    }
+
+    void addCoverageEvidence(BitSet resident, Hasher fingerprint) {
+        for (int model = resident.nextSetBit(1); model >= 0; model = resident.nextSetBit(model + 1)) {
+            int start = (model - 1) * ROW_SIZE;
+            for (int index = start; index < start + ROW_SIZE; index++) fingerprint.putInt(data[index]);
+        }
     }
 
     void pin(int index) { ++leases[index - 1]; }

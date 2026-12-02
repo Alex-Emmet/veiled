@@ -259,9 +259,9 @@ public final class GameManagerComposition {
         var matchRuntime = java.util.Objects.requireNonNull(runtime);
         var atmosphere = new ShaderAtmosphereService(server, net.fabricmc.loader.api.FabricLoader.getInstance()
             .getConfigDir().resolve("veiled/shader-atmosphere.properties"));
-        rollback.own(() -> atmosphere.close().isDone());
+        rollback.own("atmosphere", () -> atmosphere.close().isDone());
         var assetSendScheduler = new AssetSendScheduler(server);
-        rollback.own(() -> { assetSendScheduler.close(); return true; });
+        rollback.own("asset sends", () -> { assetSendScheduler.close(); return true; });
         var shutdown = new MatchShutdownCoordinator();
         var shutdownOwner = shutdown;
         var ownedRuntime = matchRuntime;
@@ -271,7 +271,8 @@ public final class GameManagerComposition {
         var stopState = stopping;
         var throwOwner = itemThrows;
         var commandOwner = commandVisibility;
-        var matchActions = new MatchActionAdmission(matchAccess::session, shutdown::terminationRequested, matchAccess::healthy);
+        var matchActions = new MatchActionAdmission(matchAccess::session, shutdown::terminationRequested,
+            matchAccess::healthy, matchAccess::inputsAllowed);
         var roomPresence = new WaitingRoomCoordinator();
         var connections = new PlayerConnectionCoordinator(server, hands);
 
@@ -285,7 +286,7 @@ public final class GameManagerComposition {
         waitingAccess.bindSaving(() -> waitingConfiguration.blocked() || hostedMaps != null && hostedMaps.blocked(),
             waitingConfiguration::uncertain);
         var waitingOwner = waitingAccess;
-        rollback.own(() -> { waitingConfiguration.closeStorage(); return true; });
+        rollback.own("waiting configuration", () -> { waitingConfiguration.closeStorage(); return true; });
 
         var matchPortals = new MatchPortalOperations(ownedRuntime::active, matchAccess::inputsAllowed, observers::observing);
         var lifecycle = new MatchClientLifecyclePublisher(server, routedPacketSender,
@@ -304,7 +305,7 @@ public final class GameManagerComposition {
         var rosterPersistence = new net.methanium.veiled.server.setup.LobbyRosterPersistence(server, rosterFiles,
             document -> waitingRoster.replacePreferences(document.preferences()));
         connections.bindRosterStorage(rosterPersistence, knownPlayers);
-        rollback.own(connections.rosterShutdown()::poll);
+        rollback.own("roster storage", connections.rosterShutdown()::poll);
         MinecraftPresentation.clearStaleMatchTeam(server);
         var content = contentServices.content();
         var rosterEditor = contentServices.editor();
@@ -331,7 +332,7 @@ public final class GameManagerComposition {
         var mapSaveTransactions = stores.saves();
         var packageExports = new MapPackageExportService(server, maps, paths.mapsDir(), paths.worldRoot(), panoramas,
             mapSaveTransactions, () -> context != null, stopping::get);
-        rollback.own(() -> { packageExports.terminate(); return true; });
+        rollback.own("package exports", () -> { packageExports.terminate(); return true; });
         var deletionTransactions = storageServices.deletions();
         net.methanium.veiled.Veiled.LOGGER.info(
             "Map discovery: published={}, drafts={}, legacy={}, problems={}",
@@ -355,7 +356,7 @@ public final class GameManagerComposition {
         var editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
              new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, mapStorage, server,
                 mapRecovery,
-                net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), editorRuntimes, panoramas);
+                net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), editorRuntimes, panoramas, worldHost.preparationLimits().maxEditorWorkspaces());
         var previews = new MapPreviewCoordinator(new MapPreviewCoordinator.Inputs(server, waitingAccess::require, context != null,
             mapAdmin, editorWorlds, maps, worldHost, lobbyReleases, scenes));
         Runnable editableGuard = () -> {
@@ -406,8 +407,8 @@ public final class GameManagerComposition {
         var startup = new MatchStartupCoordinator(new MatchStartupCoordinator.Runtime(server, worldHost, matchRuntime,
             matchMapSources, sessions, locatorPolicy, roomPresence, waitingVoice, scenes,
             waitingAccess::require, eligibleForNextMatch, shutdown,
-            configuration::markBookReferenceDirty, nextMatchRoles::consume, automaticObservers::activated,
-            atmosphere::prepare, atmosphere::publish));
+            new net.methanium.veiled.server.match.MatchActivationPublication.Output(configuration::markBookReferenceDirty,
+                nextMatchRoles::consume, automaticObservers::activated, atmosphere::prepare, atmosphere::publish)));
         var observerInteractions = new net.methanium.veiled.server.observer.ObserverInteractionServices(server, roomPresence::epoch, matchAccess::session,
             observers, matchAccess::activeLevel, observerCoordinator::pendingEvacuation, shutdown::terminationRequested);
         var portalsOwner = matchPortals;
@@ -433,7 +434,7 @@ public final class GameManagerComposition {
             () -> hostedMaps == null ? null : hostedMaps.source(), roomPresence::epoch,
             routedPacketSender, assetSendScheduler));
         var cartographyOwner = publishedCartography;
-        rollback.own(() -> { cartographyOwner.close(); return true; });
+        rollback.own("cartography", () -> { cartographyOwner.close(); return true; });
         var matchSourcesOwner = matchMapSources;
         var lobbyCartography = new UpcomingMatchCartography(server, () -> {
             var map = waitingConfiguration.waitingConfig().mapId();
@@ -449,7 +450,7 @@ public final class GameManagerComposition {
             stopState::get, () -> matchOwner.session() != null);
         var panoramaService = new PanoramaService(server, routedPacketSender, hostedMaps, roomPresence::epoch, assetSendScheduler,
             mapEditor, panoramas, paths.panoramaUploadDir());
-        rollback.own(() -> { panoramaService.close(); return true; });
+        rollback.own("panoramas", () -> { panoramaService.close(); return true; });
         var editorOwner = editorWorlds;
         var connectionOwner = connections;
         var supervisorStatus = new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.Status();
@@ -474,10 +475,9 @@ public final class GameManagerComposition {
             new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.Operations(
                 new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.RoomOperations(
                     roomPresence::enforceWaiting, waitingVoice::refresh, tick -> throwOwner.cleanup(matchOwner.session(), tick),
-                    lobbyCartography::tick, worldHost::tick, publicLobby::tick, scenes::tick, tick -> {
+                    lobbyCartography::tick, () -> worldHost.tick(mapAdminOwner::advanceWorldValidation), publicLobby::tick, scenes::tick, tick -> {
                         mapAdminOwner.tickWorldBrush();
                         editorOwner.tick();
-                        if (tick % 40 == 0) mapAdminOwner.refreshWorldValidation();
                     }, () -> {
                         previewOwner.finishPendingPreviews();
                         connectionOwner.processPendingHandCleanup();

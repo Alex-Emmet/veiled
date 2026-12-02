@@ -22,8 +22,6 @@ public abstract class EditorCommandMixin {
         if (EditorWorldMutationTracker.protectedForSave(stack.getLevel())) {
             stack.sendFailure(Component.translatable("error.veiled.map.workspace_saving"));
             ci.cancel();
-            return;
         }
-        EditorWorldMutationTracker.contentChanged(stack.getLevel());
     }
 }

@@ -18,7 +18,7 @@ public record ContentServices(ContentCatalog content, WaitingRosterConfiguration
         var editor = new WaitingRosterConfigurationEditor(content);
         var planner = new RosterPlanner(content);
         var allocator = new RosterAllocator(content, planner);
-        rollback.own(() -> { allocator.close(); return true; });
+        rollback.own("roster allocator", () -> { allocator.close(); return true; });
         var analysis = new RosterAnalysisService(planner);
         return new ContentServices(content, editor, planner, allocator, analysis,
             new RosterConfigurationValidator(content, analysis),

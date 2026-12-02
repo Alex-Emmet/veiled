@@ -1,4 +1,31 @@
-#if defined(VEILED_TAA_ACTIVE) && (defined(VEILED_PRIMARY_CONTACTS) || defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE))
+#if defined(VEILED_REFLECTION_DENOISE_ACTIVE)
+#if defined(VEILED_SURFACE_AUX)
+#if defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE)
+/* RENDERTARGETS: 0,1,9,11,24,25 */
+#else
+/* RENDERTARGETS: 0,1,9,11,24,25,26,27 */
+#endif
+#define DIRECT_OUTPUT 1
+#define METADATA_OUTPUT 2
+#define REACTIVE_OUTPUT 3
+#define MOTION_OUTPUT 4
+#define REFLECTION_OUTPUT 5
+#define REFLECTION_GUIDE_OUTPUT 6
+#define REFLECTION_PATH_OUTPUT 7
+#else
+#if defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE)
+/* RENDERTARGETS: 0,9,11,24,25 */
+#else
+/* RENDERTARGETS: 0,9,11,24,25,26,27 */
+#endif
+#define METADATA_OUTPUT 1
+#define REACTIVE_OUTPUT 2
+#define MOTION_OUTPUT 3
+#define REFLECTION_OUTPUT 4
+#define REFLECTION_GUIDE_OUTPUT 5
+#define REFLECTION_PATH_OUTPUT 6
+#endif
+#elif defined(VEILED_TAA_ACTIVE) && (defined(VEILED_SURFACE_AUX))
 #ifdef VEILED_TEMPORAL_MOTION_ACTIVE
 /* RENDERTARGETS: 0,1,9,11,24 */
 #define MOTION_OUTPUT 4
@@ -17,7 +44,7 @@
 #endif
 #define METADATA_OUTPUT 1
 #define REACTIVE_OUTPUT 2
-#elif defined(VEILED_PRIMARY_CONTACTS) || defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE)
+#elif defined(VEILED_SURFACE_AUX)
 #ifdef VEILED_TEMPORAL_MOTION_ACTIVE
 /* RENDERTARGETS: 0,1,9,24 */
 #define MOTION_OUTPUT 3
@@ -38,7 +65,8 @@
 /* RENDERTARGETS: 0 */
 #endif
 
-void writeGeometryOutputs(vec4 scene, vec4 directContribution, vec4 metadata, float reactive, vec4 motion) {
+void writeGeometryOutputs(vec4 scene, vec4 directContribution, vec4 metadata, float reactive, vec4 motion,
+        vec4 reflection, vec4 reflectionGuide, vec4 reflectionPath) {
     gl_FragData[0] = scene;
 #ifdef DIRECT_OUTPUT
     gl_FragData[DIRECT_OUTPUT] = directContribution;
@@ -52,5 +80,14 @@ void writeGeometryOutputs(vec4 scene, vec4 directContribution, vec4 metadata, fl
 #endif
 #ifdef MOTION_OUTPUT
     gl_FragData[MOTION_OUTPUT] = motion;
+#endif
+#ifdef REFLECTION_OUTPUT
+#if defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE)
+    gl_FragData[REFLECTION_OUTPUT] = vec4(0.0, 0.0, 0.0, scene.a);
+#else
+    gl_FragData[REFLECTION_OUTPUT] = reflection;
+    gl_FragData[REFLECTION_GUIDE_OUTPUT] = reflectionGuide;
+    gl_FragData[REFLECTION_PATH_OUTPUT] = reflectionPath;
+#endif
 #endif
 }

@@ -10,6 +10,7 @@ import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.Pa
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
 import net.methanium.veiled.infrastructure.navigation.compilation.NavigationGraphCompiler;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode;
@@ -122,7 +123,12 @@ public final class AcousticCompilationJob {
 
     public AcousticCompilationJob validateForPublication(boolean value) {
         if (phase != Phase.SCANNING) throw new IllegalStateException("Compilation already started");
-        validateForPublication = value; return this;
+        validateForPublication = value;
+        if (capture != null) {
+            capture.spool().useOpticalPalette(value
+                ? new MapOpticalPaletteValidator(map.playArea(), bounds.minY(), bounds.maxY()) : null);
+        }
+        return this;
     }
 
     AcousticCompilationJob captureCredits(net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits credits) {
@@ -349,7 +355,10 @@ public final class AcousticCompilationJob {
                     captureWall, workerStarted - submitted, acousticFinished - workerStarted, System.nanoTime() - acousticFinished,
                     copied, reused, result.navigationStats().orElse(null), 0,
                     result.optionalNavigationFailure().orElse(null), 0, false);
-                if (capturedSpool != null) capturedSpool.retireOnWorker().join();
+                if (capturedSpool != null) {
+                    result.opticalReport(capturedSpool.opticalReport());
+                    capturedSpool.retireOnWorker().join();
+                }
                 if (completion.complete(new Compiled(result, report, preparation.now()))) {
                     result = null;
                     stagedAcoustics = null;

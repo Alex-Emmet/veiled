@@ -1,6 +1,86 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+test('water interface opacity composes Fresnel reflection with tinted transmission', () => {
+    const reflectance = (cosine, incident, transmitted) => {
+        if (incident === transmitted) return 0;
+        const eta = incident / transmitted;
+        const sinSquared = eta * eta * (1 - cosine * cosine);
+        if (sinSquared >= 1) return 1;
+        const ct = Math.sqrt(1 - sinSquared);
+        const s = (incident * cosine - transmitted * ct) / (incident * cosine + transmitted * ct);
+        const p = (transmitted * cosine - incident * ct) / (transmitted * cosine + incident * ct);
+        return (s * s + p * p) / 2;
+    };
+    const water = 1.333;
+    assert.equal(reflectance(0, water, water), 0);
+    assert.equal(reflectance(0, 1, water), 1);
+    assert.equal(reflectance(0.5, water, 1), 1);
+    const normal = ((water - 1) / (water + 1)) ** 2;
+    assert.ok(Math.abs(reflectance(1, water, 1) - normal) < Number.EPSILON);
+    const cosine = 0.8;
+    const exitCosine = Math.sqrt(1 - (1 - cosine * cosine) / (water * water));
+    const fresnel = reflectance(cosine, 1, water);
+    assert.ok(Math.abs(fresnel - reflectance(exitCosine, water, 1)) < Number.EPSILON);
+
+    const waterOpacity = 0.35;
+    const layer = 0.6;
+    const reflected = 2;
+    const diffuseCoverage = (1 - fresnel) * waterOpacity;
+    const opacity = fresnel + diffuseCoverage;
+    const straightColor = (diffuseCoverage * layer + fresnel * reflected) / opacity;
+    for (const background of [0, 0.2, 1, 6]) {
+        const composite = opacity * straightColor + (1 - opacity) * background;
+        const expected = fresnel * reflected + (1 - fresnel) * (waterOpacity * layer + (1 - waterOpacity) * background);
+        assert.ok(Math.abs(composite - expected) < 1e-12);
+    }
+});
+
+test('carried reflection leaves base-only history after fog and forward blending', () => {
+    const base = 1.2;
+    const reflection = 0.6;
+    const airTransmission = 0.7;
+    const airRadiance = 0.2;
+    const waterColor = 0.35;
+    const waterOpacity = 0.4;
+    const additive = 0.13;
+    const trueBase = (1 - waterOpacity) * (airRadiance + airTransmission * base) + waterOpacity * waterColor + additive;
+    const scene = (1 - waterOpacity) * (airRadiance + airTransmission * (base + reflection))
+        + waterOpacity * waterColor + additive;
+    const carried = (1 - waterOpacity) * airTransmission * reflection;
+    assert.ok(Math.abs(scene - carried - trueBase) < 1e-12);
+});
+test('reflection moments accumulate only complete samples from the same receiver and scene', () => {
+    const integrate = (sample, receiver, serial, old) => {
+        if (sample === null) return null;
+        if (old?.receiver !== receiver || old.serial !== serial) {
+            return { receiver, serial, mean: sample, secondMoment: sample ** 2, age: 1 };
+        }
+        const age = Math.min(1 + old.age, 12);
+        return {
+            receiver, serial, age,
+            mean: old.mean + (sample - old.mean) / age,
+            secondMoment: old.secondMoment + (sample ** 2 - old.secondMoment) / age
+        };
+    };
+
+    let estimate = null;
+    for (let frame = 0; frame < 20; frame++) estimate = integrate(3, 'iron', 0, estimate);
+    assert.equal(estimate.age, 12);
+    assert.equal(estimate.secondMoment - estimate.mean ** 2, 0);
+
+    estimate = integrate(2, 'iron', 1, estimate);
+    assert.equal(estimate.age, 1);
+    estimate = integrate(4, 'iron', 1, estimate);
+    assert.equal(estimate.mean, 3);
+    assert.equal(estimate.secondMoment - estimate.mean ** 2, 1);
+    estimate = integrate(null, 'iron', 1, estimate);
+    assert.equal(estimate, null);
+    estimate = integrate(5, 'iron', 1, estimate);
+    assert.equal(estimate.age, 1);
+    assert.equal(integrate(4, 'gold', 1, estimate).age, 1);
+});
+
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
 const add = (a, b) => a.map((value, i) => value + b[i]);
 const subtract = (a, b) => a.map((value, i) => value - b[i]);
@@ -266,6 +346,26 @@ test('constant-source absorption is accurate for optically thin air', () => {
             : f32(1 - f32(Math.exp(-depth)));
         const exact = -Math.expm1(-referenceDepth);
         assert.ok(Math.abs(absorbed - exact) <= 4e-5 * exact, `depth ${referenceDepth}: ${absorbed} != ${exact}`);
+    }
+});
+
+test('fog prefixes recover partial homogeneous slices using optical depth', () => {
+    const source = 0.73;
+    const shaft = -0.29;
+    const absorb = tau => -Math.expm1(-tau);
+    for (const [prefixTau, sliceTau] of [[0, 0.001], [1.4, 0.7], [18, 30]]) {
+        const nearTransmission = Math.exp(-prefixTau);
+        const nearRadiance = source * absorb(prefixTau);
+        const nearShaft = shaft * absorb(prefixTau);
+        const endRadiance = nearRadiance + nearTransmission * source * absorb(sliceTau);
+        const endShaft = nearShaft + nearTransmission * shaft * absorb(sliceTau);
+        for (const fraction of [0, 0.12, 0.5, 0.92, 1]) {
+            const blend = absorb(sliceTau * fraction) / absorb(sliceTau);
+            const tau = prefixTau + sliceTau * fraction;
+            near(nearRadiance + blend * (endRadiance - nearRadiance), source * absorb(tau));
+            near(nearShaft + blend * (endShaft - nearShaft), shaft * absorb(tau));
+            near(Math.exp(-tau), nearTransmission * Math.exp(-sliceTau * fraction));
+        }
     }
 });
 

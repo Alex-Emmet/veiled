@@ -8,8 +8,6 @@
 #define VEILED_FRAME_COUNTER
 uniform int frameCounter;
 #endif
-uniform vec2 veiledRenderEpoch;
-uniform bool veiledInteractiveView;
 
 #ifndef LPV_COMPUTE
 uniform usampler3D veiledMaterialATex;

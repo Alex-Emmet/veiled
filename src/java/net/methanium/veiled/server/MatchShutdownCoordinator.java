@@ -23,12 +23,15 @@ import java.util.Map;
 
 import net.methanium.veiled.game.session.state.DetachedMatchCleanup;
 import net.methanium.veiled.game.session.state.ShutdownProgress;
+import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 
 import net.methanium.veiled.server.GameManager.FailedStartCleanupStatus;
 import net.methanium.veiled.server.GameManager.AncillaryCleanupStatus;
 
 public final class MatchShutdownCoordinator {
     private static final int MAX_RETAINED_JOURNAL_FAILURES = 32;
+    private static final int DETACHED_CLEANUP_CAPACITY = Math.max(1, Integer.getInteger("veiled.detachedCleanupCapacity", 8));
+    private static final long DETACHED_SNAPSHOT_WATERMARK = Math.max(1, Long.getLong("veiled.detachedSnapshotBytes", 64L << 20));
 
     private MatchShutdownPorts.Ports ports;
     private final LongSupplier clock;
@@ -122,6 +125,7 @@ public final class MatchShutdownCoordinator {
     }
     static final class PendingFailedStartCleanup {
         private final PendingRelease release;
+        private final RuntimeCreation creation;
         private final long queuedAtTick;
         private int failures;
         private long nextAttemptTick;
@@ -129,10 +133,16 @@ public final class MatchShutdownCoordinator {
         private String lastFailure;
 
         private PendingFailedStartCleanup(MatchId matchId, GameSession session, RuntimeMap runtimeMap,
-                long queuedAtTick, ActiveMatch activated) {
+                long queuedAtTick, ActiveMatch activated, RuntimeCreation creation) {
             release = new PendingRelease(matchId, session, runtimeMap, activated);
+            if (runtimeMap == null) release.stage = MatchShutdownStage.COMPLETE;
+            this.creation = creation;
             this.queuedAtTick = queuedAtTick;
             nextAttemptTick = queuedAtTick + RetryPolicy.FAILED_START_INITIAL_TICKS;
+        }
+
+        private String runtimeId() {
+            return release.runtimeMap == null ? creation.runtimeId() : release.runtimeMap.runtimeId();
         }
     }
     record FailedStartCleanupAttempt(boolean complete, RuntimeException failure) {}
@@ -164,8 +174,13 @@ public final class MatchShutdownCoordinator {
 
     RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick,
             net.methanium.veiled.server.lifecycle.ActiveMatch activated) {
-        if (runtime == null) return null;
-        PendingFailedStartCleanup pending = new PendingFailedStartCleanup(matchId, session, runtime, tick, activated);
+        return cleanupFailedStart(matchId, session, runtime, tick, activated, null);
+    }
+
+    RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick,
+            ActiveMatch activated, RuntimeCreation creation) {
+        if (runtime == null && creation == null) return null;
+        PendingFailedStartCleanup pending = new PendingFailedStartCleanup(matchId, session, runtime, tick, activated, creation);
         pendingFailedStartCleanup = pending;
         FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
         if (attempt.complete()) pendingFailedStartCleanup = null;
@@ -177,7 +192,7 @@ public final class MatchShutdownCoordinator {
             pendingFailedStartCleanup = pending;
             net.methanium.veiled.Veiled.LOGGER.error(
                 "Match {} failed to start; runtime {} remains owned by the failed-start cleanup queue",
-                matchId, runtime.runtimeId(), attempt.failure());
+                matchId, pending.runtimeId(), attempt.failure());
         }
         if (!attempt.complete() && attempt.failure() == null) pending.nextAttemptTick = tick + 1;
         return attempt.failure();
@@ -309,7 +324,13 @@ public final class MatchShutdownCoordinator {
     private FailedStartCleanupAttempt attemptFailedStartCleanup(PendingFailedStartCleanup pending,
             BooleanSupplier mayStartParticipant, boolean shuttingDown) {
         try {
+            if (pending.creation != null && pending.release.runtimeMap == null) pending.creation.cancel();
             advanceRelease(pending.release, mayStartParticipant, false, shuttingDown);
+            if (pending.creation != null) {
+                var settlement = pending.creation.settled();
+                if (!settlement.isDone()) return new FailedStartCleanupAttempt(false, null);
+                settlement.join();
+            }
             return new FailedStartCleanupAttempt(pending.release.stage == MatchShutdownStage.COMPLETE, null);
         } catch (RuntimeException failure) {
             return new FailedStartCleanupAttempt(false, failure);
@@ -324,10 +345,10 @@ public final class MatchShutdownCoordinator {
             pendingFailedStartCleanup = null;
             net.methanium.veiled.Veiled.LOGGER.info(
                 "Completed cleanup of failed match startup {} runtime {} after {} retry failure(s)",
-                pending.release.matchId, pending.release.runtimeMap.runtimeId(), pending.failures);
+                pending.release.matchId, pending.runtimeId(), pending.failures);
             if (attempt.failure() != null) net.methanium.veiled.Veiled.LOGGER.warn(
                 "Failed-start runtime {} was released, but ancillary cleanup remains pending",
-                pending.release.runtimeMap.runtimeId(), attempt.failure());
+                pending.runtimeId(), attempt.failure());
             return;
         }
         if (attempt.failure() == null) {
@@ -342,7 +363,7 @@ public final class MatchShutdownCoordinator {
             pending.lastLogTick = tick;
             net.methanium.veiled.Veiled.LOGGER.error(
                 "Failed-start cleanup for match {} runtime {} failed on retry {}; next retry in {} ticks",
-                pending.release.matchId, pending.release.runtimeMap.runtimeId(), pending.failures, delay, attempt.failure());
+                pending.release.matchId, pending.runtimeId(), pending.failures, delay, attempt.failure());
         }
     }
 
@@ -413,7 +434,7 @@ public final class MatchShutdownCoordinator {
         if (pending == null) return java.util.Optional.empty();
         long now = ports.runtime().tick();
         return java.util.Optional.of(new FailedStartCleanupStatus(pending.release.matchId,
-            pending.release.runtimeMap.runtimeId(), pending.failures, Math.max(0L, now - pending.queuedAtTick),
+            pending.runtimeId(), pending.failures, Math.max(0L, now - pending.queuedAtTick),
             Math.max(0L, pending.nextAttemptTick - now), pending.lastFailure));
     }
 
@@ -430,10 +451,21 @@ public final class MatchShutdownCoordinator {
         return List.copyOf(statuses);
     }
 
-    public boolean hasPendingCleanup() {
-        return pendingFailedStartCleanup != null || !pendingDetachedCleanups.isEmpty()
+    public boolean blocksNewMatch() {
+        return pendingTermination != null || pendingFailedStartCleanup != null
+            || pendingDetachedCleanups.values().stream().anyMatch(pending -> pending.cleanup.ownsJournalResource())
             || ports.worlds().cleanupPending();
     }
+
+    public boolean hasDetachedCleanup() { return !pendingDetachedCleanups.isEmpty(); }
+
+    public boolean detachedCleanupCapacityAvailable() {
+        return pendingDetachedCleanups.size() < DETACHED_CLEANUP_CAPACITY
+            && pendingDetachedCleanups.values().stream().mapToLong(pending -> pending.cleanup.estimatedSnapshotBytes())
+                .sum() < DETACHED_SNAPSHOT_WATERMARK;
+    }
+
+    public boolean hasPendingCleanup() { return blocksNewMatch() || hasDetachedCleanup(); }
 
     public int retryCleanupNow() {
         int attempted = 0;
@@ -495,17 +527,17 @@ public final class MatchShutdownCoordinator {
         RuntimeException failure = null;
         boolean editorSettled = false;
         try {
-            if (settleStartupForShutdown(deadline) && !deadline.expired()) {
+            if (settleStartupForShutdown()) {
                 var active = ports.runtime().session();
                 if (active != null) {
                     requestTermination(active);
-                    while (!deadline.expired() && ports.runtime().session() == active) {
+                    do {
                         if (!prepareReleaseForShutdown(pendingTermination, deadline)) break;
                         var before = pendingTermination.stage;
-                        advanceSessionRelease(active, () -> !deadline.expired(), true);
-                        if (pendingTermination != null && before == pendingTermination.stage
+                        advanceSessionRelease(active, shutdownParticipantAllowance(deadline), true);
+                        if (deadline.expired() || pendingTermination != null && before == pendingTermination.stage
                                 && !awaitReleaseProgress(pendingTermination, deadline)) break;
-                    }
+                    } while (ports.runtime().session() == active);
                 }
             }
         } catch (RuntimeException exception) {
@@ -529,29 +561,9 @@ public final class MatchShutdownCoordinator {
         var deferred = new java.util.ArrayList<CompletableFuture<Void>>();
         long shutdownTick = ports.runtime().tick();
         for (var pending : List.copyOf(pendingDetachedCleanups.values())) {
-            var completion = pending.cleanup.start();
-            if (!ports.runtime().await(completion, deadline)) {
-                deferred.add(completion.thenRun(() -> {
-                    var artifactFailure = pending.cleanup.poll();
-                    if (!pending.cleanup.settled())
-                        throw new IllegalStateException("Detached artifacts remain pending for " + pending.cleanup.matchId(),
-                            artifactFailure);
-                    recordJournalFailure(pending, shutdownTick);
-                }));
-                pendingDetachedCleanups.remove(pending.cleanup.matchId());
-                continue;
-            }
-            var artifactFailure = pending.cleanup.poll();
-            if (pending.cleanup.settled()) {
-                pendingDetachedCleanups.remove(pending.cleanup.matchId());
-                recordJournalFailure(pending, shutdownTick);
-            }
-            else {
-                net.methanium.veiled.Veiled.LOGGER.error("Shutdown retained incomplete artifacts for match {}: {}",
-                    pending.cleanup.matchId(), pending.cleanup.pendingSteps(), artifactFailure);
-                failure = appendFailure(failure, artifactFailure == null
-                    ? new IllegalStateException("Detached artifacts remain pending") : artifactFailure);
-            }
+            var settled = pending.cleanup.drain();
+            deferred.add(settled.thenRun(() -> recordJournalFailure(pending, shutdownTick)));
+            pendingDetachedCleanups.remove(pending.cleanup.matchId());
         }
         if (!deferred.isEmpty()) {
             if (detachedStorage != null) deferred.add(detachedStorage.settled());
@@ -566,35 +578,45 @@ public final class MatchShutdownCoordinator {
         return DrainOutcome.settled("match and editor storage");
     }
 
-    private boolean settleStartupForShutdown(ShutdownDeadline deadline) {
+    private boolean settleStartupForShutdown() {
         if (!ports.runtime().pending()) return true;
         ports.runtime().cancelPending();
-        if (deadline.expired()) return false;
-
         ports.runtime().advancePending(ports.runtime().tick());
         return !ports.runtime().pending();
     }
 
     private boolean prepareReleaseForShutdown(PendingRelease pending, ShutdownDeadline deadline) {
-        return pending.stage != MatchShutdownStage.TERMINAL_PREPARATION
-            || pending.session == null
-            || pending.session.prepareRelease(ports.runtime().tick(), () -> !deadline.expired());
+        if (pending.stage != MatchShutdownStage.TERMINAL_PREPARATION || pending.session == null) return true;
+        if (!deadline.expired()) return pending.session.prepareRelease(ports.runtime().tick(), () -> !deadline.expired());
+
+        int[] probes = {96};
+        return pending.session.prepareRelease(ports.runtime().tick(), () -> probes[0]-- > 0);
+    }
+
+    private static BooleanSupplier shutdownParticipantAllowance(ShutdownDeadline deadline) {
+        if (!deadline.expired()) return () -> !deadline.expired();
+        var used = new java.util.concurrent.atomic.AtomicBoolean();
+        return () -> !used.getAndSet(true);
     }
 
     void cleanupFailedStartOnShutdown(ShutdownDeadline deadline) {
         PendingFailedStartCleanup pending = pendingFailedStartCleanup;
         if (pending == null) return;
-        while (!deadline.expired()) {
+        do {
             if (!prepareReleaseForShutdown(pending.release, deadline)) return;
             var before = pending.release.stage;
-            var attempt = attemptFailedStartCleanup(pending, () -> !deadline.expired(), true);
+            var attempt = attemptFailedStartCleanup(pending, shutdownParticipantAllowance(deadline), true);
             if (attempt.failure() != null) throw attempt.failure();
             if (attempt.complete()) {
                 pendingFailedStartCleanup = null;
                 return;
             }
-            if (before == pending.release.stage && !awaitReleaseProgress(pending.release, deadline)) return;
-        }
+            if (deadline.expired()) return;
+            if (before != pending.release.stage) continue;
+            if (before == MatchShutdownStage.COMPLETE && pending.creation != null) {
+                if (!ports.runtime().await(pending.creation.settled(), deadline)) return;
+            } else if (!awaitReleaseProgress(pending.release, deadline)) return;
+        } while (!deadline.expired());
     }
 
     private boolean awaitReleaseProgress(PendingRelease pending, ShutdownDeadline deadline) {

@@ -39,7 +39,7 @@ public final class AcousticStartupGameTests {
                     var worlds = (net.methanium.veiled.infrastructure.world.WorldHost) java.lang.reflect.Proxy.newProxyInstance(
                         net.methanium.veiled.infrastructure.world.WorldHost.class.getClassLoader(), new Class<?>[]{net.methanium.veiled.infrastructure.world.WorldHost.class},
                         (proxy, method, arguments) -> switch (method.getName()) {
-                            case "createMatchWorldAsync" -> java.util.concurrent.CompletableFuture.completedFuture(runtime);
+                            case "openMatchWorld" -> MapWorldTestFixture.offeredMatch(runtime);
                             case "prepareMatchWorld" -> {
                                 manager.worldHost.prepareMatchWorld(runtime);
                                 yield never;
@@ -49,7 +49,7 @@ public final class AcousticStartupGameTests {
                     long tick = manager.server.getTickCount();
                     var clock = new java.util.concurrent.atomic.AtomicLong();
                     var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, tick, clock::get);
-                    pending.prepare(worlds, map, () -> false, Runnable::run, ignored -> {
+                    pending.prepare(worlds, map, null, () -> false, Runnable::run, ignored -> {
                         throw new AssertionError("Unresolved preparation created a session");
                     }, () -> tick);
                     manager.matchRuntime.replacePendingForFixture(pending);

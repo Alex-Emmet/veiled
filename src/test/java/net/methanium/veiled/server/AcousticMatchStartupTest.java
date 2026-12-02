@@ -13,6 +13,7 @@ import net.methanium.veiled.game.session.state.MatchId;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.infrastructure.world.WorldHost;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
+import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress;
 import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationStage;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
@@ -20,6 +21,29 @@ import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 
 class AcousticMatchStartupTest {
+    @Test void advancingPortalWorkRefreshesTheClockButReadinessAcknowledgementsDoNot() {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), null, 0, clock::get);
+        pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.VALIDATING_PORTALS, 1, 3,
+            "portal-preparation"), 0);
+        clock.set(750_000_000L);
+        pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.VALIDATING_PORTALS, 2, 3,
+            "portal-preparation"), 1);
+        clock.set(1_000_000_000L);
+        assertFalse(pending.timedOut(1000));
+        clock.set(1_750_000_000L);
+        pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.VALIDATING_PORTALS, 2, 3,
+            "portal-preparation"), 2);
+        assertTrue(pending.timedOut(1000));
+
+        pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS, 0, 3, ""), 3);
+        clock.set(2_500_000_000L);
+        pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS, 1, 3, ""), 4);
+        clock.set(2_750_000_000L);
+        pending.updateProgress(new MatchPreparationProgress(MatchPreparationStage.WAITING_FOR_CLIENTS, 1, 3, ""), 5);
+        assertTrue(pending.timedOut(1000));
+    }
+
     @Test void drainsOnlyTheLatestProgressAndIgnoresReportsFromAnEarlierStage() {
         var fixture = pendingFixture("progress");
         var reports = new AtomicReference<Consumer<MatchPreparationProgress>>();
@@ -87,18 +111,56 @@ class AcousticMatchStartupTest {
         return worlds(runtime, preparation, new AtomicReference<>());
     }
 
-    @SuppressWarnings("unchecked")
     private static WorldHost worlds(RuntimeMap runtime, CompletableFuture<PreparedMatchRuntime> preparation,
+            AtomicReference<Consumer<MatchPreparationProgress>> reports) {
+        return worlds(new RuntimeCreation() {
+            public String runtimeId() { return runtime.runtimeId(); }
+            public CompletableFuture<RuntimeMap> result() { return CompletableFuture.completedFuture(runtime); }
+            public RuntimeMap take() { return runtime; }
+            public void cancel() { fail("Unexpected cancellation before handoff"); }
+            public CompletableFuture<Void> workersFinished() { return CompletableFuture.completedFuture(null); }
+            public CompletableFuture<Void> quiesced() { return CompletableFuture.completedFuture(null); }
+            public CompletableFuture<Void> settled() { return CompletableFuture.completedFuture(null); }
+        }, preparation, reports);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static WorldHost worlds(RuntimeCreation creation, CompletableFuture<PreparedMatchRuntime> preparation,
             AtomicReference<Consumer<MatchPreparationProgress>> reports) {
         return (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
-                case "createMatchWorldAsync" -> CompletableFuture.completedFuture(runtime);
+                case "openMatchWorld" -> creation;
                 case "prepareMatchWorld" -> {
                     reports.set((Consumer<MatchPreparationProgress>) arguments[1]);
                     yield preparation;
                 }
                 default -> throw new UnsupportedOperationException(method.getName());
             });
+    }
+
+    @Test void cancellingAnOfferedRuntimeBeforeHandoffLeavesItWithTheCreationOwner() {
+        var fixture = pendingFixture("cancelled-before-claim");
+        var queued = new java.util.ArrayDeque<Runnable>();
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var done = CompletableFuture.<Void>completedFuture(null);
+        var creation = new RuntimeCreation() {
+            public String runtimeId() { return fixture.runtime().runtimeId(); }
+            public CompletableFuture<RuntimeMap> result() { return CompletableFuture.completedFuture(fixture.runtime()); }
+            public RuntimeMap take() { return fail("Cancelled startup claimed the offered runtime"); }
+            public void cancel() { assertTrue(cancelled.compareAndSet(false, true)); }
+            public CompletableFuture<Void> workersFinished() { return done; }
+            public CompletableFuture<Void> quiesced() { return done; }
+            public CompletableFuture<Void> settled() { return done; }
+        };
+        var reports = new AtomicReference<Consumer<MatchPreparationProgress>>();
+        fixture.pending().prepare(worlds(creation, fixture.preparation(), reports), null, () -> true, queued::add,
+            prepared -> fail("Cancelled startup began constructing a session"));
+        while (!queued.isEmpty()) queued.removeFirst().run();
+        fixture.pending().ready().join();
+
+        assertTrue(cancelled.get());
+        assertNull(fixture.pending().runtime());
+        assertNull(reports.get());
     }
     private record PendingFixture(RuntimeMap runtime, MatchStartupCoordinator.PendingMatchStart pending,
             CompletableFuture<PreparedMatchRuntime> preparation, int[] constructions) {}

@@ -18,6 +18,10 @@ uniform sampler2D colortex2;
 uniform sampler2D colortex3;
 uniform sampler2D colortex9;
 uniform sampler2D colortex11;
+#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+uniform bool veiledReflectionTargetsReady;
+uniform sampler2D colortex25;
+#endif
 uniform vec4 veiledTaaLocalLightMin;
 uniform vec4 veiledTaaLocalLightMax;
 uniform bool veiledHandMotionValid;
@@ -28,6 +32,13 @@ uniform mat4 gbufferModelView;
 #endif
 
 const float skyPolicy = -1.0;
+
+vec3 carriedReflection(ivec2 pixel) {
+#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+    if (veiledReflectionTargetsReady) return max(texelFetch(colortex25, pixel, 0).rgb, vec3(0.0));
+#endif
+    return vec3(0.0);
+}
 
 bool insideImage(ivec2 pixel, ivec2 extent) {
     return all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, extent));
@@ -132,8 +143,9 @@ vec3 clipToNeighborhood(ivec2 pixel, ivec2 extent, vec3 position, vec3 normal, f
 
             vec4 tap = texelFetch(colortex0, neighbor, 0);
             if (!finiteVector(tap)) continue;
-            low = min(low, tap.rgb);
-            high = max(high, tap.rgb);
+            vec3 base = max(tap.rgb - carriedReflection(neighbor), vec3(0.0));
+            low = min(low, base);
+            high = max(high, base);
         }
     }
     return clipHistory(history, low, high);
@@ -143,10 +155,12 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     ivec2 extent = textureSize(colortex0, 0);
     vec4 current = texelFetch(colortex0, pixel, 0);
+    vec3 reflectionNow = carriedReflection(pixel);
+    vec3 base = max(current.rgb - reflectionNow, vec3(0.0));
     float reactive = clamp(texelFetch(colortex11, pixel, 0).r, 0.0, 1.0);
 
     sceneOut = current;
-    historyOut = vec4(current.rgb, 1.0);
+    historyOut = vec4(base, 1.0);
     guideOut = vec4(0.0);
 #ifdef VEILED_SURFACE_DEBUG
     return;
@@ -214,12 +228,13 @@ void main() {
     bool reuse = projected && gatherHistory(previousUv, previousDepth, previousReflection, previousNormal,
         policy, extent, history);
     if (reuse) {
-        vec3 clipped = clipToNeighborhood(pixel, extent, position, normal, policy, current.rgb, history.rgb);
-        float disagreement = length(history.rgb - current.rgb) / max(max(length(current.rgb), length(history.rgb)), 0.002);
+        vec3 clipped = clipToNeighborhood(pixel, extent, position, normal, policy, base, history.rgb);
+        float disagreement = length(history.rgb - base) / max(max(length(base), length(history.rgb)), 0.002);
         float agreement = 1.0 - smoothstep(0.12, 0.65, disagreement);
         float age = min(1.0 + history.a * (1.0 - reactive) * agreement, 12.0);
-        sceneOut.rgb = mix(current.rgb, clipped, 1.0 - 1.0 / age);
-        historyOut = vec4(sceneOut.rgb, age);
+        vec3 resolvedBase = mix(base, clipped, 1.0 - 1.0 / age);
+        sceneOut.rgb = resolvedBase + reflectionNow;
+        historyOut = vec4(resolvedBase, age);
     }
 
 #if VEILED_RENDER_DEBUG == 7

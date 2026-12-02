@@ -1,0 +1,6 @@
+#ifndef VEILED_LIGHTING_UNITS_GLSL
+#define VEILED_LIGHTING_UNITS_GLSL
+
+const float veiledPi = 3.141592653589793;
+
+#endif

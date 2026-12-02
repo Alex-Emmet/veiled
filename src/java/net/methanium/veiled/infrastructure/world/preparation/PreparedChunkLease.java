@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
+
 import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.concurrent.CompletableFuture;
@@ -68,9 +70,14 @@ public final class PreparedChunkLease {
     }
 
     int retire(int allowance) {
+        return retire(allowance, null);
+    }
+
+    int retire(int allowance, WorldWorkBudget budget) {
         requireOwner();
         int examined = 0;
-        while (examined < allowance && cursor == null && !partial.isEmpty()) {
+        while (examined < allowance && cursor == null && !partial.isEmpty()
+                && (budget == null || budget.tryAction())) {
             var entry = partial.firstEntry();
             examined++;
             try {
@@ -81,7 +88,7 @@ public final class PreparedChunkLease {
             partial.pollFirstEntry();
             entry.getValue().run();
         }
-        while (examined < allowance && cursor != null) {
+        while (examined < allowance && cursor != null && (budget == null || budget.tryAction())) {
             if (retry == null) {
                 if (!cursor.hasNext()) {
                     cursor = null;

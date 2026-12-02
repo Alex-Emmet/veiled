@@ -14,9 +14,11 @@ import net.methanium.veiled.game.session.lifecycle.PhaseController;
 import net.methanium.veiled.game.mechanics.ability.policy.UseResetPolicy;
 import net.methanium.veiled.game.mechanics.action.resolution.NightResolver;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 import net.methanium.veiled.game.mechanics.status.StatusExpiry;
 import net.methanium.veiled.game.participant.admin.AdminActor;
+import net.methanium.veiled.game.participant.admin.MatchClock;
 import net.methanium.veiled.game.participant.admin.AdminResult;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.game.session.ending.MatchEndPreparation;
@@ -26,10 +28,12 @@ public final class MatchLifecycleController {
     private final GameSession session;
     private final NightResolver nightResolver;
     private final PhaseController phases;
+    private final MatchClock clock = new MatchClock();
     private long currentTick;
     private int round;
     private boolean finished;
     private boolean livePreparationStarted;
+    private TerminalEntryProgress terminalEntry;
     private final EnumMap<Transition, Occurrence> pending = new EnumMap<>(Transition.class);
     private PendingMeeting pendingMeeting;
     private final NightLifecycle night;
@@ -95,7 +99,58 @@ public final class MatchLifecycleController {
         return net.methanium.veiled.game.participant.admin.AdminResult.applied("discussion_extended");
     }
 
-    public void initializeTick(long tick) { currentTick = tick; }
+    public long sampledServerTick() { return clock.sampledServerTick(); }
+    public boolean paused() { return clock.paused(); }
+
+    public void sampleMatchClock(long tick) {
+        if (!clock.initialized()) clock.initialize(tick);
+        currentTick = clock.sample(tick);
+    }
+
+    public void initializeActivationClock(long tick) {
+        clock.initializeForActivation(tick);
+        sampleMatchClock(tick);
+    }
+
+    public void validateActivationSample(long tick) {
+        if (!clock.activationHeld()) throw new IllegalStateException("Activation hold is not owned");
+        sampleMatchClock(tick);
+    }
+
+    public void releaseActivationClock(long tick) {
+        clock.releaseActivation(tick);
+        currentTick = clock.now();
+    }
+
+    public boolean canPause() {
+        return !finished() && session.resolution().stable()
+            && session.resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.STABLE
+            && (phase() == MatchPhase.FREE_DAY || phase() == MatchPhase.NIGHT_SELECTION && !session.actions().inputsFrozen()
+                || phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION);
+    }
+
+    public AdminResult setPaused(boolean paused, long tick, AdminActor actor) {
+        session.host().requireOwnerThread();
+        if (paused == paused()) {
+            sampleMatchClock(tick);
+            return AdminResult.unchanged("pause_unchanged");
+        }
+        if (paused && !canPause()) return AdminResult.rejected(AdminResult.Code.LOCKED, "pause_boundary_required");
+        if (paused) clock.pause(tick);
+        else clock.resume(tick);
+        currentTick = clock.now();
+        session.audit(paused ? "admin_pause" : "admin_resume", actor.toString());
+        session.views().publishAll();
+        return AdminResult.applied(paused ? "match_paused" : "match_resumed");
+    }
+
+    public void leavePauseForGameEnd() {
+        if (clock.initialized() && paused()) {
+            clock.resume(clock.sampledServerTick());
+            currentTick = clock.now();
+        }
+    }
+
     public void advanceRound() { round++; }
     public void queueMorningObservation(Observation observation) { session.schedule().observe(observation); }
     public void clearTransientState() {
@@ -116,19 +171,19 @@ public final class MatchLifecycleController {
     }
 
     public void beginFreeDayForTesting(long tick) {
-        initializeTick(tick);
+        currentTick = tick;
         phases.begin(MatchPhase.FREE_DAY, tick, session.config().freeDayTicks());
         session.meeting().beginFreeDay();
     }
 
     public void beginMeetingForTesting(long tick) {
-        initializeTick(tick);
+        currentTick = tick;
         phases.beginOpenEnded(MatchPhase.MEETING, tick);
     }
 
-    public void advanceGameEndClock(net.methanium.veiled.game.participant.admin.MatchClock clock, long tick, boolean awaitingActivation) {
+    public void advanceGameEndClock(long tick, boolean awaitingActivation) {
         if (awaitingActivation || session.phase() != MatchPhase.GAME_END || session.finished()) return;
-        session.initializeClock(tick);
+        sampleMatchClock(tick);
         long matchTick = clock.now();
         clock.resume(tick);
         tick(matchTick);
@@ -442,12 +497,15 @@ public final class MatchLifecycleController {
     }
 
     public void beginGameEnd() {
-        beginGameEnd(session.sampledServerTick());
+        beginGameEnd(sampledServerTick());
     }
 
     public void beginGameEnd(long terminalWorkTick) {
-        session.leavePauseForGameEnd();
-        if (phase() == MatchPhase.GAME_END) return;
+        leavePauseForGameEnd();
+        if (phase() == MatchPhase.GAME_END) {
+            advanceTerminalPreparation(terminalWorkTick);
+            return;
+        }
         if (session.resolution().failure() != null)
             session.audit("terminal_resolution_discarded", session.resolution().failure());
         session.resolution().abandonForGameEnd();
@@ -467,6 +525,7 @@ public final class MatchLifecycleController {
         pendingMeeting = null;
         session.schedule().clear();
         session.nightDeferrals().clear();
+        terminalEntry = new TerminalEntryProgress();
         boolean prepareLive = session.outcome() != null && !session.matchEnd().terminationAdmitted();
         if (prepareLive) {
             phases.beginOpenEnded(MatchPhase.GAME_END, currentTick);
@@ -475,27 +534,44 @@ public final class MatchLifecycleController {
             if (session.matchEnd().terminationAdmitted() || duration >= Long.MAX_VALUE - currentTick) duration = 0;
             phases.begin(MatchPhase.GAME_END, currentTick, duration);
         }
-        session.announceDeaths();
-        session.presentation().revealAllLifeStates();
-        session.choices().revealConcealedSelections();
-        session.positionController().clearLocks();
         advanceTerminalPreparation(terminalWorkTick);
-        session.views().publishAll();
         if (prepareLive) tickGameEnd(currentTick);
     }
 
+    private void advanceTerminalEntry() {
+        terminalEntry.accept(TerminalEntryProgress.Step.DEATHS, session::announceDeaths);
+        terminalEntry.accept(TerminalEntryProgress.Step.LIFE_STATES, session.presentation()::revealAllLifeStates);
+        terminalEntry.accept(TerminalEntryProgress.Step.CHOICES, session.choices()::revealConcealedSelections);
+        terminalEntry.accept(TerminalEntryProgress.Step.LOCKS, session.positionController()::clearLocks);
+    }
+
     public void advanceTerminalPreparation(long tick) {
+        if (phase() == MatchPhase.GAME_END) advanceTerminalEntry();
         nightResolver.cancelFaultedEvaluation();
         session.actionExecutions().advanceTerminal(tick, session.factContext());
         session.resolution().advanceTerminalCleanup(tick);
-        sealTerminalHistory();
+        finishTerminalPreparation();
     }
 
     public void prepareTerminalForShutdown(java.util.function.BooleanSupplier mayStart) {
+        if (phase() == MatchPhase.GAME_END && !terminalEntry.factsSettled()) {
+            if (!mayStart.getAsBoolean()) return;
+            advanceTerminalEntry();
+        }
         while (!session.actionExecutions().terminalPrepared() && mayStart.getAsBoolean())
             session.actionExecutions().finishSlice(session.factContext(), mayStart);
         session.resolution().retryTerminalCleanup(mayStart);
+        finishTerminalPreparation();
+    }
+
+    public boolean terminalEntryComplete() {
+        return phase() == MatchPhase.GAME_END && terminalEntry.complete();
+    }
+
+    private void finishTerminalPreparation() {
+        if (phase() != MatchPhase.GAME_END || !terminalEntry.factsSettled()) return;
         sealTerminalHistory();
+        terminalEntry.accept(TerminalEntryProgress.Step.VIEWS, session.views()::publishAll);
     }
 
     private void sealTerminalHistory() {
@@ -510,7 +586,7 @@ public final class MatchLifecycleController {
     }
 
     private void tickGameEnd(long tick) {
-        advanceTerminalPreparation(session.sampledServerTick());
+        advanceTerminalPreparation(sampledServerTick());
         if (!session.historySealed()) return;
         if (session.matchEnd().terminationAdmitted()) {
             finished = true;

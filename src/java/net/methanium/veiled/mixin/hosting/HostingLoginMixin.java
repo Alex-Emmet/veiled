@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.authlib.GameProfile;
 import java.util.UUID;
 import net.methanium.veiled.server.hosting.*;
+import net.methanium.veiled.server.connection.MinecraftPlayerDataSave;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -54,11 +55,15 @@ public abstract class HostingLoginMixin {
     @ModifyExpressionValue(method = "verifyLoginAndFinishConnectionSetup", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/server/players/PlayerList;canPlayerLogin(Ljava/net/SocketAddress;Lnet/minecraft/server/players/NameAndId;)Lnet/minecraft/network/chat/Component;"))
     private Component veiled$checkManagedCapacity(Component error, GameProfile profile) {
-        if (HostedServerContexts.get(server) == null || connection.isMemoryConnection()) return error;
-
         var full = Component.translatable("multiplayer.disconnect.server_full");
-        if (full.equals(error) && HostedAdmissions.replacingPlayer(server, connection)) return null;
-        if (error == null && !HostedAdmissions.hasAdmissionCapacity(server, connection, profile)) return full;
+        if (HostedServerContexts.get(server) != null && !connection.isMemoryConnection()) {
+            if (full.equals(error) && HostedAdmissions.replacingPlayer(server, connection)) error = null;
+            if (error == null && !HostedAdmissions.hasAdmissionCapacity(server, connection, profile)) return full;
+        }
+        if (error == null && !MinecraftPlayerDataSave.forServer(server)
+                .veiled$reserve(connection, profile.id(), server.getPlayerList().getMaxPlayers())) {
+            return Component.translatable("disconnect.veiled.player_save_capacity");
+        }
         return error;
     }
 
@@ -71,5 +76,6 @@ public abstract class HostingLoginMixin {
     @Inject(method = "onDisconnect", at = @At("HEAD"))
     private void veiled$discardLogin(net.minecraft.network.DisconnectionDetails details, CallbackInfo ci) {
         HostedAdmissions.disconnected(server, connection);
+        if (server.getPlayerList() != null) MinecraftPlayerDataSave.forServer(server).veiled$cancelUnplaced(connection);
     }
 }

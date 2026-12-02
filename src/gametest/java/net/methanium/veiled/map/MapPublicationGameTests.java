@@ -51,6 +51,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 
 public final class MapPublicationGameTests {
@@ -69,11 +70,11 @@ public final class MapPublicationGameTests {
     @GameTest
     public void initiatorDepartureDoesNotCancelWorkspacePublication(GameTestHelper helper) { save(helper, "disconnect"); }
 
-    @GameTest
+    @GameTest(maxTicks = 80)
     public void malformedDoorDiagnosticsBelongToWorkspaceRevisions(GameTestHelper helper) { save(helper, "malformed"); }
 
     @GameTest
-    public void cartographyAndSettingsReusePublishedGeometry(GameTestHelper helper) { save(helper, "metadata"); }
+    public void untrackedContentForcesFreshCheckpointAfterMetadataEdit(GameTestHelper helper) { save(helper, "metadata"); }
 
     @GameTest
     public void invalidCartographyWorkerReportBlocksPublication(GameTestHelper helper) { save(helper, "cartography_invalid"); }
@@ -99,6 +100,7 @@ public final class MapPublicationGameTests {
         var workspace = new MapEditorWorkspace(UUID.randomUUID(), new net.methanium.veiled.map.authoring.MapEditorDocument(draft));
         workspace.ready(runtime);
 
+        var chestPosition = new BlockPos(2, 100, 2);
         var stand = new ArmorStand(level, 0.5, 100, 0.5);
         stand.setNoGravity(true);
         var geometry = EditorWorldMutationTracker.geometry(level);
@@ -109,6 +111,7 @@ public final class MapPublicationGameTests {
         helper.startSequence().thenWaitUntil(() -> {
             helper.assertTrue(level.getChunkSource().getChunkNow(0, 0) != null, "Waiting for the editor chunk");
         }).thenExecute(() -> {
+            level.setBlockAndUpdate(chestPosition, Blocks.CHEST.defaultBlockState());
             workspace.markSaved(1, runtimes.worldRevision(runtime));
             geometryRevision[0] = geometry.dirty.revision();
             helper.assertTrue(level.addFreshEntity(stand), "Could not add an entity to the editor world");
@@ -129,14 +132,28 @@ public final class MapPublicationGameTests {
         }).thenWaitUntil(() -> {
             helper.assertTrue(runtimes.worldRevision(runtime) > baseline[0], "Waiting for edited entity data to invalidate the baseline");
         }).thenExecute(() -> {
-            helper.assertTrue(geometry.dirty.revision() == geometryRevision[0], "Entity changes invalidated block geometry");
-            backend.publishTemplateRevision(id, 1, id);
+            var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity) level.getBlockEntity(chestPosition);
+            long beforeInventory = runtimes.worldRevision(runtime);
+            chest.setItem(0, new net.minecraft.world.item.ItemStack(Items.DIAMOND));
+            chest.setChanged();
+            helper.assertTrue(runtimes.worldRevision(runtime) > beforeInventory, "Inventory edit did not advance content");
+            helper.assertTrue(geometry.dirty.revision() == geometryRevision[0], "Content changes invalidated block geometry");
+
+            var snapshot = backend.publishTemplateRevisionAsync(id, 1, id);
+            server.managedBlock(() -> {
+                backend.tick();
+                return snapshot.isDone();
+            });
+            snapshot.join();
             reopened[0] = backend.cloneWorld(new WorldSource.Template(id, 1, true), reopenedId);
             reopened[0].setChunkForced(0, 0, true);
         }).thenWaitUntil(() -> {
             var saved = reopened[0].getEntity(stand.getUUID());
             helper.assertTrue(saved != null, "Waiting for the saved entity to load after reopening");
             helper.assertTrue(Component.literal("Saved entity").equals(saved.getCustomName()), "Saved entity data changed while reopening");
+            var chest = reopened[0].getBlockEntity(chestPosition);
+            helper.assertTrue(chest instanceof net.minecraft.world.level.block.entity.ChestBlockEntity container
+                && container.getItem(0).is(Items.DIAMOND), "Chest inventory was not persisted in the copied world");
         }).thenExecute(() -> {
             runtimes.remove(editor);
             runtimes.released(runtime);
@@ -190,7 +207,7 @@ public final class MapPublicationGameTests {
                     copies.incrementAndGet();
                     var source = Files.createDirectories(root.resolve("source/region"));
                     Files.writeString(source.resolve("r.0.0.mca"), "region");
-                    templates.publish(id, 1, source.getParent(), "minecraft:overworld");
+                    templates.publish(id, ((MapDefinition) arguments[1]).artifactRevision(), source.getParent(), "minecraft:overworld");
                     yield CompletableFuture.completedFuture(null);
                 }
                 case "publishCompiledAcoustics" -> null;
@@ -239,6 +256,7 @@ public final class MapPublicationGameTests {
             repository, worlds, new MapRevisionCommitter(worlds, artifacts, new MapSaveTransactionStore(root.resolve("transactions")),
                 storage, server, (reservation, mapId) -> CompletableFuture.completedFuture(false),
                 net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), runtimes);
+        helper.onEachTick(() -> admin.advanceWorldValidation(new WorldWorkBudget(() -> 0L, 1, 1, 1)));
         Runnable finish = () -> {
             storage.close();
             admin.cancel(player);
@@ -253,7 +271,7 @@ public final class MapPublicationGameTests {
             var status = admin.status(player.getUUID());
             admin.applyAction(player, status.sessionId(), status.draftRevision(), new MapEditorAction.CreateMap());
             if (!stale) removeCartographyBase(document);
-            var saved = controller.checkpoint(player, admin.prepareSave(player));
+            var saved = controller.checkpoint(player, admin.prepareDraftSave(player));
             helper.assertTrue(controller.hasPendingSave(player.getUUID()) && !saved.isDone(), "Save did not await worker validation");
             helper.assertFalse(admin.status(player.getUUID()).evidence().completed().containsKey(ValidationPass.CARTOGRAPHY),
                 "Unvalidated cartography already has a completion stamp");
@@ -284,7 +302,6 @@ public final class MapPublicationGameTests {
             controller.checkpoint(player, definition);
             helper.fail("A second save was accepted");
         } catch (net.methanium.veiled.server.runtime.VeiledOperationException expected) {}
-        if (scenario.equals("blocks")) runtimes.markWorldChanged(player.getUUID());
         if (scenario.equals("definition")) {
             try {
                 admin.setDisplayName(player, "Changed");
@@ -296,10 +313,20 @@ public final class MapPublicationGameTests {
             helper.assertFalse(admin.hasActiveSession(player.getUUID()), "Disconnect must detach the requester");
             helper.assertTrue(admin.hasActiveSessions(), "An in-flight workspace must keep match start and incompatible operations blocked");
         }
-        compilation.whenComplete((topology, failure) -> {
+        Runnable finishCompilation = () -> compilation.whenComplete((topology, failure) -> {
             if (failure == null) compiled.get().complete(topology);
             else compiled.get().completeExceptionally(failure);
         });
+        if (scenario.equals("blocks")) {
+            helper.startSequence().thenWaitUntil(() -> helper.assertTrue(compilations.get() == 1 || saved.isDone(),
+                "Publication is still validating terrain")).thenExecute(() -> {
+                    helper.assertTrue(compilations.get() == 1 && !saved.isDone(), "Publication did not reach compilation");
+                    runtimes.markWorldChanged(player.getUUID());
+                    finishCompilation.run();
+                });
+        } else {
+            finishCompilation.run();
+        }
         saved.whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
             boolean valid = scenario.equals("valid") || scenario.equals("definition") || scenario.equals("disconnect") || scenario.equals("metadata");
             helper.assertTrue((failure == null) == valid, "Only a valid unchanged topology may publish: " + failure);
@@ -323,34 +350,29 @@ public final class MapPublicationGameTests {
                 var defaults = net.methanium.veiled.config.model.GameConfigBuilder.from(definition.gameDefaults());
                 defaults.morningTicks += 20;
                 admin.setGameDefaults(player, defaults.build());
-                var metadata = controller.checkpoint(player, admin.prepareSave(player));
-                server.managedBlock(metadata::isDone);
-                metadata.join();
-                helper.assertTrue(repository.require(id).artifactRevision() == 1, "Cartography save replaced the artifact reference");
-                admin.setDisplayName(player, "Draft settings");
                 var draft = controller.checkpointDraft(player, admin.prepareDraftSave(player));
                 server.managedBlock(draft::isDone);
                 draft.join();
-                helper.assertTrue(repository.getEditable(id).revision() == 3 && repository.getEditable(id).artifactRevision() == 1,
-                    "Metadata draft must advance its revision and reuse the original world");
-                var published = controller.checkpoint(player, admin.prepareSave(player));
-                server.managedBlock(published::isDone);
-                published.join();
-                helper.assertTrue(repository.require(id).revision() == 4 && repository.require(id).artifactRevision() == 1,
-                    "Publishing a metadata draft did not preserve artifact reuse");
-                helper.assertTrue(compilations.get() == 1 && copies.get() == 1, "Metadata edits compiled or copied the world");
-                helper.assertFalse(templates.exists(id, 2) || templates.exists(id, 3) || templates.exists(id, 4), "Metadata saves created world copies");
-                helper.assertTrue(artifacts.navigationArtifacts().exists(id, 1), "Metadata save lost existing navigation");
+                var storedDraft = repository.getEditable(id);
+                helper.assertTrue(storedDraft.revision() == 2 && storedDraft.artifactRevision() == storedDraft.revision(),
+                    "Unknown content coverage must produce a new draft snapshot");
+                helper.assertTrue(compilations.get() == 1 && copies.get() == 2 && templates.exists(id, storedDraft.artifactRevision()),
+                    "Draft checkpoint did not copy the edited world");
+                helper.assertTrue(repository.require(id).revision() == 1 && artifacts.navigationArtifacts().exists(id, 1),
+                    "Draft checkpoint changed published map artifacts");
+
                 compiled.set(new CompletableFuture<>());
-                runtimes.markWorldChanged(player.getUUID());
-                var changedWorld = controller.checkpoint(player, admin.prepareSave(player));
-                server.managedBlock(() -> compilations.get() == 2 || changedWorld.isDone());
-                helper.assertTrue(compilations.get() == 2 && !changedWorld.isDone(), "Block changes must still compile geometry");
-                compiled.get().completeExceptionally(new IllegalStateException("Stop after verifying full-save selection"));
-                server.managedBlock(changedWorld::isDone);
-                helper.assertTrue(changedWorld.isCompletedExceptionally() && repository.require(id).revision() == 4,
-                    "Failed geometry save changed metadata");
-                finish.run();
+                var published = controller.checkpoint(player, admin.prepareDraftSave(player));
+                helper.startSequence().thenWaitUntil(() -> helper.assertTrue(compilations.get() == 2 || published.isDone(),
+                    "Publication is still validating terrain")).thenExecute(() -> {
+                        helper.assertTrue(compilations.get() == 2 && !published.isDone(),
+                            "Publication must compile with unverified world content");
+                        compiled.get().completeExceptionally(new IllegalStateException("Stop after verifying full-save selection"));
+                        server.managedBlock(published::isDone);
+                        helper.assertTrue(published.isCompletedExceptionally() && repository.require(id).revision() == 1,
+                            "Failed geometry save changed the published definition");
+                        finish.run();
+                    });
                 return;
             }
             if (malformed) {
@@ -378,12 +400,10 @@ public final class MapPublicationGameTests {
                     admin.cancel(collaborator); runtimes.remove(collaborator.getUUID()); collaborator.discard();
                     finish.run();
                 }));
-                helper.getLevel().getServer().managedBlock(retry::isDone);
                 return;
             }
             finish.run();
         }));
-        helper.getLevel().getServer().managedBlock(saved::isDone);
     }
 
     private static void removeCartographyBase(net.methanium.veiled.map.authoring.MapEditorDocument document) {

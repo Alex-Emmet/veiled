@@ -23,7 +23,6 @@ clone	0ada17464a4799889c7f53bd33d6029bb9f122c33e0bbb3e0cad1323eef836a3	2	Current
 clone	0c0eb558f9e244a34e9954037780da055aad34861c4acc6c9e1608c375484273	2	Fool and Forgetful implement the same interceptor interface with different order and different saved-versus-scheduled death evidence.
 clone	0c8f9cd9573ac1642cce3ab1efcea2b8f1dad4dc27768a67cef113c8c9f3e68b	4	Editor close/view, voice gain and session-ended payloads each return their own registered network TYPE.
 clone	0d6872240667c1fa24601e17204d38abe4528f94330e5dbf13d94d8eee4d6154	2	Standalone diagnostic checks use independent assertion helpers and report different invalid-input messages; each script can run without importing the other check.
-clone	0d70a6843fb90c805845f27187af1af9f5ddf987d41710d4784780a622a1930d	2	Editor cleanup collision throws directly in one path and suppresses onto an existing failure in the other; shared registry checks preserve distinct failure handling.
 clone	0e7a28a1d603ebdb6587736815e6e7d5f386186818717a6d353bea897e9ac3e9	2	Redirection tests independently assert all three players survive when protection applies at different points in the chain.
 clone	0e9ac3c0e6b3ebfe39a16fcab0dcfa99d2d4b1bc75e378e3c29efe8d99b41bfa	2	Inventory routing scenarios use separate room states and independently check screen replacement.
 clone	0f2dc6b7f8cac67ff4a9fb8b960de68c88a67d329cf871381d61a38e9da0b56b	2	Reference markers and region overlays take the same render context but draw different geometry.
@@ -76,7 +75,6 @@ clone	2a966472bbe54d857d46bba746163485e529e86867b66cd30530c5f1fad4b530	3	Lifecyc
 clone	2d0e1c9ea21304f57f6b2c523aacbebadac308f6576541728aa60df287a11f2f	3	Photography receivers already share participant admission; status, cancellation and request cancellation have different operations and failure contexts.
 clone	2d6bd19b97bcdd9e404266acfe55b6e4c9c0671110d133a2bb17bf9e9c192de3	3	Main, offhand and auxiliary arm animation branches apply different hand-specific transforms.
 clone	2dbad19565be8c6aaf377de6b35aaab99abaa8c050197b0f18a65473ad4d22fa	2	Cartography and observer tests close their independently owned server fixtures in finally.
-clone	2dcbafc63a4470535c1b80490233088a6eb4edd9986fff38b2d020ada700a4fc	2	World save and template publication independently preserve unchecked failures and wrap checked failures at their boundary.
 clone	2ebb51ff1306cbdfa3bab71cf8f73968e858acea50b6cfac8b201c78e8964940	2	Inventory hooks separately search empty hotbar slots and matching stack slots; both enforce the restricted-slot policy before their distinct predicates.
 clone	2f553e6666c9a105451089985544cd70917dd849a0a57176e661161ecafb5244	2	Player persistence and lobby installation tests separately restore the interrupt flag before reporting a test writer failure.
 clone	2f7601605d26e14c7e82386888fdf0e89d2d7ac001c3e398ac7737fa99d65b91	2	Distinct portal orientation cases verify room ownership and whether the closed face points east.
@@ -128,7 +126,7 @@ clone	4cad50da01bc19bd50de6aa6f8021282c7dcc14cb46d96a108f1c81be98ed496	2	Decisio
 clone	4d2fc93c76944bffd39bdda59a9fcdcbceb0fcfdbe56a938888aa9078074bbe5	2	Distinct General deadline cases record a meeting before checking its winning rule.
 clone	4d7800c1fb9ba7be704d3fa96cf1473c7e8ca75d13cfce473ad0d574ad52b5f2	2	Two explicit identical JSON inputs test missing-file recovery and populated preset parsing; a constant would hide the input without sharing behavior.
 clone	4ddf6914ad4e83c5ebf9b0176c44f02a2506574255d0d5f7d868a15356175df7	3	Session, match and observer shutdown owners independently aggregate their own failures in occurrence order; session also accepts null next failures.
-clone	4e8409c8c0e8b72b428d4cd3f564c96ea5c28a76785dd937cfaf228be27a85bc	5	Each world lifecycle boundary preserves RuntimeException and Error identity and wraps only checked failures.
+clone	4e8409c8c0e8b72b428d4cd3f564c96ea5c28a76785dd937cfaf228be27a85bc	2	Both dynamic level attachment and clone admission preserve RuntimeException and Error identity and wrap only checked failures.
 clone	4f0b9c071d2052be9e4c3ce0851f4d1bb98b2b4db2cacd1fc7de11e83fd827c7	2	Recovery tests write different publication stages and requirements before testing missing navigation versus missing acoustics.
 clone	4f9a01b3f53921bed6620df375bfbd2c215d715067f409b711eb1acf385353db	2	Role definition constructors retain typed vote, board, death, registration and immunity policies alongside win rules.
 clone	5068638987a5a2e857563c52abd7d78de142a52795e55793a486c5d576845487	2	Standalone book and inventory panel separately own focus and drag dispatch under different screen bases.
@@ -307,7 +305,6 @@ clone	a7cec305d1c9051f781eff28aa1cd9c84c4282ce7d53e02905ed9fcd2d4cf74a	2	Role se
 clone	a8df50ccfd3625d3b6a9b9a1f40d2b0981c74c1241631a46498c16a2b8a971e3	2	Moonchild tests already use disconnectedMoonchild and then exercise final checkpoint recovery versus prompt resolution before reconnect.
 clone	aa49db323dba05d5752dd2179779531031ef14c4346ae43f00294dfd0935a7cf	2	Observer visibility scenarios separately set up and revoke the applicable audience.
 clone	ab66f2f0694aa932884d41a7e31e73d50ef3e3c9960ad15def46dd947ba03062	2	Overloaded immutable Observation constructors preserve explicit provenance and validity defaults while sharing the canonical constructor.
-clone	ab6d265591ad8dcea3b62f79c7625ef10c5a0fd9d25dff56d4c44eb4440c0621	2	The source-free overload deliberately delegates to the source-aware preparation contract with a null source.
 clone	ab6e54c922121a0fe775862234393764222c02f5559fafadd3dbc0de51fb1ba9	2	Container and attachment operations map stale, occupied and invalid outcomes beside their distinct transaction bodies.
 clone	ac8a5a6288609e22610e99126d8caefdfcc20bceaa972720897a1d7ae0db36df	2	Fabric registry calls bind different clientbound payload types and codecs; no registration policy repeats.
 clone	aca47176abc93f2df81f30e5e5d0f366506785e24e68d79aec72a5ebc42ca389	3	The existing Hitman session factory already owns setup; local player bindings identify different death-batch, dead-owner and devoured-owner assertions.

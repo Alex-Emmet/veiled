@@ -10,9 +10,12 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 
 void main() {
     uint flags = readDirectStatus(directFlags);
+    writeDirectStatus(directPreviousCertificate, uint(directPublicationMatches(frameCounter - 1)));
+    bool intervals = secondaryUsesIntervals();
     bool reusable = opticalBaselineDescriptorMatches() && flags == 0u;
     writeDirectStatus(directIterateReusable, reusable ? 1u : 0u);
-    if (uintBitsToFloat(readDirectStatus(directResidualMaximum)) > secondaryResidualLimit) {
+    writeDirectStatus(directIntervalPublished, uint(intervals));
+    if (!intervals && uintBitsToFloat(readDirectStatus(directResidualMaximum)) > secondaryResidualLimit) {
         flags |= directUnconverged;
         if (readDirectStatus(directStorageDeltaMaximum) == 0u) flags |= directPrecisionLimited;
     }
@@ -20,7 +23,7 @@ void main() {
     uint domain = secondaryDomainStamp();
     uint streak = publishedDirectSceneMatches(frameCounter - 1) && readDirectStatus(directDomainStamp) == domain
         ? readDirectStatus(directStreak) : 0u;
-    bool complete = reusable && flags == 0u;
+    bool complete = (reusable && flags == 0u) || intervals;
     writeDirectStatus(directStreak, complete ? min(streak + 1u, directReadyFrames + 4u) : 0u);
     writeDirectStatus(directFrame, uint(frameCounter));
     writeDirectStatus(directWorldLow, uint(veiledRenderEpoch.x));

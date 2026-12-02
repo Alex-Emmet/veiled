@@ -63,45 +63,16 @@ import net.methanium.veiled.game.mechanics.meeting.HandStateService;
 
 public final class GameSession {
     private final MatchId matchId;
-    private final net.methanium.veiled.game.participant.admin.MatchClock clock = new net.methanium.veiled.game.participant.admin.MatchClock();
-    private long sampledServerTick;
-    public boolean paused() { return clock.paused(); }
-    public void initializeClock(long tick) {
-        if (!clock.initialized()) clock.initialize(tick);
-        lifecycle.initializeTick(clock.sample(tick));
-        sampledServerTick = tick;
-    }
-    public boolean canPause() {
-        return !finished() && resolution().stable()
-            && resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.STABLE && (phase() == MatchPhase.FREE_DAY
-            || phase() == MatchPhase.NIGHT_SELECTION && !actions.inputsFrozen()
-            || phase() == MatchPhase.MEETING && meeting.state() == MeetingState.DISCUSSION);
-    }
+    public boolean paused() { return lifecycle.paused(); }
+    public void initializeClock(long tick) { lifecycle.sampleMatchClock(tick); }
+    public boolean canPause() { return lifecycle.canPause(); }
     public net.methanium.veiled.game.participant.admin.AdminResult setPaused(boolean paused, long tick,
-            net.methanium.veiled.game.participant.admin.AdminActor actor) {
-        host.requireOwnerThread();
-        if (paused == paused()) {
-            initializeClock(tick);
-            return net.methanium.veiled.game.participant.admin.AdminResult.unchanged("pause_unchanged");
-        }
-        if (paused && !canPause()) return net.methanium.veiled.game.participant.admin.AdminResult.rejected(
-            net.methanium.veiled.game.participant.admin.AdminResult.Code.LOCKED, "pause_boundary_required");
-        if (paused) clock.pause(tick);
-        else clock.resume(tick);
-        sampledServerTick = tick;
-        lifecycle.initializeTick(clock.now());
-        audit(paused ? "admin_pause" : "admin_resume", actor.toString());
-        views.publishAll();
-        return net.methanium.veiled.game.participant.admin.AdminResult.applied(paused ? "match_paused" : "match_resumed");
-    }
-    public void leavePauseForGameEnd() {
-        if (clock.initialized() && paused()) {
-            clock.resume(sampledServerTick);
-            lifecycle.initializeTick(clock.now());
-        }
-    }
+            net.methanium.veiled.game.participant.admin.AdminActor actor) { return lifecycle.setPaused(paused, tick, actor); }
+    public void leavePauseForGameEnd() { lifecycle.leavePauseForGameEnd(); }
     public void requirePlayerInputs() {
         host.requireOwnerThread();
+        if (phase() == MatchPhase.GAME_END || finished()) throw new GameRuleException("MATCH_TERMINATING");
+        if (!participantInputsCommitted()) throw new GameRuleException("MATCH_STARTING");
         if (paused()) throw new GameRuleException("MATCH_PAUSED");
         if (resolution().evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
         if (resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED)
@@ -422,6 +393,11 @@ public final class GameSession {
     public ActionEngine actions() { return actions; }
     public CollectiveNightActionService collectiveNightActions() { return collectiveNightActions; }
     public MatchViews views() { return views; }
+
+    boolean terminalPublicationsSettled() {
+        views.retryPendingPublications();
+        return !views.publicationsPending();
+    }
     public MatchHost host() { return host; }
     public net.methanium.veiled.game.items.item.MatchItemSystems itemSystems() { return itemSystems; }
     public net.methanium.veiled.game.items.item.transaction.ItemService items() { return itemSystems.items(); }
@@ -480,7 +456,7 @@ public final class GameSession {
         advanceTerminalPreparation(currentTick);
         if (phase() == MatchPhase.GAME_END) { advanceGameEndClock(currentTick); return; }
         initializeClock(currentTick);
-        long matchTick = clock.now();
+        long matchTick = currentTick();
         if (paused()) return;
         itemSystems.settleExposures(this, matchTick);
         views.mutate(() -> {
@@ -491,12 +467,12 @@ public final class GameSession {
         SessionSystems.finishItemTick(this, itemSystems, matchTick);
     }
 
-    public void advanceGameEndClock(long currentTick) { lifecycle.advanceGameEndClock(clock, currentTick, participants.awaitingActivation()); }
+    public void advanceGameEndClock(long currentTick) { lifecycle.advanceGameEndClock(currentTick, participants.awaitingActivation()); }
     public void advanceTerminalPreparation(long tick) { lifecycle.advanceTerminalPreparation(tick); }
     public boolean prepareRelease(long serverTick, java.util.function.BooleanSupplier shutdownAllowance) {
         return shutdown.prepareRelease(serverTick, shutdownAllowance);
     }
-    public long sampledServerTick() { return sampledServerTick; }
+    public long sampledServerTick() { return lifecycle.sampledServerTick(); }
 
     public MeetingController meeting() {
         return meeting;
@@ -567,8 +543,15 @@ public final class GameSession {
     public void prepareRules() { participants.prepareRules(); }
     public void initializeParticipant(UUID id) { participants.initializeParticipant(id); }
     public void activate() { participants.activate(); }
+    public void prepareActivation() { participants.prepareActivation(); }
+    public void commitActivation(long tick) { participants.commitActivation(tick); }
+    public void commitTerminalActivation(long tick) { participants.commitTerminalActivation(tick); }
+    public boolean participantInputsCommitted() { return participants.inputsCommitted(); }
+
+    public void requireActivationCommit(long tick) { participants.requireActivationCommit(tick); }
 
     private void resetTestJournal() {
+        participants.activateForTesting();
         if (journal != null) journal.close();
         journal = net.methanium.veiled.game.history.output.MatchHistoryOutput.NONE;
     }

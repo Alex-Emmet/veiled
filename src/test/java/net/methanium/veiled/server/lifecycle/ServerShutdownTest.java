@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.time.Duration;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -96,7 +97,8 @@ class ServerShutdownTest {
 
     @Test
     void failedPlayerCheckpointKeepsSaveOwnership(@TempDir Path directory) throws Exception {
-        var persistence = MinecraftPlayerDataFiles.coordinator(directory.resolve("missing-playerdata"));
+        var playerDirectory = directory.resolve("missing-playerdata");
+        var persistence = MinecraftPlayerDataFiles.coordinator(playerDirectory);
         var id = UUID.randomUUID();
         var checkpoint = persistence.submit(new DetachedPlayerTag(id, new CompoundTag()), 1, SavePurpose.RELEASE).orElseThrow();
         var playerData = new DetachedStorageDrain("player data", persistence.drain().toCompletableFuture());
@@ -104,9 +106,14 @@ class ServerShutdownTest {
         var save = DetachedStorageDrain.releaseAfter("save", playerData.settled(), () -> released.set(true));
 
         checkpoint.workerFinished().toCompletableFuture().get(5, TimeUnit.SECONDS);
-        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.ExecutionException.class,
-            () -> save.settled().get(5, TimeUnit.SECONDS));
+        assertTrue(checkpoint.committed().toCompletableFuture().isCompletedExceptionally());
+        assertFalse(save.settled().isDone());
         assertFalse(released.get());
         assertTrue(persistence.latestForLoad(id).isPresent());
+
+        Files.createDirectory(playerDirectory);
+        save.settled().get(5, TimeUnit.SECONDS);
+        assertTrue(released.get());
+        assertTrue(Files.isRegularFile(playerDirectory.resolve(id + ".dat")));
     }
 }

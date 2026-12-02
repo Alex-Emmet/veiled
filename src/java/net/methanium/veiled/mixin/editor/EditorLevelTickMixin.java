@@ -22,13 +22,18 @@ public abstract class EditorLevelTickMixin implements FrozenChunkRetirement.Enti
         return (FrozenChunkRetirement.Entities) entityManager;
     }
 
+    @Inject(method = "addEntity", at = @At("RETURN"))
+    private void veiled$trackEntityAddition(Entity entity,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> ci) {
+        if (ci.getReturnValueZ() && EditorWorldMutationTracker.tracksEntity(entity))
+            EditorWorldMutationTracker.contentChanged((ServerLevel) (Object) this);
+    }
+
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void veiled$freezeSnapshot(BooleanSupplier hasTimeLeft, CallbackInfo ci) {
         var level = (ServerLevel) (Object) this;
         if (EditorWorldMutationTracker.protectedForSave(level)) {
             ci.cancel();
-            return;
         }
-        EditorWorldMutationTracker.contentChanged(level);
     }
 }

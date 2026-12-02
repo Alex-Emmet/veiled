@@ -21,7 +21,7 @@ CloudResult integrateVisibleCloud(AtmosphereEndpoint endpoint) {
         worldDirectionFromView(endpoint.directionView),
         distanceLimit,
         worldDirectionFromView(lightView),
-        lunar ? moonIrradiance() : sunIrradiance()
+        lunar ? moonIrradiance() : sunIrradiance(worldDirectionFromView(sunPosition).y)
     );
 }
 

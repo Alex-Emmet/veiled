@@ -25,11 +25,13 @@ public final class DetachedMatchCleanup {
     private final MatchAuditOutput.PreparedWrite audit;
     private final DetachedHistoryWork narrative;
     private final PhotographRepository photography;
+    private final long estimatedSnapshotBytes;
     private record State(boolean auditSaved, boolean narrativeSaved, boolean photographsRemoved) {}
     private record Attempt(State state, RuntimeException failure) {}
     private State state;
     private java.util.concurrent.CompletableFuture<Attempt> pending;
     private RuntimeException lastFailure;
+    private CompletableFuture<Void> draining;
     // Process-owned, bounded workers. Each server drains the futures it admitted before releasing its lifetime.
     private static final java.util.concurrent.ThreadPoolExecutor WORKERS = new java.util.concurrent.ThreadPoolExecutor(2, 2, 0,
         java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.ArrayBlockingQueue<>(16), task -> {
@@ -37,30 +39,57 @@ public final class DetachedMatchCleanup {
         }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
 
     DetachedMatchCleanup(MatchId matchId, long seed, MatchAuditOutput auditStore,
-            MatchAuditLog auditLog, DetachedHistoryWork narrative, PhotographRepository photography, HistoryDrain journal) {
+            MatchAuditLog auditLog, long historyRecords, DetachedHistoryWork narrative, PhotographRepository photography,
+            HistoryDrain journal) {
         this.matchId = matchId;
         this.journal = journal;
         journalFinished = journal == null ? CompletableFuture.completedFuture(null)
-            : CompletableFuture.allOf(journal.outputCompletion(), journal.workerFinished(), journal.resourcesReleased())
-                .handle((ignored, failure) -> null);
+            : CompletableFuture.allOf(journal.outputCompletion().handle((ignored, failure) -> null),
+                journal.workerFinished(), journal.resourcesReleased());
         this.audit = auditStore.prepare(matchId, seed, auditLog);
         this.narrative = narrative;
         this.photography = photography;
+        // History records retain their immutable payloads alongside the timeline.
+        estimatedSnapshotBytes = auditLog.estimatedRetainedBytes() + (narrative == null ? 0 : 512L * historyRecords);
         state = new State(false, narrative == null, false);
     }
 
     public MatchId matchId() { return matchId; }
+    public long estimatedSnapshotBytes() { return estimatedSnapshotBytes; }
 
     public synchronized CompletableFuture<?> start() {
         poll();
-        if (pending == null && !artifactsComplete()) {
-            var work = new Work(matchId, audit, narrative, photography, state);
-            lastFailure = null;
-            try { pending = CompletableFuture.supplyAsync(work::run, WORKERS); }
-            catch (java.util.concurrent.RejectedExecutionException rejected) { pending = CompletableFuture.failedFuture(rejected); }
-        }
-        if (pending == null) return journalFinished.copy();
+        if (artifactsComplete()) return journalFinished.copy();
+        startArtifacts();
         return journalFinished.isDone() ? pending : CompletableFuture.allOf(pending, journalFinished);
+    }
+
+    private void startArtifacts() {
+        if (pending != null) return;
+        var work = new Work(matchId, audit, narrative, photography, state);
+        lastFailure = null;
+        try { pending = CompletableFuture.supplyAsync(work::run, WORKERS); }
+        catch (java.util.concurrent.RejectedExecutionException rejected) { pending = CompletableFuture.failedFuture(rejected); }
+    }
+
+    public synchronized CompletableFuture<Void> drain() {
+        if (draining == null) {
+            draining = new CompletableFuture<>();
+            advanceDrain();
+        }
+        return draining.copy();
+    }
+
+    private synchronized void advanceDrain() {
+        poll();
+        if (artifactsComplete()) {
+            journalFinished.thenRun(() -> draining.complete(null));
+            return;
+        }
+
+        startArtifacts();
+        pending.whenComplete((ignored, failure) ->
+            CompletableFuture.delayedExecutor(1, java.util.concurrent.TimeUnit.SECONDS).execute(this::advanceDrain));
     }
 
     public synchronized boolean inFlight() {
@@ -119,7 +148,7 @@ public final class DetachedMatchCleanup {
     }
 
     public synchronized boolean settled() {
-        return artifactsComplete() && journalFinished.isDone();
+        return artifactsComplete() && journalFinished.state() == java.util.concurrent.Future.State.SUCCESS;
     }
 
     public synchronized boolean complete() {
@@ -132,7 +161,12 @@ public final class DetachedMatchCleanup {
     public JournalStatus journalStatus() {
         if (journal == null) return new JournalStatus(JournalStep.NOT_REQUIRED, true, JournalStep.NOT_REQUIRED);
         boolean workerStopped = journal.workerFinished().isDone();
-        return new JournalStatus(step(journal.outputCompletion()), workerStopped, step(journal.resourcesReleased()));
+        JournalStep resources = journal.resourceFailure().get() == null ? step(journal.resourcesReleased()) : JournalStep.FAILED;
+        return new JournalStatus(step(journal.outputCompletion()), workerStopped, resources);
+    }
+
+    public boolean ownsJournalResource() {
+        return journal != null && journal.resourcesReleased().state() != java.util.concurrent.Future.State.SUCCESS;
     }
 
     private static JournalStep step(CompletableFuture<Void> completion) {
@@ -144,6 +178,8 @@ public final class DetachedMatchCleanup {
         if (journal == null) return null;
         var outputFailure = terminalFailure(journal.outputCompletion(), "Could not persist journal");
         var resourceFailure = terminalFailure(journal.resourcesReleased(), "Could not release journal resources");
+        var closeFailure = journal.resourceFailure().get();
+        if (closeFailure != null) resourceFailure = new IllegalStateException("Could not release journal resources for match " + matchId, closeFailure);
         if (outputFailure == null) return resourceFailure;
         if (resourceFailure != null) outputFailure.addSuppressed(resourceFailure);
         return outputFailure;
@@ -163,7 +199,7 @@ public final class DetachedMatchCleanup {
 
     public synchronized List<String> pendingSteps() {
         List<String> result = new ArrayList<>();
-        if (!journalFinished.isDone()) result.add("journal");
+        if (journalFinished.state() != java.util.concurrent.Future.State.SUCCESS) result.add("journal");
         if (!state.auditSaved()) result.add("audit");
         if (!state.narrativeSaved()) result.add("narrative");
         if (!state.photographsRemoved()) result.add("photographs");

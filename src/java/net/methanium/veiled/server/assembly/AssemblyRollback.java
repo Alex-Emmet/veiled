@@ -7,20 +7,41 @@ import net.minecraft.server.MinecraftServer;
 
 /** Owns construction resources until a completed runtime takes them over. */
 public final class AssemblyRollback {
-    private final Deque<BooleanSupplier> owners = new ArrayDeque<>();
-    public static final class Registration implements BooleanSupplier {
-        private final BooleanSupplier release;
-        private Registration(BooleanSupplier release) { this.release = release; }
-        @Override public boolean getAsBoolean() { return release.getAsBoolean(); }
+    sealed interface Cleanup permits Registration, StorageCleanup {
+        String resource();
+        boolean advance(MinecraftServer server);
     }
+
+    private record StorageCleanup(String resource,
+            java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> release) implements Cleanup {
+        @Override public boolean advance(MinecraftServer server) {
+            FailedConstructionCleanup.retainStorage(server, release.get());
+            return true;
+        }
+    }
+
+    public record Registration(String resource, BooleanSupplier release) implements Cleanup {
+        @Override public boolean advance(MinecraftServer server) { return release.getAsBoolean(); }
+    }
+
+    private final Deque<Cleanup> owners = new ArrayDeque<>();
     private boolean transferred;
 
-    public Registration own(BooleanSupplier release) {
-        if (transferred) throw new IllegalStateException("Construction ownership already transferred");
-        var registration = new Registration(java.util.Objects.requireNonNull(release));
-        owners.push(registration);
+    public Registration own(String resource, BooleanSupplier release) {
+        var registration = new Registration(resource, release);
+        add(registration);
         return registration;
     }
+
+    public void ownStorage(String resource, java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> release) {
+        add(new StorageCleanup(resource, release));
+    }
+
+    private void add(Cleanup cleanup) {
+        if (transferred) throw new IllegalStateException("Construction ownership already transferred");
+        owners.push(cleanup);
+    }
+
     public void prioritize(Registration registration) {
         if (transferred || !owners.remove(registration)) throw new IllegalStateException("Unknown construction owner");
         owners.push(registration);

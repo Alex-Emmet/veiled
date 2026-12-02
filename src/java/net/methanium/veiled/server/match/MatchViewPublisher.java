@@ -21,6 +21,7 @@ import net.methanium.veiled.network.history.HistoryHead;
 import net.methanium.veiled.network.history.HistoryPagePayload;
 import net.methanium.veiled.network.history.HistoryRequestPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.LocalLanternProxyPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.LanternEmitterPayload;
 import net.methanium.veiled.server.connection.history.MatchHistoryReader;
 import net.methanium.veiled.server.item.physical.LanternLightManager;
 import net.methanium.veiled.debug.performance.*;
@@ -43,6 +44,9 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
     private record LanternDelivery(ServerPlayer recipient, long contextSequence,
             List<LocalLanternProxyPayload.Exposure> exposures) {}
     private final java.util.Map<UUID, LanternDelivery> deliveredLanterns = new java.util.HashMap<>();
+    private record EmitterDelivery(ServerPlayer recipient, long contextSequence,
+            LanternExposureProjector.Projection projection) {}
+    private final java.util.Map<UUID, EmitterDelivery> deliveredEmitters = new java.util.HashMap<>();
     private long lanternRevision;
 
     public MatchViewPublisher(GameSession session, MinecraftMatchHost minecraft,
@@ -60,7 +64,7 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
 
         var server = player.level().getServer();
         var manager = ServerRuntime.find(server);
-        if (manager != null && manager.session() == session)
+        if (manager != null && manager.playerInputsAllowed(session))
             manager.participantNetwork().publishWindow(server, player, session);
 
         publishLocator(player);
@@ -93,14 +97,14 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
         for (GamePlayer player : session.players()) publish(player.id());
     }
 
-    void publishLanternHands(java.util.Map<UUID, List<LanternLightManager.HandExposure>> hands) {
+    void publishLanterns(LanternLightManager.LanternFrame frame) {
         var level = minecraft.runtimeLevel();
         var contextId = minecraft.spatialContext().id();
         var contexts = ServerRuntime.get(level.getServer()).spatialContexts();
         for (var participant : session.players()) {
             UUID playerId = participant.id();
             var previous = deliveredLanterns.get(playerId);
-            var exposed = hands.getOrDefault(playerId, List.of());
+            var exposed = frame.hands().getOrDefault(playerId, List.of());
             if (exposed.isEmpty() && previous == null) continue;
 
             ServerPlayer player = minecraft.player(playerId);
@@ -116,19 +120,40 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
                 continue;
             }
 
-            var exposures = exposed.stream()
-                .map(hand -> new LocalLanternProxyPayload.Exposure(
-                    hand.itemId(), hand.itemRevision(), hand.hand(), hand.proxyPosition())).toList();
+            var exposures = LanternExposureProjector.project(frame, exposed);
             if (previous != null && previous.recipient() == player && previous.contextSequence() == contextSequence
                     && previous.exposures().equals(exposures)) {
                 continue;
             }
 
             ServerPlayNetworking.send(player, new LocalLanternProxyPayload(session.matchId().value(), contextId.value(),
-                contextSequence, level.dimension().identifier(), ++lanternRevision, exposures));
+                contextSequence, level.dimension().identifier(), ++lanternRevision, player.getId(), exposures));
             if (exposures.isEmpty()) deliveredLanterns.remove(playerId);
             else deliveredLanterns.put(playerId, new LanternDelivery(player, contextSequence, exposures));
         }
+
+        var currentRecipients = new java.util.HashSet<UUID>();
+        for (var player : level.players()) {
+            UUID id = player.getUUID();
+            boolean participant = session.findPlayer(id) != null && minecraft.player(id) == player;
+            boolean eligible = participant || observerViews.allowsPublicHistory(player);
+            long sequence = contexts.current(player).contextSequence();
+            if (!ServerPlayNetworking.canSend(player, LanternEmitterPayload.TYPE)
+                    || !contexts.canPublishDependents(player, contextId, sequence)) continue;
+
+            var previous = deliveredEmitters.get(id);
+            var projection = eligible ? LanternExposureProjector.project(frame, player, participant)
+                : new LanternExposureProjector.Projection(List.of(), List.of());
+            if (!projection.emitters().isEmpty()) currentRecipients.add(id);
+            if (previous == null && projection.emitters().isEmpty()) continue;
+            if (previous != null && previous.recipient() == player && previous.contextSequence() == sequence
+                    && previous.projection().equals(projection)) continue;
+
+            ServerPlayNetworking.send(player, new LanternEmitterPayload(session.matchId().value(), contextId.value(),
+                sequence, level.dimension().identifier(), ++lanternRevision, projection.emitters(), projection.groups()));
+            if (!projection.emitters().isEmpty()) deliveredEmitters.put(id, new EmitterDelivery(player, sequence, projection));
+        }
+        deliveredEmitters.keySet().retainAll(currentRecipients);
     }
 
     public void publishObservers(java.util.Collection<ServerPlayer> observers) {

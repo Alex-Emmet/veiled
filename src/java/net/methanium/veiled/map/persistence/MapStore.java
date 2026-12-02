@@ -458,13 +458,44 @@ public final class MapStore {
             .resolve(quarantineId).resolve(id));
     }
 
+    private Path deletionQuarantine(String quarantineId) {
+        return directory.resolveSibling("map-recovery").resolve("deletions").resolve(quarantineId);
+    }
+
+    boolean checkedDeletionMetadataExists(String id) throws IOException {
+        return checkedDirectoryExists(directory.resolve(id));
+    }
+
+    boolean checkedDeletionQuarantineExists(String id, String quarantineId) throws IOException {
+        return checkedDirectoryExists(deletionQuarantine(quarantineId).resolve(id));
+    }
+
+    void confirmDeletionMove(String quarantineId) throws IOException {
+        net.methanium.veiled.infrastructure.world.storage.DurableFiles.forceDirectory(directory);
+        net.methanium.veiled.infrastructure.world.storage.DurableFiles.forceDirectory(deletionQuarantine(quarantineId));
+    }
+
+    private static boolean checkedDirectoryExists(Path path) throws IOException {
+        try {
+            var attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isDirectory()) throw new IOException("Unexpected file at " + path);
+            return true;
+        } catch (java.nio.file.NoSuchFileException absent) {
+            return false;
+        }
+    }
+
     public void removeDeletionQuarantine(String id, String quarantineId) throws IOException {
         requireWritable();
         if (quarantineId == null || !quarantineId.matches("[a-f0-9-]+")) return;
-        Path target = directory.resolveSibling("map-recovery").resolve("deletions").resolve(quarantineId).resolve(id);
-        if (!Files.exists(target)) return;
-        try (var paths = Files.walk(target)) {
-            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+        Path recovery = deletionQuarantine(quarantineId);
+        Path target = recovery.resolve(id);
+        if (checkedDirectoryExists(target)) {
+            net.methanium.veiled.infrastructure.world.storage.FileTreeOps.deleteTree(target);
+        }
+        if (checkedDirectoryExists(recovery)) {
+            net.methanium.veiled.infrastructure.world.storage.DurableFiles.forceDirectory(recovery);
         }
     }
 

@@ -100,14 +100,94 @@ class PlayerPersistenceCoordinatorTest {
     }
 
     @Test
-    void shutdownReportsARequiredFailureAndRetainsItsSnapshot() throws Exception {
+    void shutdownKeepsTheFailedObligationUntilRetrySettles() throws Exception {
         var id = UUID.randomUUID();
-        var coordinator = new PlayerPersistenceCoordinator(data -> { throw new IOException("Write failed"); });
+        var fail = new AtomicBoolean(true);
+        var coordinator = new PlayerPersistenceCoordinator(data -> {
+            if (fail.get()) throw new IOException("Write failed");
+        });
         var original = coordinator.submit(tag(id, 1), 1, RELEASE).orElseThrow();
+        original.workerFinished().toCompletableFuture().get(5, TimeUnit.SECONDS);
 
-        assertThrows(ExecutionException.class, () -> coordinator.drain().toCompletableFuture().get(5, TimeUnit.SECONDS));
-        assertTrue(original.workerFinished().toCompletableFuture().isDone());
+        var settled = coordinator.drain().toCompletableFuture();
+        assertFalse(settled.isDone());
+        assertEquals(List.of(original.identity()), coordinator.status().failedWrites());
         assertEquals(1, number(coordinator.latestForLoad(id).orElseThrow()));
+
+        fail.set(false);
+        settled.get(5, TimeUnit.SECONDS);
+        assertEquals(PlayerPersistenceCoordinator.Phase.SETTLED, coordinator.status().phase());
+    }
+
+    @Test
+    void reconnectSealsStaleCapturesAndKeepsTheAdmittedFinalBehindTheCheckpoint() throws Exception {
+        var id = UUID.randomUUID();
+        var checkpointStarted = new CountDownLatch(1);
+        var checkpointMayFinish = new CountDownLatch(1);
+        var writes = new CopyOnWriteArrayList<Integer>();
+        var coordinator = new PlayerPersistenceCoordinator(data -> {
+            if (number(data) == 1) {
+                checkpointStarted.countDown();
+                await(checkpointMayFinish);
+            }
+            writes.add(number(data));
+        });
+        var first = coordinator.tryReserve(id, 1, 1).orElseThrow();
+        assertTrue(coordinator.claimCapture(first));
+        var replacement = coordinator.tryReserve(id, 2, 1).orElseThrow();
+
+        try {
+            assertFalse(coordinator.claimCapture(replacement));
+            coordinator.submit(tag(id, 1), 1, RELEASE).orElseThrow();
+            assertTrue(checkpointStarted.await(5, TimeUnit.SECONDS));
+            var finalSave = coordinator.submitFinal(first, tag(id, 2));
+            coordinator.sealCapture(first);
+            assertTrue(coordinator.claimCapture(replacement));
+            assertEquals(2, number(coordinator.latestForLoad(id).orElseThrow()));
+            assertThrows(IllegalStateException.class, () -> coordinator.submitFinal(first, tag(id, 99)));
+
+            coordinator.closeAdmission();
+            assertTrue(coordinator.tryReserve(UUID.randomUUID(), 3, 1).isEmpty());
+            coordinator.submitFinal(replacement, tag(id, 3));
+            coordinator.sealCapture(replacement);
+            assertTrue(finalSave.committed().toCompletableFuture().isCompletedExceptionally());
+        } finally {
+            coordinator.sealCapture(first);
+            coordinator.sealCapture(replacement);
+            checkpointMayFinish.countDown();
+        }
+        coordinator.drain().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(1, 3), writes);
+    }
+
+    @Test
+    void reservedFinalSnapshotsRemainOwnedWhenTheirBytesCloseNewAdmission() throws Exception {
+        var id = UUID.randomUUID();
+        var otherId = UUID.randomUUID();
+        var writerStarted = new CountDownLatch(1);
+        var unblock = new CountDownLatch(1);
+        var coordinator = new PlayerPersistenceCoordinator(data -> {
+            writerStarted.countDown();
+            await(unblock);
+        }, 1, 128, 0, 1);
+        var first = coordinator.tryReserve(id, 1, 2).orElseThrow();
+        var second = coordinator.tryReserve(otherId, 2, 2).orElseThrow();
+        assertTrue(coordinator.claimCapture(first));
+        assertTrue(coordinator.claimCapture(second));
+
+        try {
+            assertTrue(coordinator.tryReserve(UUID.randomUUID(), 3, 2).isEmpty());
+            coordinator.submitFinal(first, tag(id, 1));
+            assertTrue(writerStarted.await(5, TimeUnit.SECONDS));
+            assertTrue(coordinator.tryReserve(UUID.randomUUID(), 3, 3).isEmpty());
+            coordinator.submitFinal(second, tag(otherId, 2));
+            assertEquals(2, number(coordinator.latestForLoad(otherId).orElseThrow()));
+        } finally {
+            coordinator.sealCapture(first);
+            coordinator.sealCapture(second);
+            unblock.countDown();
+        }
+        coordinator.drain().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
     @Test

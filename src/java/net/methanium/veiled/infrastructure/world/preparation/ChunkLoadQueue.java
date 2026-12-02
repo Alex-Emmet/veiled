@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
+
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Set;
@@ -93,18 +95,22 @@ final class ChunkLoadQueue {
     }
 
     void tick(long serverTick) {
+        tick(serverTick, null);
+    }
+
+    void tick(long serverTick, WorldWorkBudget worldBudget) {
         budget.start(serverTick);
         if (pumping) return;
         pumping = true;
         try {
-            while (!messages.isEmpty() && budget.processed < budget.completions && budget.withinTime()) {
+            while (!messages.isEmpty() && budget.processed < budget.completions && withinTime(worldBudget)) {
                 budget.processed++;
                 messages.removeFirst().run();
             }
-            if (!budget.withinTime()) return;
+            if (!withinTime(worldBudget)) return;
             source.tick();
             if (future.isDone()) return;
-            while (tokens.size() < capacity && budget.issued < budget.submissions && budget.withinTime()) {
+            while (tokens.size() < capacity && budget.issued < budget.submissions && withinTime(worldBudget)) {
                 Long packed = source.poll();
                 if (packed == null) break;
                 budget.issued++;
@@ -127,6 +133,10 @@ final class ChunkLoadQueue {
         } finally {
             pumping = false;
         }
+    }
+
+    private boolean withinTime(WorldWorkBudget worldBudget) {
+        return budget.withinTime() && (worldBudget == null || worldBudget.withinTime());
     }
 
     private void settle(Object token, long packed, Throwable failure) {

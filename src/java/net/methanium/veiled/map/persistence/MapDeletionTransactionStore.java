@@ -24,38 +24,61 @@ public final class MapDeletionTransactionStore {
         }
     }
 
-    public List<MapDeletionTransaction> loadAll() {
-        if (!Files.isDirectory(root)) return List.of();
-        try (var paths = Files.list(root)) {
-            List<MapDeletionTransaction> result = new ArrayList<>();
-            for (Path file : paths.filter(path -> path.getFileName().toString().endsWith(".json")).sorted().toList()) {
-                try {
-                    var transaction = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), MapDeletionTransaction.class);
-                    if (transaction == null || transaction.stage() == null || transaction.mapId() == null
-                            || transaction.quarantineId() != null && !transaction.quarantineId().matches("[a-f0-9-]+")
-                            || !file.equals(path(transaction.mapId()))) throw new IllegalStateException("Invalid deletion transaction");
-                    result.add(transaction);
-                } catch (RuntimeException failure) {
-                    net.methanium.veiled.Veiled.LOGGER.error("Map deletion transaction cannot be read and was retained: {}", file, failure);
-                    throw failure;
-                }
-            }
-            return List.copyOf(result);
-        } catch (IOException failure) {
-            throw new IllegalStateException("Could not load map deletion transactions", failure);
+    public record LoadReport(List<MapDeletionTransaction> transactions, List<DeletionRecoveryReport.JournalProblem> problems) {
+        public LoadReport {
+            problems = List.copyOf(problems);
+            transactions = List.copyOf(transactions);
         }
     }
 
+    public LoadReport load() {
+        var transactions = new ArrayList<MapDeletionTransaction>();
+        var problems = new ArrayList<DeletionRecoveryReport.JournalProblem>();
+        try (var paths = Files.list(root)) {
+            for (Path file : paths.filter(path -> path.getFileName().toString().endsWith(".json")).sorted().toList()) {
+                var fileName = file.getFileName().toString();
+                var id = fileName.substring(0, fileName.length() - ".json".length());
+                try {
+                    var transaction = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), MapDeletionTransaction.class);
+                    if (transaction == null || transaction.stage() == null
+                            || !file.equals(path(transaction.mapId()))
+                            || !validId(transaction.templateId())
+                            || transaction.artifactRevisions().stream().anyMatch(revision -> revision < 0)
+                            || transaction.quarantineId() != null && !transaction.quarantineId().matches("[a-f0-9-]+")) {
+                        throw new IllegalStateException("Invalid deletion transaction");
+                    }
+                    transactions.add(transaction);
+                } catch (IOException | RuntimeException failure) {
+                    problems.add(new DeletionRecoveryReport.JournalProblem(fileName, validId(id) ? id : null,
+                        failure.getClass().getSimpleName()));
+                }
+            }
+        } catch (java.nio.file.NoSuchFileException absent) {
+            if (!Files.notExists(root)) problems.add(directoryProblem(absent));
+        } catch (IOException | RuntimeException failure) {
+            problems.add(directoryProblem(failure));
+        }
+        return new LoadReport(transactions, problems);
+    }
+
+    private DeletionRecoveryReport.JournalProblem directoryProblem(Exception failure) {
+        return new DeletionRecoveryReport.JournalProblem(root.getFileName().toString(), null,
+            failure.getClass().getSimpleName());
+    }
+
+    private static boolean validId(String id) { return id != null && id.matches("[a-z0-9_-]+"); }
+
     public void delete(String id) {
         try {
-            if (Files.deleteIfExists(path(id))) net.methanium.veiled.infrastructure.world.storage.DurableFiles.forceDirectory(root);
+            Files.deleteIfExists(path(id));
+            if (Files.isDirectory(root)) net.methanium.veiled.infrastructure.world.storage.DurableFiles.forceDirectory(root);
         } catch (IOException failure) {
             throw new IllegalStateException("Could not remove map deletion transaction for " + id, failure);
         }
     }
 
     private Path path(String id) {
-        if (id == null || !id.matches("[a-z0-9_-]+")) throw new IllegalArgumentException("Invalid map ID");
+        if (!validId(id)) throw new IllegalArgumentException("Invalid map ID");
         return root.resolve(id + ".json");
     }
 }

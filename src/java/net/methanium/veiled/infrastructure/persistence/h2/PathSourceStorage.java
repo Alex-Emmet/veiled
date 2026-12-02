@@ -16,8 +16,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.persistence.DraftCheckpointStaging;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
@@ -626,14 +626,11 @@ public final class PathSourceStorage {
     public synchronized CompletableFuture<Void> close() {
         if (shutdown == null) {
             database.retention().stopAdmission();
-            shutdown = writes.drain().thenCompose(ignored -> CompletableFuture.allOf(drafts.retireAll(), retirePublications()))
-                .thenRunAsync(() -> {
-                    try (ownerLock) {
-                        database.close();
-                    } catch (IOException | SQLException failure) {
-                        throw new CompletionException(failure);
-                    }
-                }, Thread::startVirtualThread);
+            var readers = writes.drain().thenCompose(ignored -> CompletableFuture.allOf(drafts.retireAll(), retirePublications()));
+            shutdown = DetachedStorageDrain.releaseAfterRetrying("source repository", readers, () -> {
+                database.close();
+                ownerLock.close();
+            }).settled();
         }
         return shutdown.copy();
     }

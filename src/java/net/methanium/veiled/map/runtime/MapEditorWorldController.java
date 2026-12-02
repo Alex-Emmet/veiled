@@ -52,6 +52,8 @@ public final class MapEditorWorldController {
     private final Map<UUID, PendingEditor> pending = new HashMap<>();
     private final EditorRuntimeCleanup cleanup;
     private final EditorCheckpointPublication checkpoints;
+    private final int maxWorkspaces;
+    private boolean closing;
 
     private static final class PendingEditor {
         final UUID id = UUID.randomUUID();
@@ -85,6 +87,13 @@ public final class MapEditorWorldController {
     public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
             MapAdministrationService maps, MapRepository repository, EditorWorlds worlds,
             MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes, PanoramaStore panoramas) {
+        this(server, nextTick, maps, repository, worlds, revisionCommitter, runtimes, panoramas,
+            net.methanium.veiled.infrastructure.world.preparation.PreparationLimits.DEFAULT.maxEditorWorkspaces());
+    }
+
+    public MapEditorWorldController(MinecraftServer server, ServerNextTickQueue nextTick,
+            MapAdministrationService maps, MapRepository repository, EditorWorlds worlds,
+            MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes, PanoramaStore panoramas, int maxWorkspaces) {
         this.server = server;
         this.nextTick = nextTick;
         this.maps = maps;
@@ -94,10 +103,12 @@ public final class MapEditorWorldController {
         this.runtimes = runtimes;
         this.cleanup = new EditorRuntimeCleanup(server, maps, worlds, runtimes);
         this.checkpoints = new EditorCheckpointPublication(server, maps, repository, worlds, revisionCommitter, runtimes, panoramas, cleanup, this::cancel);
-        this.cleanup.setSaving(checkpoints::saving);
+        this.cleanup.setReleaseBlocked(checkpoints::releaseBlocked);
+        this.maxWorkspaces = maxWorkspaces;
     }
 
     public void open(ServerPlayer editor, String mapId) {
+        if (closing) throw new IllegalStateException("Editor worlds are shutting down");
         if (hasPendingPreparation(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
         maps.requireCanEdit(editor, mapId);
         var workspace = maps.workspace(mapId);
@@ -113,6 +124,7 @@ public final class MapEditorWorldController {
             loading.get().waiting.put(editor.getUUID(), editor);
             return;
         }
+        requireWorkspaceCapacity();
         MapDefinition definition = repository.requireEditable(mapId);
         requireBoundaryProtocol(editor, definition);
         if (MapDefinitionMigration.isLegacyWorldReference(definition)) {
@@ -302,6 +314,8 @@ public final class MapEditorWorldController {
         PositionRegion spawn = definition.daySpawn();
         if (spawn == null) spawn = worlds.finishNewEditorWorld(runtime);
         enterEditorScene(editor, runtime, spawn);
+        checkpoints.detached.release(maps.workspaceFor(id));
+        cleanup.reattached(runtime);
     }
 
     private void enterEditorScene(ServerPlayer editor, RuntimeMap runtime, PositionRegion spawn) {
@@ -330,9 +344,18 @@ public final class MapEditorWorldController {
     }
 
     private void requireNoPending(ServerPlayer editor, String mapId) {
+        requireWorkspaceCapacity();
         if (hasPendingPreparation(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.editor_world_loading");
         if (pending.values().stream().anyMatch(value -> value.mapId.equals(mapId))) {
             throw VeiledOperationException.translated("error.veiled.map.preparing_for_edit");
+        }
+    }
+
+    private void requireWorkspaceCapacity() {
+        if (closing) throw new IllegalStateException("Editor worlds are shutting down");
+        var active = new java.util.HashSet<>(runtimes.snapshot().values());
+        if (active.size() + pending.size() + cleanup.deferredCount() >= maxWorkspaces) {
+            throw VeiledOperationException.translated("error.veiled.map.editor_workspace_capacity", maxWorkspaces);
         }
     }
 
@@ -480,6 +503,8 @@ public final class MapEditorWorldController {
         if (work != null) {
             removeWaitingEditor(work, editorId);
         }
+        var workspace = maps.workspaceFor(editorId);
+        if (workspace != null && workspace.participants().size() == 1) checkpoints.detached.retain(workspace);
         cleanup.deferDisconnected(editorId);
     }
 
@@ -492,6 +517,7 @@ public final class MapEditorWorldController {
     }
 
     private void cancelPendingEditor(PendingEditor work) {
+        if (work.cancelled) return;
         work.cancelled = true;
         try {
             if (work.fork != null) work.fork.cancel();
@@ -500,7 +526,10 @@ public final class MapEditorWorldController {
             if (work.prepare && work.runtime != null) worlds.cancelPreparation(work.runtime);
         }
     }
-    public int retryDeferredCleanup() { return cleanup.retryDeferredCleanup(); }
+    public int retryDeferredCleanup() {
+        checkpoints.detached.retry();
+        return cleanup.retryDeferredCleanup();
+    }
 
     private static boolean preparationSettled(PendingEditor work) {
         return work.ready != null && work.ready.isDone()
@@ -508,11 +537,10 @@ public final class MapEditorWorldController {
     }
 
     public boolean shutdown(ShutdownDeadline deadline) {
-        for (var entry : runtimes.snapshot().entrySet()) {
-            var status = maps.status(entry.getKey());
-            if (status != null && status.dirty()) {
-                net.methanium.veiled.Veiled.LOGGER.warn("Editor {} has unsaved changes in map {}",
-                    entry.getKey(), status.definition().id());
+        if (!closing) {
+            closing = true;
+            for (var administrator : runtimes.snapshot().keySet()) {
+                checkpoints.detached.retain(maps.workspaceFor(administrator));
             }
         }
         var opening = java.util.List.copyOf(pending.values());

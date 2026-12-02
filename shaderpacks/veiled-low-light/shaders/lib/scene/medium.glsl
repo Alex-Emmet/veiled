@@ -4,23 +4,10 @@
 #include "/lib/atmosphere.glsl"
 #include "/lib/localLight.glsl"
 
-float veiledDielectricFresnel(float cosIncident, float incidentIor, float transmittedIor) {
-    if (incidentIor == transmittedIor) return 0.0;
-    float ci = clamp(cosIncident, 0.0, 1.0);
-    float eta = incidentIor / transmittedIor;
-    float sinTransmitted2 = eta * eta * max(1.0 - ci * ci, 0.0);
-    if (sinTransmitted2 >= 1.0) return 1.0;
-    float ct = sqrt(1.0 - sinTransmitted2);
-    float rs = (incidentIor * ci - transmittedIor * ct) / (incidentIor * ci + transmittedIor * ct);
-    float rp = (transmittedIor * ci - incidentIor * ct) / (transmittedIor * ci + incidentIor * ct);
-    return 0.5 * (rs * rs + rp * rp);
-}
-
 void veiledAddSceneMedium(inout FogResult result, float pathLength, float extinction, vec3 source) {
     if (pathLength <= 0.0 || extinction <= 0.0) return;
     float transmission = exp(-extinction * pathLength);
-    result.radiance += result.transmittance * (1.0 - transmission) * source;
-    result.transmittance *= transmission;
+    result = composeFog(result, FogResult((1.0 - transmission) * source, transmission, 0.0));
 }
 
 void veiledSceneMedium(inout FogResult result, vec3 origin, vec3 direction, ivec3 cell,

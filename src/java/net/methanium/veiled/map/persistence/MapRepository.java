@@ -39,6 +39,7 @@ public final class MapRepository {
     private final Map<MapDefinition, CartographyReadLease> draftBackings = new java.util.IdentityHashMap<>();
     private final List<CompletableFuture<Void>> draftReleases = new java.util.ArrayList<>();
     private List<MapStore.MapLoadProblem> loadProblems = List.of();
+    private volatile DeletionRecoveryReport deletionState = new DeletionRecoveryReport(List.of(), java.util.Map.of(), List.of());
 
     public MapRepository(MapStore store, MapValidationService validation) {
         this(store, validation, null);
@@ -64,12 +65,14 @@ public final class MapRepository {
     }
 
     public boolean reserveFork(PathSourceStorage.ForkRequest request) throws IOException {
+        requireDeletionIdentitiesAvailable(request.target(), request.target());
         return requirePathSource().reserveFork(request);
     }
 
     public PathSourceStorage.ForkReceipt persistFork(PathSourceStorage.ForkRequest request,
             net.methanium.veiled.infrastructure.world.PublishedMatchSource source,
             net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation) throws IOException {
+        requireDeletionIdentitiesAvailable(request.target(), request.target());
         return requirePathSource().persistFork(request, source, cancellation);
     }
 
@@ -93,6 +96,7 @@ public final class MapRepository {
     public boolean isRetired(String id) { return pathSource != null && pathSource.retired(id); }
 
     public PathSourceRepository.Revision ensureWritableSource(MapDefinition definition) throws IOException {
+        requireDeletionIdentitiesAvailable(definition.id(), definition.worldTemplateId());
         if (!usesWritableSource(definition.id())) throw new IOException("Map still uses legacy storage: " + definition.id());
         return requirePathSource().ensureSource(definition);
     }
@@ -209,8 +213,39 @@ public final class MapRepository {
 
     public long validDraftCount() { return editableMaps().stream().filter(map -> getDraft(map.id()) != null).count(); }
 
+    public boolean hasUnresolvedDeletion(String mapId, String templateId) {
+        var state = deletionState;
+        return state.blocked(mapId) || state.entries().values().stream().anyMatch(entry -> entry.templateId().equals(templateId));
+    }
+
+    public boolean deletionJournalUnavailable() { return !deletionState.journalProblems().isEmpty(); }
+
+    public void requireDeletionIdentitiesAvailable(String mapId, String templateId) {
+        if (hasUnresolvedDeletion(mapId, templateId)) {
+            throw net.methanium.veiled.server.runtime.VeiledOperationException.translated("error.veiled.map.duplicate_id", mapId);
+        }
+    }
+
+    public java.util.Map<String, DeletionRecoveryReport.Entry> retainedDeletions() { return deletionState.entries(); }
+
+    public void retainDeletion(String mapId, String templateId, String quarantineId) {
+        var entries = new LinkedHashMap<>(deletionState.entries());
+        entries.put(mapId, new DeletionRecoveryReport.Entry(mapId, templateId, quarantineId,
+            DeletionRecoveryReport.Disposition.RETAINED, false, DeletionRecoveryReport.Blocker.OUTCOME_UNKNOWN));
+        deletionState = new DeletionRecoveryReport(List.of(), entries, deletionState.journalProblems());
+    }
+
+    public void installDeletionRecovery(DeletionRecoveryReport report) {
+        var entries = new LinkedHashMap<>(deletionState.entries());
+        report.entries().forEach((id, entry) -> {
+            if (entry.disposition() == DeletionRecoveryReport.Disposition.RETAINED) entries.put(id, entry);
+            else entries.remove(id);
+        });
+        deletionState = new DeletionRecoveryReport(List.of(), entries, report.journalProblems());
+    }
+
     public boolean hasKnownId(String id) {
-        return isRetired(id) || getEditable(id) != null || maps.containsKey(id) || drafts.containsKey(id) || legacyMaps.containsKey(id)
+        return deletionState.blocked(id) || isRetired(id) || getEditable(id) != null || maps.containsKey(id) || drafts.containsKey(id) || legacyMaps.containsKey(id)
             || loadProblems.stream().anyMatch(problem -> problem.id().equals(id));
     }
 
@@ -416,6 +451,7 @@ public final class MapRepository {
         public boolean sourcePublication() { return publicationOperation != null; }
     }
     public PersistedDefinition persistDefinition(MapDefinition map, boolean draft) throws IOException {
+        requireDeletionIdentitiesAvailable(map.id(), map.worldTemplateId());
         if (draft && usesWritableSource(map.id())) {
             pathSource.persistDraft(map, pathSourceHead(map.id()).orElse(null),
                 java.util.UUID.randomUUID(), LegacySourceReader.identity("draft-checkpoint-actor"));
@@ -430,6 +466,7 @@ public final class MapRepository {
             java.util.UUID operation, java.util.UUID actor,
             net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation,
             java.util.function.Consumer<MapSaveTransaction.NativeCheckpoint> journal) throws IOException {
+        requireDeletionIdentitiesAvailable(map.id(), map.worldTemplateId());
         if (!usesWritableSource(map.id())) return persistDefinition(map, true);
         pathSource.persistDraft(map, expected, operation, actor, cancellation, journal);
         return new PersistedDefinition(map, true);
@@ -543,6 +580,18 @@ public final class MapRepository {
 
     public boolean deletionQuarantineExists(String id, String quarantineId) {
         return store.deletionQuarantineExists(id, quarantineId);
+    }
+
+    boolean checkedDeletionMetadataExists(String id) throws IOException {
+        return store.checkedDeletionMetadataExists(id);
+    }
+
+    boolean checkedDeletionQuarantineExists(String id, String quarantineId) throws IOException {
+        return store.checkedDeletionQuarantineExists(id, quarantineId);
+    }
+
+    void confirmDeletionMove(String quarantineId) throws IOException {
+        store.confirmDeletionMove(quarantineId);
     }
 
     public void removeDeletionQuarantine(String id, String quarantineId) {

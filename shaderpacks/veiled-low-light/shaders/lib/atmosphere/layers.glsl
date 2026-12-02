@@ -2,6 +2,15 @@
 #define VEILED_ATMOSPHERE_LAYERS_GLSL
 
 #include "/lib/atmosphere/medium.glsl"
+#ifdef VEILED_FOG_VOLUME_ACTIVE
+#include "/lib/atmosphere/fog_volume.glsl"
+
+JointFog layeredMedium(AtmosphereEndpoint endpoint, float cloudDistance, out bool sampled, out bool ambientKnown) {
+    JointFog fog;
+    sampled = sampleFogVolume(endpoint, cloudDistance, fog, ambientKnown);
+    return sampled ? fog : integrateMedium(endpoint, cloudDistance);
+}
+#endif
 
 #ifdef VEILED_VISIBLE_CLOUDS
 #include "/lib/atmosphere/cloud_integrate.glsl"
@@ -28,10 +37,15 @@ FogResult insertRepresentativeCloud(JointFog fog, CloudResult cloud) {
     );
 }
 FogResult integrateLayeredAtmosphere(AtmosphereEndpoint endpoint, CloudResult cloud) {
-    if (!validCloudLayer(cloud, endpoint.distanceAlongRay) || cloud.opacity <= 0.0) {
-        return integrateMedium(endpoint);
-    }
-    return insertRepresentativeCloud(integrateMedium(endpoint, cloud.distanceAlongRay), cloud);
+    bool hasCloud = validCloudLayer(cloud, endpoint.distanceAlongRay) && cloud.opacity > 0.0;
+    float distance = hasCloud ? cloud.distanceAlongRay : 0.0;
+#ifdef VEILED_FOG_VOLUME_ACTIVE
+    bool sampled, ambientKnown;
+    JointFog fog = layeredMedium(endpoint, distance, sampled, ambientKnown);
+#else
+    JointFog fog = integrateMedium(endpoint, distance);
+#endif
+    return hasCloud ? insertRepresentativeCloud(fog, cloud) : fog.toEnd;
 }
 #endif
 
@@ -40,6 +54,9 @@ FogResult forwardAtmosphere(vec3 viewPosition, vec2 fragment) {
     AtmosphereEndpoint endpoint = forwardAtmosphereEndpoint(viewPosition, fragment);
 #ifdef VEILED_VISIBLE_CLOUDS
     return integrateLayeredAtmosphere(endpoint, integrateVisibleCloud(endpoint));
+#elif defined(VEILED_FOG_VOLUME_ACTIVE)
+    bool sampled, ambientKnown;
+    return layeredMedium(endpoint, 0.0, sampled, ambientKnown).toEnd;
 #else
     return integrateMedium(endpoint);
 #endif

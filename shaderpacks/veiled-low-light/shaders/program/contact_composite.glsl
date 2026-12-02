@@ -11,6 +11,7 @@ uniform sampler2D colortex9;
 uniform mat4 gbufferModelView;
 #include "/lib/atmosphere/environment.glsl"
 
+#ifdef VEILED_PRIMARY_CONTACTS
 float receiverFootprint(vec2 uv, vec3 point, vec3 normal) {
     vec2 texel = 1.0 / vec2(textureSize(depthtex2, 0));
     float footprint = 0.0;
@@ -86,6 +87,36 @@ float contactOcclusion(vec3 origin, vec3 direction, float limit) {
     }
     return 0.0;
 }
+#endif
+
+#ifdef VEILED_ACTOR_AMBIENT_OCCLUSION_ACTIVE
+float actorAmbientOcclusion(vec3 point, vec3 normal, ivec2 extent) {
+    const float radius = 0.30;
+    float occlusion = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        float angle = float(i) * 0.78539816;
+        float sampleRadius = (i & 1) == 0 ? 0.45 * radius : 0.8 * radius;
+        vec2 uv = projectRayPoint(point + sampleRadius * vec3(cos(angle), sin(angle), 0.0));
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) continue;
+        ivec2 pixel = ivec2(uv * vec2(extent));
+        if (texelFetch(colortex1, pixel, 0).a != celestialContactContribution) continue;
+        vec4 guide = texelFetch(colortex9, pixel, 0);
+        float depth = texelFetch(depthtex2, pixel, 0).r;
+        if (depth >= 1.0 || abs(depth - guide.z) > surfaceDepthIdentityTolerance) continue;
+        if (abs(texelFetch(depthtex0, pixel, 0).r - depth) > surfaceDepthIdentityTolerance) continue;
+
+        vec3 samplePoint = viewPointAtDepth((vec2(pixel) + 0.5) / vec2(extent), depth);
+        vec3 delta = samplePoint - point;
+        float distanceToSurface = length(delta);
+        if (distanceToSurface <= 0.02 || distanceToSurface >= radius) continue;
+        vec3 direction = delta / distanceToSurface;
+        vec3 sampleNormal = mat3(gbufferModelView) * decodeOctNormal(guide.xy);
+        if (dot(sampleNormal, -direction) <= 0.0) continue;
+        occlusion += max(dot(normal, direction), 0.0) * (1.0 - distanceToSurface / radius);
+    }
+    return occlusion / 8.0;
+}
+#endif
 
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -96,20 +127,30 @@ void main() {
     if (isEyeInWater != 0) return;
 
     vec4 metadata = texelFetch(colortex9, pixel, 0);
-    vec4 direct = texelFetch(colortex1, pixel, 0);
-    if (!(metadata.w >= staticSurfacePolicy) || direct.a != 1.0 || all(lessThanEqual(direct.rgb, vec3(0.0)))) return;
+    vec4 contribution = texelFetch(colortex1, pixel, 0);
+    if (contribution.a == 0.0 || all(lessThanEqual(contribution.rgb, vec3(0.0)))) return;
 
     float opaque = texelFetch(depthtex2, pixel, 0).r;
     float front = texelFetch(depthtex0, pixel, 0).r;
     if (opaque >= 1.0 || abs(metadata.z - opaque) > surfaceDepthIdentityTolerance
             || abs(front - opaque) > surfaceDepthIdentityTolerance) return;
 
-    vec2 uv = (vec2(pixel) + 0.5) / vec2(textureSize(depthtex2, 0));
+    ivec2 extent = textureSize(depthtex2, 0);
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(extent);
     vec3 point = viewPointAtDepth(uv, opaque);
     vec3 normal = normalize(mat3(gbufferModelView) * decodeOctNormal(metadata.xy));
-    vec3 rayOrigin = point + normal * receiverFootprint(uv, point, normal) * CONTACT_NORMAL_OFFSET_PIXELS;
 
-    bool lunar;
-    vec3 direction = skyLightDirection(lunar);
-    scene.rgb = max(scene.rgb - direct.rgb * contactOcclusion(rayOrigin, direction, 11.5), vec3(0.0));
+#ifdef VEILED_PRIMARY_CONTACTS
+    if (metadata.w >= staticSurfacePolicy && contribution.a == celestialContactContribution) {
+        vec3 rayOrigin = point + normal * receiverFootprint(uv, point, normal) * CONTACT_NORMAL_OFFSET_PIXELS;
+        bool lunar;
+        vec3 direction = skyLightDirection(lunar);
+        scene.rgb = max(scene.rgb - contribution.rgb * contactOcclusion(rayOrigin, direction, 11.5), vec3(0.0));
+    }
+#endif
+#if defined(VEILED_ACTOR_AMBIENT_OCCLUSION_ACTIVE) && !defined(VEILED_LIGHTING_DEBUG)
+    if (contribution.a == actorAmbientContribution) {
+        scene.rgb = max(scene.rgb - contribution.rgb * actorAmbientOcclusion(point, normal, extent), vec3(0.0));
+    }
+#endif
 }

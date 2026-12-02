@@ -70,6 +70,11 @@ public final class RuntimeDiagnostics {
         lines.add("backend active=" + backend.activeRuntimes() + ", preparing=" + backend.preparingRuntimes()
             + ", snapshots=" + backend.sourceSnapshots() + ", registered-runtime-levels="
              + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());
+        for (var retirement : worlds.retirements()) {
+            lines.add("retirement " + retirement.runtimeId() + " stage=" + retirement.stage() + ", blocker=" + retirement.blocker()
+                + ", blocked tick=" + retirement.firstBlockedTick() + ", progress tick=" + retirement.lastProgressTick()
+                + ", failure=" + retirement.failureType());
+        }
         lines.add("backend recovery=" + backend.recoveryState() + ", map-recovery=" + recovery.report());
         if (session.get() != null) {
             var resolution = session.get().resolution();

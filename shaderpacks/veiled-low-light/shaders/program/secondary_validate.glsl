@@ -6,19 +6,6 @@
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
-bool validSecondaryNumber(vec3 value) {
-    return !any(isnan(value)) && !any(isinf(value)) && all(greaterThanEqual(value, vec3(0.0)));
-}
-
-vec3 lowerSecondaryBound(vec3 value) {
-    uvec3 bits = max(floatBitsToUint(value), uvec3(1u));
-    return mix(uintBitsToFloat(bits - 1u), vec3(0.0), lessThanEqual(value, vec3(secondaryMinNormal)));
-}
-
-vec3 upperSecondaryBound(vec3 value) {
-    return max(uintBitsToFloat(floatBitsToUint(max(value, vec3(0.0))) + 1u), vec3(secondaryMinNormal));
-}
-
 bool boundSecondaryResidual(ivec3 cell, out float residual, out float storageDelta) {
     residual = storageDelta = 0.0;
     vec3 stored = readSecondaryInput(cell);
@@ -72,8 +59,17 @@ bool boundSecondaryResidual(ivec3 cell, out float residual, out float storageDel
 
 void main() {
     if ((readDirectStatus(directReuse) & directReuseSecondary) != 0u) return;
-    float residual, storageDelta;
-    if (!boundSecondaryResidual(ivec3(gl_GlobalInvocationID), residual, storageDelta)) {
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    float residual = 0.0, storageDelta = 0.0;
+    bool valid;
+    if (secondaryUsesIntervals()) {
+        vec4 stored = texelFetch(SECONDARY_INPUT, cell, 0);
+        valid = validSecondaryNumber(stored.rgb) && stored.a >= 0.0 && !isinf(stored.a);
+        if (valid) residual = stored.a;
+    } else {
+        valid = boundSecondaryResidual(cell, residual, storageDelta);
+    }
+    if (!valid) {
         flagDirectStatus(directInvalidNumeric);
     }
     reduceSecondaryMaximum(residual, directResidualMaximum);

@@ -65,7 +65,8 @@ public final class WorldConfigStore {
                 Integer.parseInt(values.getProperty("preparationChunkSubmissionsPerTick", "32")),
                 Integer.parseInt(values.getProperty("preparationChunkCompletionsPerTick", "64")),
                 Long.parseLong(values.getProperty("preparationChunkNanosPerTick", "2000000")),
-                Integer.parseInt(values.getProperty("preparationChunkReleasesPerTick", "128")));
+                Integer.parseInt(values.getProperty("preparationChunkReleasesPerTick", "128")),
+                Integer.parseInt(values.getProperty("maxEditorWorkspaces", Integer.toString(PreparationLimits.DEFAULT.maxEditorWorkspaces()))));
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.detailed(
                 Boolean.parseBoolean(values.getProperty("performanceDetailedTracing", "false")));
             boolean writeRecovery = installedSpawn == null && (!Files.exists(path) || !values.containsKey("recoveryLevelId"));
@@ -106,6 +107,7 @@ public final class WorldConfigStore {
                 values.setProperty("artifactRetentionBytes", "0");
                 values.setProperty("geometryWorkers", Integer.toString(limits.geometryWorkers()));
                 values.setProperty("geometryQueueCapacity", Integer.toString(limits.geometryQueueCapacity()));
+                values.setProperty("maxEditorWorkspaces", Integer.toString(limits.maxEditorWorkspaces()));
             }
             if (writeRecovery) {
                 DurableFiles.createDirectories(path.getParent());

@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.Queue;
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
 import net.methanium.veiled.infrastructure.world.runtime.FrozenChunkRetirement;
 import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.level.entity.Visibility;
@@ -20,13 +21,13 @@ abstract class EntitySectionRetirementMixin implements FrozenChunkRetirement.Ent
     @Shadow @Final private Long2ObjectMap<Visibility> chunkVisibility;
     @Shadow @Final private LongSet chunksToUnload;
     @Shadow public abstract void processPendingLoads();
-    @Unique private FrozenChunkRetirement.Budget veiled$loadBudget;
+    @Unique private WorldWorkBudget veiled$loadBudget;
 
     @Invoker("processChunkUnload")
     abstract boolean veiled$unloadEntities(long chunk);
 
     @Override
-    public void veiled$advanceLoads(FrozenChunkRetirement.Budget budget) {
+    public void veiled$advanceLoads(WorldWorkBudget budget) {
         veiled$loadBudget = budget;
         try {
             processPendingLoads();
@@ -37,14 +38,14 @@ abstract class EntitySectionRetirementMixin implements FrozenChunkRetirement.Ent
 
     @WrapOperation(method = "processPendingLoads", at = @At(value = "INVOKE", target = "Ljava/util/Queue;poll()Ljava/lang/Object;"))
     private Object veiled$pollLoad(Queue<?> inbox, Operation<Object> original) {
-        if (veiled$loadBudget != null && (inbox.isEmpty() || !veiled$loadBudget.spend())) return null;
+        if (veiled$loadBudget != null && (inbox.isEmpty() || !veiled$loadBudget.tryAction())) return null;
         return original.call(inbox);
     }
 
     @Override
-    public boolean veiled$entityColumnSettled(long chunk, FrozenChunkRetirement.Budget budget) {
+    public boolean veiled$entityColumnSettled(long chunk, WorldWorkBudget budget) {
         if (chunkVisibility.get(chunk) != Visibility.HIDDEN || !chunksToUnload.contains(chunk)) return true;
-        if (!budget.spend() || !veiled$unloadEntities(chunk)) return false;
+        if (!budget.tryAction() || !veiled$unloadEntities(chunk)) return false;
         chunksToUnload.remove(chunk);
         return true;
     }

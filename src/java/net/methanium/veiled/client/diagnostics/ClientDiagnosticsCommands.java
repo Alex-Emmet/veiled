@@ -4,6 +4,8 @@ import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.loader.api.FabricLoader;
+import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
@@ -12,7 +14,7 @@ final class ClientDiagnosticsCommands {
 
     // These local maintenance commands are available only when development controls are enabled.
     static void register() {
-        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isDevelopmentEnvironment()
+        if (!FabricLoader.getInstance().isDevelopmentEnvironment()
                 || !Boolean.getBoolean("veiled.developmentControls")) return;
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registries) -> {
             var root = ClientCommands.literal("veiled-diagnostics").executes(context -> {
@@ -23,6 +25,12 @@ final class ClientDiagnosticsCommands {
                 context.getSource().sendFeedback(Component.literal(ClientDiagnostics.status()));
                 return 1;
             }));
+            if (FabricLoader.getInstance().isModLoaded("iris")) {
+                root.then(ClientCommands.literal("shader-coverage").executes(context -> {
+                    context.getSource().sendFeedback(Component.literal(IrisOpticalScene.localCoverageReport()));
+                    return 1;
+                }));
+            }
             root.then(ClientCommands.literal("export").executes(context ->
                 feedback(context.getSource(), ClientDiagnostics.exportLocal())));
             root.then(ClientCommands.literal("test-upload").executes(context ->

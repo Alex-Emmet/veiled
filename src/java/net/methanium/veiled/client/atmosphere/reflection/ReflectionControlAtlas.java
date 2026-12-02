@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.atmosphere.reflection;
 
+import com.google.common.hash.Hasher;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
@@ -35,13 +36,15 @@ public final class ReflectionControlAtlas {
     private ReflectionControlAtlas() {}
 
     private record Pixels(int width, int height, float[] values, Map<TextureAtlasSprite, Integer> slots) {}
-    private record Control(int slot, TextureAtlasSprite placement, int[] base, int[] pixels) {}
+    private record Control(int slot, TextureAtlasSprite placement, int[] base, int[] pixels, boolean materialMap) {}
 
     public static void prepare(SpriteLoader.Preparations atlas, ResourceManager manager) {
         try {
             var catalogue = ReflectionSurfaceCatalogue.load();
-            int width = 4;
+            var basis = catalogue.basis();
+            int width = basis == null ? 4 : basis.width();
             int height = 1 + catalogue.sprites().size();
+            int basisHeight = basis == null ? 0 : basis.height();
             var controls = new ArrayList<Control>();
             for (int slot = 0; slot < catalogue.sprites().size(); slot++) {
                 var descriptor = catalogue.sprites().get(slot);
@@ -61,17 +64,19 @@ public final class ReflectionControlAtlas {
                     for (int level = 0; level <= topMip; level++) columns += Math.max(1, descriptor.width() >> level);
                     int proposedWidth = Math.max(width, columns);
                     int proposedHeight = height + descriptor.height();
-                    if (proposedWidth * proposedHeight > MAX_PIXELS) throw new IOException("control atlas capacity exhausted");
+                    if (proposedWidth * (proposedHeight + basisHeight) > MAX_PIXELS) {
+                        throw new IOException("control atlas capacity exhausted");
+                    }
 
                     int[] pixels = readControl(manager, descriptor);
-                    controls.add(new Control(slot, placement, base, pixels));
+                    controls.add(new Control(slot, placement, base, pixels, descriptor.materialMap()));
                     width = proposedWidth;
                     height = proposedHeight;
                 } catch (IOException | RuntimeException failure) {
                     Veiled.LOGGER.warn("Using matte surface for reflection sprite {}: {}", descriptor.base(), failure.getMessage());
                 }
             }
-            var data = new float[width * height * 4];
+            var data = new float[width * (height + basisHeight) * 4];
             System.arraycopy(catalogue.stamp(), 0, data, 0, 4);
             data[4] = atlas.mipLevel();
 
@@ -90,10 +95,24 @@ public final class ReflectionControlAtlas {
                 data[offset + 5] = spriteHeight;
                 data[offset + 6] = y;
                 data[offset + 7] = Integer.numberOfTrailingZeros(Math.max(spriteWidth, spriteHeight));
-                ReflectionControlPixels.writeMips(spriteWidth, spriteHeight, control.pixels(), control.base(), data, width, y);
+                ReflectionControlPixels.writeMips(spriteWidth, spriteHeight, control.pixels(), control.base(),
+                    data, width, y, control.materialMap());
                 y += spriteHeight;
             }
-            PREPARED.put(atlas, new Pixels(width, height, data, Map.copyOf(slots)));
+            if (basis != null) {
+                data[5] = height;
+                data[6] = basis.width();
+                data[7] = basis.height();
+                for (int row = 0; row < basis.height(); row++) {
+                    for (int column = 0; column < basis.width(); column++) {
+                        int source = (row * basis.width() + column) * 2;
+                        int target = ((height + row) * width + column) * 4;
+                        data[target] = basis.values()[source];
+                        data[target + 1] = basis.values()[source + 1];
+                    }
+                }
+            }
+            PREPARED.put(atlas, new Pixels(width, height + basisHeight, data, Map.copyOf(slots)));
         } catch (IOException | RuntimeException | OutOfMemoryError failure) {
             Veiled.LOGGER.warn("Could not prepare Veiled reflection controls", failure);
         }
@@ -109,10 +128,30 @@ public final class ReflectionControlAtlas {
                     || header.getInt() != descriptor.width() || header.getInt() != descriptor.height()) {
                 throw new IOException("control PNG dimensions differ from authored frame");
             }
+            if (descriptor.materialMap()) validateMaterialMapEncoding(header);
             try (NativeImage image = NativeImage.read(bytes)) {
                 return image.getPixels();
             }
         }
+    }
+
+    private static void validateMaterialMapEncoding(ByteBuffer png) throws IOException {
+        if (png.remaining() < 9 || png.get() != 8 || png.get() != 6) {
+            throw new IOException("material maps require 8-bit RGBA channels");
+        }
+        png.position(33);
+        while (png.remaining() >= 12) {
+            int length = png.getInt();
+            int type = png.getInt();
+            if (length < 0 || length > png.remaining() - 4) throw new IOException("invalid material map PNG chunk");
+            if (type == 0x73524742 || type == 0x69434350 || type == 0x63494350
+                    || (type == 0x67414D41 && (length != 4 || png.getInt(png.position()) != 100000))) {
+                throw new IOException("material maps require linear channel data");
+            }
+            if (type == 0x49454E44) return;
+            png.position(png.position() + length + 4);
+        }
+        throw new IOException("missing material map PNG terminator");
     }
 
     public static void clear() {
@@ -153,6 +192,14 @@ public final class ReflectionControlAtlas {
 
     public static int textureId() {
         return texture == null ? 0 : texture.glId();
+    }
+
+    public static int addCoverageEvidence(Hasher fingerprint) {
+        var data = current;
+        if (data == null) return 0;
+        fingerprint.putInt(data.width()).putInt(data.height());
+        for (float value : data.values()) fingerprint.putFloat(value);
+        return data.slots().size();
     }
 
     public static void uploadIfNeeded() {

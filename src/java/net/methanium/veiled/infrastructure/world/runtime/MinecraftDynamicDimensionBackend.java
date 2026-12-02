@@ -3,6 +3,8 @@ package net.methanium.veiled.infrastructure.world.runtime;
 import net.methanium.veiled.infrastructure.world.storage.IoProgress;
 
 import net.methanium.veiled.infrastructure.world.WorldSource;
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationLimits;
 import net.methanium.veiled.infrastructure.world.WorldState;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
@@ -36,6 +38,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final WorldIoExecutor releaseIo = new WorldIoExecutor("Veiled-Runtime-Release", 64);
     private final CompletableFuture<Void> recoveryReady;
     private boolean stopping;
+    private int firstStorageWork;
     private final RuntimeDimensionCloner cloner;
     private final RuntimeTemplateAvailability availability;
 
@@ -134,8 +137,18 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
 
     @Override
+    public RetirementStage retirementStage(String id) {
+        return runtimes.retirementStage(id);
+    }
+
+    @Override
     public boolean advanceDeleteWorld(String id) {
         return runtimes.advanceDeleteWorld(id);
+    }
+
+    @Override
+    public boolean advanceDeleteWorld(String id, WorldWorkBudget budget) {
+        return runtimes.advanceDeleteWorld(id, budget);
     }
 
     @Override
@@ -162,18 +175,22 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         stopping = true;
         availability.stop();
         cloner.stop();
+        runtimes.cancelPendingSnapshots();
     }
 
     @Override
     public DrainOutcome finishShutdown(ShutdownDeadline deadline) {
         beginShutdown();
-        if (!deadline.await(server, () -> cloner.isSettled() && !runtimes.hasSourceSnapshots())) {
+        if (!deadline.await(server, () -> {
+            runtimes.advanceSourceSnapshots(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT));
+            return cloner.isSettled() && !runtimes.hasSourceSnapshots();
+        })) {
             return DrainOutcome.retained("dimension backend", "Runtime clones or source snapshots still own storage");
         }
-        if (!deadline.await(server, cloner::retryCancelledReleases)) {
+        if (!deadline.await(server, () -> cloner.retryCancelledReleases(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT)))) {
             return DrainOutcome.retained("dimension backend", "Cancelled runtime cleanup remains pending");
         }
-        if (!deadline.await(server, runtimes::retryAbandonedStorage)) {
+        if (!deadline.await(server, () -> runtimes.retryAbandonedStorage(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT)))) {
             return DrainOutcome.retained("dimension backend", "Abandoned runtime storage cleanup remains pending");
         }
         var drained = CompletableFuture.allOf(io.drain(), releaseIo.drain());
@@ -183,9 +200,17 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         return DrainOutcome.settled("dimension backend");
     }
 
-    @Override public void tick() {
-        cloner.retryCancelledReleases();
-        runtimes.retryAbandonedStorage();
+    @Override public void tick() { tick(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT)); }
+
+    @Override public void tick(WorldWorkBudget budget) {
+        for (int offset = 0; offset < 3 && budget.withinTime(); offset++) {
+            switch ((firstStorageWork + offset) % 3) {
+                case 0 -> runtimes.advanceSourceSnapshots(budget);
+                case 1 -> cloner.retryCancelledReleases(budget);
+                case 2 -> runtimes.retryAbandonedStorage(budget);
+            }
+        }
+        firstStorageWork = (firstStorageWork + 1) % 3;
         availability.advance();
     }
 
@@ -213,12 +238,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     }
     @Override public CompletableFuture<Void> publishTemplateRevisionAsync(String id, long revision, String source,
             net.methanium.veiled.map.publication.PublicationProgress progress) {
-        return publisher.publishTemplateRevisionAsync(id, revision, source, progress)
-            .whenCompleteAsync((ignored, failure) -> availability.invalidate(id), server).copy();
+        return publisher.publishTemplateRevisionAsync(id, revision, source, progress, () -> availability.invalidate(id));
     }
     @Override public CompletableFuture<Void> stageTemplateRevisionAsync(String id, long revision, String source,
             WorldTemplateStore staging, net.methanium.veiled.map.publication.PublicationProgress progress) {
-        return publisher.publishTemplateRevisionAsync(id, revision, source, staging, progress);
+        return publisher.publishTemplateRevisionAsync(id, revision, source, staging, progress, () -> {});
     }
     @Override public java.util.Set<Long> templateRevisions(String id) { return publisher.templateRevisions(id); }
 

@@ -1,18 +1,22 @@
 {
   "schemaVersion": 1,
-  "rendererAbi": 4,
+  "rendererAbi": 5,
   "booleanDefaults": {
     "VEILED_LPV": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,
     "VEILED_ACTOR_SHADOWS": false,
+    "VEILED_ACTOR_AMBIENT_OCCLUSION": false,
     "VEILED_VARIABLE_PENUMBRA": false,
     "VEILED_COLORED_CELESTIAL_SHADOWS": false,
     "VEILED_TAA": false,
     "VEILED_FILTERED_BLOOM": false,
     "VEILED_LAYERED_ATMOSPHERE": false,
+    "VEILED_FOG_VOLUME": false,
+    "VEILED_WATER_REFRACTION": false,
     "VEILED_ROUND_SUN": false,
     "VEILED_ROUND_MOON": false,
-    "VEILED_REFLECTIONS": false
+    "VEILED_REFLECTIONS": false,
+    "VEILED_REFLECTION_DENOISE": false
   },
   "profiles": {
     "BASE": {},
@@ -30,5 +34,44 @@
   "reflectionDepth": { "value": 1, "allowed": [0, 1, 2, 3, 4] },
   "reflectionWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },
   "actorShadowWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },
-  "sourceBinSize": 8
+  "fogVolume": {
+    "extraSamplers": 2,
+    "slices": 16,
+    "tilesPerRow": 4,
+    "layouts": [[96, 54], [160, 90]]
+  },
+  "resourceRequirements": {
+    "base": {
+      "vertexSamplers": 16,
+      "fragmentSamplers": 16,
+      "computeSamplers": 0,
+      "combinedSamplers": 16,
+      "vertexImages": 0,
+      "fragmentImages": 0,
+      "computeImages": 0,
+      "combinedImages": 0,
+      "drawBuffers": 8
+    },
+    "lpv": {
+      "vertexImages": 2,
+      "fragmentImages": 2,
+      "computeImages": 6,
+      "combinedImages": 6
+    },
+    "direct": {
+      "fragmentSamplers": 25,
+      "computeSamplers": 16,
+      "combinedSamplers": 32,
+      "vertexImages": 3,
+      "fragmentImages": 3,
+      "computeImages": 7,
+      "combinedImages": 8
+    },
+    "coloredCelestial": {
+      "fragmentImages": 1,
+      "combinedImages": 1
+    }
+  },
+  "sourceBinSize": 8,
+  "lanternSourceCapacity": 16
 }

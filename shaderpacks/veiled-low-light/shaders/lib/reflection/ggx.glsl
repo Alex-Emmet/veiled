@@ -2,22 +2,13 @@
 #define VEILED_GGX_GLSL
 
 #include "/lib/reflection/surface_catalogue.glsl"
+#include "/lib/lighting/units.glsl"
 
 const float veiledMinGgxAlpha = 1.0 / 4096.0;
-const float veiledPi = 3.141592653589793;
 
 vec3 veiledSchlick(vec3 f0, float vh) {
     float x = 1.0 - clamp(vh, 0.0, 1.0);
     return f0 + (1.0 - f0) * (x * x * x * x * x);
-}
-
-vec3 veiledGgxReflectance(VeiledPhysicalMaterial material, float nv) {
-    if (material.alpha < veiledMinGgxAlpha) return veiledSchlick(material.f0, nv);
-    float row = pow(clamp(nv, 0.0, 1.0), 1.0 / 3.0) * float(veiledGgxBasisIntervals);
-    int index = int(row);
-    vec2 basis = mix(veiledGgxBasis(material.lookup, index),
-        veiledGgxBasis(material.lookup, min(index + 1, veiledGgxBasisIntervals)), fract(row));
-    return mix(vec3(basis.x), vec3(basis.y), material.f0);
 }
 
 float veiledGgxRoot(float a2, float cosine) {

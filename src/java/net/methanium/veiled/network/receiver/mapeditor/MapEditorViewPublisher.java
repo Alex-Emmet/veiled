@@ -156,7 +156,8 @@ public final class MapEditorViewPublisher implements MapEditorListener {
     private final EditorRuntimeRegistry runtimes;
     private final EditorInspectionWorlds worker;
     private record PreviewSend(ServerPlayer player, PathPreviewProtocol.Request request) {}
-    private final java.util.Map<UUID, UUID> previews = new java.util.HashMap<>();
+    private record PreviewDelivery(UUID id, long worldRevision) {}
+    private final java.util.Map<UUID, PreviewDelivery> previews = new java.util.HashMap<>();
     private static final java.util.Map<ServerPlayer, PathPreviewProtocol.Request> previewRequests = new java.util.WeakHashMap<>();
 
     static void requestPathPreview(ServerPlayer player, PathPreviewProtocol.Request request) {
@@ -171,11 +172,11 @@ public final class MapEditorViewPublisher implements MapEditorListener {
                 || report.view().draftRevision() != workspace.document().draftRevision()
                 || report.view().pathSource().revision() != workspace.document().pathSourceRevision()) return;
 
-        long world = report.runtimes().worldRevision(workspace.runtime());
+        long geometry = report.runtimes().geometryRevision(workspace.runtime());
         long repositoryRevision = manager.maps().pathSourceHead(workspace.mapId()).map(value -> value.ordinal()).orElse(-1L);
         if (repositoryRevision != report.view().pathSource().repositoryRevision()) return;
 
-        var preview = workspace.pathPreview(world, repositoryRevision);
+        var preview = workspace.pathPreview(geometry, repositoryRevision);
         if (preview == null || !preview.manifest().id().equals(request.preview())
                 || !ServerPlayNetworking.canSend(player, PathPreviewProtocol.Page.TYPE)) return;
 
@@ -197,7 +198,7 @@ public final class MapEditorViewPublisher implements MapEditorListener {
                         && activeReport.view().pathSource().repositoryRevision() == repositoryRevision
                         && workspace.runtime() != null && player.level() == workspace.runtime().level()
                         && inPreviewRange(player, cell) && VeiledPermissions.canAdminister(player.createCommandSourceStack())
-                        && workspace.pathPreview(report.runtimes().worldRevision(workspace.runtime()),
+                        && workspace.pathPreview(report.runtimes().geometryRevision(workspace.runtime()),
                             manager.maps().pathSourceHead(workspace.mapId()).map(value -> value.ordinal()).orElse(-1L)) == preview) {
                     sender.send(new PathPreviewProtocol.Page(request, page));
                 }
@@ -278,14 +279,17 @@ public final class MapEditorViewPublisher implements MapEditorListener {
 
         long world = view.evidence().current().worldRevision();
         var workspace = net.methanium.veiled.server.ServerRuntime.get(server).mapAdmin().workspaceFor(administrator);
-        var preview = workspace == null ? null : workspace.pathPreview(world, pathRef.repositoryRevision());
+        var preview = workspace == null ? null : workspace.pathPreview(runtimes.geometryRevision(workspace.runtime()), pathRef.repositoryRevision());
         if (preview == null) {
             previews.remove(administrator);
-        } else if (!preview.manifest().id().equals(previews.get(administrator))
-                && ServerPlayNetworking.canSend(player, MapEditorPathPreviewPayload.TYPE)) {
-            ServerPlayNetworking.send(player, new MapEditorPathPreviewPayload(view.sessionId(), view.draftRevision(), world,
-                view.pathSource().revision(), pathRef.repositoryRevision(), preview.manifest()));
-            previews.put(administrator, preview.manifest().id());
+        } else {
+            var delivery = new PreviewDelivery(preview.manifest().id(), world);
+            if (!delivery.equals(previews.get(administrator))
+                    && ServerPlayNetworking.canSend(player, MapEditorPathPreviewPayload.TYPE)) {
+                ServerPlayNetworking.send(player, new MapEditorPathPreviewPayload(view.sessionId(), view.draftRevision(), world,
+                    view.pathSource().revision(), pathRef.repositoryRevision(), preview.manifest()));
+                previews.put(administrator, delivery);
+            }
         }
     }
 }

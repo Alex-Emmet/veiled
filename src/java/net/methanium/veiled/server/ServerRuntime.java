@@ -144,6 +144,9 @@ public final class ServerRuntime {
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             try {
+                if (server.getPlayerList() != null) {
+                    net.methanium.veiled.server.connection.MinecraftPlayerDataSave.forServer(server).veiled$advanceFinalCaptures();
+                }
                 FailedConstructionCleanup.advance(server);
                 net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.tick(server);
                 net.methanium.veiled.server.hosting.HostedAdmissions.tick(server);
@@ -206,10 +209,7 @@ public final class ServerRuntime {
 
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             var manager = MANAGERS.get(server);
-            FailedConstructionCleanup.advance(server);
-            boolean constructionSettled = FailedConstructionCleanup.settled(server);
-            var constructionStorage = FailedConstructionCleanup.detachStorage(server);
-            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
+            var stop = stopOperation(server);
             net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.clearStartup(server);
             net.methanium.veiled.infrastructure.voice.VoiceServerReadiness.unregister(server);
             net.methanium.veiled.server.hosting.lan.DedicatedLanAdvertising.stop(server);
@@ -218,15 +218,7 @@ public final class ServerRuntime {
             try {
                 net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
                 net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
-                if (constructionSettled) settleStoppedServer(server, manager, constructionStorage);
-                else {
-                    constructionStorage.whenComplete((ignored, failure) -> {
-                        if (failure != null) net.methanium.veiled.Veiled.LOGGER.error(
-                            "Unable to release failed bootstrap storage", failure);
-                    });
-                    closeInformationCandidates(server, manager);
-                    HostedAdmissions.release(server);
-                }
+                settleStoppedServer(server, manager, stop.settled());
                 tickStarted.remove(server);
                 if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
                     net.methanium.veiled.Veiled.LOGGER.info(
@@ -251,7 +243,11 @@ public final class ServerRuntime {
             var hosted=net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
             if (hosted!=null) net.methanium.veiled.infrastructure.voice.hosting.HostedVoiceEndpoints.close(hosted.session());
             net.methanium.veiled.server.hosting.HostedAdmissions.stop(server);
-            FailedConstructionCleanup.drain(server);
+            var stop = stopOperation(server);
+            if (server.getPlayerList() != null) {
+                net.methanium.veiled.server.connection.MinecraftPlayerDataSave.forServer(server).veiled$persistence().closeAdmission();
+            }
+            FailedConstructionCleanup.drain(server, stop.deadline());
             GameManager manager = MANAGERS.get(server);
             if (manager == null) return;
             try {
@@ -264,27 +260,51 @@ public final class ServerRuntime {
         });
     }
 
-    private static void settleStoppedServer(MinecraftServer server, GameManager manager,
-            CompletableFuture<Void> constructionStorage) {
+    private static final java.util.Map<MinecraftServer, net.methanium.veiled.server.lifecycle.ServerStopOperation> STOPS =
+        java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+
+    static net.methanium.veiled.server.lifecycle.ServerStopOperation stopOperation(MinecraftServer server) {
+        return STOPS.computeIfAbsent(server, key -> {
+            var manager = MANAGERS.get(key);
+            var budget = java.time.Duration.ofMillis(manager == null ? 5_000 : manager.shutdownBudgetMillis());
+            return new net.methanium.veiled.server.lifecycle.ServerStopOperation(server,
+                net.methanium.veiled.server.lifecycle.ShutdownDeadline.after(budget, System::nanoTime));
+        });
+    }
+
+    public static void finishOwnerThreadStop(MinecraftServer server) {
+        var stop = stopOperation(server);
+        var manager = MANAGERS.get(server);
+        stop.finishOwnerThread(() -> {
+            FailedConstructionCleanup.advance(server);
+            if (!FailedConstructionCleanup.settled(server)) return null;
+            var playerData = stop.playerData();
+            var completion = manager == null ? null : manager.finishShutdown(playerData, stop.deadline());
+            if (manager != null && completion == null) return null;
+            var construction = FailedConstructionCleanup.detachStorage(server);
+            if (manager == null) {
+                return net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.releaseAfter(
+                    server, CompletableFuture.allOf(playerData, construction));
+            }
+            return CompletableFuture.allOf(completion.settled(), construction);
+        });
+    }
+
+    public static void closePrimarySave(MinecraftServer server,
+            net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess storage) {
+        finishOwnerThreadStop(server);
+        stopOperation(server).closePrimarySave(storage);
+    }
+
+    private static void settleStoppedServer(MinecraftServer server, GameManager manager, CompletableFuture<Void> settled) {
         var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
-        var playerData = server.getPlayerList() == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null)
-            : net.methanium.veiled.server.connection.MinecraftPlayerDataSave.forServer(server)
-                .veiled$persistence().drain().toCompletableFuture();
-        java.util.concurrent.CompletableFuture<Void> settled;
-        try {
-            settled = manager == null
-                ? net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.releaseAfter(
-                    server, CompletableFuture.allOf(playerData, constructionStorage))
-                : manager.finishShutdown(playerData).settled();
-        } catch (RuntimeException failure) {
-            settled = java.util.concurrent.CompletableFuture.failedFuture(failure);
-        }
         var candidates = closeInformationCandidates(server, manager);
         CompletableFuture.allOf(settled, candidates, HostedAdmissions.release(server)).whenComplete((ignored, failure) -> {
             if (failure != null) {
                 net.methanium.veiled.Veiled.LOGGER.error("Server shutdown retained save ownership", failure);
                 return;
             }
+            STOPS.remove(server);
             synchronized (MANAGERS) {
                 if (MANAGERS.get(server) != manager) return;
                 if (HostedAdmissions.finishRelease(server, context)) MANAGERS.remove(server, manager);

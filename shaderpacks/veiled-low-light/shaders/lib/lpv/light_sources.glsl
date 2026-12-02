@@ -6,7 +6,8 @@
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
 const int lpvLightBinSize = int(VEILED_LPV_LIGHT_BIN_SIZE);
 const int lpvLightBinsPerAxis = LPV_SIZE / lpvLightBinSize + 1;
-const int lpvLightSourceWords = int(VEILED_LPV_LIGHT_SOURCE_WORDS);
+const int lpvLightSourceOccupancyWords = int(VEILED_LPV_LIGHT_SOURCE_OCCUPANCY_WORDS);
+const int lpvLightSourceMaskStart = int(VEILED_LPV_LIGHT_SOURCE_MASK_START);
 
 ivec3 lpvLightBinOffset() {
     return (cameraPositionInt - lpvSize / 2) & (lpvLightBinSize - 1);
@@ -26,7 +27,7 @@ layout(r32ui) uniform uimage2D veiledLightSources;
 
 void clearLpvLightBin(ivec3 bin) {
     int row = lpvLightBinRow(bin);
-    for (int column = 0; column <= lpvLightSourceWords; ++column) {
+    for (int column = 0; column < int(VEILED_LPV_LIGHT_SOURCE_ROW_WIDTH); ++column) {
         imageStore(veiledLightSources, ivec2(column, row), uvec4(0u));
     }
 }
@@ -38,8 +39,10 @@ void flagLpvLightBin(ivec3 bin, uint flags) {
 void registerLpvLightSource(ivec3 cell) {
     ivec3 local = (cell + lpvLightBinOffset()) & (lpvLightBinSize - 1);
     int index = local.x + lpvLightBinSize * (local.y + lpvLightBinSize * local.z);
-    imageAtomicOr(veiledLightSources, ivec2(1 + index / 32, lpvLightBinRow(lpvLightBin(cell))),
-        1u << uint(index & 31));
+    int word = index / 32;
+    int row = lpvLightBinRow(lpvLightBin(cell));
+    imageAtomicOr(veiledLightSources, ivec2(lpvLightSourceMaskStart + word, row), 1u << uint(index & 31));
+    imageAtomicOr(veiledLightSources, ivec2(1 + word / 32, row), 1u << uint(word & 31));
 }
 #else
 uniform usampler2D veiledLightSourcesTex;
@@ -49,6 +52,10 @@ uint lpvLightSourceFlags(int row) {
 }
 
 uint lpvLightSourceMask(int row, int word) {
+    return texelFetch(veiledLightSourcesTex, ivec2(lpvLightSourceMaskStart + word, row), 0).r;
+}
+
+uint lpvLightSourceOccupancy(int row, int word) {
     return texelFetch(veiledLightSourcesTex, ivec2(1 + word, row), 0).r;
 }
 

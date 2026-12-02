@@ -70,6 +70,8 @@ final class AsyncJournalSink<T> {
     private boolean finishing, started;
     private Throwable failure;
     private long failedSequence;
+    private record Unreleased(OutputStream stream, Throwable failure) {}
+    private volatile Unreleased unreleased;
 
     AsyncJournalSink(Path path, BiConsumer<T, Consumer<String>> formatter) {
         this(() -> {
@@ -99,6 +101,11 @@ final class AsyncJournalSink<T> {
     CompletableFuture<Void> completion() { return drain.completion(); }
 
     synchronized Status status() { return new Status(failure, failedSequence, accepted, written, flushed); }
+
+    Throwable resourceFailure() {
+        var owned = unreleased;
+        return owned == null ? null : owned.failure();
+    }
 
     synchronized AppendResult append(T input, long bytes) {
         if (bytes < 1) throw new IllegalArgumentException("journal input reservation");
@@ -270,7 +277,8 @@ final class AsyncJournalSink<T> {
             if (output != null) output.close();
             drain.resourcesReleased().complete(null);
         } catch (Throwable failure) {
-            drain.resourcesReleased().completeExceptionally(failure);
+            // OutputStream can mark itself closed before releasing the underlying resource.
+            unreleased = new Unreleased(output, failure);
         } finally {
             drain.workerFinished().complete(null);
         }

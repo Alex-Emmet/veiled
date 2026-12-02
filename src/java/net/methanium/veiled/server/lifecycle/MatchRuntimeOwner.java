@@ -46,10 +46,15 @@ public final class MatchRuntimeOwner {
         active = Objects.requireNonNull(prepared);
     }
 
-    public void activationSucceeded(MatchStartupCoordinator.PendingMatchStart token) {
+    public void requireCurrentActivation(MatchStartupCoordinator.PendingMatchStart token) {
         requireServerThread();
         requireAttempt(token);
-        if (active == null) throw new IllegalStateException("No match is activating");
+        if (active == null || active.session() != token.session() || active.runtimeMap() != token.runtime())
+            throw new IllegalStateException("Match activation ownership changed");
+    }
+
+    public void activationSucceeded(MatchStartupCoordinator.PendingMatchStart token) {
+        requireCurrentActivation(token);
         attempt = null;
         cancellationRequested = false;
     }
@@ -58,7 +63,6 @@ public final class MatchRuntimeOwner {
         requireServerThread();
         requireAttempt(token);
         var owned = active;
-        if (owned != null) owned.audioDevices().close();
         active = null;
         attempt = null;
         cancellationRequested = false;
@@ -124,7 +128,8 @@ public final class MatchRuntimeOwner {
                 && active.resolution().status() != net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED;
         }
         public boolean inputsAllowed(net.methanium.veiled.game.session.state.GameSession active) {
-            return runtime.pending() == null && healthy(active) && !active.paused();
+            return runtime.pending() == null && healthy(active) && active.participantInputsCommitted() && !active.paused()
+                && active.phase() != net.methanium.veiled.game.session.state.MatchPhase.GAME_END;
         }
         public boolean terminating() { var active = session(); return active != null && terminating.test(active); }
         public boolean activeLevel(net.minecraft.world.level.Level level) {

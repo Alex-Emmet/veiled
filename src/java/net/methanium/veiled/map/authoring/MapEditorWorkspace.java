@@ -2,6 +2,7 @@ package net.methanium.veiled.map.authoring;
 
 import net.methanium.veiled.server.runtime.*;
 
+import net.methanium.veiled.map.runtime.EditorCaptureIdentity;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.infrastructure.navigation.storage.PathPreviewStore;
 import net.methanium.veiled.infrastructure.world.api.EditorInspectionWorlds;
@@ -16,18 +17,21 @@ import java.util.UUID;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 
 public final class MapEditorWorkspace {
+    public record Actor(UUID id, String name) {}
     public enum State { LOADING, READY, SAVING, CLOSING, FAILED }
     private final UUID id;
     private final MapEditorDocument document;
     private final Map<UUID, MapEditorSession> participants = new LinkedHashMap<>();
     private RuntimeMap runtime;
+    private Actor lastActor;
+    private boolean retainedForCheckpoint;
     private State state = State.LOADING;
     private EditorSaveState saveState = EditorSaveState.IDLE;
     private long stageStarted;
     private long savedWorldRevision;
     private CompilationDiagnostics compilationDiagnostics;
-    private long previewDraftRevision = -1;
-    private long previewWorldRevision = -1;
+    private EditorCaptureIdentity previewCapture;
+    private RuntimeMap previewRuntime;
     private long previewRepositoryRevision = -1;
     private PathPreviewStore pathPreview;
     private EditorInspectionWorlds previewWorker;
@@ -38,7 +42,8 @@ public final class MapEditorWorkspace {
     public record CompilationDiagnostics(long documentRevision, long worldRevision, long cartographyRevision,
             net.methanium.veiled.map.authoring.diagnostic.ValidationPass source,
             java.util.Set<net.methanium.veiled.map.authoring.diagnostic.ValidationPass> completed,
-            List<net.methanium.veiled.map.validation.ValidationIssue> issues) {
+            List<net.methanium.veiled.map.validation.ValidationIssue> issues,
+            net.methanium.veiled.map.validation.MapOpticalPaletteValidator.Report opticalCatalogue) {
         public CompilationDiagnostics { issues = List.copyOf(issues); completed = java.util.Set.copyOf(completed); }
         public boolean appliesTo(long documentRevision, long worldRevision) {
             return this.documentRevision == documentRevision && this.worldRevision == worldRevision;
@@ -48,34 +53,38 @@ public final class MapEditorWorkspace {
     public void recordCompilationIssues(long documentRevision, long worldRevision,
             net.methanium.veiled.map.validation.MapCompilationException failure) {
         compilationDiagnostics = new CompilationDiagnostics(documentRevision, worldRevision, document.cartographyRevision(),
-            failure.source(), failure.completed(), failure.issues());
+            failure.source(), failure.completed(), failure.issues(), null);
         document.refreshPresentation();
     }
 
     public void recordCompilationSuccess(long documentRevision, long worldRevision, boolean navigation,
-            List<net.methanium.veiled.map.validation.ValidationIssue> navigationWarnings) {
+            List<net.methanium.veiled.map.validation.ValidationIssue> navigationWarnings,
+            net.methanium.veiled.map.validation.MapOpticalPaletteValidator.Report opticalCatalogue) {
         var completed = java.util.EnumSet.of(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.TOPOLOGY,
             net.methanium.veiled.map.authoring.diagnostic.ValidationPass.ACOUSTIC_VALIDATION);
         if (navigation) completed.add(net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION);
         var source = navigationWarnings.isEmpty() ? null : net.methanium.veiled.map.authoring.diagnostic.ValidationPass.NAVIGATION;
+        var warnings = new java.util.ArrayList<>(navigationWarnings);
+        if (opticalCatalogue != null) warnings.addAll(opticalCatalogue.warnings());
         compilationDiagnostics = new CompilationDiagnostics(documentRevision, worldRevision, document.cartographyRevision(),
-            source, completed, navigationWarnings);
+            source, completed, warnings, opticalCatalogue);
         document.refreshPresentation();
     }
-    public void installPathPreview(long draftRevision, long worldRevision, long repositoryRevision, PathPreviewStore preview,
+    public void installPathPreview(EditorCaptureIdentity capture, long repositoryRevision, PathPreviewStore preview,
             EditorInspectionWorlds worker, java.util.function.Consumer<PathPreviewStore> retire) {
         clearPathPreview();
-        previewDraftRevision = draftRevision;
-        previewWorldRevision = worldRevision;
+        previewCapture = capture;
+        previewRuntime = runtime;
         previewRepositoryRevision = repositoryRevision;
         previewWorker = worker;
         retirePreview = retire;
         pathPreview = preview;
     }
 
-    public PathPreviewStore pathPreview(long worldRevision, long repositoryRevision) {
-        if (previewDraftRevision != document.draftRevision() || previewWorldRevision != worldRevision
-                || previewRepositoryRevision != repositoryRevision) clearPathPreview();
+    public PathPreviewStore pathPreview(long geometryRevision, long repositoryRevision) {
+        if (previewCapture != null && (previewRuntime != runtime || previewCapture.documentRevision() != document.draftRevision()
+                || previewCapture.pathSourceRevision() != document.pathSourceRevision()
+                || previewCapture.geometryRevision() != geometryRevision || previewRepositoryRevision != repositoryRevision)) clearPathPreview();
         return pathPreview;
     }
 
@@ -90,6 +99,8 @@ public final class MapEditorWorkspace {
         if (pathPreview == null) return;
         retirePreview.accept(pathPreview);
         pathPreview = null;
+        previewCapture = null;
+        previewRuntime = null;
         previewWorker = null;
         retirePreview = null;
     }
@@ -179,6 +190,25 @@ public final class MapEditorWorkspace {
         if (participants.putIfAbsent(administrator, session) != null) throw new IllegalStateException("Editor already attached");
         document.refreshPresentation();
         return session;
+    }
+
+    void recordActor(Actor actor) { lastActor = actor; }
+    public Actor lastActor() { return lastActor; }
+    public boolean retainedForCheckpoint() { return retainedForCheckpoint; }
+    public void retainForCheckpoint() { retainedForCheckpoint = true; }
+    public void releaseCheckpointRetention() { retainedForCheckpoint = false; }
+
+    public boolean requiresCheckpoint(long revision, net.methanium.veiled.map.runtime.EditorContentEvidence evidence) {
+        return !document.persisted() || hasUnsavedChanges(revision)
+            || evidence != net.methanium.veiled.map.runtime.EditorContentEvidence.TRACKED;
+    }
+
+    boolean canForget() {
+        return participants.isEmpty() && state != State.SAVING && !retainedForCheckpoint && !requiresReconciliation();
+    }
+
+    boolean requiresReconciliation() {
+        return progress != null && progress.finalization() == EditorSaveProgress.Finalization.RECOVERY_REQUIRED;
     }
 
     public void detach(UUID administrator) {

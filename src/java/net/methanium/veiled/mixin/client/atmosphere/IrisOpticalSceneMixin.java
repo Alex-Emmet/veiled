@@ -12,6 +12,7 @@ import net.irisshaders.iris.mixin.LevelRendererAccessor;
 import net.irisshaders.iris.pipeline.CompositeRenderer;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shadows.ShadowRenderer;
+import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
 import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
@@ -28,7 +29,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.pipeline.IrisRenderingPipeline", remap = false)
-abstract class IrisOpticalSceneMixin {
+abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess {
     @Shadow @Final private ShaderPack pack;
     @Shadow @Final private Set<GlImage> customImages;
     @Shadow @Final private CompositeRenderer beginRenderer;
@@ -72,12 +73,15 @@ abstract class IrisOpticalSceneMixin {
                     Integer.parseInt(effective.getStringValueOrDefault("LPV_SIZE")), actors);
             }
         }
-        if (veiled$timings != null) veiled$timings.beginFrame();
         if (veiled$scene != null) {
             boolean measure = veiled$timings != null && veiled$timings.sampleFrame();
             long start = measure ? System.nanoTime() : 0;
             veiled$scene.publish();
-            if (measure) veiled$timings.recordCpu("optical scene", System.nanoTime() - start);
+            if (measure) {
+                var target = net.minecraft.client.Minecraft.getInstance().gameRenderer.mainRenderTarget();
+                veiled$timings.recordCpu("optical scene " + target.width + "x" + target.height + " "
+                    + veiled$scene.captureStatus(), System.nanoTime() - start);
+            }
         }
     }
 
@@ -100,6 +104,26 @@ abstract class IrisOpticalSceneMixin {
             CameraRenderState state, Operation<Void> render) {
         if (veiled$timings == null) render.call(renderer, levelRenderer, camera, state);
         else veiled$timings.measure("shadows", () -> render.call(renderer, levelRenderer, camera, state));
+    }
+
+    @Override
+    public ShaderGpuTimings veiled$gpuTimings() {
+        return veiled$timings;
+    }
+
+    @Inject(method = "renderShadows", at = @At("RETURN"))
+    private void veiled$beginOpaqueSpan(CallbackInfo ci) {
+        if (veiled$timings != null) veiled$timings.beginDetail("opaque geometry");
+    }
+
+    @Inject(method = {"beginTranslucents", "finalizeLevelRendering"}, at = @At("HEAD"))
+    private void veiled$finishGeometrySpan(CallbackInfo ci) {
+        if (veiled$timings != null) veiled$timings.endDetail();
+    }
+
+    @Inject(method = "beginTranslucents", at = @At("RETURN"))
+    private void veiled$beginForwardSpan(CallbackInfo ci) {
+        if (veiled$timings != null) veiled$timings.beginDetail("forward geometry");
     }
 
     @Inject(method = "destroy", at = @At("HEAD"))

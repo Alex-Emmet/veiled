@@ -208,6 +208,7 @@ public final class LobbyStatusViewCodec {
             case VERIFYING_ARTIFACTS -> 1;
             case LOADING_CHUNKS -> 2;
             case ATTACHING_SCENE -> 3;
+            case VALIDATING_WORLD -> 4;
         });
     }
 
@@ -217,6 +218,7 @@ public final class LobbyStatusViewCodec {
             case 1 -> PreparationStep.VERIFYING_ARTIFACTS;
             case 2 -> PreparationStep.LOADING_CHUNKS;
             case 3 -> PreparationStep.ATTACHING_SCENE;
+            case 4 -> PreparationStep.VALIDATING_WORLD;
             default -> throw new DecoderException("Unknown lobby preparationStep tag");
         };
     }

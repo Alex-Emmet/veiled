@@ -1,4 +1,5 @@
-ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List passes, Closure resolvePasses, Closure activeImages, File report ->
+ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List passes, Closure resolvePasses,
+        Closure activeImages, Closure resourceLimits, File report ->
     // Iris 1.11.7 StandardMacros uses WorldRenderingPhase ordinals.
     Map<String, Integer> stages = [SKY: 1, SUNSET: 2, SUN: 4, MOON: 5, STARS: 6, VOID: 7,
         TERRAIN_SOLID: 8, TERRAIN_CUTOUT_MIPPED: 9, TERRAIN_CUTOUT: 10, TERRAIN_TRANSLUCENT: 17]
@@ -10,8 +11,47 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
                 [name: match[0][1], type: Integer.parseInt(match[0][2], 16), size: match[0][3] as int, stages: match[0][4] as int]
             }
     }
-    def samplerType = { int type ->
-        type in 0x8B5D..0x8B64 || type in 0x8DC0..0x8DD7 || type in 0x900C..0x900F || type in 0x9108..0x910D
+    Set<Integer> samplerTypes = [0x8B5E, 0x8B5F, 0x8B62, 0x8DD2, 0x8DD3] as Set
+    Set<Integer> imageTypes = [0x904D, 0x904E, 0x9063, 0x9064] as Set
+    Set<Integer> ordinaryTypes = ([0x1404, 0x1405, 0x1406] + (0x8B50..0x8B5C) + (0x8DC6..0x8DC8)) as Set
+    Map<String, Integer> stageMasks = [vertex: 1, fragment: 16, compute: 32]
+    def compiler = { List args ->
+        def process = new ProcessBuilder([validator] + args).redirectErrorStream(true).start()
+        String output = process.inputStream.getText('UTF-8')
+        [status: process.waitFor(), output: output]
+    }
+    def counts = { List resources ->
+        stageMasks.collectEntries { stage, mask ->
+            [(stage): resources.findAll { (it.stages & mask) != 0 }.sum(0) { it.size }]
+        }
+    }
+    def requireLimit = { String label, int used, int limit ->
+        if (used > limit) throw new GradleException("${label} needs ${used}, contract allows ${limit}")
+    }
+    def bindings = { String output, String label, Map limits ->
+        List uniforms = reflect(output, 'Uniform')
+        uniforms.each { uniform ->
+            if (!(uniform.type in samplerTypes || uniform.type in imageTypes || uniform.type in ordinaryTypes)) {
+                throw new GradleException("${label}: unsupported uniform type 0x${Integer.toHexString(uniform.type)} for ${uniform.name}")
+            }
+            if (uniform.stages == 0 || (uniform.stages & ~51) != 0) {
+                throw new GradleException("${label}: unsupported stage mask ${uniform.stages} for ${uniform.name}")
+            }
+        }
+        Map resources = [samplers: uniforms.findAll { it.type in samplerTypes },
+            images: uniforms.findAll { it.type in imageTypes }]
+        resources.each { kind, entries ->
+            Map stageCounts = counts(entries)
+            stageCounts.each { stage, count ->
+                String key = stage + kind.capitalize()
+                requireLimit("${label}/${key}", count, limits[key])
+            }
+            String combined = 'combined' + kind.capitalize()
+            requireLimit("${label}/${combined}", stageCounts.values().sum(0), limits[combined])
+        }
+        List outputs = reflect(output, 'Pipeline output')
+        requireLimit("${label}/drawBuffers", outputs.findAll { !it.name.startsWith('gl_') }.sum(0) { it.size }, limits.drawBuffers)
+        resources + [outputs: outputs]
     }
     Map<String, String> suffixes = [vsh: 'vert', fsh: 'frag', csh: 'comp']
     File optionFile = new File(shaders, 'lib/pipeline/generated_options.glsl')
@@ -57,6 +97,10 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         profiles[name] = values
     }
     if (profiles != contract.profiles) throw new GradleException('Staged shader profiles do not match renderer contract')
+    Map custom = defaults.collectEntries { name, enabled -> [(name): !profiles.BASE[name]] }
+    if (custom + profiles.BASE != contract.profiles.BASE) {
+        throw new GradleException('Selecting BASE left stale saved options')
+    }
 
     Map sourceLines = [:]
     shaders.eachFileRecurse { source ->
@@ -109,6 +153,26 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true], full, [:])
     withOverrides('VEILED_MAP/actor-shadows-and-reflections/gl460', profiles.VEILED_MAP,
         [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true, VEILED_REFLECTIONS: true], full, [:])
+    withOverrides('VEILED_MAP/combined/gl460', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true, VEILED_REFLECTIONS: true,
+         VEILED_COLORED_CELESTIAL_SHADOWS: true, VEILED_VARIABLE_PENUMBRA: true, VEILED_LAYERED_ATMOSPHERE: true,
+         VEILED_REFLECTION_DENOISE: true],
+        full, [VEILED_CELESTIAL_SHADOWS: 1, VEILED_LOCAL_FOG: 1, VEILED_FOG_SHADOWS: 1])
+    withOverrides('VEILED_MAP/fog-volume/gl460', profiles.VEILED_MAP,
+        [VEILED_LAYERED_ATMOSPHERE: true, VEILED_FOG_VOLUME: true], full, [:])
+    withOverrides('VEILED_MAP/fog-volume/gl460/combined', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_LAYERED_ATMOSPHERE: true, VEILED_FOG_VOLUME: true,
+            VEILED_REFLECTIONS: true, VEILED_REFLECTION_DENOISE: true, VEILED_WATER_REFRACTION: true,
+            VEILED_ACTOR_AMBIENT_OCCLUSION: true],
+        full, [FOG_VOLUME_LAYOUT: 1, VEILED_LOCAL_FOG: 1, VEILED_FOG_SHADOWS: 1])
+    withOverrides('BASE/fog-volume/no-compute', profiles.BASE,
+        [VEILED_LAYERED_ATMOSPHERE: true, VEILED_FOG_VOLUME: true], lowTargets, [:])
+    withOverrides('VEILED_MAP/reflection-reconstruction/legacy-atmosphere', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true, VEILED_REFLECTION_DENOISE: true],
+        full, [VEILED_CONTACT_SHADOWS: 1])
+    withOverrides('VEILED_MAP/reflection-reconstruction/25-targets', profiles.VEILED_MAP,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true, VEILED_REFLECTION_DENOISE: true],
+        full + [targets: 25], [:])
     withOverrides('VEILED_MAP/actor-shadows/no-custom-images', profiles.VEILED_MAP,
         [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true], lowTargets, [:])
     withOverrides('VEILED_MAP/celestial/gl460', profiles.VEILED_MAP,
@@ -136,6 +200,59 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
     File temporary = java.nio.file.Files.createTempDirectory('veiled-glsl-').toFile()
     Map verified = [:]
     try {
+        def version = compiler(['--version'])
+        if (version.status != 0) throw new GradleException("Cannot query GLSL validator version:\n${version.output}")
+        logger.lifecycle(version.output.readLines().first())
+        Map fixtureSources = [
+            vert: '''#version 430
+uniform sampler2D sharedTextures[2];
+void main() {
+    gl_Position = textureLod(sharedTextures[gl_VertexID & 1], vec2(0.0), 0.0);
+}''',
+            frag: '''#version 430
+uniform sampler2D sharedTextures[2];
+uniform sampler3D volume;
+uniform sampler2DShadow depth;
+uniform usampler2D masks;
+uniform usampler3D cells;
+uniform uvec3 offset;
+out vec4 color;
+void main() {
+    vec3 at = vec3(offset);
+    color = texture(sharedTextures[int(offset.x & 1u)], at.xy) + texture(volume, at)
+        + texture(depth, at) + vec4(texture(masks, at.xy)) + vec4(texture(cells, at));
+}''',
+            comp: '''#version 430
+layout(local_size_x = 1) in;
+layout(rgba16f) uniform image2D transfer;
+layout(rgba32f) uniform image3D light;
+layout(r32ui) uniform uimage2D masks;
+layout(r32ui) uniform uimage3D cells;
+void main() {
+    vec4 value = imageLoad(light, ivec3(0)) + vec4(imageLoad(cells, ivec3(0)));
+    imageStore(transfer, ivec2(0), value);
+    imageStore(masks, ivec2(0), uvec4(value));
+}'''
+        ]
+        Map fixturePaths = fixtureSources.collectEntries { stage, source ->
+            File path = new File(temporary, "bindings.${stage}")
+            path.setText(source, 'UTF-8')
+            [(stage): path.absolutePath]
+        }
+        Map fixtureLimits = contract.resourceRequirements.base + contract.resourceRequirements.lpv
+        [['vert', 'frag'], ['comp']].each { fixture ->
+            def compiled = compiler(['-l', '-q'] + fixture.collect { fixturePaths[it] })
+            if (compiled.status != 0) throw new GradleException("Reflection fixture failed:\n${compiled.output}")
+            Map result = bindings(compiled.output, 'reflection fixture', fixtureLimits)
+            if (fixture.contains('comp')) {
+                if (result.images*.type.toSet() != imageTypes) throw new GradleException('Image reflection fixture mismatch')
+            } else {
+                def shared = result.samplers.find { it.name == 'sharedTextures' }
+                if (result.samplers*.type.toSet() != samplerTypes || shared?.size != 2 || shared.stages != 17) {
+                    throw new GradleException('Sampler array or shared-stage reflection fixture mismatch')
+                }
+            }
+        }
         cases.eachWithIndex { testCase, index ->
             Map environment = testCase.environment
             Map abi = [MC_GLSL_VERSION: environment.version, MAX_COLOR_BUFFERS: environment.targets]
@@ -146,13 +263,15 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
                 if (!entry.allowed.contains(value)) throw new GradleException("Unsupported ${name}: ${value}")
                 [(name): entry + [value: value]]
             }
-            Map activeMacros = defaultMacros + abi + (testCase.macros ?: [:])
+            Map activeMacros = defaultMacros + abi + (testCase.macros ?: [:]) +
+                selectedNumeric.collectEntries { name, entry -> [(name): entry.value] }
             if (contract.flavor == 'veiled') activeMacros.VEILED_HOST_BUILD = 1
             testCase.selected.each { name, enabled -> if (enabled) activeMacros[name] = 1 }
+            Map limits = resourceLimits(activeMacros)
 
             verified[testCase.name] = [options: testCase.selected, numeric: selectedNumeric.collectEntries { name, spec ->
                 [(name): spec.value]
-            }, environment: environment, images: activeImages(activeMacros),
+            }, compiler: version.output.trim(), environment: environment + [resourceLimits: limits], images: activeImages(activeMacros),
                 passes: resolvePasses(activeMacros, properties), programBindings: [:]]
             Map expanded = [:]
             def includes
@@ -191,16 +310,12 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
                     output.setText(source, 'UTF-8')
                     output.absolutePath
                 }
-                def process = new ProcessBuilder([validator, '-l', '-q'] + paths).redirectErrorStream(true).start()
-                String output = process.inputStream.getText('UTF-8')
-                if (process.waitFor() != 0) {
-                    throw new GradleException("GLSL failed for ${testCase.name}/${program}\n${output}")
+                def compiled = compiler(['-l', '-q'] + paths)
+                String label = "${testCase.name}/${program}"
+                if (compiled.status != 0) {
+                    throw new GradleException("GLSL failed for ${label}\n${compiled.output}")
                 }
-                def uniforms = reflect(output, 'Uniform')
-                def samplers = uniforms.findAll { samplerType(it.type) }
-                def images = uniforms.findAll { it.type in 0x904C..0x906C }
-                def outputs = reflect(output, 'Pipeline output')
-                verified[testCase.name].programBindings[program] = [samplers: samplers, images: images, outputs: outputs]
+                verified[testCase.name].programBindings[program] = bindings(compiled.output, label, limits)
             }
             logger.lifecycle("Verified GLSL ${testCase.name}")
         }

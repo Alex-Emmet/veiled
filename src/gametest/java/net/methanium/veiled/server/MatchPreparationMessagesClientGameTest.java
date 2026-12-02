@@ -51,7 +51,7 @@ public final class MatchPreparationMessagesClientGameTest implements FabricClien
     private static void failPreparation(GameManager manager, UUID initiator, boolean timeout) {
         var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
             (proxy, method, arguments) -> switch (method.getName()) {
-                case "createMatchWorldAsync" -> CompletableFuture.completedFuture(null);
+                case "openMatchWorld" -> MapWorldTestFixture.offeredMatch(null);
                 case "prepareMatchWorld" -> {
                     if (timeout) yield new CompletableFuture<PreparedMatchRuntime>();
                     @SuppressWarnings("unchecked")
@@ -67,7 +67,7 @@ public final class MatchPreparationMessagesClientGameTest implements FabricClien
         long tick = manager.server.getTickCount();
         var clock = new java.util.concurrent.atomic.AtomicLong();
         var pending = new MatchStartupCoordinator.PendingMatchStart(MatchId.create(), initiator, tick, clock::get);
-        pending.prepare(worlds, null, () -> false, Runnable::run, ignored -> {
+        pending.prepare(worlds, null, null, () -> false, Runnable::run, ignored -> {
             throw new AssertionError("Failed preparation constructed a session");
         }, () -> tick);
         manager.matchRuntime.replacePendingForFixture(pending);

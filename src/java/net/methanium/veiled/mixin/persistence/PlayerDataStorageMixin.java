@@ -5,13 +5,18 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.io.File;
 import java.util.Map;
 import java.util.Optional;
-import java.util.WeakHashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.UUID;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess;
+import net.minecraft.network.Connection;
 import net.methanium.veiled.server.connection.DetachedPlayerTag;
 import net.methanium.veiled.server.connection.MinecraftPlayerDataFiles;
 import net.methanium.veiled.server.connection.MinecraftPlayerDataSave;
 import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator;
 import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.PlayerSaveReceipt;
+import net.methanium.veiled.server.connection.PlayerFinalCapture;
 import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.SavePurpose;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
@@ -32,8 +37,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(PlayerDataStorage.class)
 public abstract class PlayerDataStorageMixin implements MinecraftPlayerDataSave {
     @Shadow @Final private File playerDir;
-    @Unique private final Map<Object, Long> veiled$generations = new WeakHashMap<>();
+    @Unique private final Map<Connection, PlayerFinalCapture> veiled$connections = new IdentityHashMap<>();
+    @Unique private final Map<PlayerFinalCapture, ServerPlayer> veiled$pending = new IdentityHashMap<>();
     @Unique private long veiled$nextGeneration;
+    @Unique private long veiled$nextCaptureRetry;
     @Unique private PlayerPersistenceCoordinator veiled$coordinator;
 
     @Override
@@ -43,20 +50,120 @@ public abstract class PlayerDataStorageMixin implements MinecraftPlayerDataSave 
     }
 
     @Override
-    public long veiled$connectionGeneration(ServerPlayer player) {
+    public synchronized boolean veiled$reserve(Connection connection, UUID playerId, int supportedPlayers) {
+        if (veiled$connections.containsKey(connection)) return true;
+        var reservation = veiled$persistence().tryReserve(playerId, ++veiled$nextGeneration, supportedPlayers);
+        if (reservation.isEmpty()) return false;
+        veiled$connections.put(connection, new PlayerFinalCapture(reservation.orElseThrow()));
+        return true;
+    }
+
+    @Override
+    public synchronized boolean veiled$claimCapture(Connection connection) {
+        var capture = veiled$connections.get(connection);
+        return capture != null && veiled$persistence().claimCapture(capture.reservation());
+    }
+
+    @Override
+    public synchronized void veiled$placed(Connection connection) {
+        var capture = veiled$connections.get(connection);
+        if (capture == null) throw new IllegalStateException("Player entered without a final save reservation");
+        capture.placed = true;
+    }
+
+    @Override
+    public synchronized void veiled$cancelUnplaced(Connection connection) {
+        var capture = veiled$connections.get(connection);
+        if (capture != null && !capture.placed) {
+            veiled$connections.remove(connection);
+            veiled$persistence().sealCapture(capture.reservation());
+        }
+    }
+
+    @Override
+    public void veiled$removing(ServerPlayer player) {
+        var capture = veiled$capture(player);
+        if (capture != null) capture.removing = true;
+    }
+
+    @Override
+    public synchronized void veiled$removed(ServerPlayer player) {
+        var capture = veiled$connections.remove(veiled$connection(player));
+        if (capture != null) veiled$persistence().sealCapture(capture.reservation());
+    }
+
+    @Override
+    public boolean veiled$advanceFinalCaptures() {
+        if (veiled$pending.isEmpty()) return true;
+        long now = System.nanoTime();
+        if (veiled$nextCaptureRetry != 0 && now - veiled$nextCaptureRetry < 0) return false;
+        veiled$nextCaptureRetry = now + java.util.concurrent.TimeUnit.SECONDS.toNanos(1);
+        for (var entry : List.copyOf(veiled$pending.entrySet())) {
+            veiled$submitFinal(entry.getKey(), entry.getValue());
+        }
+        return veiled$pending.isEmpty();
+    }
+
+    @Override
+    public void veiled$captureShutdownPlayers(List<ServerPlayer> players) {
+        for (var player : players) {
+            var capture = veiled$capture(player);
+            if (capture != null) veiled$submitFinal(capture, player);
+        }
+    }
+
+    @Override
+    public synchronized void veiled$sealFinalCaptures() {
+        for (var capture : veiled$connections.values()) veiled$persistence().sealCapture(capture.reservation());
+        veiled$connections.clear();
+    }
+
+    @Unique
+    private static Connection veiled$connection(ServerPlayer player) {
+        return player.connection == null ? null : ((HostingCommonConnectionAccess) player.connection).veiled$connection();
+    }
+
+    @Unique
+    private synchronized PlayerFinalCapture veiled$capture(ServerPlayer player) {
         if (!player.level().getServer().isSameThread()) throw new IllegalStateException("Player save requires the server thread");
-        Object connection = player.connection == null ? player : player.connection;
-        return veiled$generations.computeIfAbsent(connection, ignored -> ++veiled$nextGeneration);
+        return veiled$connections.get(veiled$connection(player));
+    }
+
+    @Override
+    public long veiled$connectionGeneration(ServerPlayer player) {
+        var capture = veiled$capture(player);
+        if (capture == null) throw new IllegalStateException("Player has no save reservation");
+        return capture.reservation().generation();
     }
 
     @Override
     public Optional<PlayerSaveReceipt> veiled$submit(ServerPlayer player, SavePurpose purpose) {
         long generation = veiled$connectionGeneration(player);
+        return veiled$persistence().submit(veiled$snapshot(player), generation, purpose);
+    }
+
+    @Unique
+    private static DetachedPlayerTag veiled$snapshot(ServerPlayer player) {
         try (var reporter = new ProblemReporter.ScopedCollector(player.problemPath(), Veiled.LOGGER)) {
             var output = TagValueOutput.createWithContext(reporter, player.registryAccess());
             player.saveWithoutId(output);
-            return veiled$persistence().submit(new DetachedPlayerTag(player.getUUID(), output.buildResult()), generation, purpose);
+            return new DetachedPlayerTag(player.getUUID(), output.buildResult());
         }
+    }
+
+    @Unique
+    private void veiled$submitFinal(PlayerFinalCapture capture, ServerPlayer player) {
+        final DetachedPlayerTag snapshot;
+        boolean firstAttempt = veiled$pending.put(capture, player) == null;
+        try {
+            snapshot = veiled$snapshot(player);
+        } catch (RuntimeException failure) {
+            veiled$persistence().captureFailed(capture.reservation(), failure);
+            if (firstAttempt) Veiled.LOGGER.error("Final player capture is still pending for {}", player.getUUID(), failure);
+            return;
+        }
+        veiled$persistence().submitFinal(capture.reservation(), snapshot);
+        veiled$pending.remove(capture);
     }
 
     @Inject(method = "save", at = @At("HEAD"), cancellable = true)
@@ -64,10 +171,12 @@ public abstract class PlayerDataStorageMixin implements MinecraftPlayerDataSave 
         ci.cancel();
         try {
             var serverPlayer = (ServerPlayer) player;
-            boolean finalSave = serverPlayer.hasDisconnected() || serverPlayer.level().getServer().isStopped();
-            if (veiled$submit(serverPlayer, finalSave ? SavePurpose.FINAL : SavePurpose.VANILLA).isEmpty()) {
-                if (finalSave) Veiled.LOGGER.error("Final player save capacity exhausted for {}", player.getPlainTextName());
-                else Veiled.LOGGER.warn("Player save capacity exhausted for {}", player.getPlainTextName());
+            var capture = veiled$capture(serverPlayer);
+            if (capture == null) throw new IllegalStateException("Player has no save reservation");
+            if (capture.removing || serverPlayer.hasDisconnected() || serverPlayer.level().getServer().isStopped()) {
+                veiled$submitFinal(capture, serverPlayer);
+            } else if (veiled$submit(serverPlayer, SavePurpose.VANILLA).isEmpty()) {
+                Veiled.LOGGER.warn("Player save capacity exhausted for {}", player.getPlainTextName());
             }
         } catch (RuntimeException failure) {
             Veiled.LOGGER.warn("Failed to capture player data for {}", player.getPlainTextName(), failure);

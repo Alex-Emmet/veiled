@@ -17,7 +17,7 @@ import org.joml.Vector2f;
 import org.joml.Vector4f;
 
 public final class ClientTemporalFrame {
-    private static final Frame INACTIVE = new Frame(false, false, false, new Vector4f(0.0f), new Vector2f(), 0, 0, 0.0f,
+    private static final Frame INACTIVE = new Frame(false, false, false, false, false, new Vector4f(0.0f), new Vector2f(), 0, 0, 0.0f,
         new LightingInvalidationPlan(false, List.of(), null), new Vector4f(0.0f), new Vector4f(0.0f), new Vector4f(0.0f));
     private static final ClientLightingChanges LIGHTING_CHANGES = new ClientLightingChanges(256);
     private static final ArrayDeque<View> VIEWS = new ArrayDeque<>();
@@ -36,14 +36,27 @@ public final class ClientTemporalFrame {
     private ClientTemporalFrame() {}
 
     public static void enter(CameraRenderState state, boolean alternate, boolean classicTransparency) {
-        VIEWS.push(new View(state, alternate, classicTransparency));
+        VIEWS.push(new View(state, alternate, classicTransparency, false));
     }
 
     public static void leave() {
         VIEWS.pop();
     }
 
-    public static void freeze(Object currentPipeline, boolean compatible, boolean localEmissionSupported, int frameIndex,
+    public static void recordWaterLayer(boolean clear) {
+        var view = VIEWS.peek();
+        if (view == null || !view.classic() || view.alternate()) return;
+        VIEWS.pop();
+        VIEWS.push(new View(view.camera(), false, true, clear));
+    }
+
+    public static boolean waterLayerClear() {
+        var view = VIEWS.peek();
+        return view != null && view.waterLayerClear();
+    }
+
+    public static void freeze(Object currentPipeline, boolean compatible, boolean localEmissionSupported,
+            boolean reflectionTargetsReady, boolean fogVolumeTargetsReady, int frameIndex,
             int width, int height, float shadowCoverage) {
         var view = VIEWS.peek();
         if (view == null || view.alternate()) return;
@@ -51,8 +64,9 @@ public final class ClientTemporalFrame {
         var camera = view.camera();
         Vector2f renderEpoch = ClientShaderHistory.uniform();
         var client = Minecraft.getInstance();
-        boolean transportPending = client.level instanceof ClientLightingWork work && work.veiled$hasPendingLightWork();
-        var lighting = LIGHTING_CHANGES.freeze(client.level, client.getConnection(), transportPending, localEmissionSupported);
+        var lightingWork = client.level instanceof ClientLightingWork work
+            ? work.veiled$snapshotLightWork() : ClientLightingWork.Snapshot.EMPTY;
+        var lighting = LIGHTING_CHANGES.freeze(client.level, client.getConnection(), lightingWork, localEmissionSupported);
         long lightingRevision = LIGHTING_REVISION.get();
         boolean interactive = camera.initialized;
         boolean active = compatible && interactive && view.classic()
@@ -104,7 +118,7 @@ public final class ClientTemporalFrame {
             max.set((float) (region.maxX() - camera.pos.x), (float) (region.maxY() - camera.pos.y),
                 (float) (region.maxZ() - camera.pos.z), 1.0f);
         }
-        primaryFrame = new Frame(active, consecutive, interactive, jitter, new Vector2f(epoch & 0xffff, epoch >>> 16),
+        primaryFrame = new Frame(active, consecutive, interactive, active && reflectionTargetsReady, interactive && fogVolumeTargetsReady, jitter, new Vector2f(epoch & 0xffff, epoch >>> 16),
             width, height, shadowCoverage, lighting, min, max, cameraDelta);
     }
 
@@ -124,6 +138,24 @@ public final class ClientTemporalFrame {
         LIGHTING_CHANGES.record(level, position, previousEmission, nextEmission, kind);
     }
 
+    public static void includeLightingInfluence(ClientLightingChanges.ReactiveRegion region) {
+        var camera = currentCamera();
+        var frame = current();
+        if (camera == null || !frame.consecutive()) return;
+
+        var min = new Vector4f((float) (region.minX() - camera.pos.x), (float) (region.minY() - camera.pos.y),
+            (float) (region.minZ() - camera.pos.z), 1.0f);
+        var max = new Vector4f((float) (region.maxX() - camera.pos.x), (float) (region.maxY() - camera.pos.y),
+            (float) (region.maxZ() - camera.pos.z), 1.0f);
+        if (frame.localLightMin().w > 0.0f) {
+            min.min(frame.localLightMin());
+            max.max(frame.localLightMax());
+        }
+        primaryFrame = new Frame(frame.active(), frame.consecutive(), frame.interactive(), frame.reflectionTargetsReady(),
+            frame.fogVolumeTargetsReady(), frame.jitter(), frame.epoch(), frame.width(), frame.height(), frame.shadowCoverage(),
+            frame.lighting(), min, max, frame.cameraDelta());
+    }
+
     public static void invalidateLighting() { LIGHTING_REVISION.incrementAndGet(); }
 
     private static float halton(int sample, int base) {
@@ -137,9 +169,11 @@ public final class ClientTemporalFrame {
         return value;
     }
 
-    public record Frame(boolean active, boolean consecutive, boolean interactive, Vector4f jitter, Vector2f epoch,
+    public record Frame(boolean active, boolean consecutive, boolean interactive, boolean reflectionTargetsReady,
+                        boolean fogVolumeTargetsReady,
+                        Vector4f jitter, Vector2f epoch,
                         int width, int height, float shadowCoverage, LightingInvalidationPlan lighting,
                         Vector4f localLightMin, Vector4f localLightMax, Vector4f cameraDelta) {}
 
-    private record View(CameraRenderState camera, boolean alternate, boolean classic) {}
+    private record View(CameraRenderState camera, boolean alternate, boolean classic, boolean waterLayerClear) {}
 }

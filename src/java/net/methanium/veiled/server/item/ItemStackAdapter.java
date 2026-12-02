@@ -86,7 +86,12 @@ public final class ItemStackAdapter {
         IdentityResult result = inspect(stack, matchId, items);
         if (result.identity() != StackIdentity.MATCH_ITEM) return result;
 
-        if (!ItemStack.matches(stack, create(result.item()))) {
+        var expected = create(result.item());
+        var observation = stack.get(VeiledItems.LANTERN_OBSERVATION);
+        if (result.item().kind() == ItemKind.LANTERN && observation != null) {
+            expected.set(VeiledItems.LANTERN_OBSERVATION, observation);
+        }
+        if (!ItemStack.matches(stack, expected)) {
             return new IdentityResult(StackIdentity.INVALID_MATCH_ITEM, null);
         }
         return result;

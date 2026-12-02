@@ -6,6 +6,7 @@ import net.methanium.veiled.infrastructure.world.storage.IoProgress;
 
 import net.methanium.veiled.server.runtime.*;
 
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
@@ -40,7 +41,13 @@ final class RuntimeDimensionCloner {
     private final CompletableFuture<Void> recoveryReady;
     private final LevelStorageSource runtimeStorage;
     private boolean stopping;
-    private record CancelledRelease(ServerLevel level, CompletableFuture<Void> settled) {}
+    private static final class CancelledRelease {
+        final ServerLevel level;
+        final CompletableFuture<Void> settled = new CompletableFuture<>();
+        RuntimeException failure;
+
+        CancelledRelease(ServerLevel level) { this.level = level; }
+    }
     private final java.util.LinkedHashMap<String, CancelledRelease> cancelledReleases = new java.util.LinkedHashMap<>();
     private final DimensionSnapshotCopier dimensionCopier = new DimensionSnapshotCopier();
     private final java.util.Set<String> preparing = new java.util.HashSet<>();
@@ -253,25 +260,30 @@ final class RuntimeDimensionCloner {
 
     CompletableFuture<Void> retireClone(String id, ServerLevel level) {
         RuntimeServerThread.require(server);
-        var pending = cancelledReleases.computeIfAbsent(id, ignored -> new CancelledRelease(level, new CompletableFuture<>()));
-        if (pending.level() != level) throw new IllegalStateException("Runtime clone identity changed: " + id);
-        return pending.settled().copy();
+        var pending = cancelledReleases.computeIfAbsent(id, ignored -> new CancelledRelease(level));
+        if (pending.level != level) throw new IllegalStateException("Runtime clone identity changed: " + id);
+        return pending.settled.copy();
     }
 
-    boolean retryCancelledReleases() {
+    boolean retryCancelledReleases(WorldWorkBudget budget) {
         RuntimeServerThread.require(server);
         int allowance = Math.min(8, cancelledReleases.size());
-        for (int i = 0; i < allowance; i++) {
+        for (int i = 0; i < allowance && budget.tryProbe(); i++) {
             var entry = cancelledReleases.pollFirstEntry();
+            var release = entry.getValue();
             try {
-                if (!runtimes.contains(entry.getKey(), entry.getValue().level()) || runtimes.advanceDeleteWorld(entry.getKey())) {
-                    entry.getValue().settled().complete(null);
+                if (!runtimes.contains(entry.getKey(), release.level) || runtimes.advanceDeleteWorld(entry.getKey(), budget)) {
+                    release.settled.complete(null);
                     continue;
                 }
             } catch (RuntimeException failure) {
-                Veiled.LOGGER.warn("Cancelled runtime {} cleanup will retry", entry.getKey(), failure);
+                if (release.failure == null || release.failure.getClass() != failure.getClass()
+                        || !java.util.Objects.equals(release.failure.getMessage(), failure.getMessage())) {
+                    Veiled.LOGGER.warn("Cancelled runtime {} cleanup will retry", entry.getKey(), failure);
+                }
+                release.failure = failure;
             }
-            cancelledReleases.put(entry.getKey(), entry.getValue());
+            cancelledReleases.put(entry.getKey(), release);
         }
         return cancelledReleases.isEmpty();
     }

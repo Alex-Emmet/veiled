@@ -1,6 +1,7 @@
 #include "/lib/lpv/direct_status.glsl"
 #include "/lib/lpv/material.glsl"
 #include "/lib/lpv/secondary_domain.glsl"
+#include "/lib/lpv/interval.glsl"
 
 uniform sampler3D veiledSecondarySeedTex;
 uniform sampler3D SECONDARY_INPUT;
@@ -41,4 +42,35 @@ vec3 iterateSecondary(ivec3 cell) {
     }
     return secondaryUpdate(gathered, secondaryTransportCoefficient(receiver),
         texelFetch(veiledSecondarySeedTex, cell, 0).rgb);
+}
+
+vec4 iterateSecondaryInterval(ivec3 cell) {
+    if (!secondaryCellInSolveDomain(cell)) return vec4(0.0);
+    float bound = secondaryFieldBound();
+    if (!opticalCellKnown(cell)) {
+        return packSecondaryInterval(RadianceInterval(vec3(0.0), vec3(bound)));
+    }
+
+    uint receiver = opticalMaterial(cell);
+    if (materialTransportKind(receiver) != OPTICAL_TRANSPORT_EXACT) {
+        return packSecondaryInterval(RadianceInterval(vec3(0.0), vec3(bound)));
+    }
+    if (materialFaces(receiver) == 63u) return vec4(0.0);
+
+    vec4 seed = texelFetch(veiledSecondarySeedTex, cell, 0);
+    RadianceInterval sum = unpackSecondaryInterval(seed, bound);
+    vec3 coefficient = secondaryTransportCoefficient(receiver);
+    for (int face = 0; face < 6; ++face) {
+        ivec3 donor = cell + lpvNeighbors[face];
+        if (!materialFaceOpen(receiver, face) || !secondaryCellInSolveDomain(donor)) continue;
+        bool known = opticalCellKnown(donor);
+        uint donorMaterial = known ? opticalMaterial(donor) : 0u;
+        known = known && materialTransportKind(donorMaterial) == OPTICAL_TRANSPORT_EXACT;
+        if (known && !materialFaceOpen(donorMaterial, face ^ 1)) continue;
+
+        RadianceInterval value = unpackSecondaryInterval(texelFetch(SECONDARY_INPUT, donor, 0), bound);
+        addSecondaryIntervalProduct(sum, known ? coefficient : vec3(0.0), coefficient, value);
+    }
+    sum.upper = min(sum.upper, vec3(bound));
+    return packSecondaryInterval(sum);
 }

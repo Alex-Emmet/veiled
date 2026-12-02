@@ -44,11 +44,29 @@ public final class EditorRuntimeRegistry {
     }
 
     public long worldRevision(UUID editor) { return worldRevision(runtimes.get(editor)); }
+
+    // Content revision records detected writes to data exported into a template.
     public long worldRevision(RuntimeMap runtime) { return runtime == null ? 0L : worldRevisions.getOrDefault(runtime.runtimeId(), 0L); }
+
+    public long geometryRevision(RuntimeMap runtime) {
+        if (runtime == null || runtime.level() == null) return 0L;
+        var geometry = EditorWorldMutationTracker.geometry(runtime.level());
+        return geometry == null ? 0L : geometry.dirty.revision();
+    }
+
+    public EditorContentEvidence contentEvidence(RuntimeMap runtime) {
+        // Persistent entity NBT and scheduled state may change without a tracked write.
+        return EditorContentEvidence.UNKNOWN;
+    }
+
     public void markWorldChanged(RuntimeMap runtime) {
+        invalidateGeometry(runtime);
+        markTrackedWorldChanged(runtime);
+    }
+
+    public void invalidateGeometry(RuntimeMap runtime) {
         var geometry = EditorWorldMutationTracker.geometry(runtime.level());
         if (geometry != null) geometry.dirty.invalidateAll();
-        markTrackedWorldChanged(runtime);
     }
     void markTrackedWorldChanged(RuntimeMap runtime) { worldRevisions.merge(runtime.runtimeId(), 1L, Long::sum); }
     public void released(RuntimeMap runtime) {

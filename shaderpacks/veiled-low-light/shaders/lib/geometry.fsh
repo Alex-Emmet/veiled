@@ -29,6 +29,14 @@ in vec3 blockCenterOffset;
 #if defined(TERRAIN) || defined(VEILED_ITEM_SURFACE) || defined(VEILED_LPV_ACTIVE)
 #include "/lib/lpv/material.glsl"
 #endif
+#if defined(VEILED_REFLECTIONS_ACTIVE) && defined(LIT) && defined(TEXTURED) && defined(HAS_SURFACE_NORMAL) && !defined(VEILED_SURFACE_DEBUG)
+#if defined(TERRAIN) || defined(VEILED_ITEM_SURFACE)
+#define VEILED_REFLECTION_RECEIVER
+#endif
+#endif
+#if defined(VEILED_ACTOR_AMBIENT_OCCLUSION_ACTIVE) && defined(ENTITY) && !defined(VEILED_FORWARD_ALPHA) && !defined(VEILED_FORWARD_ADDITIVE)
+#define VEILED_ACTOR_AMBIENT_RECEIVER
+#endif
 #ifdef LIT
 #if defined(HAS_SURFACE_NORMAL) && defined(VEILED_ACTOR_SHADOWS_ACTIVE) && !defined(VEILED_SURFACE_DEBUG)
 #define VEILED_ACTOR_BLOCKERS
@@ -44,7 +52,7 @@ uniform float viewHeight;
 #endif
 #if defined(VEILED_TAA_ACTIVE) && defined(VEILED_HAND)
 #include "/lib/temporal/hand.glsl"
-uniform bool veiledBareHand;
+uniform bool veiledHandGuidance;
 #endif
 #if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(ENTITY) && !defined(VEILED_FORWARD_ALPHA) && !defined(VEILED_FORWARD_ADDITIVE)
 #include "/lib/temporal/actor.glsl"
@@ -55,11 +63,15 @@ in vec3 actorPreviousNormal;
 #endif
 #include "/lib/pipeline/geometry_outputs.glsl"
 
-#if defined(VEILED_REFLECTIONS_ACTIVE) && defined(LIT) && defined(TEXTURED) && defined(HAS_SURFACE_NORMAL) && !defined(VEILED_SURFACE_DEBUG)
-#if defined(TERRAIN) || defined(VEILED_ITEM_SURFACE)
-#define VEILED_REFLECTION_RECEIVER
+#ifdef VEILED_REFLECTION_RECEIVER
 #include "/lib/reflection/trace.glsl"
+#if defined(VEILED_WATER_REFRACTION_ACTIVE) && defined(VEILED_WATER_GEOMETRY)
+#define VEILED_SAMPLE_WATER_REFRACTION
+#include "/lib/optics/water_refraction.glsl"
 #endif
+#endif
+#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+uniform bool veiledReflectionTargetsReady;
 #endif
 
 in vec4 vertexColor;
@@ -112,7 +124,10 @@ void main() {
 #endif
 #ifdef VEILED_REFLECTION_RECEIVER
     vec2 atlasExtent = vec2(textureSize(gtexture, 0));
-    float reflectionFootprint = max(length(dFdx(uv) * atlasExtent), length(dFdy(uv) * atlasExtent));
+    vec2 uvDx = dFdx(uv);
+    vec2 uvDy = dFdy(uv);
+    float reflectionFootprint = max(length(uvDx * atlasExtent), length(uvDy * atlasExtent));
+    float materialLod = log2(max(reflectionFootprint, 1.0));
 #endif
 #ifdef HAS_SURFACE_NORMAL
     vec3 playerPosition = playerPointFromView(viewPosition);
@@ -163,10 +178,17 @@ void main() {
     vec3 albedo = toLinear(surface.rgb);
     vec3 radiance = albedo;
     vec3 contactDirect = vec3(0.0);
+#ifdef VEILED_ACTOR_AMBIENT_RECEIVER
+    vec3 contactAmbient = vec3(0.0);
+#endif
     bool reflectiveReceiver = false;
     vec4 reflectionHistory = vec4(0.0);
     uint reflectionStatus = VEILED_TRACE_CLEAR_SEGMENT;
     bool reflectionTerminal = false;
+    bool reconstructReflection = false;
+    vec4 rawReflection = vec4(0.0);
+    vec4 reflectionGuide = vec4(0.0);
+    vec4 reflectionPath = vec4(0.0);
 
 
 #ifdef SKY
@@ -200,7 +222,42 @@ void main() {
     float skyAccess = lightLevels.y * lightLevels.y;
     vec4 volume;
     vec3 localDiffuse = veiledSurfaceBlockLight(lightLevels, playerPosition, normalWorld, volume);
+    vec3 localIndirect = vec3(0.0);
 #if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    VeiledPhysicalMaterial physical = veiledPhysicalMaterial(0);
+    vec3 shadingNormal = normalWorld;
+    vec3 incident = vec3(0.0);
+#ifdef VEILED_REFLECTION_RECEIVER
+#ifdef VEILED_ITEM_SURFACE
+    bool hasReflectionMaterial = surfaceMaterial != 0
+        && (veiledReflectionSprites(surfaceMaterial).y == 0 || veiledReflectionBlockAtlas != 0);
+#else
+    const bool hasReflectionMaterial = true;
+#endif
+    if (hasReflectionMaterial && hasNormal && isEyeInWater <= 1) {
+        shadingNormal = normalize(suppliedWorldNormal);
+        if (dot(shadingNormal, normalWorld) <= 0.0) shadingNormal = normalWorld;
+        incident = worldDirectionFromView(viewPosition);
+        if (dot(incident, normalWorld) < 0.0) {
+            physical = veiledPhysicalMaterial(surfaceMaterial);
+            if (physical.lookup == veiledMappedMaterialLookup) {
+                vec2 mappedNormal;
+                if (veiledApplyMaterialMap(physical, veiledSurfaceAtlasControls(surfaceMaterial, uv, materialLod),
+                        mappedNormal)) {
+                    vec3 perturbed = veiledMappedNormal(shadingNormal, positionDx, positionDy, uvDx, uvDy, mappedNormal);
+                    if (dot(perturbed, normalWorld) > 0.0 && dot(perturbed, incident) < 0.0) shadingNormal = perturbed;
+                }
+            }
+        }
+    }
+#endif
+    vec3 localSpecular = vec3(0.0);
+    float lanternReplacementWeight = 0.0;
+    if (hasNormal) {
+        DirectLightReceiver receiver = DirectLightReceiver(normalWorld, shadingNormal, -incident, physical);
+        localDiffuse = resolveSecondaryBlockLight(playerPosition + normalWorld * lightReceiverOffset, receiver,
+            localDiffuse, localSpecular, lanternReplacementWeight, localIndirect);
+    }
 #if VEILED_RENDER_DEBUG == 23
     vec3 directDebug = veiledDirectDebugIrradiance;
 #elif VEILED_RENDER_DEBUG == 24
@@ -209,9 +266,15 @@ void main() {
     uint directDebugFlags = veiledDirectReceiverFlags;
 #endif
 #endif
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    uint analyticHands = lanternReplacementWeight > 0.0 ? veiledAnalyticLanternHands() : 0u;
+    vec3 heldDirect = heldIrradiance(viewPosition, lanternReplacementWeight, analyticHands);
+#else
     vec3 heldDirect = heldIrradiance(viewPosition);
+#endif
     vec3 sky = skyIrradiance();
     vec3 skyLight = sky * materialAo;
+    vec3 skyDirect = vec3(0.0);
     vec3 visibility = vec3(1.0);
     vec3 celestialIrradiance = vec3(0.0);
     bool gradientValid = true;
@@ -254,23 +317,23 @@ void main() {
 #endif
         }
 
-        skyLight += secondary + primary * visibility;
+        skyDirect = secondary + primary * visibility;
         celestialIrradiance = skyAccess * primary * visibility;
         contactDirect = albedo * celestialIrradiance;
     }
 #endif
 
-    radiance *= veiledSurfaceIrradianceOverPi(lightLevels, materialAo, skyLight, localDiffuse) + heldDirect;
+    radiance *= veiledSurfaceIrradianceOverPi(lightLevels, materialAo, skyLight + skyDirect, localDiffuse) + heldDirect;
+#ifdef VEILED_ACTOR_AMBIENT_RECEIVER
+    contactAmbient = albedo * veiledSurfaceIrradianceOverPi(lightLevels, materialAo, skyLight, localIndirect);
+#endif
 #if VEILED_RENDER_DEBUG == 30
     vec3 reflectedRadiance = vec3(0.0);
 #endif
-#ifdef VEILED_REFLECTION_RECEIVER
-#ifdef VEILED_ITEM_SURFACE
-    bool hasReflectionMaterial = surfaceMaterial != 0
-        && (veiledReflectionSprites(surfaceMaterial).y == 0 || veiledReflectionBlockAtlas != 0);
-#else
-    const bool hasReflectionMaterial = true;
+#if VEILED_RENDER_DEBUG == 31 && defined(VEILED_SAMPLE_WATER_REFRACTION)
+    uint transmissionStatus = waterTransmissionInactive;
 #endif
+#ifdef VEILED_REFLECTION_RECEIVER
     if (hasReflectionMaterial && hasNormal && isEyeInWater <= 1) {
 #ifdef COLOR_ONLY
         const bool transparent = true;
@@ -278,16 +341,42 @@ void main() {
         const bool transparent = false;
 #endif
         vec3 retainedDiffuse;
-        vec3 shadingNormal = normalize(suppliedWorldNormal);
-        if (dot(shadingNormal, normalWorld) <= 0.0) shadingNormal = normalWorld;
+        float reflectionRoughness;
+#if defined(VEILED_REFLECTION_DENOISE_ACTIVE) && defined(OPAQUE_CONTACT_RECEIVER) && VEILED_RENDER_DEBUG == 0
+        reconstructReflection = veiledReflectionTargetsReady && taaActiveView() && isEyeInWater == 0;
+#endif
 #if VEILED_RENDER_DEBUG == 30
         vec3 unreflectedRadiance = radiance;
 #endif
-        reflectiveReceiver = veiledBlendReflection(surfaceMaterial, uv, log2(max(reflectionFootprint, 1.0)),
-            playerPosition, normalWorld, shadingNormal, worldDirectionFromView(viewPosition), transparent,
-            vec3(visibility), skyAccess, radiance, surface.a,
-            reflectionHistory, retainedDiffuse, reflectionStatus, reflectionTerminal);
+        vec4 transmission = vec4(0.0);
+#ifdef VEILED_SAMPLE_WATER_REFRACTION
+        if (veiledForwardPass != 0 && veiledWaterInterface(surfaceMaterial)) {
+            WaterTransmission water = veiledWaterTransmission(
+                viewPosition, playerPosition, normalWorld, shadingNormal, incident, surfaceMaterial);
+            transmission = vec4(water.radiance, float(water.status == waterTransmissionHit));
+#if VEILED_RENDER_DEBUG == 31
+            transmissionStatus = water.status;
+#endif
+        }
+#endif
+        reflectiveReceiver = veiledBlendReflection(surfaceMaterial, physical, uv, log2(max(reflectionFootprint, 1.0)),
+            playerPosition, normalWorld, shadingNormal, incident, transparent, reconstructReflection,
+            vec3(visibility), skyAccess, localSpecular, transmission, lanternReplacementWeight, radiance, surface.a,
+            reflectionHistory, rawReflection, reflectionRoughness, retainedDiffuse, reflectionStatus, reflectionTerminal);
+#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+        if (reconstructReflection && rawReflection.a > 0.0) {
+            bool mirror = reflectionHistory.w > 0.0;
+            float firstHitDistance = any(notEqual(reflectionHistory.xyz, vec3(0.0)))
+                ? length(reflectionHistory.xyz - playerPosition) : 0.0;
+            reflectionGuide = vec4(float(surfaceMaterial), reflectionRoughness,
+                mirror ? dot(normalWorld, playerPosition) : firstHitDistance, mirror ? 2.0 : 1.0);
+            reflectionPath = reflectionHistory;
+        }
+#endif
         contactDirect *= retainedDiffuse;
+#ifdef VEILED_ACTOR_AMBIENT_RECEIVER
+        contactAmbient *= retainedDiffuse;
+#endif
 #if VEILED_RENDER_DEBUG == 30
         if (reflectiveReceiver) reflectedRadiance = max(radiance - unreflectedRadiance * retainedDiffuse, vec3(0.0));
 #endif
@@ -363,15 +452,22 @@ void main() {
 #if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
     if (publishedDirectSceneMatches(frameCounter)) {
         uint flags = readDirectStatus(directFlags);
-        if (currentSecondarySolveIsComplete()) radiance = vec3(0.12, 0.8, 0.2);
+        if (flags == 0u) radiance = vec3(0.12, 0.8, 0.2);
+        else if (readDirectStatus(directIntervalPublished) != 0u) radiance = vec3(0.8, 0.55, 0.1);
         else if ((flags & directPrecisionLimited) != 0u) radiance = vec3(1.0, 0.0, 0.6);
         else if ((flags & directUnconverged) != 0u) radiance = vec3(1.0, 0.4, 0.0);
-        else if (flags == 0u) radiance = vec3(0.1, 0.6, 1.0);
         else radiance = vec3(1.0, 0.0, 0.0);
     }
 #endif
 #elif VEILED_RENDER_DEBUG == 30
     radiance = reflectedRadiance;
+#elif VEILED_RENDER_DEBUG == 31
+    radiance = vec3(0.0);
+#ifdef VEILED_SAMPLE_WATER_REFRACTION
+    if (transmissionStatus == waterTransmissionHit) radiance = vec3(0.12, 0.8, 0.2);
+    else if (transmissionStatus == waterTransmissionUnknown) radiance = vec3(1.0, 0.0, 0.6);
+    else if (transmissionStatus == waterTransmissionNoScreenHit) radiance = vec3(0.1, 0.5, 1.0);
+#endif
 #elif VEILED_RENDER_DEBUG == 6 && defined(VEILED_LPV_ACTIVE)
     ivec3 cell = ivec3(floor(lpvPosition(playerPosition)));
     radiance = vec3(0.0);
@@ -390,7 +486,7 @@ void main() {
 #if defined(VEILED_HAND) && defined(METADATA_OUTPUT)
     metadata = vec4(viewPosition, -1.0);
 #ifdef VEILED_TAA_ACTIVE
-    if (veiledBareHand && hasNormal && surface.a >= 1.0) {
+    if (veiledHandGuidance && hasNormal && surface.a >= 1.0) {
         metadata.w = encodeHandNormal(normalize(viewNormal));
         reactive = 0.0;
     }
@@ -402,7 +498,7 @@ void main() {
 #if defined(VEILED_SURFACE_GUIDE) && defined(OPAQUE_CONTACT_RECEIVER) && defined(HAS_SURFACE_NORMAL)
     if (hasNormal) {
         metadata = vec4(encodeOctNormal(normalWorld), gl_FragCoord.z, 1.0);
-        direct = vec4(contactDirect, 1.0);
+        direct = vec4(contactDirect, celestialContactContribution);
         reactive = 0.0;
     }
 #endif
@@ -416,7 +512,13 @@ void main() {
         }
     }
 #endif
-    if (reflectiveReceiver) {
+#ifdef VEILED_ACTOR_AMBIENT_RECEIVER
+    if (hasNormal && surface.a >= 1.0 && receivesCelestialEntityLight(entityId)) {
+        metadata.xyz = vec3(encodeOctNormal(normalWorld), gl_FragCoord.z);
+        direct = vec4(contactAmbient, actorAmbientContribution);
+    }
+#endif
+    if (reflectiveReceiver && !reconstructReflection) {
 #if defined(VEILED_TEMPORAL_MOTION_ACTIVE) && defined(VEILED_REFLECTION_RECEIVER)
         if (metadata.w == staticSurfacePolicy && reflectionHistory.w != 0.0) {
             metadata.w = reflectionHistory.w;
@@ -439,5 +541,6 @@ void main() {
 #endif
     }
 #endif
-    writeGeometryOutputs(vec4(radiance, surface.a), direct, metadata, reactive, motion);
+    writeGeometryOutputs(vec4(radiance, surface.a), direct, metadata, reactive, motion,
+        rawReflection, reflectionGuide, reflectionPath);
 }

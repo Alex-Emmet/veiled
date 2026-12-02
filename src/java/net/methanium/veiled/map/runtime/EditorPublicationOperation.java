@@ -15,11 +15,11 @@ import net.methanium.veiled.map.persistence.MapRepository.PersistedDefinition;
 import net.methanium.veiled.map.persistence.MapSaveRequest;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 import net.methanium.veiled.map.publication.PublicationOutcome;
+import net.methanium.veiled.map.validation.ValidationReport;
 
 final class EditorPublicationOperation {
     final MapSaveRequest request;
     final RuntimeMap runtime;
-    final long cartographyRevision;
     final Revision draftSource;
     final MapDraftState savedState;
     final UUID operation;
@@ -27,6 +27,7 @@ final class EditorPublicationOperation {
     final PreparationTrace trace;
     final IoCancellation cancellation = new IoCancellation();
 
+    CompletableFuture<ValidationReport> terrainValidation;
     CompletableFuture<MapCompilationResult> compilation;
     CompletableFuture<Void> result;
     ImmutableMapPublication immutablePublication;
@@ -40,11 +41,10 @@ final class EditorPublicationOperation {
     long completedUnits;
     MatchPreparationStage lastPreparationStage;
 
-    EditorPublicationOperation(MapSaveRequest request, RuntimeMap runtime, long cartographyRevision, Revision draftSource,
+    EditorPublicationOperation(MapSaveRequest request, RuntimeMap runtime, Revision draftSource,
             MapDraftState savedState, UUID operation, String initiatorName) {
         this.request = request;
         this.runtime = runtime;
-        this.cartographyRevision = cartographyRevision;
         this.draftSource = draftSource;
         this.savedState = savedState;
         this.operation = operation;
@@ -63,8 +63,10 @@ final class EditorPublicationOperation {
 
     boolean matchesDocument(MapEditorWorkspace workspace) {
         var document = workspace.document();
-        return request.workspaceId().equals(workspace.id()) && workspace.runtime() == runtime
-            && document.draftRevision() == request.documentRevision() && document.cartographyRevision() == cartographyRevision
+        var capture = request.capture();
+        return capture.workspaceId().equals(workspace.id()) && workspace.runtime() == runtime
+            && capture.runtimeId().equals(runtime.runtimeId()) && document.draftRevision() == capture.documentRevision()
+            && document.pathSourceRevision() == capture.pathSourceRevision() && document.cartographyRevision() == capture.cartographyRevision()
             && document.draft().cartography() == request.definition().cartography();
     }
 }

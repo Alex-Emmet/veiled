@@ -38,6 +38,28 @@ class RendererOptionPolicyTest {
     }
 
     @Test
+    void reconstructionRequiresEffectiveReflectionAndTaaAndKeepsUnfilteredReflectionOnOutputFailure() {
+        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
+            "VEILED_REFLECTIONS", true, "VEILED_TAA", true, "VEILED_REFLECTION_DENOISE", true);
+        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true, null).effective());
+
+        var noOutputs = RendererOptionPolicy.resolve(requested, null, null, true, null,
+            null, null, null, "insufficient simultaneous outputs", null, null);
+        assertEquals(Map.of("VEILED_REFLECTION_DENOISE", "insufficient simultaneous outputs"), noOutputs.disabled());
+        assertTrue(noOutputs.effective().get("VEILED_REFLECTIONS"));
+        assertTrue(noOutputs.effective().get("VEILED_TAA"));
+
+        var noTaa = RendererOptionPolicy.resolve(requested, null, null, false, null);
+        assertFalse(noTaa.effective().get("VEILED_REFLECTION_DENOISE"));
+        assertTrue(noTaa.effective().get("VEILED_REFLECTIONS"));
+
+        var noReflections = RendererOptionPolicy.resolve(requested, null, null, true, null,
+            null, "reflection depth is zero", null);
+        assertFalse(noReflections.effective().get("VEILED_REFLECTION_DENOISE"));
+        assertTrue(noReflections.effective().get("VEILED_TAA"));
+    }
+
+    @Test
     void imageAndBlendingFallbacksKeepTheOtherFeature() {
         var requested = Map.of("VEILED_LPV", true, "VEILED_TAA", true);
         var noImages = RendererOptionPolicy.resolve(requested, null, "no images", true);
@@ -54,6 +76,22 @@ class RendererOptionPolicyTest {
         assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true).effective());
         assertFalse(RendererOptionPolicy.resolve(requested, null, null, false)
             .effective().get("VEILED_LAYERED_ATMOSPHERE"));
+    }
+
+    @Test
+    void primaryWaterRefractionFallsBackWhenEitherProducerIsUnavailable() {
+        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
+            "VEILED_REFLECTIONS", true, "VEILED_LAYERED_ATMOSPHERE", true, "VEILED_WATER_REFRACTION", true);
+        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true, null).effective());
+
+        var noSnapshot = RendererOptionPolicy.resolve(requested, null, null, true, null,
+            null, null, null, null, null, "insufficient fragment samplers");
+        assertEquals(Map.of("VEILED_WATER_REFRACTION", "insufficient fragment samplers"), noSnapshot.disabled());
+        assertTrue(noSnapshot.effective().get("VEILED_REFLECTIONS"));
+
+        var noLayeredAtmosphere = RendererOptionPolicy.resolve(requested, null, null, false, null);
+        assertFalse(noLayeredAtmosphere.effective().get("VEILED_WATER_REFRACTION"));
+        assertTrue(noLayeredAtmosphere.effective().get("VEILED_REFLECTIONS"));
     }
 
     @Test

@@ -1,6 +1,9 @@
 package net.methanium.veiled.server.connection;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.network.Connection;
 import net.methanium.veiled.mixin.persistence.PlayerListDataAccess;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,6 +16,16 @@ public interface MinecraftPlayerDataSave {
     }
 
     PlayerPersistenceCoordinator veiled$persistence();
+
+    boolean veiled$reserve(Connection connection, UUID playerId, int supportedPlayers);
+    boolean veiled$claimCapture(Connection connection);
+    void veiled$cancelUnplaced(Connection connection);
+    void veiled$placed(Connection connection);
+    void veiled$removing(ServerPlayer player);
+    void veiled$removed(ServerPlayer player);
+    boolean veiled$advanceFinalCaptures();
+    void veiled$captureShutdownPlayers(List<ServerPlayer> players);
+    void veiled$sealFinalCaptures();
 
     long veiled$connectionGeneration(ServerPlayer player);
 

@@ -51,6 +51,7 @@ import net.methanium.veiled.game.session.error.GameRuleException;
 class DeferredChoiceServiceTest {
     @Test void causalDependenciesWaitWithoutBlockingIndependentWork() {
         var session = session("klutz", "klutz", "imp", "chef", "soldier");
+        SessionTestAccess.beginFreeDay(session, 0);
         var owner = session.players().getFirst();
         var capability = ability(owner, "klutz_choice");
         var first = session.choices().acquire(owner.id(), capability, new GameEvent.GameStarted(),
@@ -73,6 +74,7 @@ class DeferredChoiceServiceTest {
 
     @Test void simultaneousChoicesCommitOneLethalBatch() {
         var session = session("moonchild", "moonchild", "imp", "chef", "soldier", "slayer");
+        SessionTestAccess.beginFreeDay(session, 0);
         var group = UUID.randomUUID();
         var first = session.choices().acquire(session.players().get(0).id(), ability(session.players().get(0), "moonchild_choice"),
             new GameEvent.GameStarted(), TargetSpec.publicPlayer(true, false), RolePolicy.RETAIN_ACQUIRED, Checkpoint.CASCADE,

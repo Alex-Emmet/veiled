@@ -13,6 +13,6 @@ public abstract class EditorBlockEntityMixin {
     @Inject(method = "setChanged()V", at = @At("RETURN"))
     private void veiled$trackPersistentData(CallbackInfo ci) {
         var entity = (BlockEntity) (Object) this;
-        if (entity.getLevel() instanceof ServerLevel level) EditorWorldMutationTracker.changed(level, entity.getBlockPos());
+        if (entity.getLevel() instanceof ServerLevel level) EditorWorldMutationTracker.contentChanged(level);
     }
 }

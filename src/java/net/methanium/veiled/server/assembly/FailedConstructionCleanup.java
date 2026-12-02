@@ -5,7 +5,6 @@ import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.BooleanSupplier;
 import net.minecraft.server.MinecraftServer;
 
 /** Retains failed construction resources until their dependent work has stopped. */
@@ -22,22 +21,25 @@ public final class FailedConstructionCleanup {
         return storage == null ? CompletableFuture.completedFuture(null) : storage;
     }
 
-    static synchronized void adopt(MinecraftServer server, Deque<BooleanSupplier> owners, Throwable failure) {
+    static synchronized void adopt(MinecraftServer server, Deque<AssemblyRollback.Cleanup> owners, Throwable failure) {
         if (!owners.isEmpty()) PENDING.computeIfAbsent(server, ignored -> new ArrayDeque<>())
             .addLast(new Chain(new ArrayDeque<>(owners), failure));
     }
 
-    public static void drain(MinecraftServer server) {
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-        server.managedBlock(() -> {
+    public static void drain(MinecraftServer server, net.methanium.veiled.server.lifecycle.ShutdownDeadline deadline) {
+        if (!deadline.await(server, () -> {
             advance(server);
-            return !PENDING.containsKey(server) || System.nanoTime() >= deadline;
-        });
-        if (PENDING.containsKey(server)) net.methanium.veiled.Veiled.LOGGER.error(
-            "Failed construction cleanup remains owned after the server shutdown drain");
+            return settled(server);
+        })) net.methanium.veiled.Veiled.LOGGER.error(
+            "Failed construction cleanup remains owned after the server shutdown deadline: {}", blockers(server));
     }
 
-    public static boolean settled(MinecraftServer server) {
+    private static synchronized java.util.List<String> blockers(MinecraftServer server) {
+        var chains = PENDING.get(server);
+        return chains == null ? java.util.List.of() : chains.stream().map(chain -> chain.owners.peek().resource()).toList();
+    }
+
+    public static synchronized boolean settled(MinecraftServer server) {
         return !PENDING.containsKey(server);
     }
 
@@ -49,7 +51,7 @@ public final class FailedConstructionCleanup {
             var chain = iterator.next();
             while (!chain.owners.isEmpty()) {
                 try {
-                    if (!chain.owners.peek().getAsBoolean()) break;
+                    if (!chain.owners.peek().advance(server)) break;
                     chain.owners.pop();
                 } catch (RuntimeException | Error failure) {
                     if (failure != chain.failure && java.util.Arrays.stream(chain.failure.getSuppressed()).noneMatch(previous ->
@@ -63,5 +65,5 @@ public final class FailedConstructionCleanup {
         if (chains.isEmpty()) PENDING.remove(server);
     }
 
-    private record Chain(Deque<BooleanSupplier> owners, Throwable failure) {}
+    private record Chain(Deque<AssemblyRollback.Cleanup> owners, Throwable failure) {}
 }

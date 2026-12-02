@@ -14,6 +14,22 @@ import static org.junit.jupiter.api.Assertions.*;
 class AsyncJournalSinkTest {
     private static final AsyncJournalSink.Policy POLICY = new AsyncJournalSink.Policy(4, 1024, 1024, 1000);
 
+    @Test void closeFailureRetainsTheResourceAfterOutputAndWorkerSettlement() throws Exception {
+        var closeFailure = new IOException("close failed");
+        var output = new ByteArrayOutputStream() {
+            @Override public void close() throws IOException { throw closeFailure; }
+        };
+        var sink = new AsyncJournalSink<List<String>>(() -> output, POLICY, List::forEach);
+        sink.append(List.of("saved"), 32);
+        var drain = sink.finish();
+
+        drain.completion().get(2, TimeUnit.SECONDS);
+        drain.workerFinished().get(2, TimeUnit.SECONDS);
+        assertEquals("saved\n", output.toString(StandardCharsets.UTF_8));
+        assertSame(closeFailure, sink.resourceFailure());
+        assertFalse(drain.resourcesReleased().isDone());
+    }
+
     @Test void eachCheckpointFlushesItsPrefixBeforeLaterBatchesFinish() throws Exception {
         var blocked = new CountDownLatch(1);
         var release = new CountDownLatch(1);

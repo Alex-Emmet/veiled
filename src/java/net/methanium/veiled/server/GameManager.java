@@ -354,6 +354,11 @@ public final class GameManager {
     public PlayerVisibilityService visibility() { return visibility; }
     public boolean isActiveMatchLevel(net.minecraft.world.level.Level level) { return matchAccess.activeLevel(level); }
 
+    public boolean isPreparingMatchLevel(net.minecraft.world.level.Level level) {
+        var pending = matchRuntime.pending();
+        return pending != null && pending.runtime() != null && pending.runtime().level() == level;
+    }
+
     public HandStateService hands() { return hands; }
     public net.methanium.veiled.server.item.physical.MatchThrowService itemThrows() { return itemThrows; }
     public VoicePolicyService voice() { return voice; }
@@ -419,7 +424,7 @@ public final class GameManager {
 
 
     private ServerShutdown shutdownOwner;
-    private ShutdownDeadline shutdownDeadline;
+    private ServerShutdown.Report lastShutdownReport;
     private ServerShutdownCompletion shutdownCompletion;
     private CompletableFuture<Void> configurationDrain;
     private DetachedStorageDrain detachedLobby;
@@ -427,41 +432,38 @@ public final class GameManager {
     private DetachedStorageDrain detachedRecaps;
     private DetachedStorageDrain detachedPathSource;
 
-    boolean shutdownSettled() {
-        return shutdownCompletion != null && shutdownCompletion.isSettled();
-    }
+    long shutdownBudgetMillis() { return worldHost.shutdownBudgetMillis(); }
 
     public void shutdown() {
-        advanceShutdown(null);
+        advanceShutdown(false, ServerRuntime.stopOperation(server).deadline());
     }
 
-    ServerShutdownCompletion finishShutdown(CompletableFuture<Void> playerData) {
+    ServerShutdownCompletion finishShutdown(CompletableFuture<Void> playerData, ShutdownDeadline deadline) {
         if (shutdownCompletion == null) {
-            var dependencies = CompletableFuture.allOf(advanceShutdown(playerData), playerData);
+            var owners = advanceShutdown(true, deadline);
+            if (owners == null) return null;
+            var dependencies = CompletableFuture.allOf(owners, playerData);
             shutdownCompletion = new ServerShutdownCompletion(PrimaryLobbyBootstrap.releaseAfter(server, dependencies));
         }
         return shutdownCompletion;
     }
 
-    private CompletableFuture<Void> advanceShutdown(CompletableFuture<Void> playerData) {
+    private CompletableFuture<Void> advanceShutdown(boolean finalPass, ShutdownDeadline deadline) {
         if (!server.isSameThread()) throw new IllegalStateException("Shutdown requires the server thread");
-        boolean finalPass = playerData != null;
         if (shutdownOwner == null) {
             stopping.set(true);
-            shutdownDeadline = ShutdownDeadline.after(java.time.Duration.ofMillis(worldHost.shutdownBudgetMillis()), System::nanoTime);
             shutdownOwner = new ServerShutdown();
         }
-        var deadline = shutdownDeadline;
         var cleanup = shutdownOwner;
         var bootstrap = PrimaryLobbyBootstrap.find(server);
         var atmosphereDrain = atmosphere.close();
 
-        var approvalsAdmission = cleanup.run("approved-player admission", () -> detachedApprovals =
+        cleanup.run("approved-player admission", () -> detachedApprovals =
             new DetachedStorageDrain("approved-player storage", HostedAdmissions.beginStorageShutdown(server)));
         cleanup.run("LAN listing", lanListing::clear);
         cleanup.run("participant network", participantNetwork::clear);
         cleanup.run("roster allocator", rosterAllocator::close);
-        var sceneAdmission = cleanup.run("scene admission", scenes::stopTransfers);
+        cleanup.run("scene admission", scenes::stopTransfers);
         var tutorialAdmission = cleanup.run("tutorial admission", tutorials::beginShutdown);
         var rosterAdmission = cleanup.run("roster admission", connections.rosterShutdown()::begin);
         var lobbyAdmission = cleanup.run("public lobby admission", publicLobby::beginShutdown);
@@ -481,12 +483,15 @@ public final class GameManager {
             return DrainOutcome.settled("recaps");
         }, match);
         var evacuation = cleanup.run("runtime evacuation", scenes::evacuateRuntimes);
-        var mapAdmission = cleanup.run("map storage admission", mapStorage::beginShutdown);
+        var mapAdmission = cleanup.drain("map storage admission", () -> {
+            mapStorage.beginShutdown();
+            return DrainOutcome.settled("map storage admission");
+        }, match);
         var configurationAdmission = cleanup.run("waiting configuration admission",
             () -> configurationDrain = configuration.beginStorageShutdown());
 
-        var tutorial = cleanup.drain("tutorial storage", () -> tutorials.drain(deadline), tutorialAdmission);
-        var roster = cleanup.drain("roster storage", () -> connections.rosterShutdown().finish(deadline), rosterAdmission);
+        cleanup.drain("tutorial storage", () -> tutorials.drain(deadline), tutorialAdmission);
+        cleanup.drain("roster storage", () -> connections.rosterShutdown().finish(deadline), rosterAdmission);
         var lobby = cleanup.drain("public lobby", () -> {
             var outcome = publicLobby.finishShutdown(deadline);
             if (!outcome.isSettled() && (finalPass || deadline.expired())) {
@@ -504,17 +509,9 @@ public final class GameManager {
                 return DrainOutcome.retained("map storage", "Map workers still own storage");
             }
             mapDrain.join();
-            if (detachedMatch != null && !detachedMatch.settled().isDone()) {
-                detachedPathSource = new DetachedStorageDrain("source repository", detachedMatch.settled()
-                    .handle((ignored, failure) -> null).thenCompose(ignored -> this.maps.closePathSource()));
-                return DrainOutcome.settled("map storage owner thread");
-            }
-            var sourceDrain = this.maps.closePathSource();
-            if (!deadline.await(server, sourceDrain::isDone)) {
-                return DrainOutcome.retained("map storage", "Source repository still owns storage");
-            }
-            sourceDrain.join();
-            return DrainOutcome.settled("map storage");
+            var matchReads = detachedMatch == null ? CompletableFuture.<Void>completedFuture(null) : detachedMatch.settled();
+            detachedPathSource = new DetachedStorageDrain("source repository", matchReads.thenCompose(ignored -> this.maps.closePathSource()));
+            return DrainOutcome.settled("map storage owner thread");
         }, lobby, match, evacuation, mapAdmission);
         var worldAdmission = cleanup.drain("world host admission", () -> {
             worldHost.beginShutdown();
@@ -522,7 +519,7 @@ public final class GameManager {
         }, maps);
         var hosted = cleanup.drain("hosted map storage", () -> hostedMaps == null
             ? DrainOutcome.settled("hosted map storage") : hostedMaps.finishShutdown(deadline), hostedAdmission);
-        var waiting = cleanup.drain("waiting configuration storage", () -> {
+        cleanup.drain("waiting configuration storage", () -> {
             if (!deadline.await(server, configurationDrain::isDone)) {
                 return DrainOutcome.retained("waiting configuration storage", "Waiting configuration writes still own storage");
             }
@@ -530,14 +527,7 @@ public final class GameManager {
             configuration.finishStorageShutdown();
             return DrainOutcome.settled("waiting configuration storage");
         }, configurationAdmission);
-        var worlds = cleanup.drain("world host", () -> worldHost.finishShutdown(deadline), worldAdmission, lobby, match, evacuation, maps, hosted);
-        if (finalPass && playerData.isDone() && !playerData.isCompletedExceptionally()
-                && bootstrap != null && detachedLobby == null
-                && (detachedMatch == null || detachedMatch.current().isSettled())) {
-            var prerequisites = cleanup.drain("primary save dependencies", () -> DrainOutcome.settled("primary save dependencies"),
-                tutorial, roster, lobby, maps, waiting, worlds, sceneAdmission);
-            cleanup.drain("primary lobby installer", () -> bootstrap.finishShutdown(server, deadline, prerequisites));
-        }
+        cleanup.drain("world host", () -> worldHost.finishShutdown(deadline), worldAdmission, lobby, match, evacuation, maps, hosted);
 
         cleanup.run("locator policy", locatorPolicy::restore);
         cleanup.run("voice policy", voice::shutdown);
@@ -548,20 +538,13 @@ public final class GameManager {
             var approvalDrain = detachedApprovals.settled();
             deadline.await(server, approvalDrain::isDone);
         }
-        var retained = List.of(tutorial, roster, lobby, maps, hosted, waiting, worlds, sceneAdmission, approvalsAdmission).stream()
-            .filter(outcome -> !outcome.isSettled()).toList();
-        var report = cleanup.report();
-        var detached = new java.util.ArrayList<DrainOutcome>();
-        if (detachedLobby != null) detached.add(detachedLobby.current());
-        if (detachedMatch != null) detached.add(detachedMatch.current());
-        if (detachedApprovals != null) detached.add(detachedApprovals.current());
-        if (detachedRecaps != null) detached.add(detachedRecaps.current());
-        if (detachedPathSource != null) detached.add(detachedPathSource.current());
-        if (report.isSettled() && detached.stream().allMatch(DrainOutcome::isSettled))
-            Veiled.LOGGER.info("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
-        else Veiled.LOGGER.warn("Veiled server shutdown outcomes: {} {}", report.outcomes(), detached);
-        if (!retained.isEmpty()) return CompletableFuture.failedFuture(
-            new IllegalStateException("Server shutdown still requires its owner thread: " + retained));
+        var reportOfCleanup = cleanup.report();
+        if (!reportOfCleanup.equals(lastShutdownReport)) {
+            lastShutdownReport = reportOfCleanup;
+            if (reportOfCleanup.isSettled()) Veiled.LOGGER.info("Veiled server shutdown outcomes: {}", reportOfCleanup.outcomes());
+            else Veiled.LOGGER.warn("Veiled server shutdown outcomes: {}", reportOfCleanup.outcomes());
+        }
+        if (!reportOfCleanup.isSettled()) return null;
         if (finalPass && matchRuntime.active() != null) {
             matchRuntime.active().audioDevices().close();
             if (matchRuntime.active().portalStates() != null) matchRuntime.active().portalStates().release();

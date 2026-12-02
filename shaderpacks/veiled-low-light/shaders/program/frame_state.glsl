@@ -12,8 +12,6 @@ layout(location = 0) out vec4 eye;
 
 uniform sampler2D colortex0;
 uniform sampler2D colortex4;
-uniform vec2 veiledRenderEpoch;
-uniform bool veiledInteractiveView;
 uniform float frameTime;
 uniform int frameCounter;
 

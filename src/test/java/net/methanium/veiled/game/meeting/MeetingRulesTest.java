@@ -39,6 +39,12 @@ class MeetingRulesTest {
 
     @BeforeEach
     void setup() {
+        createSession();
+        SessionTestAccess.beginMeeting(session, 100);
+        session.beginMeetingDiscussion();
+    }
+
+    private void createSession() {
         GameSession base = TestSessionFactory.createConfiguredRoles("chef", "imp", "chef", "chef", "chef", "chef", "chef");
         var builder = GameConfigBuilder.from(GameConfigs.standard());
         builder.meetingTicks = 1_000;
@@ -50,8 +56,6 @@ class MeetingRulesTest {
         session = new GameSession(base.matchId(), host, builder.build(), base.rosterConfiguration(),
             base.map(), players, base.roster(), 0, hands, new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries());
         for (int index = 0; index < session.players().size(); index++) player(index).setSeatIndex(index);
-        SessionTestAccess.beginMeeting(session, 100);
-        session.beginMeetingDiscussion();
     }
 
     @Test
@@ -211,7 +215,7 @@ class MeetingRulesTest {
 
     @Test
     void matchShutdownDuringDefenceClearsTheSpeaker() {
-        host.tick = session.currentTick();
+        createSession();
         session.start();
         SessionTestAccess.beginMeeting(session, 100);
         session.beginMeetingDiscussion();
@@ -233,9 +237,9 @@ class MeetingRulesTest {
 
     @Test
     void ghostCannotNominateOrInterruptEarlyEnd() {
-        player(1).markDead();
+        player(3).markDead();
         session.callEarlyEnd(id(0));
-        assertRejectedNomination(1, 2, "NOMINATOR_CANNOT_NOMINATE");
+        assertRejectedNomination(3, 2, "NOMINATOR_CANNOT_NOMINATE");
         assertTrue(session.meeting().earlyEndVoteActive());
         assertEquals(MeetingState.DISCUSSION, session.meeting().state());
     }

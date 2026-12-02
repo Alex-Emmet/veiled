@@ -5,11 +5,34 @@
       "id": "veiled:iron_block_surface",
       "blocks": ["minecraft:iron_block"],
       "reflection": {
-        "mode": "physical",
+        "mode": "material_map",
+        "format": "veiled:roughness-normal-coverage/v1",
         "model": "conductor",
         "baseColor": [0.72, 0.73, 0.75],
         "roughness": 0.30,
         "f0": [0.56, 0.57, 0.59],
+        "coverage": 1.0,
+        "emission": [0.0, 0.0, 0.0],
+        "sprites": [
+          {
+            "base": "minecraft:block/iron_block",
+            "control": "veiled:reflection_controls/block/iron_block",
+            "width": 16,
+            "height": 16,
+            "baseSha256": "7484c128cd859dcd5559e59eb943f214a3fe0a6c58e4d1641d082de61913611f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "veiled:gold_block_surface",
+      "blocks": ["minecraft:gold_block"],
+      "reflection": {
+        "mode": "physical",
+        "model": "conductor",
+        "baseColor": [0.85, 0.63, 0.24],
+        "roughness": 0.13,
+        "f0": [0.89, 0.65, 0.26],
         "coverage": 1.0,
         "emission": [0.0, 0.0, 0.0]
       }
@@ -34,7 +57,7 @@
     {
       "id": "veiled:water_surface",
       "blocks": ["minecraft:water"],
-      "reflection": {"mode": "whole_block", "strength": 0.22, "blur": 0.17}
+      "reflection": {"mode": "water_interface", "ior": 1.333, "strength": 0.22, "blur": 0.17}
     }
   ]
 }

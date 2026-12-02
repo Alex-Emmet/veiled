@@ -90,6 +90,7 @@ class KlutzMastermindTest {
     void klutzExecutionKeepsPrivateChoiceAndResolvesRegistrationExactlyOnce() {
         for (boolean evil : List.of(true, false)) {
             var session = session("klutz", "monk", "chef", "imp", "poisoner");
+            SessionTestAccess.beginFreeDay(session, 0);
             var counter = new AtomicInteger();
             var target = session.players().get(1);
             var original = target.role().definition();
@@ -140,6 +141,7 @@ class KlutzMastermindTest {
     @Test
     void mastermindActivationWaitsForAllExecutionDeathPrompts() {
         var session = session("mastermind", "imp", "monk", "chef", "soldier");
+        SessionTestAccess.beginFreeDay(session, 0);
         var imp = session.players().get(1);
         PlayerTestAccess.addAbility(imp, session.newAbilityInstance(imp, session.content().ability("klutz_choice")));
         session.executePlayer(imp.id());

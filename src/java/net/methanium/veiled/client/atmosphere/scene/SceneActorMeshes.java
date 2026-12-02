@@ -7,24 +7,23 @@ import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.textures.GpuTexture;
-import com.mojang.renderpearl.backend.opengl.GlTextureView;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import net.irisshaders.iris.mixinterface.ModelStorage;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.methanium.veiled.client.atmosphere.RendererContract;
-import net.methanium.veiled.client.atmosphere.reflection.ReflectionControlAtlas;
+import net.methanium.veiled.client.atmosphere.scene.ActorAtlas.Position;
+import net.methanium.veiled.client.atmosphere.scene.ActorAtlas.Region;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.mixin.client.atmosphere.SceneModelPartAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.BlockModelFeatureRenderer;
 import net.minecraft.client.renderer.feature.CustomFeatureRenderer;
 import net.minecraft.client.renderer.feature.FlameFeatureRenderer;
@@ -32,6 +31,7 @@ import net.minecraft.client.renderer.feature.ItemFeatureRenderer;
 import net.minecraft.client.renderer.feature.LeashFeatureRenderer;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.feature.MovingBlockFeatureRenderer;
+import net.minecraft.client.renderer.feature.ShadowFeatureRenderer;
 import net.minecraft.client.renderer.feature.submit.SubmitNode;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
@@ -57,26 +57,31 @@ final class SceneActorMeshes {
     private static final int PART_STRIDE = PART_WIDTH * 4;
     private static final int PART_CAPACITY = RendererContract.SCENE_ACTOR_PARTS;
 
-    private final int mesh, atlas;
+    private final int mesh;
+    private final ActorAtlas atlas;
     private final int[] rows = new int[INTS_PER_ROW * TRIANGLE_START];
     private final int[] parts = new int[PART_STRIDE * PART_CAPACITY];
     private final SceneActorGeometry dynamic = new SceneActorGeometry();
     private final SceneActorGeometry rigid = new SceneActorGeometry();
+    private final ActorEnvelopes envelopes = new ActorEnvelopes();
+    private final ActorAppearanceRegistry identities = new ActorAppearanceRegistry();
+    private final SceneActorHistory history = new SceneActorHistory();
+    private final List<Appearance> appearance = new ArrayList<>();
+    private boolean appearanceKnown;
     private final Map<Object, RigidAsset> assets = new IdentityHashMap<>();
     private final Matrix4f inverse = new Matrix4f();
+    private final Matrix4f cameraRelativePose = new Matrix4f();
+    private final Vector3f cameraOffset = new Vector3f();
     private final Vector3f partLower = new Vector3f(), partUpper = new Vector3f();
     private final SubmitNodeStorage storage = new SubmitNodeStorage();
     private PoseStack modelPose = new PoseStack();
     private final QuadInstance quadInstance = new QuadInstance();
     private final Vertices vertices = new Vertices();
-    private final Map<RenderType, GlTextureView> textures = new IdentityHashMap<>();
-    private final Map<TextureRegion, AtlasPosition> regions = new HashMap<>();
-    private final Set<TextureRegion> refreshed = new HashSet<>();
     private final Vector3f lower = new Vector3f(), upper = new Vector3f();
-    private int actorCount, partCount, atlasX, atlasY, shelfHeight, frame;
-    private boolean boundsOnly, unsupported, overflow, atlasFull, geometryFull;
+    private int actorCount, partCount, frame;
+    private boolean boundsOnly, unsupported, overflow, geometryFull;
 
-    private SceneActorMeshes(int mesh, int atlas) {
+    private SceneActorMeshes(int mesh, ActorAtlas atlas) {
         this.mesh = mesh;
         this.atlas = atlas;
     }
@@ -84,36 +89,29 @@ final class SceneActorMeshes {
     static SceneActorMeshes allocate() {
         int capacity = GL45C.glGetInteger(GL45C.GL_MAX_TEXTURE_SIZE);
         if (capacity < HEIGHT || capacity < ATLAS_SIZE) return null;
-        int mesh = texture(2 * WIDTH + PART_WIDTH, HEIGHT, GL45C.GL_RGBA32UI);
-        int atlas = texture(ATLAS_SIZE, ATLAS_SIZE, GL45C.GL_RGBA8);
-        if (mesh != 0 && atlas != 0) return new SceneActorMeshes(mesh, atlas);
+        int mesh = ActorAtlas.texture(2 * WIDTH + PART_WIDTH, HEIGHT, GL45C.GL_RGBA32UI);
+        int atlas = ActorAtlas.texture(ATLAS_SIZE, ATLAS_SIZE, GL45C.GL_RGBA8);
+        if (mesh != 0 && atlas != 0) return new SceneActorMeshes(mesh, new ActorAtlas(atlas));
         GL45C.glDeleteTextures(mesh);
         GL45C.glDeleteTextures(atlas);
         return null;
     }
 
-    private static int texture(int width, int height, int format) {
-        int texture = GL45C.glCreateTextures(GL45C.GL_TEXTURE_2D);
-        if (texture == 0) return 0;
-        GL45C.glTextureStorage2D(texture, 1, format, width, height);
-        GL45C.glTextureParameteri(texture, GL45C.GL_TEXTURE_MIN_FILTER, GL45C.GL_NEAREST);
-        GL45C.glTextureParameteri(texture, GL45C.GL_TEXTURE_MAG_FILTER, GL45C.GL_NEAREST);
-        if (GL45C.glGetTextureLevelParameteri(texture, 0, GL45C.GL_TEXTURE_INTERNAL_FORMAT) == format) return texture;
-        GL45C.glDeleteTextures(texture);
-        return 0;
-    }
+    boolean historyBlocked() { return history.blocked(); }
+    boolean historyChanged() { return history.changed(); }
 
     int mesh() { return mesh; }
-    int atlas() { return atlas; }
+    int atlas() { return atlas.texture(); }
 
     void close() {
         GL45C.glDeleteTextures(mesh);
-        GL45C.glDeleteTextures(atlas);
+        atlas.close();
     }
 
     void reset() {
-        resetTextures();
+        atlas.reset();
         resetGeometry();
+        identities.clear();
     }
 
     private void resetGeometry() {
@@ -122,23 +120,18 @@ final class SceneActorMeshes {
         geometryFull = false;
     }
 
-    private void resetTextures() {
-        atlasX = atlasY = shelfHeight = 0;
-        atlasFull = false;
-        regions.clear();
-    }
-
-    void capture(Minecraft client, CameraRenderState camera, int extent) {
+    boolean capture(Minecraft client, CameraRenderState camera, int extent) {
         actorCount = partCount = 0;
+        history.begin();
+        boolean historyComplete = true;
         dynamic.clear();
         if (geometryFull && assets.values().stream().anyMatch(asset -> frame - asset.lastUsed >= 2)) {
             resetGeometry();
         }
         frame++;
         overflow = false;
-        textures.clear();
-        refreshed.clear();
-        if (atlasFull) resetTextures();
+        identities.pruneRemoved();
+        atlas.beginFrame();
 
         double radius = extent / 2.0 + 4.0;
         var level = client.level;
@@ -146,43 +139,73 @@ final class SceneActorMeshes {
         for (var entity : level.entitiesForRendering()) {
             if (entity.isRemoved() || !visibleToViewer(client, entity)) continue;
             var bounds = entity.getBoundingBox();
-            if (!bounds.intersects(camera.pos.x - radius, camera.pos.y - radius, camera.pos.z - radius,
-                    camera.pos.x + radius, camera.pos.y + radius, camera.pos.z + radius)) continue;
-            if (actorCount == RendererContract.SCENE_ACTOR_BOUNDS) {
-                overflow = true;
-                break;
-            }
+            boolean near = bounds.intersects(camera.pos.x - radius, camera.pos.y - radius, camera.pos.z - radius,
+                camera.pos.x + radius, camera.pos.y + radius, camera.pos.z + radius);
 
             int firstTriangle = dynamic.count;
             int firstPart = partCount;
-            boundsOnly = actorCount >= RendererContract.SCENE_ACTOR_LIMIT;
+            int historyMark = history.beginActor();
+            boundsOnly = !near || actorCount >= RendererContract.SCENE_ACTOR_LIMIT;
             unsupported = false;
+            appearance.clear();
+            appearanceKnown = true;
             lower.set(Float.POSITIVE_INFINITY);
             upper.set(Float.NEGATIVE_INFINITY);
+            EntityRenderState state;
             try {
                 float partialTick = client.getDeltaTracker().getGameTimeDeltaPartialTick(!level.tickRateManager().isEntityFrozen(entity));
-                var state = dispatcher.extractEntity(entity, partialTick);
-                if (state.isInvisible) continue;
+                state = dispatcher.extractEntity(entity, partialTick);
+                if (state.isInvisible) {
+                    history.rewind(historyMark);
+                    continue;
+                }
                 state.nameTag = null;
                 state.scoreText = null;
                 state.outlineColor = 0;
-                dispatcher.submit(state, camera, state.x - camera.pos.x, state.y - camera.pos.y, state.z - camera.pos.z,
-                    new PoseStack(), storage);
-                storage.drainPhases(phase -> phase.sortInto((node, ordered) -> capture(node)));
+                cameraOffset.set((float) (state.x - camera.pos.x), (float) (state.y - camera.pos.y),
+                    (float) (state.z - camera.pos.z));
+                // Submit in actor-local coordinates so camera translation cannot change the captured pose.
+                dispatcher.submit(state, camera, 0, 0, 0, new PoseStack(), storage);
+                storage.drainPhases(phase -> phase.sortInto((node, ordered) -> capture(client, node)));
             } catch (RuntimeException failure) {
+                state = null;
                 unsupported = true;
                 storage.getSubmitsPerOrder().clear();
                 modelPose = new PoseStack();
             }
 
-            boolean hasDynamic = dynamic.count > firstTriangle;
             if (unsupported) {
-                // A custom submission can extend beyond the entity's bounding box.
                 overflow = true;
+                discardActor(firstTriangle, firstPart, historyMark);
+                continue;
+            }
+
+            lower.add(cameraOffset);
+            upper.add(cameraOffset);
+            boolean hasDynamic = dynamic.count > firstTriangle;
+            if (!lower.isFinite() || !upper.isFinite()
+                    || lower.x > radius || upper.x < -radius || lower.y > radius || upper.y < -radius
+                    || lower.z > radius || upper.z < -radius
+                    || !boundsOnly && !hasDynamic && partCount == firstPart) {
+                discardActor(firstTriangle, firstPart, historyMark);
+                continue;
+            }
+            if (actorCount == RendererContract.SCENE_ACTOR_BOUNDS) {
+                overflow = true;
+                discardActor(firstTriangle, firstPart, historyMark);
                 break;
             }
-            if (!lower.isFinite() || !upper.isFinite() || (!boundsOnly && !hasDynamic && partCount == firstPart)) continue;
             int row = ++actorCount * INTS_PER_ROW;
+            Arrays.fill(rows, row, row + INTS_PER_ROW, 0);
+            int identity = row + RendererContract.SCENE_ACTOR_IDENTITY_TEXEL * 4;
+            identities.write(entity, !boundsOnly && appearanceKnown ? appearance : null, rows, identity);
+            if (boundsOnly || hasDynamic || rows[identity + 1] == 0) {
+                historyComplete = false;
+                history.rewind(historyMark);
+            } else {
+                history.finishActor(historyMark, partCount - firstPart, rows[identity], rows[identity + 1],
+                    state.x, state.y, state.z);
+            }
             store(rows, row, Math.nextDown(lower.x), Math.nextDown(lower.y), Math.nextDown(lower.z), 0);
             store(rows, row + 4, Math.nextUp(upper.x), Math.nextUp(upper.y), Math.nextUp(upper.z), 0);
             rows[row + 8] = boundsOnly ? 1 : 0;
@@ -203,6 +226,14 @@ final class SceneActorMeshes {
         rows[0] = actorCount;
         rows[1] = overflow ? 1 : 0;
         rows[2] = partCount;
+        history.finish(historyComplete && !overflow);
+        return !identities.exhausted();
+    }
+
+    private void discardActor(int firstTriangle, int firstPart, int historyMark) {
+        dynamic.count = firstTriangle;
+        partCount = firstPart;
+        history.rewind(historyMark);
     }
 
     private static boolean visibleToViewer(Minecraft client, Entity entity) {
@@ -224,21 +255,35 @@ final class SceneActorMeshes {
         }
     }
 
-    private void capture(SubmitNode node) {
+    private void capture(Minecraft client, SubmitNode node) {
         switch (node) {
             case ModelFeatureRenderer.Submit<?> model -> captureModel(model);
             case ItemFeatureRenderer.Submit item -> captureItem(item);
-            case BlockModelFeatureRenderer.Submit block -> captureBlock(block);
+            case BlockModelFeatureRenderer.Submit block -> {
+                appearanceKnown = false;
+                captureBlock(block);
+            }
             case CustomFeatureRenderer.Submit custom -> {
+                appearanceKnown = false;
                 if (vertices.begin(custom.renderType(), null)) {
                     custom.customGeometryRenderer().render(custom.pose(), vertices);
                     vertices.end();
                 }
             }
-            case MovingBlockFeatureRenderer.Submit ignored -> unsupported = true;
-            case FlameFeatureRenderer.Submit ignored -> unsupported = true;
-            case LeashFeatureRenderer.Submit ignored -> unsupported = true;
-            default -> {}
+            case MovingBlockFeatureRenderer.Submit moving -> {
+                boundsOnly = true;
+                unsupported |= !envelopes.movingBlock(client, moving, lower, upper);
+            }
+            case FlameFeatureRenderer.Submit flame -> {
+                boundsOnly = true;
+                unsupported |= !envelopes.flame(flame, lower, upper);
+            }
+            case LeashFeatureRenderer.Submit leash -> {
+                boundsOnly = true;
+                unsupported |= !envelopes.leash(leash, lower, upper);
+            }
+            case ShadowFeatureRenderer.Submit ignored -> {}
+            default -> appearanceKnown = false;
         }
     }
 
@@ -251,18 +296,19 @@ final class SceneActorMeshes {
         if (submit.renderType().primitiveTopology() == PrimitiveTopology.QUADS
                 && submit.sheetedDecalPose() == null && (mapping == null || mapping instanceof TextureAtlasSprite)) {
             var sprite = (TextureAtlasSprite) mapping;
-            var texture = boundsOnly ? null : textureRegion(submit.renderType(), sprite);
+            var texture = boundsOnly ? null : atlas.region(submit.renderType(), sprite);
             capturePart(model.root(), submit, texture, sprite != null);
             return;
         }
 
+        appearanceKnown = false;
         if (!vertices.begin(submit.renderType(), null)) return;
         VertexConsumer consumer = submit.uvMapping() == null ? vertices : submit.uvMapping().wrap(vertices);
         model.renderToBuffer(modelPose, consumer, submit.lightCoords(), submit.overlayCoords(), submit.tintedColor());
         vertices.end();
     }
 
-    private <S> void capturePart(ModelPart part, ModelFeatureRenderer.Submit<S> submit, AtlasPosition texture,
+    private <S> void capturePart(ModelPart part, ModelFeatureRenderer.Submit<S> submit, Position texture,
             boolean spriteMapped) {
         if (!part.visible) return;
         var geometry = (SceneModelPartAccess) (Object) part;
@@ -274,6 +320,8 @@ final class SceneActorMeshes {
             if (asset == null && !boundsOnly && partCount < PART_CAPACITY) {
                 asset = buildPart(part, cubes);
             }
+            if (asset != null) recordAppearance(part, submit.renderType(), texture, submit.tintedColor(), submit.overlayCoords(), 0);
+            else appearanceKnown = false;
             if (asset == null || !place(asset, modelPose.last().pose(), submit.renderType(), texture, spriteMapped,
                     submit.tintedColor(), submit.lightCoords(), 0)) {
                 var sprite = (TextureAtlasSprite) submit.uvMapping();
@@ -342,10 +390,12 @@ final class SceneActorMeshes {
                 asset = new RigidAsset(rigid.finish(first));
                 assets.put(quad, asset);
             }
-            var texture = asset == null || boundsOnly ? null : textureRegion(type, material.sprite());
+            var texture = asset == null || boundsOnly ? null : atlas.region(type, material.sprite());
+            int flags = quadFlags(texture, itemMaterial, emission);
+            recordAppearance(quad, type, texture, color, submit.overlayCoords(), flags);
             if (asset == null || !place(asset, submit.pose().pose(), type, texture, false, color,
                     LightCoordsUtil.lightCoordsWithEmission(submit.lightCoords(), emission),
-                    quadFlags(texture, itemMaterial, emission))) {
+                    flags)) {
                 captureQuad(quad, type, submit.pose(), submit.tintLayers(), -1, itemMaterial);
             }
         }
@@ -387,7 +437,7 @@ final class SceneActorMeshes {
         return false;
     }
 
-    private boolean place(RigidAsset asset, Matrix4fc pose, RenderType type, AtlasPosition texture, boolean spriteMapped,
+    private boolean place(RigidAsset asset, Matrix4fc pose, RenderType type, Position texture, boolean spriteMapped,
             int color, int light, int materialFlags) {
         var extent = asset.root.bounds();
         pose.transformAab(extent.minX(), extent.minY(), extent.minZ(), extent.maxX(), extent.maxY(), extent.maxZ(),
@@ -401,9 +451,13 @@ final class SceneActorMeshes {
         if (boundsOnly) return true;
         if (partCount == PART_CAPACITY) return false;
         float determinant = pose.determinant3x3();
-        if (determinant == 0 || !pose.invertAffine(inverse).isFinite()) return false;
+        if (determinant == 0 || !cameraRelativePose.set(pose)
+                .translateLocal(cameraOffset).invertAffine(inverse).isFinite()) return false;
 
         asset.lastUsed = frame;
+        history.part(pose, light);
+        partLower.add(cameraOffset);
+        partUpper.add(cameraOffset);
         int offset = partCount++ * PART_STRIDE;
         store(parts, offset, Math.nextDown(partLower.x), Math.nextDown(partLower.y), Math.nextDown(partLower.z),
             asset.root.left());
@@ -413,13 +467,13 @@ final class SceneActorMeshes {
         store(parts, offset + 12, inverse.m01(), inverse.m11(), inverse.m21(), Float.floatToRawIntBits(inverse.m31()));
         store(parts, offset + 16, inverse.m02(), inverse.m12(), inverse.m22(), Float.floatToRawIntBits(inverse.m32()));
         if (texture != null) {
-            int minX = texture.min & 65535, minY = texture.min >>> 16;
-            int width = spriteMapped ? (texture.max & 65535) - minX + 1 : texture.width;
-            int height = spriteMapped ? (texture.max >>> 16) - minY + 1 : texture.height;
-            store(parts, offset + 20, width, height, spriteMapped ? minX : texture.offsetX,
-                Float.floatToRawIntBits(spriteMapped ? minY : texture.offsetY));
-            parts[offset + 26] = texture.min;
-            parts[offset + 27] = texture.max;
+            int minX = texture.min() & 65535, minY = texture.min() >>> 16;
+            int width = spriteMapped ? (texture.max() & 65535) - minX + 1 : texture.width();
+            int height = spriteMapped ? (texture.max() >>> 16) - minY + 1 : texture.height();
+            store(parts, offset + 20, width, height, spriteMapped ? minX : texture.offsetX(),
+                Float.floatToRawIntBits(spriteMapped ? minY : texture.offsetY()));
+            parts[offset + 26] = texture.min();
+            parts[offset + 27] = texture.max();
         }
         parts[offset + 24] = surfaceFlags(type, texture) | materialFlags;
         parts[offset + 25] = Float.floatToRawIntBits(alphaThreshold(type));
@@ -453,67 +507,16 @@ final class SceneActorMeshes {
         vertices.end();
     }
 
-    private AtlasPosition textureRegion(RenderType type, TextureAtlasSprite sprite) {
-        if (!textures.containsKey(type)) {
-            GlTextureView view = null;
-            for (var binding : type.prepare().textures()) {
-                if (binding.name().equals("Sampler0") && binding.textureView() instanceof GlTextureView textureView) {
-                    view = textureView;
-                    break;
-                }
-            }
-            textures.put(type, view);
-        }
+    private record Appearance(Object geometry, RenderType type, Region texture, int tint, int overlay, int flags) {}
 
-        var view = textures.get(type);
-        if (view == null || view.isClosed()) return null;
-        int mip = view.baseMipLevel();
-        int width = view.texture().getWidth(mip), height = view.texture().getHeight(mip);
-        int x = sprite == null ? 0 : Math.round(sprite.getU0() * width);
-        int y = sprite == null ? 0 : Math.round(sprite.getV0() * height);
-        int regionWidth = sprite == null ? width : Math.max(1, sprite.contents().width() >> mip);
-        int regionHeight = sprite == null ? height : Math.max(1, sprite.contents().height() >> mip);
-        var region = new TextureRegion(view.texture(), sprite, mip, x, y, regionWidth, regionHeight);
-        AtlasPosition position = regions.get(region);
-        boolean dynamic = sprite == null || sprite.contents().isAnimated();
-        if (position != null) {
-            if (dynamic && refreshed.add(region)) copyRegion(view, region, position);
-            return position;
+    private void recordAppearance(Object geometry, RenderType type, Position texture, int tint, int overlay, int flags) {
+        if (boundsOnly || !appearanceKnown) return;
+        if (texture == null || texture.stableTexture() == null || appearance.size() == PART_CAPACITY) {
+            appearanceKnown = false;
+        } else {
+            appearance.add(new Appearance(geometry, type, texture.stableTexture(), tint, overlay, flags));
         }
-
-        int format = GL45C.glGetTextureLevelParameteri(view.glId(), mip, GL45C.GL_TEXTURE_INTERNAL_FORMAT);
-        if ((format == GL45C.GL_RGBA8 || format == GL45C.GL_SRGB8_ALPHA8)
-                && x + regionWidth <= width && y + regionHeight <= height
-                && regionWidth <= ATLAS_SIZE && regionHeight <= ATLAS_SIZE) {
-            if (atlasX + regionWidth > ATLAS_SIZE) {
-                atlasX = 0;
-                atlasY += shelfHeight;
-                shelfHeight = 0;
-            }
-            if (atlasY + regionHeight <= ATLAS_SIZE) {
-                position = new AtlasPosition(width, height, atlasX - x, atlasY - y,
-                    atlasX | atlasY << 16, (atlasX + regionWidth - 1) | (atlasY + regionHeight - 1) << 16,
-                    ReflectionControlAtlas.controlSlot(sprite, view.texture()));
-                copyRegion(view, region, position);
-                regions.put(region, position);
-                refreshed.add(region);
-                atlasX += regionWidth;
-                shelfHeight = Math.max(shelfHeight, regionHeight);
-            } else {
-                atlasFull = true;
-            }
-        }
-        return position;
     }
-
-    private void copyRegion(GlTextureView view, TextureRegion region, AtlasPosition position) {
-        GL45C.glCopyImageSubData(view.glId(), GL45C.GL_TEXTURE_2D, region.level, region.x, region.y, 0,
-            atlas, GL45C.GL_TEXTURE_2D, 0, region.x + position.offsetX, region.y + position.offsetY,
-            0, region.width, region.height, 1);
-    }
-
-    private record TextureRegion(GpuTexture texture, TextureAtlasSprite sprite, int level, int x, int y, int width, int height) {}
-    private record AtlasPosition(int width, int height, int offsetX, int offsetY, int min, int max, int controlSlot) {}
 
     private static final class RigidAsset {
         private final SceneActorGeometry.Root root;
@@ -524,7 +527,7 @@ final class SceneActorMeshes {
         }
     }
 
-    private static int surfaceFlags(RenderType type, AtlasPosition texture) {
+    private static int surfaceFlags(RenderType type, Position texture) {
         int flags = (type.pipeline().isCull() ? 1 : 0) | (type.hasBlending() ? 2 : 0)
             | (texture == null ? 4 : 0);
         var targets = type.pipeline().getColorTargetStates();
@@ -537,12 +540,13 @@ final class SceneActorMeshes {
         return flags;
     }
 
-    private static int quadFlags(AtlasPosition texture, int itemMaterial, int emission) {
+    private static int quadFlags(Position texture, int itemMaterial, int emission) {
         int flags = (emission & 15) << 4;
-        if (texture == null || texture.controlSlot < 0 || itemMaterial <= 0 || itemMaterial > RendererContract.SCENE_ID_MASK) {
-            return flags;
+        if (itemMaterial <= 0 || itemMaterial > RendererContract.SCENE_ID_MASK) return flags;
+        if (texture != null && texture.controlSlot() >= 0) {
+            flags |= (texture.controlSlot() + 1) << RendererContract.SCENE_ACTOR_CONTROL_SHIFT;
         }
-        return flags | (texture.controlSlot + 1) << 8 | itemMaterial << 16;
+        return flags | itemMaterial << RendererContract.SCENE_ACTOR_MATERIAL_SHIFT;
     }
 
     private static float alphaThreshold(RenderType type) {
@@ -556,7 +560,7 @@ final class SceneActorMeshes {
         private final Vector3f position = new Vector3f();
         private int index, size, flags;
         private float alphaThreshold;
-        private AtlasPosition texture;
+        private Position texture;
 
         boolean begin(RenderType type, TextureAtlasSprite sprite) {
             if (type.isOutline()) return false;
@@ -567,7 +571,7 @@ final class SceneActorMeshes {
             }
             index = -1;
             size = topology.primitiveLength;
-            texture = boundsOnly ? null : textureRegion(type, sprite);
+            texture = boundsOnly ? null : atlas.region(type, sprite);
             flags = surfaceFlags(type, texture);
             alphaThreshold = alphaThreshold(type);
             return true;
@@ -590,20 +594,23 @@ final class SceneActorMeshes {
                 boundsOnly = true;
                 return;
             }
-            int offset = dynamic.append(x[a], y[a], z[a], x[b], y[b], z[b], x[c], y[c], z[c]);
+            int offset = dynamic.append(x[a] + cameraOffset.x, y[a] + cameraOffset.y, z[a] + cameraOffset.z,
+                x[b] + cameraOffset.x, y[b] + cameraOffset.y, z[b] + cameraOffset.z,
+                x[c] + cameraOffset.x, y[c] + cameraOffset.y, z[c] + cameraOffset.z);
             vertex(offset, a);
             vertex(offset + 8, b);
             vertex(offset + 16, c);
             dynamic.rows[offset + 24] = flags;
             dynamic.rows[offset + 25] = Float.floatToRawIntBits(alphaThreshold);
-            dynamic.rows[offset + 26] = texture == null ? 0 : texture.min;
-            dynamic.rows[offset + 27] = texture == null ? 0 : texture.max;
+            dynamic.rows[offset + 26] = texture == null ? 0 : texture.min();
+            dynamic.rows[offset + 27] = texture == null ? 0 : texture.max();
         }
 
         private void vertex(int offset, int vertex) {
-            float s = texture == null ? 0 : u[vertex] * texture.width + texture.offsetX;
-            float t = texture == null ? 0 : v[vertex] * texture.height + texture.offsetY;
-            store(dynamic.rows, offset, x[vertex], y[vertex], z[vertex], Float.floatToRawIntBits(s));
+            float s = texture == null ? 0 : u[vertex] * texture.width() + texture.offsetX();
+            float t = texture == null ? 0 : v[vertex] * texture.height() + texture.offsetY();
+            store(dynamic.rows, offset, x[vertex] + cameraOffset.x, y[vertex] + cameraOffset.y,
+                z[vertex] + cameraOffset.z, Float.floatToRawIntBits(s));
             dynamic.rows[offset + 4] = Float.floatToRawIntBits(t);
             dynamic.rows[offset + 5] = color[vertex];
             dynamic.rows[offset + 6] = light[vertex];

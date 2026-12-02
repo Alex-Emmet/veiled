@@ -110,12 +110,12 @@ public final class ServerStorageServices {
         var backend = new MinecraftDynamicDimensionBackend(server, new MinecraftServerLevelLifecycle(server),
             stores.templates(), paths.runtimeDir());
         var transferred = new java.util.concurrent.atomic.AtomicBoolean();
-        rollback.own(() -> transferred.get() || backend.finishShutdown(
+        rollback.own("dynamic world backend", () -> transferred.get() || backend.finishShutdown(
             new ShutdownDeadline(System.nanoTime(), System::nanoTime)).isSettled());
         var bootstrap = PrimaryLobbyBootstrap.find(server);
         var host = bootstrap == null ? new MinecraftWorldHost(server, backend, config, stores.acoustics())
             : new MinecraftWorldHost(server, backend, config, stores.acoustics(), bootstrap.installed(), bootstrap.pins());
-        rollback.own(() -> host.finishShutdown(
+        rollback.own("world host", () -> host.finishShutdown(
             new ShutdownDeadline(System.nanoTime(), System::nanoTime)).isSettled());
         transferred.set(true);
         return host;

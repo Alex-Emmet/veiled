@@ -118,7 +118,11 @@ test('only illuminated nonemissive reflecting faces seed the secondary field', (
 test('packed source bins retain every source across a negative world origin', () => {
     const contract = read('lib/pipeline/generated_contract.glsl');
     const size = Number(contract.match(/#define VEILED_LPV_LIGHT_BIN_SIZE (\d+)u/)[1]);
-    const wordCount = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_WORDS (\d+)u/)[1]);
+    const occupancyWords = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_OCCUPANCY_WORDS (\d+)u/)[1]);
+    const maskStart = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_MASK_START (\d+)u/)[1]);
+    const rowWidth = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_ROW_WIDTH (\d+)u/)[1]);
+    assert.equal(maskStart, 1 + occupancyWords);
+    assert.equal((rowWidth - maskStart) * 32, size ** 3);
 
     const offset = [-9, -17, -33].map(coordinate => coordinate & (size - 1));
     const bin = [2, 1, 3];
@@ -128,21 +132,32 @@ test('packed source bins retain every source across a negative world origin', ()
         Math.floor(index / (size * size))
     ].map((axis, i) => bin[i] * size + axis - offset[i]);
 
-    const words = new Uint32Array(wordCount);
-    for (let index = 0; index < size ** 3; index++) {
-        const [x, y, z] = toCell(index).map((axis, i) => (axis + offset[i]) & (size - 1));
-        const bit = x + size * (y + size * z);
-        assert.equal(bit, index);
-        words[bit >>> 5] |= 1 << (bit & 31);
+    for (const stride of [1, 97]) {
+        const row = new Uint32Array(rowWidth);
+        const expected = new Set();
+        row[0] = 4;
+        for (let index = 0; index < size ** 3; index += stride) {
+            const cell = toCell(index);
+            const [x, y, z] = cell.map((axis, i) => (axis + offset[i]) & (size - 1));
+            const bit = x + size * (y + size * z);
+            assert.equal(bit, index);
+            const word = bit >>> 5;
+            row[maskStart + word] |= 1 << (bit & 31);
+            row[1 + (word >>> 5)] |= 1 << (word & 31);
+            expected.add(cell.join(','));
+        }
+        const decoded = new Set();
+        for (let word = 0; word < rowWidth - maskStart; word++) {
+            if (!(row[1 + (word >>> 5)] & (1 << (word & 31)))) continue;
+            for (let bit = 0; bit < 32; bit++) {
+                if (row[maskStart + word] & (1 << bit)) {
+                    decoded.add(toCell(word * 32 + bit).join(','));
+                }
+            }
+        }
+        assert.deepEqual(decoded, expected);
+        assert.equal(row[0], 4);
     }
-
-    assert.equal(words.length * 32, size ** 3);
-    assert.ok(words.every(word => word === 0xffffffff));
-    const decoded = new Set();
-    for (let index = 0; index < words.length * 32; index++) {
-        if (words[index >>> 5] & (1 << (index & 31))) decoded.add(toCell(index).join(','));
-    }
-    assert.equal(decoded.size, size ** 3);
 });
 
 function halfPositive(value) {
@@ -206,4 +221,54 @@ test('the connected secondary operator obeys its residual bound and closed bound
         previousResidual = residual;
     }
     assert.ok(previousResidual < 1e-8);
+});
+
+test('bounded unknown transport leaves disconnected lighting certifiable', () => {
+    const q = 0.851;
+    const coefficient = 0.85 / 6;
+    const budget = 0.0002;
+    const seedMaximum = 1;
+    const bound = seedMaximum / (1 - q);
+    const seed = [0.75, 0.1, 0.25, 0];
+    const certainNeighbors = [[1], [0], [], []];
+    const possibleNeighbor = [[1], [0], [3], []];
+    let lower = Array(4).fill(0);
+    let upper = Array(4).fill(bound);
+
+    for (let step = 0; step < 20; step++) {
+        lower = lower.map((_, cell) => cell === 3 ? 0
+            : seed[cell] + coefficient * certainNeighbors[cell].reduce((sum, neighbor) => sum + lower[neighbor], 0));
+        upper = upper.map((_, cell) => cell === 3 ? bound
+            : seed[cell] + coefficient * possibleNeighbor[cell].reduce((sum, neighbor) => sum + upper[neighbor], 0));
+    }
+
+    const exact = (seed[0] + coefficient * seed[1]) / (1 - coefficient * coefficient);
+    assert.ok(lower[0] <= exact + Number.EPSILON && upper[0] >= exact - Number.EPSILON);
+    assert.ok((upper[0] - lower[0]) / 2 < budget);
+    assert.ok(lower[2] <= seed[2] && upper[2] >= seed[2] + coefficient * bound);
+    assert.ok((upper[2] - lower[2]) / 2 > budget);
+});
+
+test('negative world bricks map without collisions across the active grid and frame parities', () => {
+    const contract = read('lib/pipeline/generated_contract.glsl');
+    const edge = Number(contract.match(/#define VEILED_LPV_BRICK_EDGE (\d+)u/)[1]);
+    const texels = Number(contract.match(/#define VEILED_LPV_BRICK_FIELDS (\d+)u/)[1]);
+    const bricks = 64 / edge + 1;
+    const origin = [-102, 79, -85].map(cell => Math.floor(cell / edge));
+    const address = ([x, y, z], parity) => {
+        const mod = value => ((value % bricks) + bricks) % bricks;
+        return [mod(x) * texels, 1 + mod(y) + bricks * (mod(z) + bricks * parity)].join(',');
+    };
+    const addresses = new Set();
+    for (const parity of [0, 1]) {
+        for (let z = 0; z < bricks; z++) {
+            for (let y = 0; y < bricks; y++) {
+                for (let x = 0; x < bricks; x++) {
+                    addresses.add(address([origin[0] + x, origin[1] + y, origin[2] + z], parity));
+                }
+            }
+        }
+    }
+    assert.equal(addresses.size, 2 * bricks ** 3);
+    assert.notEqual(address(origin, 0), address(origin, 1));
 });

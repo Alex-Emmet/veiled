@@ -161,7 +161,10 @@ public final class PositionController {
 
     public void clearLocks() {
         for (UUID id : List.copyOf(states.keySet())) {
-            PositionAssignment assignment = states.get(id).assignment();
+            PositionState state = states.get(id);
+            PositionAssignment assignment = state.assignment();
+            if (assignment.containmentMode() == ContainmentMode.NONE && !state.containmentActive() && state.transition() == null)
+                continue;
             commit(id, new PositionAssignment(assignment.kind(), assignment.target(), assignment.constraint(),
                 ContainmentMode.NONE), null, false);
         }

@@ -2,6 +2,7 @@
 #define VEILED_SURFACE_LIGHT_GLSL
 
 #include "/lib/localLight.glsl"
+#include "/lib/pipeline/coordinates.glsl"
 #include "/lib/skylight.glsl"
 #ifdef VEILED_LPV_ACTIVE
 #include "/lib/lpv/sample.glsl"
@@ -19,9 +20,6 @@ vec3 veiledSurfaceBlockLight(vec2 lightLevels, vec3 point, vec3 normal, out vec4
     vec3 receiver = point + normal * lightReceiverOffset;
     volume = sampleLightVolume(receiver);
     vanilla = colourOnlyBlockLight(vanilla, volume);
-#if defined(HAS_SURFACE_NORMAL) && defined(VEILED_SECONDARY_LIGHT_ACTIVE)
-    if (dot(normal, normal) > 0.0) vanilla = resolveSecondaryBlockLight(receiver, normal, vanilla);
-#endif
 #endif
     return vanilla;
 }
@@ -29,7 +27,8 @@ vec3 veiledSurfaceBlockLight(vec2 lightLevels, vec3 point, vec3 normal, out vec4
 #ifdef DIRECTIONAL_LIGHTING
 vec3 veiledDirectionalSky(vec3 normalView, vec3 sky, float ao, out vec3 activeLightView,
         out vec3 primary, out vec3 secondary) {
-    vec3 sun = max(dot(normalView, normalize(sunPosition)), 0.0) * sunIrradiance();
+    vec3 sun = max(dot(normalView, normalize(sunPosition)), 0.0)
+        * sunIrradiance(worldDirectionFromView(sunPosition).y);
     vec3 moon = max(dot(normalView, normalize(moonPosition)), 0.0) * moonIrradiance();
     float scale = hasSkylight ? 0.60 * mix(1.0, 0.22, rainStrength) : 0.0;
     bool lunar;

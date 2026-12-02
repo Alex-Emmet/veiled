@@ -149,15 +149,14 @@ public final class MapOperationsCoordinator {
     void requireUnusedMapId(String id) {
         if (!MapIds.valid(id)) throw VeiledOperationException.translated("error.veiled.map.id_invalid", id);
         ports.context().requireEditable();
-        boolean deletionPending = ports.storage().deletions().loadAll().stream()
-            .anyMatch(transaction -> transaction.mapId().equals(id) || transaction.templateId().equals(id));
+        ports.storage().maps().requireDeletionIdentitiesAvailable(id, id);
         boolean savePending = ports.storage().saves().hasTransactionForTemplate(id);
         if (ports.storage().templates().hasRevisionDirectory(id)
                 || ports.storage().templates().matchVariants().hasRevisionDirectory(id)
                 || ports.storage().acoustics().hasRevisions(id)
                 || ports.storage().acoustics().navigationArtifacts().hasRevisions(id)
                 || ports.storage().saves().hasAbandonedTemplate(id)
-                || deletionPending || savePending) {
+                || savePending) {
             throw VeiledOperationException.translated("error.veiled.map.duplicate_id", id);
         }
     }
@@ -192,7 +191,7 @@ public final class MapOperationsCoordinator {
 
     private java.util.concurrent.CompletableFuture<Void> savePrepared(ServerPlayer editor,
             java.util.function.BiFunction<ServerPlayer, MapDefinition, java.util.concurrent.CompletableFuture<Void>> operation) {
-        MapDefinition definition = ports.editing().maps().prepareSave(editor);
+        MapDefinition definition = ports.editing().maps().prepareDraftSave(editor);
         boolean selected = definition.kind() == net.methanium.veiled.map.model.MapKind.MATCH
             && definition.id().equals(ports.context().configuration().waitingConfig().mapId());
         if (selected) ports.context().configuration().resolveGameConfig(definition, ports.context().configuration().waitingConfig().gameOverrides());
@@ -251,6 +250,7 @@ public final class MapOperationsCoordinator {
         var map = maps.getEditable(id);
         return map != null && (maps.pathSourceHead(id).isPresent()
             || !id.equals(ports.context().configuration().waitingConfig().mapId())
+                && !maps.deletionJournalUnavailable() && !maps.hasUnresolvedDeletion(id, map.worldTemplateId())
                 && !maps.templateUsedByOtherMap(map.worldTemplateId(), id));
     }
 
@@ -277,44 +277,51 @@ public final class MapOperationsCoordinator {
             throw new IllegalStateException("Resolve map-loading problems before deleting artifacts");
         }
         String templateId = map.worldTemplateId();
+        var maps = ports.storage().maps();
         var reservation = ports.storage().operations().reserve();
-        return ports.storage().operations().submit(reservation, () -> {
-            if (ports.storage().worlds().artifactPins().references(templateId)) throw new IllegalStateException("Map artifacts are retained by a lobby release");
-            if (ports.storage().saves().hasTransactionForTemplate(templateId)) throw new IllegalStateException("Resolve map-save transactions before deleting artifacts");
-            var revisions = new java.util.TreeSet<Long>(ports.storage().templates().revisions(templateId));
-            revisions.addAll(ports.storage().templates().matchVariants().revisions(templateId));
-            revisions.addAll(ports.storage().acoustics().revisions(templateId));
-            revisions.addAll(ports.storage().acoustics().navigationArtifacts().revisions(templateId));
+        try {
+            maps.requireDeletionIdentitiesAvailable(id, templateId);
+            if (maps.deletionJournalUnavailable()) throw new IllegalStateException("Map deletion journal requires recovery");
+
             String quarantineId = java.util.UUID.randomUUID().toString();
-            var deletion = new net.methanium.veiled.map.persistence.MapDeletionTransaction(id, templateId, revisions.stream().toList(),
-                net.methanium.veiled.map.persistence.MapDeletionTransaction.Stage.PREPARED, quarantineId);
-            ports.storage().deletions().save(deletion);
-            ports.storage().maps().persistDelete(id, quarantineId);
-            ports.storage().deletions().save(new net.methanium.veiled.map.persistence.MapDeletionTransaction(id, templateId, revisions.stream().toList(),
-                net.methanium.veiled.map.persistence.MapDeletionTransaction.Stage.METADATA_REMOVED, quarantineId));
-            return deletion;
-        }).thenComposeAsync(deletion -> {
-            ports.storage().maps().installDeleted(id);
-            for (long revision : deletion.artifactRevisions()) ports.storage().worlds().invalidatePublishedAcoustics(templateId, revision);
-            return ports.storage().operations().submit(reservation, () -> {
-                if (ports.storage().worlds().artifactPins().references(templateId)) throw new IllegalStateException("Deleted map artifacts acquired a retention pin");
-                for (long revision : deletion.artifactRevisions()) {
-                    ports.storage().templates().delete(templateId, revision); ports.storage().templates().matchVariants().delete(templateId, revision);
-                    ports.storage().acoustics().delete(templateId, revision); ports.storage().acoustics().navigationArtifacts().delete(templateId, revision);
-                }
-                ports.storage().maps().removeDeletionQuarantine(id, deletion.quarantineId());
-                ports.storage().deletions().delete(id); return null;
+            maps.retainDeletion(id, templateId, quarantineId);
+            var moved = ports.storage().operations().submit(reservation, () -> {
+                if (ports.storage().worlds().artifactPins().references(templateId))
+                    throw new IllegalStateException("Map artifacts are retained by a lobby release");
+                if (ports.storage().saves().hasTransactionForTemplate(templateId))
+                    throw new IllegalStateException("Resolve map-save transactions before deleting artifacts");
+
+                var revisions = new java.util.TreeSet<Long>(ports.storage().templates().revisions(templateId));
+                revisions.addAll(ports.storage().templates().matchVariants().revisions(templateId));
+                revisions.addAll(ports.storage().acoustics().revisions(templateId));
+                revisions.addAll(ports.storage().acoustics().navigationArtifacts().revisions(templateId));
+                var deletion = new net.methanium.veiled.map.persistence.MapDeletionTransaction(id, templateId,
+                    revisions.stream().toList(), net.methanium.veiled.map.persistence.MapDeletionTransaction.Stage.PREPARED,
+                    quarantineId);
+                ports.storage().deletions().save(deletion);
+                maps.persistDelete(id, quarantineId);
+                return null;
             });
-        }, ports.context().server()).handleAsync((ignored, failure) -> {
-            if (failure == null) return java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
-            return ports.storage().recovery().recoverReserved(reservation, id).<Void>handle((nothing, recoveryFailure) -> {
-                if (recoveryFailure != null) failure.addSuppressed(recoveryFailure);
-                throw new java.util.concurrent.CompletionException(failure);
-            });
-        }, ports.context().server()).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> {
-            try { ports.storage().worlds().invalidateTemplateAvailability(); }
-            finally { reservation.close(); }
-        }, ports.context().server()).copy();
+            return moved.handleAsync((ignored, failure) ->
+                ports.storage().recovery().recoverDeletionReserved(reservation, id).<Void>handle((report, recoveryFailure) -> {
+                    var entry = report == null ? null : report.entries().get(id);
+                    if (entry != null && entry.disposition() ==
+                            net.methanium.veiled.map.persistence.DeletionRecoveryReport.Disposition.COMPLETED) return null;
+                    if (failure != null) {
+                        if (recoveryFailure != null && recoveryFailure != failure) failure.addSuppressed(recoveryFailure);
+                        throw new java.util.concurrent.CompletionException(failure);
+                    }
+                    if (recoveryFailure != null) throw new java.util.concurrent.CompletionException(recoveryFailure);
+                    throw new IllegalStateException("Map deletion " + id + " remains unresolved: "
+                        + (entry == null ? "journal unavailable" : entry.blocker()));
+                }), ports.context().server()).thenCompose(result -> result).whenCompleteAsync((ignored, failure) -> {
+                try { ports.storage().worlds().invalidateTemplateAvailability(); }
+                finally { reservation.close(); }
+            }, ports.context().server()).copy();
+        } catch (RuntimeException | Error failure) {
+            net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup.closeAfterFailure(reservation, failure);
+            throw failure;
+        }
     }
 
     private java.util.concurrent.CompletableFuture<Void> retireMap(String id) {

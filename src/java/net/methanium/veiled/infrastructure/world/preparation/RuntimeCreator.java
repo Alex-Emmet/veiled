@@ -10,7 +10,12 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
@@ -20,6 +25,7 @@ import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 import net.methanium.veiled.infrastructure.world.hosting.RuntimeWorldAcquisition;
 import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.infrastructure.world.storage.IoProgress;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
@@ -28,7 +34,7 @@ import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.minecraft.server.MinecraftServer;
 
-final class RuntimeCreator {
+public final class RuntimeCreator {
     private final MinecraftServer server;
     private final RuntimeWorldAcquisition acquisition;
     private final DynamicDimensionBackend backend;
@@ -54,7 +60,7 @@ final class RuntimeCreator {
 
     RuntimeCreation open(String id, WorldPurpose purpose, UUID owner, MapDefinition map,
             WorldSource source, Runnable rejected) {
-        var creation = new Creation(id, rejected);
+        var creation = new Creation(id, rejected, ignored -> {});
         if (source instanceof WorldSource.Template template && template.store() == null)
             creation.verifyTemplate(purpose, owner, map, template);
         else creation.acquire(purpose, owner, map, source, false);
@@ -64,8 +70,42 @@ final class RuntimeCreator {
     RuntimeCreation open(String id, WorldPurpose purpose, UUID owner, MapDefinition map,
             PublishedMatchSource publication, Path staging, Function<WorldTemplateStore, WorldSource> source,
             boolean keepSource, Runnable rejected) {
-        var creation = new Creation(id, rejected);
-        creation.materialize(purpose, owner, map, publication, staging, source, keepSource);
+        var creation = new Creation(id, rejected, ignored -> {});
+        creation.materialize(purpose, owner, map, publication, staging, resolved -> source.apply(resolved.templates()), keepSource, false);
+        return creation;
+    }
+
+    public RuntimeCreation openMatch(String id, MapDefinition map, WorldSource source, Consumer<IoProgress> progress) {
+        var creation = new Creation(id, () -> {}, progress);
+        creation.acquire(WorldPurpose.MATCH, null, map, source, false);
+        return creation;
+    }
+
+    public RuntimeCreation openMatch(String id, MapDefinition map, ResolvedMatchSource source, Consumer<IoProgress> progress) {
+        Creation creation;
+        try {
+            creation = new Creation(id, () -> {}, progress);
+        } catch (RuntimeException | Error failure) {
+            ResourceCleanup.closeAfterFailure(() -> residency.retireSource(source), failure);
+            throw failure;
+        }
+
+        creation.source = source;
+        try {
+            creation.acquire(WorldPurpose.MATCH, null, map, new WorldSource.Template(map.worldTemplateId(),
+                map.artifactRevision(), false, source.hasMatchTemplate(), source.templates()), true);
+        } catch (RuntimeException failure) {
+            creation.failBeforeClone(failure);
+        }
+        return creation;
+    }
+
+    public RuntimeCreation openMatch(String id, MapDefinition map, PublishedMatchSource source, Path staging,
+            Consumer<IoProgress> progress) {
+        var creation = new Creation(id, () -> {}, progress);
+        creation.materialize(WorldPurpose.MATCH, null, map, source, staging,
+            resolved -> new WorldSource.Template(map.worldTemplateId(), map.artifactRevision(), false,
+                resolved.hasMatchTemplate(), resolved.templates()), true, true);
         return creation;
     }
 
@@ -105,6 +145,7 @@ final class RuntimeCreator {
     private final class Creation implements RuntimeCreation {
         private final String id;
         private final Runnable rejected;
+        private final Consumer<IoProgress> progress;
         private final CompletableFuture<RuntimeMap> result = new CompletableFuture<>();
         private final CompletableFuture<Void> workersFinished = new CompletableFuture<>();
         private final CompletableFuture<Void> quiesced = new CompletableFuture<>();
@@ -119,9 +160,10 @@ final class RuntimeCreator {
         private boolean taken;
         private boolean cancelled;
 
-        Creation(String id, Runnable rejected) {
+        Creation(String id, Runnable rejected, Consumer<IoProgress> progress) {
             this.id = id;
             this.rejected = rejected;
+            this.progress = progress;
             work.retain(id, this, quiesced);
             active.add(this);
         }
@@ -144,10 +186,39 @@ final class RuntimeCreator {
         }
 
         void materialize(WorldPurpose purpose, UUID owner, MapDefinition map, PublishedMatchSource publication,
-                Path staging, Function<WorldTemplateStore, WorldSource> worldSource, boolean keepSource) {
-            var cancellation = new IoCancellation();
-            var submitted = artifactIo.submitCancellable(() -> publication.materialize(staging, cancellation,
-                resource -> cleanup.add(residency.retireCleanupTracked(resource))), cancellation::request, this::discardSource);
+                Path staging, Function<ResolvedMatchSource, WorldSource> worldSource, boolean keepSource,
+                boolean requireCurrent) {
+            var cancellation = new IoCancellation(() -> false, progress);
+            WorldIoExecutor.CancellableSubmission<ResolvedMatchSource> submitted;
+            try {
+                cancellation.report("materialize", IoProgress.State.QUEUED);
+                var stage = PerformanceStage.TEMPLATE_COPY;
+                long enqueued = System.nanoTime();
+                submitted = artifactIo.submitCancellable(() -> {
+                    PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - enqueued);
+                    return PerformanceTimer.measure(stage, () -> {
+                        cancellation.report("materialize", IoProgress.State.RUNNING);
+                        if (requireCurrent) publication.requireCurrent();
+                        var resolved = publication.materialize(staging, cancellation,
+                            resource -> cleanup.add(residency.retireCleanupTracked(resource)));
+                        try {
+                            if (requireCurrent) publication.requireCurrent();
+                            return resolved;
+                        } catch (java.io.IOException | RuntimeException | Error failure) {
+                            discardSource(resolved);
+                            throw failure;
+                        }
+                    });
+                }, () -> {
+                    cancellation.request();
+                    cancellation.report("materialize", IoProgress.State.CANCELLING);
+                }, this::discardSource);
+                submitted.completion().whenComplete((ignored, failure) ->
+                    PerformanceRegistry.shared.recordWall(stage, System.nanoTime() - enqueued));
+            } catch (RuntimeException failure) {
+                failBeforeClone(failure);
+                return;
+            }
             var mailbox = new OwnerResultMailbox<>(submitted, this::discardSource);
             materialization = mailbox;
             mailbox.workerReturned().thenApplyAsync(ignored -> mailbox.takeAfterWorkerReturned(), server)
@@ -166,7 +237,7 @@ final class RuntimeCreator {
                         return;
                     }
                     try {
-                        acquire(purpose, owner, map, worldSource.apply(source.templates()), keepSource);
+                        acquire(purpose, owner, map, worldSource.apply(source), keepSource);
                     } catch (RuntimeException invalidSource) {
                         cloneSettled.complete(null);
                         finish(null, invalidSource, false, null);
@@ -176,14 +247,18 @@ final class RuntimeCreator {
 
         void acquire(WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource worldSource, boolean keepSource) {
             try {
-                var clone = acquisition.acquireOwned(id, purpose, owner, map, worldSource, ignored -> {});
+                var clone = acquisition.acquireOwned(id, purpose, owner, map, worldSource, progress);
                 clone.settled().whenComplete((ignored, failure) -> complete(cloneSettled, failure));
                 clone.result().whenComplete((runtime, failure) -> clone.quiesced()
                     .whenCompleteAsync((ignored, workFailure) -> finish(runtime, failure, keepSource, workFailure), server));
             } catch (RuntimeException failure) {
-                cloneSettled.complete(null);
-                finish(null, failure, false, null);
+                failBeforeClone(failure);
             }
+        }
+
+        private void failBeforeClone(Throwable failure) {
+            cloneSettled.complete(null);
+            finish(null, failure, false, null);
         }
 
         private void discardSource(ResolvedMatchSource unclaimed) {

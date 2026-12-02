@@ -31,6 +31,30 @@ public final class RuntimeSnapshotCancellationGameTests {
         checkPublication(helper, true);
     }
 
+    @GameTest(maxTicks = 50000)
+    public void cancellationBeforeFlushReleasesSourceWithoutCopying(GameTestHelper helper) {
+        var fixture = snapshotFixture(helper, "snapshot-cancel-flush-");
+        var backend = fixture.backend();
+        var level = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), fixture.id());
+        boolean noSave = level.noSave();
+        try {
+            var pending = backend.publishTemplateRevisionAsync(fixture.id(), 1, fixture.id());
+            helper.assertTrue(backend.diagnostics().sourceSnapshots() == 1 && !pending.isDone(),
+                "Flush preparation must own the source before the copy is submitted");
+            pending.cancel(false);
+            fixture.server().managedBlock(() -> {
+                backend.tick();
+                return backend.diagnostics().sourceSnapshots() == 0;
+            });
+            helper.assertTrue(level.noSave() == noSave, "Cancellation did not restore the source saving policy");
+            helper.assertTrue(backend.templateRevisions(fixture.id()).isEmpty(), "Cancelled preparation copied a template");
+        } finally {
+            backend.deleteWorld(fixture.id());
+            backend.shutdown();
+        }
+        helper.succeed();
+    }
+
     @GameTest(maxTicks = 50000) public void offThreadCancellationDuringAttachRetriesRelease(GameTestHelper helper) {
         checkAttachCancellation(helper, false);
     }
@@ -154,7 +178,11 @@ public final class RuntimeSnapshotCancellationGameTests {
         try {
             gate.armed.set(true);
             var publication = backend.publishTemplateRevisionAsync(id, 1, id);
-            server.managedBlock(() -> gate.started.getCount() == 0);
+            server.managedBlock(() -> {
+                backend.tick();
+                return publication.isDone() || gate.started.getCount() == 0;
+            });
+            if (publication.isDone()) publication.join();
             if (backend.diagnostics().sourceSnapshots() != 1) throw new AssertionError("Publication did not pin its source");
             if (terminate) io.terminate(); else publication.cancel(false);
             if (backend.diagnostics().sourceSnapshots() != 1) throw new AssertionError("Publication released its source before the worker exited");

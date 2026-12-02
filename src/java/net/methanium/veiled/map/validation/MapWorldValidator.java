@@ -1,8 +1,6 @@
 package net.methanium.veiled.map.validation;
 
-import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -22,25 +20,7 @@ public final class MapWorldValidator {
             throw new IllegalArgumentException("Unsafe spawn at " + position.x() + "," + position.y() + "," + position.z()
                 + ": " + (problem == null ? "standing space or ground" : problem));
     }
-    public ValidationReport validate(MapDefinition map, ServerLevel level) {
-        List<ValidationIssue> issues = new ArrayList<>();
-        boolean lobby = map.kind() == net.methanium.veiled.map.model.MapKind.LOBBY;
-
-        check(level, map.daySpawn(), "daySpawn", issues);
-        for (var location : map.spatial().locations()) {
-            check(level, location.target(), "spatial.locations[" + location.id() + "].target", issues);
-        }
-        if (lobby) return new ValidationReport(issues);
-        for (int i = 0; i < map.playerSlots().size(); i++) {
-            var slot = map.playerSlots().get(i);
-            check(level, slot.house(), "playerSlots[" + i + "].house", issues);
-            check(level, slot.meetingSeat(), "playerSlots[" + i + "].meetingSeat", issues);
-        }
-        for (int i = 0; i < map.executionPositions().size(); i++) check(level, map.executionPositions().get(i), "executionPositions[" + i + "]", issues);
-        return new ValidationReport(issues);
-    }
-
-    private static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues) {
+    static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues) {
         if (region == null) return;
         if (region.y() < level.getMinY() || region.y() + 1.8 >= level.getMaxY()) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path, List.of(),

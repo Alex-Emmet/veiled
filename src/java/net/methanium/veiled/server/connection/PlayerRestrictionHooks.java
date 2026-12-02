@@ -46,6 +46,7 @@ public final class PlayerRestrictionHooks {
             if (net.methanium.veiled.map.runtime.EditorWorldMutationTracker.protectedForSave(serverLevel)) return InteractionResult.FAIL;
             if (!(player instanceof ServerPlayer serverPlayer)) return InteractionResult.PASS;
             var manager = ServerRuntime.get(serverLevel.getServer());
+            if (manager.isPreparingMatchLevel(serverLevel)) return InteractionResult.FAIL;
             var lobbyDecision = LobbyInteractionPolicy.decide(manager, serverPlayer, Action.USE_BLOCK, hit.getBlockPos());
             if (lobbyDecision != Decision.DELEGATE) return lobbyDecision == Decision.ALLOW ? InteractionResult.PASS : InteractionResult.FAIL;
             if (manager.privateWaitingRestricted(serverPlayer)) return InteractionResult.FAIL;
@@ -141,9 +142,11 @@ public final class PlayerRestrictionHooks {
     }
 
     private static boolean interactionBlocked(ServerPlayer player) {
+        var manager = ServerRuntime.get(player.level().getServer());
         return net.methanium.veiled.map.runtime.EditorWorldMutationTracker.protectedForSave(player.level())
-            || ServerRuntime.get(player.level().getServer()).privateWaitingRestricted(player)
-            || !ObserverInteractionPolicy.mayInteract(player, ServerRuntime.get(player.level().getServer()));
+            || manager.isPreparingMatchLevel(player.level())
+            || manager.privateWaitingRestricted(player)
+            || !ObserverInteractionPolicy.mayInteract(player, manager);
     }
 
     public static boolean requiresPortalAuthorization(BlockState state) {

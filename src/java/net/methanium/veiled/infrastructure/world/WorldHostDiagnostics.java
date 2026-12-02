@@ -6,11 +6,15 @@ import net.methanium.veiled.infrastructure.world.runtime.DynamicWorldDiagnostics
 
 public record WorldHostDiagnostics(int leases, int matchLeases, int editorLeases, int previewLeases,
         int preparationLeases, DynamicWorldDiagnostics backend, int acousticJobs, int acousticCache, int lobbyLeases,
-        ArtifactResidency.Status artifactMemory, int pendingArtifactLoads, NavigationAccounting.Usage navigation) {
+        ArtifactResidency.Status artifactMemory, int pendingArtifactLoads, NavigationAccounting.Usage navigation,
+        java.util.List<RetirementStatus> retirements) {
+    public WorldHostDiagnostics {
+        retirements = java.util.List.copyOf(retirements);
+    }
     public WorldHostDiagnostics(int leases, int matchLeases, int editorLeases, int previewLeases,
             int preparationLeases, DynamicWorldDiagnostics backend, int acousticJobs, int acousticCache, int lobbyLeases) {
         this(leases, matchLeases, editorLeases, previewLeases, preparationLeases, backend, acousticJobs, acousticCache,
-            lobbyLeases, new ArtifactResidency.Status(0, 0, 0, 0), 0, new NavigationAccounting.Usage(0, 0, 0));
+            lobbyLeases, new ArtifactResidency.Status(0, 0, 0, 0), 0, new NavigationAccounting.Usage(0, 0, 0), java.util.List.of());
     }
     public WorldHostDiagnostics(int leases, int matchLeases, int editorLeases, int previewLeases,
             int preparationLeases, DynamicWorldDiagnostics backend, int acousticJobs, int acousticCache) {

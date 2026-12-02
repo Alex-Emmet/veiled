@@ -3,6 +3,8 @@
 
 const float surfaceDepthIdentityTolerance = 1.0 / 16777215.0;
 const float staticSurfacePolicy = 1.0;
+const float celestialContactContribution = 1.0;
+const float actorAmbientContribution = 2.0;
 
 vec2 signNotZero(vec2 value) {
     return vec2(

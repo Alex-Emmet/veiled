@@ -87,8 +87,9 @@ public final class SourceGenerationActivation {
         }
 
         requireEmptyDefault(root.resolve("database"));
+        var deletions = new MapDeletionTransactionStore(transactions.resolve("deletions")).load();
         if (!new MapSaveTransactionStore(transactions).loadAll().isEmpty()
-                || !new MapDeletionTransactionStore(transactions.resolve("deletions")).loadAll().isEmpty()) {
+                || !deletions.transactions().isEmpty() || !deletions.problems().isEmpty()) {
             throw new IOException("Settle legacy saves and deletions before activating a generation");
         }
         Path manifest = staged.resolve("inputs.json");

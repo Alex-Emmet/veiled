@@ -12,10 +12,13 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 
 public record LocalLanternProxyPayload(UUID matchId, UUID contextId, long contextSequence, Identifier dimension,
-        long revision, List<Exposure> exposures) implements CustomPacketPayload {
-    public record Exposure(UUID lanternId, long itemRevision, InteractionHand hand, BlockPos proxyPosition) {
+        long revision, int entityNetworkId, List<Exposure> exposures) implements CustomPacketPayload, LanternSnapshotHeader.Stamped {
+    public record Exposure(UUID lanternId, long itemRevision, InteractionHand hand, BlockPos proxyPosition,
+            boolean completeProxyGroup) {
         public Exposure {
-            if (itemRevision < 0) throw new IllegalArgumentException("Invalid lantern item revision");
+            if (itemRevision < 0 || completeProxyGroup && proxyPosition == null) {
+                throw new IllegalArgumentException("Invalid lantern exposure");
+            }
             if (proxyPosition != null) proxyPosition = proxyPosition.immutable();
         }
 
@@ -26,32 +29,36 @@ public record LocalLanternProxyPayload(UUID matchId, UUID contextId, long contex
                 buffer.writeEnum(exposure.hand());
                 buffer.writeBoolean(exposure.proxyPosition() != null);
                 if (exposure.proxyPosition() != null) buffer.writeBlockPos(exposure.proxyPosition());
+                buffer.writeBoolean(exposure.completeProxyGroup());
             }, buffer -> new Exposure(buffer.readUUID(), buffer.readVarLong(), buffer.readEnum(InteractionHand.class),
-                buffer.readBoolean() ? buffer.readBlockPos() : null));
+                buffer.readBoolean() ? buffer.readBlockPos() : null, buffer.readBoolean()));
     }
 
     public LocalLanternProxyPayload {
         exposures = List.copyOf(exposures);
-        if (contextSequence < 0 || revision < 0 || exposures.size() > 2
-                || exposures.size() == 2 && (exposures.getFirst().hand() == exposures.getLast().hand()
-                    || exposures.getFirst().lanternId().equals(exposures.getLast().lanternId()))) {
+        if (contextSequence < 0 || revision < 0 || entityNetworkId < 0 || exposures.size() > 2) {
             throw new IllegalArgumentException("Invalid lantern exposure snapshot");
+        }
+        if (exposures.size() == 2) {
+            var first = exposures.getFirst();
+            var second = exposures.getLast();
+            if (first.hand() == second.hand() || first.lanternId().equals(second.lanternId())
+                    || first.proxyPosition() != null && first.proxyPosition().equals(second.proxyPosition())
+                        && first.completeProxyGroup() != second.completeProxyGroup()) {
+                throw new IllegalArgumentException("Conflicting lantern exposures");
+            }
         }
     }
 
-    public static final Type<LocalLanternProxyPayload> TYPE = new Type<>(Veiled.id("local_lantern_proxy"));
+    public static final Type<LocalLanternProxyPayload> TYPE = new Type<>(Veiled.id("local_lantern_proxy_v2"));
     private static final StreamCodec<RegistryFriendlyByteBuf, List<Exposure>> EXPOSURES =
         Exposure.CODEC.apply(ByteBufCodecs.list(2));
-    public static final StreamCodec<RegistryFriendlyByteBuf, LocalLanternProxyPayload> CODEC = StreamCodec.of(
-        (buffer, payload) -> {
-            buffer.writeUUID(payload.matchId());
-            buffer.writeUUID(payload.contextId());
-            buffer.writeVarLong(payload.contextSequence());
-            buffer.writeIdentifier(payload.dimension());
-            buffer.writeVarLong(payload.revision());
-            EXPOSURES.encode(buffer, payload.exposures());
-        }, buffer -> new LocalLanternProxyPayload(buffer.readUUID(), buffer.readUUID(), buffer.readVarLong(),
-            buffer.readIdentifier(), buffer.readVarLong(), EXPOSURES.decode(buffer)));
+    public static final StreamCodec<RegistryFriendlyByteBuf, LocalLanternProxyPayload> CODEC = StreamCodec.composite(
+        LanternSnapshotHeader.CODEC, LanternSnapshotHeader::of,
+        ByteBufCodecs.VAR_INT, LocalLanternProxyPayload::entityNetworkId,
+        EXPOSURES, LocalLanternProxyPayload::exposures,
+        (header, entity, exposures) -> new LocalLanternProxyPayload(header.matchId(), header.contextId(),
+            header.contextSequence(), header.dimension(), header.revision(), entity, exposures));
 
     @Override public Type<LocalLanternProxyPayload> type() { return TYPE; }
 }

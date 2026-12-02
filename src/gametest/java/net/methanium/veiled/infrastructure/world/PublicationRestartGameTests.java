@@ -85,6 +85,7 @@ public final class PublicationRestartGameTests {
             root.resolve("probe/runtime"));
         var marker = new BlockPos(0, 80, 0);
         if (System.getProperty("veiled.test.recoveryPhase").equals("crash")) {
+            helper.onEachTick(backend::tick);
             ServerLevel source = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), "source");
             source.getChunkSource().addTicketAndLoadWithRadius(TicketType.PLAYER_LOADING, new ChunkPos(0, 0), 2)
                 .whenComplete((loaded, failure) -> helper.runAfterDelay(1, () -> {

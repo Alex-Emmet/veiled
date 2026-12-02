@@ -1,115 +1,141 @@
 package net.methanium.veiled.map.persistence;
 
-import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
-import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+import net.methanium.veiled.map.persistence.DeletionRecoveryReport.Blocker;
+import net.methanium.veiled.map.persistence.DeletionRecoveryReport.Disposition;
+import net.methanium.veiled.map.persistence.DeletionRecoveryReport.Entry;
 
 public final class MapDeletionRecovery {
     public record Artifact(String templateId, long revision) {}
+
     private final MapRepository maps;
     private final WorldTemplateStore templateStore;
     private final AcousticArtifactStore acousticArtifacts;
     private final MapDeletionTransactionStore deletionTransactions;
     private final MapSaveTransactionStore saveTransactions;
     private final SpatialArtifactPins pins;
+
     public MapDeletionRecovery(MapRepository maps, WorldTemplateStore templates, AcousticArtifactStore acoustics,
             MapDeletionTransactionStore deletions, MapSaveTransactionStore saves, SpatialArtifactPins pins) {
-        this.maps = maps; templateStore = templates; acousticArtifacts = acoustics;
-        deletionTransactions = deletions; saveTransactions = saves; this.pins = pins;
+        this.maps = maps;
+        templateStore = templates;
+        acousticArtifacts = acoustics;
+        deletionTransactions = deletions;
+        saveTransactions = saves;
+        this.pins = pins;
     }
-    public java.util.List<Artifact> recover() {
-        var invalidated = new java.util.ArrayList<Artifact>();
-        java.util.List<net.methanium.veiled.map.persistence.MapDeletionTransaction> deletions;
-        try { deletions = deletionTransactions.loadAll(); }
-        catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error(
-                "Map deletion recovery is blocked. Tombstones and artifacts were retained", failure);
-            return java.util.List.copyOf(invalidated);
+
+    public DeletionRecoveryReport recover(String requestedMapId) {
+        return recover(requestedMapId, Map.of());
+    }
+
+    public DeletionRecoveryReport recover(String requestedMapId, Map<String, Entry> retained) {
+        var journal = deletionTransactions.load();
+        var invalidated = new ArrayList<Artifact>();
+        var entries = new LinkedHashMap<String, Entry>();
+        for (var deletion : journal.transactions()) {
+            if (requestedMapId != null && !requestedMapId.equals(deletion.mapId())) continue;
+
+            var entry = reconcile(deletion, journal, invalidated);
+            entries.put(deletion.mapId(), entry);
+            if (entry.disposition() == Disposition.RETAINED) {
+                Veiled.LOGGER.warn("Map deletion {} retained with blocker {}", entry.mapId(), entry.blocker());
+            }
         }
-        MapSaveTransactionStore.LoadReport saveJournal;
-        try { saveJournal = saveTransactions.loadIdentities(); }
-        catch (RuntimeException failure) {
-            net.methanium.veiled.Veiled.LOGGER.error(
-                "Map deletion cleanup is blocked because the save journal cannot be inspected; tombstones were retained",
-                failure);
-            return java.util.List.copyOf(invalidated);
+        for (var attempt : retained.values()) {
+            if ((requestedMapId == null || requestedMapId.equals(attempt.mapId()))
+                    && !entries.containsKey(attempt.mapId())
+                    && journal.problems().stream().noneMatch(problem -> problem.mapId() == null || problem.mapId().equals(attempt.mapId()))) {
+                entries.put(attempt.mapId(), reconcileMissing(attempt));
+            }
         }
-        for (var deletion : deletions) {
-            boolean quarantined = deletion.quarantineId() != null
-                && maps.deletionQuarantineExists(deletion.mapId(), deletion.quarantineId());
-            if (deletion.stage() == net.methanium.veiled.map.persistence.MapDeletionTransaction.Stage.PREPARED) {
-                boolean metadataPresent = maps.metadataDirectoryExists(deletion.mapId());
-                if (deletion.quarantineId() == null) {
-                    if (metadataPresent) {
-                        deletionTransactions.delete(deletion.mapId());
-                        continue;
-                    }
-                    net.methanium.veiled.Veiled.LOGGER.error(
-                        "Legacy map deletion {} has no recovery identity and missing metadata; retaining its tombstone",
-                        deletion.mapId());
-                    continue;
-                }
+        for (var problem : journal.problems()) {
+            Veiled.LOGGER.warn("Map deletion journal {} could not be read: {}", problem.fileName(), problem.diagnostic());
+        }
+        return new DeletionRecoveryReport(invalidated, entries, journal.problems());
+    }
+
+    private Entry reconcile(MapDeletionTransaction deletion, MapDeletionTransactionStore.LoadReport journal,
+            List<Artifact> invalidated) {
+        var mapId = deletion.mapId();
+        var templateId = deletion.templateId();
+        var quarantine = deletion.quarantineId();
+        boolean metadataRemoved = false;
+        try {
+            boolean metadataPresent = maps.checkedDeletionMetadataExists(mapId);
+            if (deletion.stage() == MapDeletionTransaction.Stage.PREPARED) {
+                boolean quarantined = quarantine != null && maps.checkedDeletionQuarantineExists(mapId, quarantine);
                 if (metadataPresent && !quarantined) {
-                    deletionTransactions.delete(deletion.mapId());
-                    continue;
+                    deletionTransactions.delete(mapId);
+                    return entry(deletion, Disposition.CANCELLED_BEFORE_METADATA_MOVE, false, null);
                 }
                 if (metadataPresent || !quarantined) {
-                    net.methanium.veiled.Veiled.LOGGER.error(
-                        "Map deletion {} has an ambiguous metadata move; retaining its tombstone",
-                        deletion.mapId());
-                    continue;
+                    return entry(deletion, Disposition.RETAINED, false, Blocker.AMBIGUOUS_METADATA_MOVE);
                 }
-                deletion = new net.methanium.veiled.map.persistence.MapDeletionTransaction(deletion.mapId(),
-                    deletion.templateId(), deletion.artifactRevisions(),
-                    net.methanium.veiled.map.persistence.MapDeletionTransaction.Stage.METADATA_REMOVED,
-                    deletion.quarantineId());
-                deletionTransactions.save(deletion);
+
+                maps.confirmDeletionMove(quarantine);
+                metadataRemoved = true;
+                deletionTransactions.save(new MapDeletionTransaction(mapId, templateId, deletion.artifactRevisions(),
+                    MapDeletionTransaction.Stage.METADATA_REMOVED, quarantine));
+            } else if (metadataPresent) {
+                return entry(deletion, Disposition.RETAINED, false, Blocker.AMBIGUOUS_METADATA_MOVE);
             }
-            if (!maps.loadProblems().isEmpty()) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Cannot clean deleted map {} while map-loading problems remain", deletion.mapId());
-                continue;
-            }
-            if (!saveJournal.problems().isEmpty()) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Cannot clean deleted map {} while the save transaction journal has unreadable entries",
-                    deletion.mapId());
-                continue;
-            }
-            String deletionTemplateId = deletion.templateId();
-            boolean referenced = pins.references(deletion.templateId()) || maps.referencesTemplate(deletion.templateId())
-                || saveJournal.transactions().stream().anyMatch(transaction -> transaction.templateId().equals(deletionTemplateId));
-            if (referenced) {
-                net.methanium.veiled.Veiled.LOGGER.error(
-                    "Cannot clean deleted map {} because template {} remains referenced", deletion.mapId(), deletion.templateId());
-                continue;
-            }
-            boolean cleanupFailed = false;
+            metadataRemoved = true;
+
+            var blocker = cleanupBlocker(templateId, journal);
+            if (blocker != null) return entry(deletion, Disposition.RETAINED, true, blocker);
             for (long revision : deletion.artifactRevisions()) {
-                try {
-                    templateStore.delete(deletion.templateId(), revision);
-                    templateStore.matchVariants().delete(deletion.templateId(), revision);
-                    acousticArtifacts.delete(deletion.templateId(), revision);
-                    acousticArtifacts.navigationArtifacts().delete(deletion.templateId(), revision);
-                    invalidated.add(new Artifact(deletion.templateId(), revision));
-                } catch (RuntimeException failure) {
-                    net.methanium.veiled.Veiled.LOGGER.error("Could not finish map deletion cleanup for {}@{}",
-                        deletion.templateId(), revision, failure);
-                    cleanupFailed = true;
-                    break;
-                }
+                invalidated.add(new Artifact(templateId, revision));
+                templateStore.delete(templateId, revision);
+                templateStore.matchVariants().delete(templateId, revision);
+                acousticArtifacts.delete(templateId, revision);
+                acousticArtifacts.navigationArtifacts().delete(templateId, revision);
             }
-            if (!cleanupFailed) {
-                try {
-                    if (deletion.quarantineId() != null)
-                        maps.removeDeletionQuarantine(deletion.mapId(), deletion.quarantineId());
-                    deletionTransactions.delete(deletion.mapId());
-                } catch (RuntimeException failure) {
-                    net.methanium.veiled.Veiled.LOGGER.error(
-                        "Could not remove quarantined metadata for deleted map {}", deletion.mapId(), failure);
-                }
-            }
+            if (quarantine != null) maps.removeDeletionQuarantine(mapId, quarantine);
+            deletionTransactions.delete(mapId);
+            return entry(deletion, Disposition.COMPLETED, true, null);
+        } catch (IOException | RuntimeException failure) {
+            Veiled.LOGGER.warn("Could not reconcile map deletion {}", mapId, failure);
+            return entry(deletion, Disposition.RETAINED, metadataRemoved, Blocker.IO_FAILURE);
         }
-        return java.util.List.copyOf(invalidated);
+    }
+
+    private Entry reconcileMissing(Entry attempt) {
+        try {
+            if (maps.checkedDeletionMetadataExists(attempt.mapId()) && (attempt.quarantineId() == null
+                    || !maps.checkedDeletionQuarantineExists(attempt.mapId(), attempt.quarantineId()))) {
+                deletionTransactions.delete(attempt.mapId());
+                return new Entry(attempt.mapId(), attempt.templateId(), attempt.quarantineId(),
+                    Disposition.CANCELLED_BEFORE_METADATA_MOVE, false, null);
+            }
+        } catch (IOException | RuntimeException failure) {
+            Veiled.LOGGER.warn("Could not verify deletion journal for {}", attempt.mapId(), failure);
+        }
+        return attempt;
+    }
+
+    private Blocker cleanupBlocker(String templateId, MapDeletionTransactionStore.LoadReport journal) {
+        if (!journal.problems().isEmpty()) return Blocker.UNREADABLE_JOURNAL;
+        if (!maps.loadProblems().isEmpty()) return Blocker.MAP_METADATA;
+        if (pins.references(templateId)) return Blocker.ARTIFACT_PIN;
+        if (maps.referencesTemplate(templateId)) return Blocker.TEMPLATE_REFERENCE;
+
+        var saves = saveTransactions.loadIdentities();
+        if (!saves.problems().isEmpty() || saves.transactions().stream().anyMatch(save -> save.templateId().equals(templateId))) {
+            return Blocker.SAVE_TRANSACTION;
+        }
+        return null;
+    }
+
+    private static Entry entry(MapDeletionTransaction deletion, Disposition disposition, boolean metadataRemoved, Blocker blocker) {
+        return new Entry(deletion.mapId(), deletion.templateId(), deletion.quarantineId(), disposition, metadataRemoved, blocker);
     }
 }

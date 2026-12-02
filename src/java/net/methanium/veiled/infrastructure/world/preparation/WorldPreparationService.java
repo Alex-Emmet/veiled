@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
+
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -41,6 +43,8 @@ public final class WorldPreparationService {
     private final CompletableFuture<Void> closed = new CompletableFuture<>();
     private final String metricOwner = java.util.UUID.randomUUID().toString();
     private ChunkLoadQueue.TickBudget chunkBudget;
+    private long worldBudgetEpoch = Long.MIN_VALUE;
+    private WorldWorkBudget standaloneBudget;
     private int residentTickets;
     private int captureColumns;
     private boolean closing;
@@ -55,25 +59,38 @@ public final class WorldPreparationService {
     }
 
     public void tick(long serverTick) {
+        if (standaloneBudget == null || serverTick != worldBudgetEpoch) {
+            worldBudgetEpoch = serverTick;
+            standaloneBudget = WorldWorkBudget.forPreparation(limits);
+        }
+        tick(serverTick, standaloneBudget);
+    }
+
+    void tick(long serverTick, WorldWorkBudget budget) {
+        if ((serverTick & 1) == 0) advanceRetirement(budget);
         if (chunkBudget.start(serverTick) && queues.size() > 1) queues.addLast(queues.removeFirst());
         long outstanding = 0;
         for (var queue : List.copyOf(queues)) {
-            queue.tick(serverTick);
+            queue.tick(serverTick, budget);
             if (queue.future().isDone() && queue.settled()) queues.remove(queue);
             outstanding += queue.outstanding();
         }
-        int remaining = limits.chunkReleasesPerTick();
-        var releases = retiring.iterator();
-        while (releases.hasNext() && remaining > 0) {
-            var lease = releases.next();
-            remaining -= lease.retire(remaining);
-            if (!lease.retiring()) releases.remove();
-            if (lease.released()) leases.remove(lease);
-        }
-        advanceStorageRetirement(remaining);
+        if ((serverTick & 1) != 0) advanceRetirement(budget);
         PerformanceRegistry.shared.gauge(PerformanceGauge.WORLD_PREPARATION_OUTSTANDING_LOADS, metricOwner, outstanding);
         PerformanceRegistry.shared.gauge(PerformanceGauge.WORLD_PREPARATION_RESIDENT_TICKETS, metricOwner, residentTickets);
         completeClose();
+    }
+
+    private void advanceRetirement(WorldWorkBudget budget) {
+        advanceStorageRetirement(budget);
+        int remaining = limits.chunkReleasesPerTick();
+        var releases = retiring.iterator();
+        while (releases.hasNext() && remaining > 0 && budget.tryProbe()) {
+            var lease = releases.next();
+            remaining -= lease.retire(remaining, budget);
+            if (!lease.retiring()) releases.remove();
+            if (lease.released()) leases.remove(lease);
+        }
     }
 
     public CompletableFuture<Void> close() {
@@ -88,11 +105,11 @@ public final class WorldPreparationService {
         if (closing && queues.isEmpty() && leases.isEmpty() && storageRetirements.isEmpty()) closed.complete(null);
     }
 
-    private void advanceStorageRetirement(int allowance) {
-        if (storageRetirements.isEmpty() || allowance <= 0) return;
+    private void advanceStorageRetirement(WorldWorkBudget budget) {
+        if (storageRetirements.isEmpty() || !budget.withinTime()) return;
         var retirement = storageRetirements.removeFirst();
         try {
-            retirement.advance(new FrozenChunkRetirement.Budget(limits.chunkNanosPerTick(), allowance));
+            retirement.advance(budget);
         } finally {
             retirement.queued = false;
             retirement.enqueue();
@@ -105,7 +122,7 @@ public final class WorldPreparationService {
         private final ServerLevel level;
         private final LongConsumer onRetired;
         private final Runnable onEmpty;
-        private final Set<Long> columns = new LinkedHashSet<>();
+        private final java.util.SequencedSet<Long> columns = new LinkedHashSet<>();
         private boolean queued;
 
         private StorageRetirement(ServerLevel level, LongConsumer onRetired, Runnable onEmpty) {
@@ -121,17 +138,20 @@ public final class WorldPreparationService {
             }
         }
 
-        private void advance(FrozenChunkRetirement.Budget budget) {
+        private void advance(WorldWorkBudget budget) {
             if (level.noSave()) return;
             var storage = (FrozenChunkRetirement) level.getChunkSource().chunkMap;
             if (!storage.veiled$advanceStorage(budget) || level.noSave()) return;
             var entities = ((FrozenChunkRetirement.EntityOwner) level).veiled$entityStorage();
             entities.veiled$advanceLoads(budget);
-            var pending = columns.iterator();
-            while (pending.hasNext() && !level.noSave()) {
-                long chunk = pending.next();
-                if (!storage.veiled$columnSettled(chunk) || !entities.veiled$entityColumnSettled(chunk, budget)) continue;
-                pending.remove();
+            int remaining = columns.size();
+            while (remaining-- > 0 && !columns.isEmpty() && !level.noSave() && budget.tryProbe()) {
+                long chunk = columns.getFirst();
+                if (!storage.veiled$columnSettled(chunk) || !entities.veiled$entityColumnSettled(chunk, budget)) {
+                    columns.addLast(chunk);
+                    continue;
+                }
+                columns.removeFirst();
                 onRetired.accept(chunk);
             }
         }

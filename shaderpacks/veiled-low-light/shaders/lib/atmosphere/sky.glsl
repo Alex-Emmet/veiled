@@ -4,6 +4,7 @@
 #include "/lib/color.glsl"
 #include "/lib/pipeline/coordinates.glsl"
 #include "/lib/atmosphere/environment.glsl"
+#include "/lib/lighting/celestial_color.glsl"
 #ifdef VEILED_ROUND_MOON
 #include "/lib/moon.glsl"
 #endif
@@ -41,7 +42,7 @@ vec3 evaluateSkyRadiance(vec3 worldDirection) {
     float disc = smoothstep(sunEdge - pixel, sunEdge + pixel, towardSun);
     float limb = sqrt(clamp((towardSun - sunEdge) / (1.0 - sunEdge), 0.0, 1.0));
     float visible = smoothstep(-0.05, 0.01, sunElevation) * (1.0 - rainStrength);
-    vec3 sunColor = mix(vec3(1.0, 0.57, 0.30), vec3(1.0, 0.94, 0.82), smoothstep(0.0, 0.45, sunElevation));
+    vec3 sunColor = veiledSunColor(sunElevation);
     sky += sunColor * visible * (disc * mix(8.0, 16.0, limb) + 0.11 * pow(towardSun, 96.0));
 #endif
 #ifdef VEILED_ROUND_MOON

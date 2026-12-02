@@ -1,6 +1,8 @@
 package net.methanium.veiled.infrastructure.acoustic.compilation;
 
 import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
+import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.Block;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.CaptureCredits;
 
@@ -37,9 +39,19 @@ final class AcousticCaptureSpool {
     private long count;
     private long previous;
     private CapturedAcousticSections source;
+    private MapOpticalPaletteValidator opticalPalette;
 
     AcousticCaptureSpool(Executor worker) {
         this.worker = worker;
+    }
+
+    void useOpticalPalette(MapOpticalPaletteValidator collector) {
+        if (count != 0 || !ready()) throw new IllegalStateException("Acoustic capture already started");
+        opticalPalette = collector;
+    }
+
+    MapOpticalPaletteValidator.Report opticalReport() {
+        return opticalPalette == null ? null : opticalPalette.report();
     }
 
     boolean ready() {
@@ -102,10 +114,15 @@ final class AcousticCaptureSpool {
             if (count != 0 && CapturedAcousticSections.compare(previous, section.key()) >= 0)
                 throw new IOException("Acoustic capture sections are not unique and ordered");
             bytes.clear().putLong(section.key());
+            if (opticalPalette != null) {
+                long key = section.key();
+                opticalPalette.beginSection(SectionPos.x(key) << 4, SectionPos.y(key) << 4, SectionPos.z(key) << 4);
+            }
             section.snapshot().forEachState((x, y, z, state) -> {
                 int id = Block.BLOCK_STATE_REGISTRY.getId(state);
                 if (id < 0) throw new IllegalArgumentException("Unregistered block state in acoustic capture");
                 bytes.putInt(id);
+                if (opticalPalette != null) opticalPalette.accept(x, y, z, state);
             });
             bytes.flip();
             long started = System.nanoTime();

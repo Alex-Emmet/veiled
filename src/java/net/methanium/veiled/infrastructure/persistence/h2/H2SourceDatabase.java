@@ -59,6 +59,7 @@ public final class H2SourceDatabase implements AutoCloseable {
     private final H2PublicationRepository publications;
     private final NativeGenerationSchema.Identity nativeGeneration;
     private boolean closed;
+    private boolean shutdownIssued;
     private boolean backingUp;
     private int active;
     private int fileActivities;
@@ -373,11 +374,10 @@ public final class H2SourceDatabase implements AutoCloseable {
     }
 
     @Override
-    public void close() throws IOException, SQLException {
+    public synchronized void close() throws IOException, SQLException {
+        closed = true;
         boolean interrupted = false;
-        synchronized (this) {
-            if (closed) return;
-            closed = true;
+        try {
             while (active > 0 || backingUp || fileActivities > 0) {
                 try {
                     wait();
@@ -385,9 +385,15 @@ public final class H2SourceDatabase implements AutoCloseable {
                     interrupted = true;
                 }
             }
-        }
-        try (owner; keeper; var statement = keeper.createStatement()) {
-            statement.execute("SHUTDOWN");
+
+            if (!shutdownIssued && !keeper.isClosed()) {
+                try (var statement = keeper.createStatement()) {
+                    statement.execute("SHUTDOWN");
+                    shutdownIssued = true;
+                }
+            }
+            if (!keeper.isClosed()) keeper.close();
+            if (owner.isOpen()) owner.close();
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }

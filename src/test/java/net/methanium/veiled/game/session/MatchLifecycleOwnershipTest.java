@@ -41,8 +41,72 @@ import net.methanium.veiled.game.mechanics.resolution.ResolutionObserver;
 import net.methanium.veiled.game.participant.admin.AdminActor;
 import net.methanium.veiled.game.session.ending.MatchEndPreparation;
 import net.methanium.veiled.game.session.ending.MatchEndPresentation;
+import net.methanium.veiled.game.history.FactContext;
+import net.methanium.veiled.game.history.MatchLedger;
+import net.methanium.veiled.game.history.action.ActionExecutionId;
+import net.methanium.veiled.game.history.action.ChoiceInputOrigin;
+import net.methanium.veiled.game.history.action.DeferredChoiceCommitted;
+import net.methanium.veiled.game.history.action.PublicActionRecord;
+import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.mechanics.choice.ChoiceEffectDue;
+import net.methanium.veiled.game.mechanics.prompt.PromptAnswer;
 
 class MatchLifecycleOwnershipTest {
+    @Test
+    void publicChoiceRetryReturnsTheCommittedFactAfterCaptureFails() {
+        var ledger = new MatchLedger();
+        var actor = UUID.randomUUID();
+        var target = new AbilityTarget.PlayerTarget(UUID.randomUUID());
+        var selected = new FactContext(1, MatchPhase.NIGHT_RESOLUTION, 42);
+        var terminal = new FactContext(1, MatchPhase.GAME_END, 60);
+        var commitment = ledger.recordFact(selected, new DeferredChoiceCommitted(UUID.randomUUID(), actor,
+            UUID.randomUUID(), "moonchild_choice", new PromptAnswer.Target(target), ChoiceInputOrigin.PLAYER,
+            null, ActionExecutionId.create(), selected, new ChoiceEffectDue.OnAcceptance()));
+        var record = new PublicActionRecord(selected.round(), selected.tick(), actor, "moonchild_choice", target);
+        var rejected = new IllegalStateException("Capture unavailable");
+
+        try (var ignored = ledger.captureFacts(id -> { throw rejected; })) {
+            assertSame(rejected, assertThrows(IllegalStateException.class,
+                () -> ledger.publicChoiceActionOnce(commitment.id(), terminal, record)));
+            assertSame(ledger.timeline().getLast(), ledger.publicChoiceActionOnce(commitment.id(), terminal, record));
+        }
+
+        assertEquals(List.of(record), ledger.publicActions());
+        assertEquals(2, ledger.timeline().size());
+        var conflicting = new PublicActionRecord(selected.round(), selected.tick(), actor, "moonchild_choice",
+            new AbilityTarget.PlayerTarget(UUID.randomUUID()));
+        assertThrows(IllegalStateException.class, () -> ledger.publicChoiceActionOnce(commitment.id(), terminal, conflicting));
+    }
+
+    @Test
+    void preparingNightDefersTheClockAndDirectParticipantActionsUntilActivationCommits() {
+        var host = new net.methanium.veiled.game.fixtures.EngineTestHost();
+        host.tick = 100;
+        var session = copySession(TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk"), host);
+        session.prepareRules();
+        session.players().forEach(player -> session.initializeParticipant(player.id()));
+        session.prepareActivation();
+        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
+        var participant = session.players().getFirst().id();
+        assertFalse(session.participantInputsCommitted());
+        assertFalse(session.playerActions().shopMutationsAllowed(participant, true));
+
+        host.tick = 10_000;
+        session.tick(host.tick);
+        assertEquals(100, session.currentTick());
+        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
+        var denied = assertThrows(net.methanium.veiled.game.session.error.GameRuleException.class, session::requirePlayerInputs);
+        assertEquals("MATCH_STARTING", denied.code());
+
+        session.requireActivationCommit(host.tick);
+        session.commitActivation(host.tick);
+        assertTrue(session.participantInputsCommitted());
+        session.requirePlayerInputs();
+        assertEquals(100, session.currentTick());
+        session.tick(++host.tick);
+        assertEquals(101, session.currentTick());
+    }
+
     @Test
     void matchCompletionRetainsPublicDeathsWithoutDisclosingConcealedEventsEarly() {
         GameSession session = TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk");
@@ -124,16 +188,19 @@ class MatchLifecycleOwnershipTest {
         session.deaths().resolve(seats.get(1), net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
         session.deaths().resolve(seats.getFirst(), net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
 
-        assertThrows(IllegalStateException.class, session::announceDeaths);
+        assertThrows(IllegalStateException.class, session::beginGameEnd);
+        assertEquals(MatchPhase.GAME_END, session.phase());
+        assertFalse(session.historySealed());
         var retained = session.publicDeathAnnouncements();
         assertEquals(1, retained.size());
         assertEquals(seats.subList(0, 2), retained.getFirst().players());
         assertEquals("Same name, Same name", retained.getFirst().argument());
-        session.announceDeaths();
-        session.announceDeaths();
+        session.advanceTerminalPreparation(1);
+        session.advanceTerminalPreparation(2);
 
         assertEquals(retained, session.publicDeathAnnouncements());
         assertEquals(java.util.List.of(attempts.getFirst(), attempts.getFirst()), attempts);
+        assertEquals(retained, session.historySnapshot().publicHistory().deathAnnouncements());
     }
 
     @Test
@@ -382,10 +449,10 @@ class MatchLifecycleOwnershipTest {
     }
 
     @Test
-    void failedArtifactWriteRetriesWithoutSession(@TempDir Path directory) {
+    void failedArtifactWriteRetriesWhileDrainingWithoutSession(@TempDir Path directory) throws Exception {
         GameSession base = TestSessionFactory.create(1);
         var player = base.players().getFirst();
-        var store = new FailOnceAuditStore(directory);
+        var store = new FailTwiceAuditStore(directory);
         GameSession session = new GameSession(base.matchId(), new FakeMatchHost(), base.config(),
             base.rosterConfiguration(), base.map(), Map.of(player.id(), player), base.roster(),
             17L, new HandStateService(), store, ContentCatalog.fromRegistries());
@@ -396,23 +463,23 @@ class MatchLifecycleOwnershipTest {
         assertTrue(detached.poll() != null);
         assertFalse(detached.complete());
         assertEquals(java.util.List.of("audit"), detached.pendingSteps());
-        detached.start().join();
-        assertEquals(null, detached.poll());
+        detached.drain().get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertNull(detached.poll());
         assertTrue(detached.complete());
-        assertEquals(2, store.attempts);
+        assertEquals(3, store.attempts);
         assertTrue(Files.exists(directory.resolve(session.matchId() + "-17.jsonl")));
     }
 
-    private static final class FailOnceAuditStore extends MatchAuditStore {
+    private static final class FailTwiceAuditStore extends MatchAuditStore {
         private int attempts;
 
-        FailOnceAuditStore(Path directory) { super(directory); }
+        FailTwiceAuditStore(Path directory) { super(directory); }
 
         @Override
         public PreparedWrite prepare(MatchId matchId, long seed, net.methanium.veiled.debug.MatchAuditLog log) {
             var write = super.prepare(matchId, seed, log);
             return () -> {
-                if (++attempts == 1) throw new java.io.IOException("synthetic audit failure");
+                if (++attempts <= 2) throw new java.io.IOException("synthetic audit failure");
                 write.save();
             };
         }

@@ -16,6 +16,7 @@ import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
 import net.methanium.veiled.map.authoring.MapEditorWorkspace;
 import net.methanium.veiled.map.authoring.progress.EditorSaveProgress;
+import net.methanium.veiled.map.cartography.validation.CartographyValidator;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.ImmutableMapPublication;
 import net.methanium.veiled.map.persistence.LegacyPathProjection;
@@ -24,13 +25,22 @@ import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapSaveTransaction;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
 import net.methanium.veiled.map.publication.PublicationOutcome;
+import net.methanium.veiled.map.validation.ValidationReport;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 final class EditorPublicationPreflight {
-    private record Pending(RuntimeMap runtime, CompletableFuture<Void> result) {}
+    private static final class Pending {
+        final RuntimeMap runtime;
+
+        Pending(RuntimeMap runtime) {
+            this.runtime = runtime;
+        }
+    }
+
     private final Map<UUID, Pending> pending = new HashMap<>();
+    private final Map<UUID, RuntimeMap> destinationChecks = new HashMap<>();
     private final MinecraftServer server;
     private final MapAdministrationService maps;
     private final MapRepository repository;
@@ -49,14 +59,19 @@ final class EditorPublicationPreflight {
 
     CompletableFuture<Void> publishAfterDestinationCheck(ServerPlayer editor, MapEditorWorkspace workspace, MapDefinition definition,
             UUID operation, Supplier<CompletableFuture<Void>> checkpoint, Function<Boolean, CompletableFuture<Void>> publish) {
+        if (closing) throw new IllegalStateException("Editor publication is shutting down");
+        if (destinationChecks.containsKey(workspace.id()))
+            throw VeiledOperationException.translated("error.veiled.map.workspace_saving");
+
         var previous = repository.getEditable(definition.id());
         long documentRevision = workspace.document().draftRevision();
         long baseRevision = workspace.document().baseMapRevision();
         try {
             beginProgress(workspace, operation, MapSaveTransaction.SaveKind.PUBLISHED, false);
-            return worlds.submitArtifact(PerformanceStage.MAP_EDITOR_VALIDATE,
+            var check = worlds.submitArtifact(PerformanceStage.MAP_EDITOR_VALIDATE,
                 () -> previous == null || !LegacySourceReader.destinations(previous).equals(LegacySourceReader.destinations(definition)))
                 .thenComposeAsync(needsCheckpoint -> {
+                    if (closing) throw new java.util.concurrent.CancellationException("Editor publication is shutting down");
                     requireAttachment(editor, workspace, documentRevision, baseRevision);
                     if (!needsCheckpoint) return publish.apply(false);
                     return checkpoint.get().thenComposeAsync(ignored -> {
@@ -64,8 +79,11 @@ final class EditorPublicationPreflight {
                         return publish.apply(true);
                     }, server);
                 }, server).whenCompleteAsync((ignored, failure) -> {
+                    destinationChecks.remove(workspace.id());
                     if (failure != null) failProgress(workspace, operation, definition, failure);
                 }, server);
+            if (!check.isDone()) destinationChecks.put(workspace.id(), workspace.runtime());
+            return check.copy();
         } catch (RuntimeException | Error failure) {
             failProgress(workspace, operation, definition, failure);
             throw failure;
@@ -91,6 +109,27 @@ final class EditorPublicationPreflight {
         maps.publishProgress(workspace);
     }
 
+    CompletableFuture<Void> validate(MapEditorWorkspace workspace, EditorPublicationOperation save, Runnable requireCurrent) {
+        var definition = save.request.definition();
+        var book = definition.cartography();
+        var cartography = book == null ? CompletableFuture.completedFuture(new ValidationReport(List.of()))
+            : worlds.submitArtifact(PerformanceStage.MAP_EDITOR_VALIDATE, () -> new CartographyValidator().validate(book));
+        return cartography.thenComposeAsync(report -> {
+            if (closing) throw new java.util.concurrent.CancellationException("Editor publication is shutting down");
+            save.cancellation.check();
+            requireCurrent.run();
+            save.terrainValidation = maps.awaitPublicationTerrain(workspace, definition);
+            return save.terrainValidation.<Void>handleAsync((terrain, failure) -> {
+                save.terrainValidation = null;
+                if (closing) throw new java.util.concurrent.CancellationException("Editor publication is shutting down");
+                requireCurrent.run();
+                if (failure != null) throw new java.util.concurrent.CompletionException(failure);
+                maps.requireValidPublication(workspace, definition, report, terrain);
+                return null;
+            }, server);
+        }, server);
+    }
+
     CompletableFuture<Void> begin(ServerPlayer editor, MapDefinition proposed, MapSaveTransaction.SaveKind kind,
             MapEditorWorkspace workspace, Consumer<Throwable> abort,
             Function<ImmutableMapPublication.ReusePlan, CompletableFuture<Void>> continuation) {
@@ -101,13 +140,14 @@ final class EditorPublicationPreflight {
             && workspace.document().persisted() && previous != null && retained != null
             && retained.revision() == workspace.document().baseMapRevision()
             && retained.artifactRevision() == previous.artifactRevision() && proposed.sameGeometryAs(previous)
+            && runtimes.contentEvidence(workspace.runtime()) == EditorContentEvidence.TRACKED
             && !workspace.hasWorldChanges(runtimes.worldRevision(workspace.runtime()));
         if (!candidate) return continuation.apply(null);
         var definition = proposed.withArtifactRevision(previous.artifactRevision());
         long documentRevision = workspace.document().draftRevision();
         long baseRevision = workspace.document().baseMapRevision();
         var result = new CompletableFuture<Void>();
-        var owner = new Pending(workspace.runtime(), result);
+        var owner = new Pending(workspace.runtime());
         pending.put(workspace.id(), owner);
         try {
             var admission = worlds.submitArtifact(PerformanceStage.MAP_EDITOR_VALIDATE, () -> {
@@ -119,7 +159,9 @@ final class EditorPublicationPreflight {
             }).thenApplyAsync(plan -> {
                 if (closing) throw new java.util.concurrent.CancellationException("Editor publication is shutting down");
                 requireAttachment(editor, workspace, documentRevision, baseRevision);
-                return continuation.apply(workspace.hasWorldChanges(runtimes.worldRevision(workspace.runtime())) ? null : plan);
+                boolean reusable = runtimes.contentEvidence(workspace.runtime()) == EditorContentEvidence.TRACKED
+                    && !workspace.hasWorldChanges(runtimes.worldRevision(workspace.runtime()));
+                return continuation.apply(reusable ? plan : null);
             }, server);
             admission.thenCompose(Function.identity()).whenCompleteAsync((ignored, failure) -> {
                 try {
@@ -165,9 +207,11 @@ final class EditorPublicationPreflight {
         return PinnedNavigationIdentity.capture(pinned, definition, cancellation::check);
     }
 
-    boolean saving(RuntimeMap runtime) { return pending.values().stream().anyMatch(operation -> operation.runtime() == runtime); }
-    List<CompletableFuture<Void>> shutdown() {
-        closing = true;
-        return pending.values().stream().map(Pending::result).toList();
+    boolean saving(RuntimeMap runtime) {
+        return pending.values().stream().anyMatch(operation -> operation.runtime == runtime)
+            || destinationChecks.values().stream().anyMatch(world -> world == runtime);
     }
+
+    void beginShutdown() { closing = true; }
+    boolean settled() { return pending.isEmpty() && destinationChecks.isEmpty(); }
 }

@@ -8,7 +8,6 @@ import java.util.concurrent.CompletableFuture;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.debug.performance.PerformanceStage;
-import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.minecraft.server.MinecraftServer;
 
 final class TemplateRevisionPublisher {
@@ -28,17 +27,10 @@ final class TemplateRevisionPublisher {
     }
 
     void publishTemplateRevision(String targetId, long revision, String sourceId) {
-        try {
-            RuntimeServerThread.require(server);
-            RuntimeLevelRegistry.RuntimeLevel source = runtimes.requireRuntime(sourceId);
-            runtimes.saveWorld(sourceId);
-            templates.publish(targetId, revision,
-                source.storage().getDimensionPath(source.key()), source.stemSourceId());
-        } catch (Throwable failure) {
-            if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
-            if (failure instanceof Error error) throw error;
-            throw new IllegalStateException(failure);
-        }
+        RuntimeServerThread.require(server);
+        var source = runtimes.requireRuntime(sourceId);
+        runtimes.saveWorld(sourceId);
+        templates.publish(targetId, revision, source.storage().getDimensionPath(source.key()), source.stemSourceId());
     }
 
     void deleteTemplateRevision(String templateId, long revision) {
@@ -48,50 +40,51 @@ final class TemplateRevisionPublisher {
 
     boolean hasMatchTemplate(String id, long revision) { return matchTemplates.exists(id, revision); }
     CompletableFuture<Void> publishMatchTemplateAsync(String id, long revision, String source) {
-        return publishTemplateRevisionAsync(id, revision, source, matchTemplates, net.methanium.veiled.map.publication.PublicationProgress.NONE);
+        return publishTemplateRevisionAsync(id, revision, source, matchTemplates,
+            net.methanium.veiled.map.publication.PublicationProgress.NONE, () -> {});
     }
 
-    CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId) {
-        return publishTemplateRevisionAsync(targetId, revision, sourceId, templates, net.methanium.veiled.map.publication.PublicationProgress.NONE);
-    }
     CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId,
-            net.methanium.veiled.map.publication.PublicationProgress progress) {
-        return publishTemplateRevisionAsync(targetId, revision, sourceId, templates, progress);
+            net.methanium.veiled.map.publication.PublicationProgress progress, Runnable finalized) {
+        return publishTemplateRevisionAsync(targetId, revision, sourceId, templates, progress, finalized);
     }
+
     CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId, WorldTemplateStore destination,
-            net.methanium.veiled.map.publication.PublicationProgress progress) {
+            net.methanium.veiled.map.publication.PublicationProgress progress, Runnable finalized) {
         RuntimeServerThread.require(server);
-        RuntimeLevelRegistry.RuntimeLevel source = runtimes.requireRuntime(sourceId);
-        if (runtimes.hasSourceSnapshot(source.level())) throw new IllegalStateException("Runtime is already being copied: " + sourceId);
+        var source = runtimes.requireRuntime(sourceId);
         progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.SAVING_WORLD);
-        boolean snapshotHeld = false;
-        try {
-            try (var ignored = PerformanceTimer.start(PerformanceStage.TEMPLATE_FLUSH)) {
-                runtimes.holdSourceSnapshot(source.level());
-                snapshotHeld = true;
-                source.storage().saveDataTag(server.getWorldData());
-            }
+        var preparation = runtimes.beginSourceSnapshot(source);
+        var result = new CompletableFuture<Void>();
+        result.whenComplete((ignored, failure) -> {
+            if (result.isCancelled()) server.execute(preparation::cancel);
+        });
+
+        preparation.ready().thenComposeAsync(ignored -> {
+            if (result.isCancelled()) throw new java.util.concurrent.CancellationException("Template copy cancelled before submission");
             Path dimension = source.storage().getDimensionPath(source.key());
-            String stemSourceId = source.stemSourceId();
+            String stemId = source.stemSourceId();
             progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COPYING_WORLD);
             var copy = io.<Void>submitTimed(PerformanceStage.TEMPLATE_COPY, () -> {
                 long start = System.nanoTime();
-                destination.publish(targetId, revision, dimension, stemSourceId);
+                destination.publish(targetId, revision, dimension, stemId);
                 Veiled.LOGGER.info("Template {} copying completed in {} ms", targetId, (System.nanoTime() - start) / 1_000_000.0);
                 return null;
             });
-            return copy.workerFinished().thenCompose(ignored -> copy.completion())
-                .whenCompleteAsync((ignored, failure) -> runtimes.releaseSourceSnapshot(source.level()), server).copy();
-        } catch (RuntimeException | Error failure) {
-            if (snapshotHeld) {
-                try {
-                    runtimes.releaseSourceSnapshot(source.level());
-                } catch (RuntimeException | Error cleanup) {
-                    if (cleanup != failure) failure.addSuppressed(cleanup);
-                }
+            return copy.workerFinished().thenCompose(returned -> copy.completion());
+        }, server).whenCompleteAsync((ignored, failure) -> {
+            try {
+                runtimes.releaseSourceSnapshot(preparation);
+                finalized.run();
+            } catch (RuntimeException | Error cleanup) {
+                if (failure != null && failure != cleanup) cleanup.addSuppressed(failure);
+                result.completeExceptionally(cleanup);
+                return;
             }
-            throw failure;
-        }
+            if (failure != null) result.completeExceptionally(failure);
+            else result.complete(null);
+        }, server);
+        return result;
     }
 
     java.util.Set<Long> templateRevisions(String templateId) {

@@ -10,11 +10,13 @@ import java.util.function.Supplier;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.map.validation.MapCompilationException;
+import net.methanium.veiled.map.validation.MapWorldValidationJob;
 import net.methanium.veiled.map.validation.MapWorldValidator;
 import net.methanium.veiled.server.lobby.LobbyPreparationStage;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
@@ -65,6 +67,7 @@ final class LobbyPreparationJob {
     private final ArtifactCleanup cleanup;
     private final CompletableFuture<Void> decisionFinished = new CompletableFuture<>();
     private LobbyChunkPreparation chunks;
+    private MapWorldValidationJob validation;
     private CompletableFuture<Void> chunkRetirement = CompletableFuture.completedFuture(null);
     private AcousticRuntime acoustic;
     private java.util.Iterator<Long> requiredMembership;
@@ -94,7 +97,8 @@ final class LobbyPreparationJob {
     }
 
     void tick(WorldPreparationService worlds, RuntimeArtifactResidency artifacts, AcousticSearchMode searchMode,
-            ExecutorService acousticWorkers, java.util.Map<String, RuntimePreparationCoordinator.SpatialRuntime> runtimes) {
+            ExecutorService acousticWorkers, java.util.Map<String, RuntimePreparationCoordinator.SpatialRuntime> runtimes,
+            WorldWorkBudget budget) {
         if (handle.terminal()) return;
 
         try {
@@ -102,6 +106,7 @@ final class LobbyPreparationJob {
             switch (handle.stage()) {
                 case VERIFYING_ARTIFACTS -> acceptRead(worlds, artifacts);
                 case LOADING_CHUNKS -> pollChunks();
+                case VALIDATING_WORLD -> validate(budget);
                 case ATTACHING_SCENE -> attach(searchMode, acousticWorkers, runtimes);
             }
         } catch (RuntimeException failure) {
@@ -159,9 +164,21 @@ final class LobbyPreparationJob {
         if (!required.isDone()) return;
         required.join();
 
-        var report = new MapWorldValidator().validate(runtime.definition(), runtime.level());
+        validation = new MapWorldValidationJob(runtime.level(), runtime.definition(),
+            new MapWorldValidationJob.Identity(runtime.runtimeId(), 0, runtime.definition().revision()));
+        handle.advance(LobbyPreparationStage.VALIDATING_WORLD);
+    }
+
+    private void validate(WorldWorkBudget budget) {
+        validation.step(budget);
+        handle.progressed(validation.checked());
+        if (!validation.done()) return;
+
+        var report = validation.report();
         if (!report.valid()) throw new MapCompilationException(report.issues());
+        if (!budget.tryProbe()) return;
         MapWorldValidator.requireSafeStanding(runtime.level(), runtime.definition().daySpawn());
+        validation = null;
         handle.advance(LobbyPreparationStage.ATTACHING_SCENE);
     }
 
@@ -175,6 +192,10 @@ final class LobbyPreparationJob {
         if (acoustic != null) {
             acoustic.release();
             acoustic = null;
+        }
+        if (validation != null) {
+            validation.cancel();
+            validation = null;
         }
         if (chunks != null) {
             chunkRetirement = chunks.settlement();

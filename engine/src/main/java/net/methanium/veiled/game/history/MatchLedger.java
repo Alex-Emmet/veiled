@@ -7,6 +7,7 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.game.history.action.AbilityDecisionRecord;
 import net.methanium.veiled.game.history.action.ActionExecutionId;
 import net.methanium.veiled.game.history.action.ActionResolutionRecord;
+import net.methanium.veiled.game.history.action.DeferredChoiceCommitted;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
 import net.methanium.veiled.game.history.action.PublicActionMarker;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
@@ -96,6 +97,7 @@ public final class MatchLedger implements HistoryView {
     public boolean anyDeathBefore(long exclusiveFactId) { return firstDeath < exclusiveFactId; }
     private java.util.function.LongConsumer factCapture;
     private final java.util.Map<ActionExecutionId, RecordedFact<?>> resolvedActions = new java.util.HashMap<>();
+    private final java.util.Map<Long, RecordedFact<PublicActionRecord>> publicChoices = new java.util.HashMap<>();
 
     public boolean actionResolved(ActionExecutionId id) { return resolvedActions.containsKey(id); }
     public void actionResolution(FactContext context, ActionResolutionRecord record) {
@@ -131,8 +133,12 @@ public final class MatchLedger implements HistoryView {
     private final List<AbilityDecisionRecord> abilityDecisions = new ArrayList<>();
     private final List<PlayerInitialState> initialPlayers = new ArrayList<>();
     private MatchOutcomeRecord outcome;
-    @SuppressWarnings("unchecked")
     private <T extends HistoryFact> RecordedFact<T> append(FactContext context, T value) {
+        return append(context, value, true);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T extends HistoryFact> RecordedFact<T> append(FactContext context, T value, boolean notify) {
         java.util.Objects.requireNonNull(value);
         if (!value.getClass().isRecord()) throw new IllegalArgumentException("History facts must be immutable records");
         if (value instanceof ActionResolutionRecord resolution) {
@@ -160,8 +166,12 @@ public final class MatchLedger implements HistoryView {
             recordLifeFact(revival.target(), fact);
         }
         if (value instanceof MatchOutcomeRecord && firstOutcomeFactId == 0) firstOutcomeFactId = fact.id();
-        if (factCapture != null) factCapture.accept(fact.id());
+        if (notify) notifyCapture(fact);
         return fact;
+    }
+
+    private void notifyCapture(RecordedFact<?> fact) {
+        if (factCapture != null) factCapture.accept(fact.id());
     }
 
     private static FactContext unspecified() { return new FactContext(0, MatchPhase.STARTING, 0); }
@@ -222,20 +232,49 @@ public final class MatchLedger implements HistoryView {
     }
     public void roleChanged(RoleChangeRecord record) { roleChanged(unspecified(), record); }
     public void publicAction(FactContext context, PublicActionRecord record) {
+        notifyCapture(commitPublicAction(context, record));
+    }
+
+    public RecordedFact<PublicActionRecord> publicChoiceActionOnce(long commitmentFactId, FactContext context,
+            PublicActionRecord record) {
+        var committed = publicChoices.get(commitmentFactId);
+        if (committed != null) {
+            if (!committed.value().equals(record))
+                throw new IllegalStateException("Conflicting public choice action: " + commitmentFactId);
+            return committed;
+        }
+        var choice = fact(commitmentFactId).orElseThrow(() -> new IllegalArgumentException("Unknown choice commitment"));
+        if (!(choice.value() instanceof DeferredChoiceCommitted commitment)
+                || !(commitment.answer() instanceof net.methanium.veiled.game.mechanics.prompt.PromptAnswer.Target target)
+                || !commitment.owner().equals(record.actor()) || !commitment.abilityId().equals(record.abilityId())
+                || !target.value().equals(record.target()) || commitment.selectedAt().round() != record.round()
+                || commitment.selectedAt().tick() != record.tick())
+            throw new IllegalArgumentException("Public choice action does not match its commitment");
+        var published = commitPublicAction(context, record);
+        publicChoices.put(commitmentFactId, published);
+        notifyCapture(published);
+        return published;
+    }
+
+    private RecordedFact<PublicActionRecord> commitPublicAction(FactContext context, PublicActionRecord record) {
+        String marker = null;
+        List<UUID> targets = List.of();
+        if (record.round() >= actionMarkerRound && !(record.target() instanceof net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.GuessListTarget)) {
+            var presentation = ActionPresentationRegistry.forAbility(record.abilityId());
+            targets = record.target().explicitPlayers();
+            if (!targets.isEmpty() && (!presentation.publicSentenceKey().isBlank()
+                    || presentation.id().equals(ActionPresentationRegistry.MOONCHILD_CHOICE))) {
+                marker = presentation.id();
+            }
+        }
+        var fact = append(context, record, false);
         publicActions.add(record);
         if (record.round() > actionMarkerRound) {
             actionMarkerPlayers.clear();
             actionMarkerRound = record.round();
         }
-        if (record.round() == actionMarkerRound && !(record.target() instanceof net.methanium.veiled.game.mechanics.ability.target.AbilityTarget.GuessListTarget)) {
-            var presentation = ActionPresentationRegistry.forAbility(record.abilityId());
-            var targets = record.target().explicitPlayers();
-            if (!targets.isEmpty() && (!presentation.publicSentenceKey().isBlank()
-                    || presentation.id().equals(ActionPresentationRegistry.MOONCHILD_CHOICE))) {
-                actionMarkerPlayers.computeIfAbsent(presentation.id(), ignored -> new java.util.HashSet<>()).addAll(targets);
-            }
-        }
-        append(context, record);
+        if (marker != null) actionMarkerPlayers.computeIfAbsent(marker, ignored -> new java.util.HashSet<>()).addAll(targets);
+        return fact;
     }
     public void publicAction(PublicActionRecord record) { publicAction(unspecified(), record); }
     public void publicDeclaration(int round, PublicNoticeEffect notice) {

@@ -18,10 +18,12 @@ import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifact
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.methanium.veiled.infrastructure.navigation.storage.StagedNavigationArtifact;
 import net.methanium.veiled.map.validation.MapCompilationException;
+import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
 
 public final class MapCompilationResult implements AutoCloseable {
     private final AcousticTopology topology;
     private final NavigationProduct navigation;
+    private MapOpticalPaletteValidator.Report opticalReport;
     private final net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal disposal;
     private java.util.function.Consumer<AutoCloseable> cleanupAdmission;
 
@@ -110,6 +112,12 @@ public final class MapCompilationResult implements AutoCloseable {
         return new NavigationProduct(Optional.empty(), Optional.empty(),
             Optional.of(Objects.toString(failure.getMessage(), failure.getClass().getSimpleName())), Optional.empty());
     }
+
+    void opticalReport(MapOpticalPaletteValidator.Report report) {
+        opticalReport = report;
+    }
+
+    public MapOpticalPaletteValidator.Report opticalReport() { return opticalReport; }
 
     public AcousticTopology topology() { return topology; }
     public Optional<NavigationGraph> navigation() { return navigation.graph(); }

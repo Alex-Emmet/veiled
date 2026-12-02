@@ -43,7 +43,7 @@ public final class EditorAcousticOperations {
             throw VeiledOperationException.translated("error.veiled.map.editor_world_required");
         var runtime = editorRuntimes.requireCurrent(player);
         mapAdmin.workspaceFor(player.getUUID()).requireEditable();
-        editorRuntimes.markWorldChanged(player.getUUID());
+        editorRuntimes.invalidateGeometry(runtime);
         worldHost.invalidateEditorAcoustics(runtime.runtimeId());
     }
 
@@ -72,14 +72,14 @@ public final class EditorAcousticOperations {
         var status = mapAdmin.status(player.getUUID());
         if (status == null) throw VeiledOperationException.translated("error.veiled.map.no_active_editor_session");
         long draftRevision = status.draftRevision();
-        long worldRevision = editorRuntimes.worldRevision(player.getUUID());
+        long geometryRevision = editorRuntimes.geometryRevision(runtime);
         var definition = status.definition();
-        var key = net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey.editor(runtime.runtimeId(), draftRevision, worldRevision);
+        var key = net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey.editor(runtime.runtimeId(), draftRevision, geometryRevision);
         return worldHost.compileEditorAcoustics(runtime, definition, key).thenApply(MapCompilationResult::topology).thenApply(topology -> {
             var current = mapAdmin.status(player.getUUID());
             if (current == null || !current.sessionId().equals(status.sessionId())
                     || editorRuntimes.get(player.getUUID()) != runtime || current.draftRevision() != draftRevision
-                    || editorRuntimes.worldRevision(player.getUUID()) != worldRevision) {
+                    || editorRuntimes.geometryRevision(runtime) != geometryRevision) {
                 throw VeiledOperationException.translated("error.veiled.map.stale_while_inspecting");
             }
             if (!canModifyEditorWorld.test(player)) throw VeiledOperationException.translated("error.veiled.map.editor_world_required");

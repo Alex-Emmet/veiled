@@ -73,6 +73,10 @@ public final class ViewInvalidation implements MatchViews {
 
     @Override public void retryPendingPublications() { if (depth == 0) flush(); }
 
+    public boolean publicationsPending() {
+        return publicChange || !recipients.isEmpty() || !pendingActionBindings.isEmpty();
+    }
+
     @Override
     public void sessionEnded(UUID playerId) { publisher.sessionEnded(playerId); }
 

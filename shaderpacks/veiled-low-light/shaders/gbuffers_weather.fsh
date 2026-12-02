@@ -30,5 +30,6 @@ void main() {
     radiance = applyAtmosphere(transfer, radiance);
     shaft = vec4(transfer.signedShaft, 0.0, 0.0, alpha);
 #endif
-    writeGeometryOutputs(vec4(radiance, alpha), shaft, vec4(0.0), 1.0, vec4(0.0));
+    writeGeometryOutputs(vec4(radiance, alpha), shaft, vec4(0.0), 1.0, vec4(0.0),
+        vec4(0.0), vec4(0.0), vec4(0.0));
 }

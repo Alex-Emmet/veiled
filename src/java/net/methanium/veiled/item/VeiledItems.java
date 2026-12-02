@@ -38,6 +38,13 @@ public final class VeiledItems {
             .persistent(com.mojang.serialization.Codec.STRING)
             .networkSynchronized(ByteBufCodecs.STRING_UTF8)
             .build());
+    public static final DataComponentType<LanternObservation> LANTERN_OBSERVATION = Registry.register(
+        BuiltInRegistries.DATA_COMPONENT_TYPE,
+        Veiled.id("lantern_observation"),
+        DataComponentType.<LanternObservation>builder()
+            .networkSynchronized(LanternObservation.CODEC)
+            .ignoreSwapAnimation()
+            .build());
 
     private static final Map<ItemKind, Item> ITEMS = new EnumMap<>(ItemKind.class);
     private static final Map<String, Item> DEFINITIONS = new java.util.HashMap<>();

@@ -10,7 +10,6 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.validation.ValidationReport;
 
-import java.util.List;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
@@ -75,12 +74,17 @@ public final class MapAdministrationService {
     }
     public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }
-    public MapDefinition prepareSave(ServerPlayer admin) { return editor().prepareSave(admin); }
+    public java.util.concurrent.CompletableFuture<ValidationReport> awaitPublicationTerrain(
+            MapEditorWorkspace workspace, MapDefinition definition) {
+        return editor().awaitPublicationTerrain(workspace, definition);
+    }
     public void requireValidPublication(MapEditorWorkspace workspace, MapDefinition definition,
-            ValidationReport cartographyReport) {
-        editor().requireValidPublication(workspace, definition, cartographyReport);
+            ValidationReport cartographyReport, ValidationReport terrainReport) {
+        editor().requireValidPublication(workspace, definition, cartographyReport, terrainReport);
     }
     public MapDefinition prepareDraftSave(ServerPlayer admin) { return editor().prepareDraftSave(admin); }
+    public MapDefinition prepareDraftSave(MapEditorWorkspace workspace) { return editor.prepareDraftSave(workspace); }
+    public void detach(UUID administrator, EditorDetachReason reason) { editor.detach(administrator, reason); }
     public void cancel(ServerPlayer admin) { editor().cancel(admin); }
     public void setDaySpawn(ServerPlayer admin, double radius) { editor().setDaySpawn(admin, radius); }
     public void setMeetingArea(ServerPlayer admin, double radius) { editor().setMeetingArea(admin, radius); }
@@ -124,7 +128,9 @@ public final class MapAdministrationService {
     public void setVerticalTolerance(ServerPlayer admin, EditorTarget target, double tolerance) {
         editor().setVerticalTolerance(admin, target, tolerance);
     }
-    public void refreshWorldValidation() { editor.refreshWorldValidation(); }
+    public void advanceWorldValidation(net.methanium.veiled.infrastructure.world.WorldWorkBudget budget) {
+        editor.advanceWorldValidation(budget);
+    }
     public void tickWorldBrush() { editor.tickWorldBrush(); }
 
     public MapDraft draft(UUID administrator) {
@@ -143,11 +149,7 @@ public final class MapAdministrationService {
         return editor.status(administrator);
     }
 
-    public List<String> validateDraft(ServerPlayer admin) {
-        return validateDraftReport(admin).issues().stream().map(issue -> issue.diagnostic()).toList();
-    }
-
-    public net.methanium.veiled.map.validation.ValidationReport validateDraftReport(ServerPlayer admin) {
+    public java.util.concurrent.CompletableFuture<ValidationReport> validateDraftReport(ServerPlayer admin) {
         return editor().validationReport(admin);
     }
 

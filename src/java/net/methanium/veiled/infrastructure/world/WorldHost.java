@@ -20,11 +20,11 @@ import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.game.session.state.MatchId;
 
 public interface WorldHost extends net.methanium.veiled.infrastructure.world.api.LobbyWorlds, net.methanium.veiled.infrastructure.world.api.EditorInspectionWorlds, net.methanium.veiled.infrastructure.world.api.PublicationWorlds, net.methanium.veiled.infrastructure.world.api.MatchWorlds, net.methanium.veiled.infrastructure.world.api.PreviewWorlds, net.methanium.veiled.infrastructure.world.api.WorldDiagnostics, net.methanium.veiled.infrastructure.world.api.RecoveryWorlds, net.methanium.veiled.infrastructure.world.api.EditorWorlds, net.methanium.veiled.infrastructure.world.api.MapWorlds {
     default WorldLocation waitingAnchor() { return lobby(); }
-    default void tick() {}
+    default void tick() { tick(ignored -> {}); }
+    default void tick(java.util.function.Consumer<WorldWorkBudget> editorValidation) {}
     default void shutdown() {}
     default long shutdownBudgetMillis() { return VeiledWorldConfig.DEFAULT_SHUTDOWN_MILLIS; }
     default void beginShutdown() {}
@@ -43,13 +43,7 @@ public interface WorldHost extends net.methanium.veiled.infrastructure.world.api
         net.methanium.veiled.server.connection.MinecraftPlayerAdapter.teleport(player, destination.level(), destination.position());
     }
     WorldState templateState(MapDefinition map);
-    RuntimeMap createMatchWorld(MapDefinition map, MatchId matchId);
-    RuntimeMap createEditorWorld(MapDefinition map, UUID editor);
-    RuntimeMap createPreviewWorld(MapDefinition map, UUID viewer);
     RuntimeMap createNewEditorWorld(String templateId, UUID editor, double initialRadius);
-    RuntimeMap createNewEditorWorldFrom(String templateId, UUID editor, double initialRadius, WorldSource source);
-    RuntimeMap createForkEditorWorld(MapDefinition source, String newId, UUID editor);
-    RuntimeMap createMigrationWorld(MapDefinition legacyMap, UUID administrator);
     CompletableFuture<Void> prepareEditorWorld(RuntimeMap runtime);
     PositionRegion finishNewEditorWorld(RuntimeMap runtime);
     CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime);

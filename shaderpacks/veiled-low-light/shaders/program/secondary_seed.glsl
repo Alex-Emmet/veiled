@@ -3,11 +3,12 @@
 #include "/lib/skylight.glsl"
 #include "/lib/lpv/block_shadow.glsl"
 #include "/lib/lpv/secondary_reduce.glsl"
+#include "/lib/lpv/interval.glsl"
 #include "/lib/scene/cube_faces.glsl"
 #include "/lib/color.glsl"
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
-layout(rgba32f) uniform writeonly image3D veiledSecondarySeed;
+layout(rgba32f) uniform image3D veiledSecondarySeed;
 
 vec3 diffuseFaceColor(ivec3 solid, int face, vec3 reflectance) {
     if (!opticalCellKnown(solid)) return reflectance;
@@ -35,15 +36,18 @@ vec3 diffuseFaceColor(ivec3 solid, int face, vec3 reflectance) {
 
 uint secondaryTopologyFlags(ivec3 cell, uint material) {
     // The thin torch stem does not close any diffusion face.
-    bool torch = materialShape(material) == OPTICAL_FLOOR_TORCH && directUsesBakedFaces(cell, material);
-    return directGeometryFlags(cell, material, torch);
+    uint geometry = materialShape(material) == OPTICAL_FLOOR_TORCH
+        && directBakedGeometry(cell, material) == directBakedMesh ? directBakedMesh : directNoBakedGeometry;
+    return directGeometryFlags(cell, material, geometry);
 }
 
-vec3 secondarySeedForCell(ivec3 cell) {
+vec3 secondarySeedForCell(ivec3 cell, out bool uncertain) {
+    uncertain = false;
     if (!secondaryCellInSolveDomain(cell)) return vec3(0.0);
     uint receiver = opticalMaterial(cell);
     uint flags = secondaryTopologyFlags(cell, receiver);
     if (flags != 0u) {
+        uncertain = true;
         flagDirectStatus(flags);
         return vec3(0.0);
     }
@@ -51,13 +55,14 @@ vec3 secondarySeedForCell(ivec3 cell) {
 
     vec3 seed = vec3(0.0);
     uint skyLevel = (opticalSceneCell(cell) >> VEILED_SCENE_SKY_LIGHT_SHIFT) & 15u;
-    vec3 sky = skyLevel == 15u ? skyIrradiance() : vec3(0.0);
+    vec3 sky = skyLevel == 15u ? veiledPi * skyIrradiance() : vec3(0.0);
     for (int face = 0; face < 6; ++face) {
         if (!materialFaceOpen(receiver, face)) continue;
         ivec3 solid = cell + lpvNeighbors[face];
         uint material = opticalMaterial(solid);
         flags = secondaryTopologyFlags(solid, material);
         if (flags != 0u) {
+            uncertain = true;
             flagDirectStatus(flags);
             return vec3(0.0);
         }
@@ -67,24 +72,42 @@ vec3 secondarySeedForCell(ivec3 cell) {
 
         vec3 normal = -vec3(lpvNeighbors[face]);
         vec3 point = vec3(solid) + 0.5 + (0.5 + lightReceiverOffset) * normal;
-        DirectResult incident = evaluateDirectIrradiance(playerFromLpv(point), normal);
-        if (!incident.complete) {
+        DirectLightReceiver surface = DirectLightReceiver(normal, normal, vec3(0.0), veiledPhysicalMaterial(0));
+        DirectLightingResult incident = evaluateDirectLighting(playerFromLpv(point), surface);
+        if (incident.flags != 0u) {
+            uncertain = true;
             flagDirectStatus(incident.flags | directIncompleteRay);
             return vec3(0.0);
         }
         // An open skylight column supplies diffuse sky over the upper hemisphere.
         vec3 irradiance = incident.irradiance + (0.5 + 0.5 * normal.y) * sky;
         if (all(equal(irradiance, vec3(0.0)))) continue;
-        seed += diffuseFaceColor(solid, face ^ 1, reflectance) * irradiance / (3.141592653589793 * 6.0);
+        seed += diffuseFaceColor(solid, face ^ 1, reflectance) * irradiance / (veiledPi * 6.0);
     }
     return seed;
 }
 
 void main() {
-    if ((readDirectStatus(directReuse) & directReuseSecondary) != 0u) return;
+    uint reuse = readDirectStatus(directReuse);
+    if ((reuse & directReuseSecondary) != 0u) return;
     ivec3 cell = ivec3(gl_GlobalInvocationID);
-    vec3 seed = opticalBaselineDescriptorMatches() ? secondarySeedForCell(cell) : vec3(0.0);
-    imageStore(veiledSecondarySeed, cell, vec4(secondaryStoredValue(seed), 0.0));
+    ivec3 world = cell + cameraPositionInt - lpvSize / 2;
+    const int seedGuard = int(directGuard) + 2;
+    bool unchanged = readDirectStatus(directSceneGeneration) == uint(veiledOpticalHistoryGeneration);
+    bool outsideChanges = any(lessThan(world, veiledDirtySeedMin - seedGuard))
+        || any(greaterThan(world, veiledDirtySeedMax + seedGuard));
+    bool reuseSeed = (reuse & directReuseCleanSeeds) != 0u && (unchanged || outsideChanges);
+    bool uncertain = false;
+    vec3 seed;
+    if (reuseSeed) {
+        seed = imageLoad(veiledSecondarySeed, cell).rgb;
+    } else {
+        seed = opticalBaselineDescriptorMatches() ? secondarySeedForCell(cell, uncertain) : vec3(0.0);
+        vec4 stored = uncertain
+            ? packSecondaryInterval(RadianceInterval(vec3(0.0), vec3(secondarySeedBound())))
+            : vec4(secondaryStoredValue(seed), 0.0);
+        imageStore(veiledSecondarySeed, cell, stored);
+    }
     reduceSecondaryMaximum(secondaryMaximum(seed), directSeedMaximum);
 }
 #endif

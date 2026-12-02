@@ -39,10 +39,7 @@ public record StorageServices(DedicatedWaitingConfigStore waitingStore, Optional
         var rosterStore = ServerStorageServices.rosterStore(context);
         var rosterFiles = loadOnWorker(server, "Veiled-Roster-Bootstrap", "Unable to open Veiled roster preferences",
             () -> LobbyRosterDocumentStore.open(rosterStore), StorageServices::closeRoster);
-        rollback.own(() -> {
-            FailedConstructionCleanup.retainStorage(server, closeRoster(rosterFiles));
-            return true;
-        });
+        rollback.ownStorage("roster bootstrap storage", () -> closeRoster(rosterFiles));
         var roster = new WaitingRoster();
         roster.replacePreferences(rosterFiles.committed().preferences());
         var paths = ServerStorageServices.paths(context);
@@ -57,10 +54,7 @@ public record StorageServices(DedicatedWaitingConfigStore waitingStore, Optional
             : context.storage().profileRoot().resolve("path-source");
         var source = loadOnWorker(server, "Veiled-Source-Bootstrap", "Unable to open path source storage at " + sourceDirectory,
             () -> PathSourceStorage.open(sourceDirectory, 4, 64), PathSourceStorage::close);
-        rollback.own(() -> {
-            FailedConstructionCleanup.retainStorage(server, source.close());
-            return true;
-        });
+        rollback.ownStorage("source repository", source::close);
         var maps = ServerStorageServices.maps(paths, context != null, source);
         var worldConfig = ServerStorageServices.worldConfig(server, paths);
         var stores = ServerStorageServices.worldStores(paths, context != null);
@@ -73,7 +67,7 @@ public record StorageServices(DedicatedWaitingConfigStore waitingStore, Optional
     }
 
     private static CompletableFuture<Void> closeRoster(LobbyRosterDocumentStore.Opened opened) {
-        return DetachedStorageDrain.releaseAfter("roster bootstrap storage",
+        return DetachedStorageDrain.releaseAfterRetrying("roster bootstrap storage",
             CompletableFuture.completedFuture(null), opened.store()).settled();
     }
 

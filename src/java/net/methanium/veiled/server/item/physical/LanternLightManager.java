@@ -10,13 +10,18 @@ import java.util.UUID;
 import java.util.function.Function;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.item.model.MatchItem;
 import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.item.LanternObservation;
+import net.methanium.veiled.item.VeiledItems;
 import net.methanium.veiled.server.item.ItemStackAdapter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LightBlock;
@@ -26,21 +31,39 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class LanternLightManager {
     public record HandExposure(UUID itemId, long itemRevision, InteractionHand hand, BlockPos proxyPosition) {}
 
+    public record PhysicalSource(UUID itemId, long itemRevision, LanternObservation observation,
+            UUID entityUuid, int entityNetworkId, InteractionHand hand, BlockPos proxyPosition) {}
+
+    public record LanternFrame(Map<UUID, List<HandExposure>> hands, Map<BlockPos, Set<UUID>> proxyOwners,
+            Map<UUID, PhysicalSource> sources) {
+        public LanternFrame {
+            hands = hands.entrySet().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+                Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
+            proxyOwners = proxyOwners.entrySet().stream().collect(java.util.stream.Collectors.toUnmodifiableMap(
+                Map.Entry::getKey, entry -> Set.copyOf(entry.getValue())));
+            sources = Map.copyOf(sources);
+        }
+    }
+
     private record ActiveLight(BlockPos position, UUID holder) {}
     private record ManagedLight(BlockState original, Set<UUID> owners) {}
+    private record Observation(MatchItem item, Entity entity, InteractionHand hand, LanternObservation receipt) {}
 
     private static final BlockState PROXY = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15);
 
     private final ItemStackAdapter stacks = new ItemStackAdapter();
     private final Map<UUID, ActiveLight> byItem = new HashMap<>();
     private final Map<BlockPos, ManagedLight> byPosition = new HashMap<>();
+    private final Map<UUID, Observation> observations = new HashMap<>();
     private final Set<BlockPos> pendingRestoration = new HashSet<>();
+    private long observationRevision;
     private boolean closed;
 
-    public Map<UUID, List<HandExposure>> tick(GameSession session, ServerLevel level, Function<UUID, ServerPlayer> players) {
-        if (closed) return Map.of();
+    public LanternFrame tick(GameSession session, ServerLevel level, Function<UUID, ServerPlayer> players) {
+        if (closed) return new LanternFrame(Map.of(), Map.of(), Map.of());
 
         var hands = new HashMap<UUID, List<HandExposure>>();
+        var sources = new HashMap<UUID, PhysicalSource>();
         var seen = new HashSet<UUID>();
         UUID matchId = session.matchId().value();
         for (var participant : session.players()) {
@@ -53,6 +76,12 @@ public final class LanternLightManager {
 
                 seen.add(item.id());
                 var proxyPosition = update(item.id(), player.blockPosition(), player.getUUID(), level);
+                var observation = observe(item, player, hand);
+                var stack = player.getItemInHand(hand);
+                if (!observation.receipt().equals(stack.get(VeiledItems.LANTERN_OBSERVATION))) {
+                    stack.set(VeiledItems.LANTERN_OBSERVATION, observation.receipt());
+                }
+                sources.put(item.id(), physicalSource(observation, proxyPosition));
                 hands.computeIfAbsent(player.getUUID(), ignored -> new ArrayList<>(2))
                     .add(new HandExposure(item.id(), item.revision(), hand, proxyPosition));
             }
@@ -67,14 +96,42 @@ public final class LanternLightManager {
             if (!item.equals(represented)) continue;
 
             seen.add(itemId);
-            update(itemId, entity.blockPosition(), null, level);
+            var proxyPosition = update(itemId, entity.blockPosition(), null, level);
+            var observation = observe(item, entity, null);
+            ItemStack stack = entity.getItem();
+            if (!observation.receipt().equals(stack.get(VeiledItems.LANTERN_OBSERVATION))) {
+                var presented = stack.copy();
+                presented.set(VeiledItems.LANTERN_OBSERVATION, observation.receipt());
+                entity.setItem(presented);
+            }
+            sources.put(itemId, physicalSource(observation, proxyPosition));
         }
 
         for (UUID itemId : List.copyOf(byItem.keySet())) {
             if (!seen.contains(itemId)) remove(itemId);
         }
+        observations.keySet().retainAll(seen);
         restoreReleased(level);
-        return hands;
+        var proxyOwners = new HashMap<BlockPos, Set<UUID>>();
+        byPosition.forEach((position, light) -> {
+            if (stillInstalled(level, position)) proxyOwners.put(position, light.owners());
+        });
+        return new LanternFrame(hands, proxyOwners, sources);
+    }
+
+    private Observation observe(MatchItem item, Entity entity, InteractionHand hand) {
+        var observation = observations.get(item.id());
+        if (observation == null || !observation.item().equals(item) || observation.entity() != entity
+                || observation.hand() != hand) {
+            observation = new Observation(item, entity, hand, new LanternObservation(UUID.randomUUID(), ++observationRevision));
+            observations.put(item.id(), observation);
+        }
+        return observation;
+    }
+
+    private static PhysicalSource physicalSource(Observation source, BlockPos proxyPosition) {
+        return new PhysicalSource(source.item().id(), source.item().revision(), source.receipt(),
+            source.entity().getUUID(), source.entity().getId(), source.hand(), proxyPosition);
     }
 
     private BlockPos update(UUID itemId, BlockPos origin, UUID holder, ServerLevel level) {
@@ -102,12 +159,14 @@ public final class LanternLightManager {
 
     public void clear(ServerLevel level) {
         closed = true;
+        observations.clear();
         for (UUID itemId : List.copyOf(byItem.keySet())) remove(itemId);
         restoreReleased(level);
         if (!pendingRestoration.isEmpty()) throw new IllegalStateException("Lantern light restoration is pending");
     }
 
     public void removePlayer(UUID playerId, ServerLevel level) {
+        observations.values().removeIf(observation -> observation.entity().getUUID().equals(playerId));
         for (UUID itemId : List.copyOf(byItem.keySet())) {
             if (playerId.equals(byItem.get(itemId).holder())) remove(itemId);
         }

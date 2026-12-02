@@ -11,12 +11,15 @@ import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
+import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
 import net.methanium.veiled.mixin.client.atmosphere.SceneModelPartAccess;
@@ -24,9 +27,13 @@ import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.minecraft.client.renderer.feature.ItemFeatureRenderer;
+import net.minecraft.client.renderer.item.ItemStackRenderState;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.UvMapping;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemDisplayContext;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector2f;
@@ -37,9 +44,10 @@ public final class ActorTemporalFrame {
     private static final int ROW_FLOATS = COLUMNS * 4;
     private static final RenderStateDataKey<Identity> IDENTITY = RenderStateDataKey.create(() -> "veiled actor motion");
     private static ActorTemporalFrame preparing;
+    private static ItemScope itemScope;
 
-    private final Map<Part, Sample> previous = new HashMap<>();
-    private final Map<Part, Sample> current = new HashMap<>();
+    private final Map<Object, Sample> previous = new HashMap<>();
+    private final Map<Object, Sample> current = new HashMap<>();
     private final Set<Integer> previousOwners = new HashSet<>();
     private final float[] rows = new float[TEMPORAL_ACTOR_CAPACITY * ROW_FLOATS];
     private final Matrix4f previousProjection = new Matrix4f();
@@ -103,12 +111,45 @@ public final class ActorTemporalFrame {
         for (var cube : ((SceneModelPartAccess) (Object) part).veiled$cubes()) {
             if (cube.getClass() != ModelPart.Cube.class) return 0;
         }
-        return frame.record(part, pose);
+        var key = new Part(frame.actor.uuid(), frame.submit.model(), part, frame.submit.renderType(),
+            frame.submit.uvMapping(), frame.submit.tintedColor(), frame.submit.overlayCoords());
+        return frame.record(key, frame.actor.entity(), pose);
     }
 
-    private int record(ModelPart part, Matrix4fc pose) {
-        var key = new Part(actor.uuid(), submit.model(), part, submit.renderType(), submit.uvMapping(),
-            submit.tintedColor(), submit.overlayCoords());
+    public static ItemScope beginItem(EntityRenderState entity) {
+        var scope = new ItemScope(entity.isInvisible ? null : entity.getData(IDENTITY), itemScope);
+        itemScope = scope;
+        return scope;
+    }
+
+    public static RenderedItem captureItem() {
+        var scope = itemScope;
+        if (scope == null || scope.identity == null) return null;
+        return new RenderedItem(scope.identity.uuid(), scope.identity.entity(), scope.nextCopy++);
+    }
+
+    public static int tagItem(ItemFeatureRenderer.Submit item, Matrix4fc pose) {
+        var frame = preparing;
+        if (frame == null || frame.failed || !pose.isFinite() || Math.abs(pose.determinant()) < 1e-8f
+                || item.displayContext() != ItemDisplayContext.GROUND) return 0;
+
+        var identity = ((TemporalItemSubmit) (Object) item).veiled$renderedItem();
+        if (identity == null || identity.entity().get() == null) return 0;
+        var appearance = itemAppearance(item);
+        if (appearance == null) return 0;
+
+        var key = new ItemPart(identity.uuid(), identity.displayCopy(), appearance);
+        return frame.record(key, identity.entity(), pose);
+    }
+
+    static ItemAppearance itemAppearance(ItemFeatureRenderer.Submit item) {
+        if (item.foilType() != ItemStackRenderState.FoilType.NONE || item.quads().isEmpty()
+                || item.quads().stream().anyMatch(quad -> quad.materialInfo().itemRenderType().hasBlending()
+                    || quad.materialInfo().sprite().contents().isAnimated())) return null;
+        return new ItemAppearance(List.copyOf(item.quads()), Arrays.stream(item.tintLayers()).boxed().toList(), item.overlayCoords());
+    }
+
+    private int record(Object key, WeakReference<Entity> entity, Matrix4fc pose) {
         var duplicate = current.get(key);
         if (duplicate != null) {
             rows[duplicate.row() * ROW_FLOATS + 16] = 0.0f;
@@ -117,16 +158,29 @@ public final class ActorTemporalFrame {
         if (count == TEMPORAL_ACTOR_CAPACITY) return 0;
 
         var prior = previous.get(key);
-        if (prior != null && prior.actor().get() != actor.entity().get()) prior = null;
+        if (prior != null && prior.actor().get() != entity.get()) prior = null;
         int owner = prior == null ? allocateOwner() : prior.owner();
         int row = count++;
         int offset = row * ROW_FLOATS;
         if (prior != null) new Matrix4f(pose).invert().mulLocal(prior.pose()).get(rows, offset);
         rows[offset + 16] = owner;
         rows[offset + 17] = prior == null ? 0.0f : 1.0f;
-        current.put(key, new Sample(owner, row, actor.entity(), new Matrix4f(pose)));
+        current.put(key, new Sample(owner, row, entity, new Matrix4f(pose)));
         // Iris preserves this channel in both its immediate builder and Sodium's model serializer.
         return TEMPORAL_ACTOR_VERTEX_TAG + row;
+    }
+
+    public static VertexTag pushVertexTag(int tag) {
+        var state = CapturedRenderingState.INSTANCE;
+        int previous = state.getCurrentRenderedBlockEntity();
+        state.setCurrentBlockEntity(tag);
+        return new VertexTag(previous);
+    }
+
+    public record VertexTag(int previous) implements AutoCloseable {
+        @Override public void close() {
+            CapturedRenderingState.INSTANCE.setCurrentBlockEntity(previous);
+        }
     }
 
     private int allocateOwner() {
@@ -185,6 +239,26 @@ public final class ActorTemporalFrame {
         texture = null;
         ready = false;
     }
+
+    public static final class ItemScope implements AutoCloseable {
+        private final Identity identity;
+        private final ItemScope previous;
+        private int nextCopy;
+
+        private ItemScope(Identity identity, ItemScope previous) {
+            this.identity = identity;
+            this.previous = previous;
+        }
+
+        @Override public void close() {
+            itemScope = previous;
+        }
+    }
+
+    public record RenderedItem(UUID uuid, WeakReference<Entity> entity, int displayCopy) {}
+
+    private record ItemPart(UUID owner, int displayCopy, ItemAppearance appearance) {}
+    record ItemAppearance(List<BakedQuad> quads, List<Integer> tintLayers, int overlay) {}
 
     private record Identity(UUID uuid, WeakReference<Entity> entity) {}
     private record Part(UUID uuid, Model<?> model, ModelPart part, RenderType renderType, UvMapping uvMapping,
