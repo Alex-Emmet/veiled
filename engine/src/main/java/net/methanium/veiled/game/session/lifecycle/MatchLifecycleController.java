@@ -5,12 +5,9 @@ import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
 
-import net.methanium.veiled.game.session.state.*;
-
-
 import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.contract.PhasePreparationRequest;
 import net.methanium.veiled.game.session.state.MatchPhase;
-import net.methanium.veiled.game.session.lifecycle.PhaseController;
 import net.methanium.veiled.game.mechanics.ability.policy.UseResetPolicy;
 import net.methanium.veiled.game.mechanics.action.resolution.NightResolver;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
@@ -39,6 +36,9 @@ public final class MatchLifecycleController {
     private final NightLifecycle night;
     private final MorningLifecycle morning;
     private final MatchMovementLifecycle movement;
+    private PhasePreparationRequest initialNightReservation;
+    private PhasePreparationRequest phasePreparation;
+    private long preparationSequence;
 
     private enum ExitSettlement { READY, WAITING, ABANDONED }
     private enum Transition { INITIAL_NIGHT, FINISH_EVENING, FINISH_MEETING, FREE_DAY }
@@ -61,6 +61,11 @@ public final class MatchLifecycleController {
     }
 
     public MatchPhase phase() { return phases.phase(); }
+    public boolean phasePreparationPending() { return phasePreparation != null; }
+    public MatchPhase portalPhase() {
+        if (phasePreparation != null) return phasePreparation.target();
+        return initialNightReservation == null ? phase() : initialNightReservation.target();
+    }
     public int round() { return round; }
     public long currentTick() { return currentTick; }
     public boolean finished() { return finished; }
@@ -107,23 +112,8 @@ public final class MatchLifecycleController {
         currentTick = clock.sample(tick);
     }
 
-    public void initializeActivationClock(long tick) {
-        clock.initializeForActivation(tick);
-        sampleMatchClock(tick);
-    }
-
-    public void validateActivationSample(long tick) {
-        if (!clock.activationHeld()) throw new IllegalStateException("Activation hold is not owned");
-        sampleMatchClock(tick);
-    }
-
-    public void releaseActivationClock(long tick) {
-        clock.releaseActivation(tick);
-        currentTick = clock.now();
-    }
-
     public boolean canPause() {
-        return !finished() && session.resolution().stable()
+        return !finished() && !phasePreparationPending() && session.resolution().stable()
             && session.resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.STABLE
             && (phase() == MatchPhase.FREE_DAY || phase() == MatchPhase.NIGHT_SELECTION && !session.actions().inputsFrozen()
                 || phase() == MatchPhase.MEETING && session.meeting().state() == MeetingState.DISCUSSION);
@@ -167,7 +157,19 @@ public final class MatchLifecycleController {
             retain(Transition.INITIAL_NIGHT, occurrence());
             return;
         }
-        startNight(currentTick);
+        startNight();
+    }
+
+    public PhasePreparationRequest reserveInitialNightPreparation() {
+        if (phase() != MatchPhase.STARTING) throw new IllegalStateException("Initial night has already begun");
+        if (initialNightReservation == null) initialNightReservation = nightPreparationRequest(occurrence());
+        return initialNightReservation;
+    }
+
+    private PhasePreparationRequest nightPreparationRequest(Occurrence source) {
+        preparationSequence = Math.incrementExact(preparationSequence);
+        return new PhasePreparationRequest(session.matchId(), source.phase(), source.revision(),
+            MatchPhase.NIGHT_SELECTION, preparationSequence);
     }
 
     public void beginFreeDayForTesting(long tick) {
@@ -237,13 +239,53 @@ public final class MatchLifecycleController {
         }
     }
 
-    private void startNight(long tick) {
+    private void startNight() {
         var source = occurrence();
         var exit = settleLeavingPhase(source, MatchPhase.NIGHT_SELECTION);
         if (exit == ExitSettlement.WAITING) retain(Transition.INITIAL_NIGHT, source);
         if (exit != ExitSettlement.READY) return;
-        phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, tick);
-        night.start(tick);
+        var reservation = initialNightReservation;
+        if (reservation != null && !source.equals(new Occurrence(reservation.source(), reservation.sourceRevision())))
+            cancelInitialNightReservation();
+        var request = initialNightReservation == null ? nightPreparationRequest(source) : initialNightReservation;
+        initialNightReservation = null;
+        clock.holdPreparation(sampledServerTick());
+        phasePreparation = request;
+        try { session.host().beginPhasePreparation(request); }
+        catch (RuntimeException failure) { throw failPhasePreparation(failure); }
+        advancePhasePreparation();
+    }
+
+    public void advancePhasePreparation() {
+        var request = phasePreparation;
+        if (request == null) return;
+        boolean current = stillOwnsTransition(new Occurrence(request.source(), request.sourceRevision()));
+        try { if (current && !session.host().phasePrepared(request)) return; }
+        catch (RuntimeException failure) { throw failPhasePreparation(failure); }
+        finishPhasePreparation(current);
+        if (current) {
+            phases.beginOpenEnded(MatchPhase.NIGHT_SELECTION, currentTick);
+            night.start(currentTick);
+        }
+    }
+
+    private void finishPhasePreparation(boolean committed) {
+        if (phasePreparation == null) return;
+        session.host().finishPhasePreparation(phasePreparation, committed);
+        phasePreparation = null;
+        clock.releasePreparation(sampledServerTick());
+    }
+
+    private void cancelInitialNightReservation() {
+        if (initialNightReservation == null) return;
+        session.host().finishPhasePreparation(initialNightReservation, false);
+        initialNightReservation = null;
+    }
+
+    private RuntimeException failPhasePreparation(RuntimeException failure) {
+        try { finishPhasePreparation(false); }
+        catch (RuntimeException cleanup) { if (cleanup != failure) failure.addSuppressed(cleanup); }
+        return failure;
     }
 
     private void tickNightSelection(long tick) {
@@ -286,6 +328,7 @@ public final class MatchLifecycleController {
         session.host().requireOwnerThread();
         java.util.Objects.requireNonNull(actor);
         if (session.paused()) return AdminResult.rejected(AdminResult.Code.LOCKED, "match_paused");
+        if (phasePreparationPending()) return new AdminResult(AdminResult.Code.PENDING, true, "phase_preparation_pending");
         if (session.resolution().evaluating()) throw new IllegalStateException("Cannot skip active evaluation");
         if (morning.active()) throw new IllegalStateException("Morning initialization is pending");
         if (session.resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.DEFERRED
@@ -308,7 +351,7 @@ public final class MatchLifecycleController {
                 session.audit("admin_skip_phase", "RETURN_HOME");
                 session.positionController().forceAllIntoPosition();
                 movement.lockPlayersInHouses();
-                startNight(currentTick);
+                startNight();
             }
             case NIGHT_SELECTION, NIGHT_RESOLUTION -> {
                 session.audit("admin_skip_phase", phase().name());
@@ -455,7 +498,7 @@ public final class MatchLifecycleController {
             if (!stillOwnsTransition(source)) continue;
 
             switch (kind) {
-                case INITIAL_NIGHT -> startNight(tick);
+                case INITIAL_NIGHT -> startNight();
                 case FINISH_EVENING -> finishEvening();
                 case FINISH_MEETING -> onMeetingFinished();
                 case FREE_DAY -> startFreeDay(tick);
@@ -493,7 +536,7 @@ public final class MatchLifecycleController {
     }
 
     private void tickReturnHome(long tick) {
-        if (movement.tickReturnHome(tick)) startNight(tick);
+        if (movement.tickReturnHome(tick)) startNight();
     }
 
     public void beginGameEnd() {
@@ -501,6 +544,8 @@ public final class MatchLifecycleController {
     }
 
     public void beginGameEnd(long terminalWorkTick) {
+        cancelInitialNightReservation();
+        finishPhasePreparation(false);
         leavePauseForGameEnd();
         if (phase() == MatchPhase.GAME_END) {
             advanceTerminalPreparation(terminalWorkTick);
@@ -538,15 +583,8 @@ public final class MatchLifecycleController {
         if (prepareLive) tickGameEnd(currentTick);
     }
 
-    private void advanceTerminalEntry() {
-        terminalEntry.accept(TerminalEntryProgress.Step.DEATHS, session::announceDeaths);
-        terminalEntry.accept(TerminalEntryProgress.Step.LIFE_STATES, session.presentation()::revealAllLifeStates);
-        terminalEntry.accept(TerminalEntryProgress.Step.CHOICES, session.choices()::revealConcealedSelections);
-        terminalEntry.accept(TerminalEntryProgress.Step.LOCKS, session.positionController()::clearLocks);
-    }
-
     public void advanceTerminalPreparation(long tick) {
-        if (phase() == MatchPhase.GAME_END) advanceTerminalEntry();
+        if (phase() == MatchPhase.GAME_END) terminalEntry.advanceFacts(session);
         nightResolver.cancelFaultedEvaluation();
         session.actionExecutions().advanceTerminal(tick, session.factContext());
         session.resolution().advanceTerminalCleanup(tick);
@@ -556,7 +594,7 @@ public final class MatchLifecycleController {
     public void prepareTerminalForShutdown(java.util.function.BooleanSupplier mayStart) {
         if (phase() == MatchPhase.GAME_END && !terminalEntry.factsSettled()) {
             if (!mayStart.getAsBoolean()) return;
-            advanceTerminalEntry();
+            terminalEntry.advanceFacts(session);
         }
         while (!session.actionExecutions().terminalPrepared() && mayStart.getAsBoolean())
             session.actionExecutions().finishSlice(session.factContext(), mayStart);

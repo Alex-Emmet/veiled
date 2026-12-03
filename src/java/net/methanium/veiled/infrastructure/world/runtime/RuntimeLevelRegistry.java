@@ -67,7 +67,7 @@ final class RuntimeLevelRegistry {
         final RuntimeStorageRelease storage;
         final CompletableFuture<Void> settled = new CompletableFuture<>();
         RuntimeException failure;
-        WorldIoExecutor.Submission<Void> cleanup;
+        WorldIoExecutor.Submission<RuntimeStorageRelease.Quarantine> cleanup;
 
         ReleasingRuntime(long generation, ServerLevel previousLevel, RuntimeStorageRelease storage) {
             this.generation = generation;
@@ -79,8 +79,8 @@ final class RuntimeLevelRegistry {
     private final MinecraftServer server;
     private final ServerLevelLifecycle lifecycle;
     private final Path runtimeRoot;
-    private final Path trashRoot;
     private final WorldIoExecutor io;
+    private final RuntimeTrashDisposal trash;
     private final Map<String, RuntimeLevel> active = new java.util.HashMap<>();
     private final LinkedHashMap<String, ReleasingRuntime> releasing = new LinkedHashMap<>();
     private final java.util.SequencedSet<String> abandonedStorage = new java.util.LinkedHashSet<>();
@@ -95,12 +95,12 @@ final class RuntimeLevelRegistry {
     }
 
     RuntimeLevelRegistry(MinecraftServer server, ServerLevelLifecycle lifecycle, Path runtimeRoot,
-            Path trashRoot, WorldIoExecutor io) {
+            WorldIoExecutor io, RuntimeTrashDisposal trash) {
         this.server = server;
         this.lifecycle = lifecycle;
         this.runtimeRoot = runtimeRoot;
-        this.trashRoot = trashRoot.toAbsolutePath().normalize();
         this.io = io;
+        this.trash = trash;
     }
 
     Path runtimeDirectory(String id) {
@@ -184,7 +184,7 @@ final class RuntimeLevelRegistry {
             throw new IllegalStateException("Another storage operation owns " + level.dimension().identifier());
 
         var preparation = new RuntimeFlushPreparation(level, RuntimeFlushPreparation.Purpose.SOURCE_SNAPSHOT,
-            () -> flushWorld(source, PerformanceStage.RUNTIME_SNAPSHOT_FLUSH));
+            () -> flushWorld(source, PerformanceStage.RUNTIME_SNAPSHOT_SAVE));
         snapshotPreparation.put(level, preparation);
         return preparation;
     }
@@ -226,8 +226,7 @@ final class RuntimeLevelRegistry {
             return;
         }
         net.methanium.veiled.map.runtime.EditorWorldMutationTracker.protect(level);
-        try (var ignored = net.methanium.veiled.debug.performance.PerformanceTimer.start(
-                net.methanium.veiled.debug.performance.PerformanceStage.RUNTIME_SNAPSHOT_FLUSH)) {
+        try (var ignored = PerformanceTimer.start(PerformanceStage.RUNTIME_SNAPSHOT_SAVE)) {
             level.save(null, true, false);
         } catch (RuntimeException | Error failure) {
             net.methanium.veiled.map.runtime.EditorWorldMutationTracker.unprotect(level);
@@ -334,7 +333,7 @@ final class RuntimeLevelRegistry {
         }
         // Level close flushes chunk and entity storage. LevelStorageAccess.close only releases its directory lock.
         var detached = new ReleasingRuntime(++releaseGeneration, runtime.level(),
-            new RuntimeStorageRelease(expected, trashRoot, runtime.storage()::close));
+            trash.prepareRelease(expected, runtime.storage()::close));
         releasing.put(id, detached);
         if (!active.remove(id, runtime)) throw new IllegalStateException("Runtime registry changed while releasing " + id);
         if (TRACK_RELEASED_LEVELS) {
@@ -354,15 +353,17 @@ final class RuntimeLevelRegistry {
             return false;
         }
         if (!detached.cleanup.workerFinished().isDone()) return false;
-        var completed = detached.cleanup;
-        detached.cleanup = null;
+        RuntimeStorageRelease.Quarantine quarantine;
         try {
-            completed.completion().join();
-        } catch (java.util.concurrent.CompletionException failure) {
+            quarantine = detached.cleanup.completion().join();
+        } catch (java.util.concurrent.CompletionException | java.util.concurrent.CancellationException failure) {
+            detached.cleanup = null;
+            var cause = failure.getCause() == null ? failure : failure.getCause();
             throw new IllegalStateException("Runtime storage cleanup failed for " + id
-                + " at release generation " + detached.generation, failure.getCause());
+                + " at release generation " + detached.generation, cause);
         }
-        if (!releasing.remove(id, detached)) return false;
+        trash.retain(quarantine);
+        if (!releasing.remove(id, detached)) throw new IllegalStateException("Runtime release identity changed for " + id);
         abandonedStorage.remove(id);
         detached.settled.complete(null);
         return true;
@@ -407,8 +408,7 @@ final class RuntimeLevelRegistry {
             throw new IllegalStateException("Failed clone does not own runtime storage: " + id);
 
         var detached = new ReleasingRuntime(++releaseGeneration, null,
-            storage == null ? new RuntimeStorageRelease(expected, trashRoot, () -> {})
-                : new RuntimeStorageRelease(expected, trashRoot, storage::close));
+            trash.prepareRelease(expected, storage == null ? () -> {} : storage::close));
         if (releasing.putIfAbsent(id, detached) != null)
             throw new IllegalStateException("Runtime storage cleanup is already owned: " + id);
         abandonedStorage.add(id);
@@ -439,5 +439,10 @@ final class RuntimeLevelRegistry {
             abandonedStorage.addLast(id);
         }
         return abandonedStorage.isEmpty();
+    }
+
+    boolean finishStorageReleases(WorldWorkBudget budget) {
+        abandonedStorage.addAll(releasing.keySet());
+        return retryAbandonedStorage(budget);
     }
 }

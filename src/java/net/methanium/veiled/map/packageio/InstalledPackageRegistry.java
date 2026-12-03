@@ -13,7 +13,9 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.hosting.catalogue.*;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
@@ -34,13 +36,13 @@ public final class InstalledPackageRegistry {
         var release = installed(selection);
         if (release == null) throw new IOException("Installed receipt unavailable");
         Path root = packages.resolve(selection.archiveSha256());
-        AutoCloseable pin=PackageSourceLocks.acquire(lockPath(selection.archiveSha256()));
+        var sourceLock = PackageSourceLocks.acquire(lockPath(selection.archiveSha256()));
         try {
             var source = MapPackageValidator.validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation());
             synchronized(this) { leases.merge(selection.archiveSha256(), 1, Integer::sum); }
-            return new Lease(release, source, root, new RetainedPin(pin));
+            return new Lease(release, source, root, new RetainedPin(sourceLock));
         } catch (IOException | RuntimeException | Error failure) {
-            PackageSourceLocks.retire(pin);
+            ResourceCleanup.closeAfterFailure(sourceLock, failure);
             throw failure;
         }
     }
@@ -257,10 +259,9 @@ public final class InstalledPackageRegistry {
     }
 
     private static final class RetainedPin {
-        final AutoCloseable pin;
+        final PackageSourceLocks.Lease pin;
         int users = 1;
-        boolean released;
-        RetainedPin(AutoCloseable pin) { this.pin = pin; }
+        RetainedPin(PackageSourceLocks.Lease pin) { this.pin = pin; }
     }
 
     public final class Lease implements AutoCloseable {
@@ -268,7 +269,7 @@ public final class InstalledPackageRegistry {
         private final MapPackageValidator.ValidatedSource source;
         private final Path root;
         private final RetainedPin pin;
-        private boolean closed;
+        private CompletableFuture<Void> releaseReceipt;
         private Lease(MapRelease release, MapPackageValidator.ValidatedSource source, Path root, RetainedPin pin) {
             this.release = release; this.source = source; this.root = root; this.pin = pin;
         }
@@ -279,7 +280,7 @@ public final class InstalledPackageRegistry {
         /** Retain an already validated immutable source without filesystem work. */
         public Lease retain() {
             synchronized (InstalledPackageRegistry.this) {
-                if (closed) throw new IllegalStateException("Source lease is closed");
+                if (releaseReceipt != null) throw new IllegalStateException("Source lease is closed");
                 pin.users++;
                 leases.merge(selection().archiveSha256(), 1, Integer::sum);
                 return new Lease(release, source, root, pin);
@@ -287,21 +288,26 @@ public final class InstalledPackageRegistry {
         }
         public Path root() {
             synchronized (InstalledPackageRegistry.this) {
-                if (closed) throw new IllegalStateException("Source lease is closed");
+                if (releaseReceipt != null) throw new IllegalStateException("Source lease is closed");
                 return root;
             }
         }
-        @Override public void close() {
+
+        public CompletableFuture<Void> requestRelease() {
             synchronized (InstalledPackageRegistry.this) {
-                if (!closed) {
-                    closed = true;
+                if (releaseReceipt == null) {
                     leases.compute(selection().archiveSha256(), (key, count) -> count == 1 ? null : count - 1);
-                    pin.users--;
+                    releaseReceipt = --pin.users == 0 ? pin.pin.requestRelease() : CompletableFuture.completedFuture(null);
                 }
-                if (pin.users == 0 && !pin.released) {
-                    try { pin.pin.close(); } catch (Exception failure) { throw new IllegalStateException("Could not release the package source lock",failure); }
-                    pin.released = true;
-                }
+                return releaseReceipt.copy();
+            }
+        }
+
+        @Override public void close() {
+            try {
+                ResourceCleanup.awaitIoRelease(requestRelease());
+            } catch (IOException | RuntimeException failure) {
+                throw new IllegalStateException("Could not release the package source lock", failure);
             }
         }
     }

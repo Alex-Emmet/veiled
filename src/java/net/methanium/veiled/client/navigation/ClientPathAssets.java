@@ -214,6 +214,11 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
             downloads.fragment(payload.address().authored(), payload, tick, this::fail);
     }
 
+    synchronized void readFailed(NavigationTransferAddress address, NavigationAssetException failure, int tick) {
+        if (pagedRoads != (address.road() == null))
+            downloads.readFailed(address.authored(), address.attempt(), failure, tick, this::fail);
+    }
+
     private void fail(PathAssetKey key, Throwable failure) {
         if (NavigationAssetException.retryable(failure)) {
             var cached = cachedEntry(key);

@@ -18,7 +18,6 @@ import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
@@ -42,6 +41,7 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationReadFailurePayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
@@ -61,6 +61,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
     private final ClientNavigationDownloads<List<ShardedNavigationPage.Key>, Map<ShardedNavigationPage.Key, NavigationPageLookup>> downloads;
     private final NavigationPageCache cache = new NavigationPageCache();
     private final Map<ShardedNavigationPage.Key, Integer> retryAt = new LinkedHashMap<>();
+    private final Set<ShardedNavigationPage.Key> individualReads = new LinkedHashSet<>();
     private final boolean sharded;
     private Set<ShardedNavigationPage.Key> landingPages = Set.of();
     private NavigationPageId prefetchedOrigin;
@@ -72,8 +73,9 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
         this.accounting = accounting;
         header = HexFormat.of().parseHex(manifest.pageHeader());
         if (PagedNavigationFile.revision(header) != manifest.revision()) throw new InvalidNavigationArtifactException("Navigation root revision mismatch");
-        identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, () -> {}),
-            PagedNavigationFile.version(header), NavigationGraph.STANDARD_PLAYER);
+        int format = PagedNavigationFile.version(header);
+        identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, () -> {}), format,
+            PagedNavigationFile.movement(format).id());
         hierarchy = PagedNavigationFile.routingHierarchy(header);
         preload = new ClientPagedPreload(manifest, artifacts, accounting, worker, header);
         paths = new ClientPathAssets(manifest, header, accounting, worker, preload, this::decoded);
@@ -82,7 +84,8 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
             paths.hasCatalogue() ? MAX_OUTSTANDING / 2 : MAX_OUTSTANDING,
             PerformanceStage.NAVIGATION_PHYSICAL_PAGE, PerformanceCounter.NAVIGATION_PHYSICAL_PAGE_REQUESTS,
             keys -> !sharded ? new NavigationTransferAddress(keys.getFirst().coordinate().value())
-                : keys.size() == 1 ? new NavigationTransferAddress(keys.getFirst()) : new NavigationTransferAddress(keys),
+                : keys.size() == 1 && !individualReads.contains(keys.getFirst())
+                    ? new NavigationTransferAddress(keys.getFirst()) : new NavigationTransferAddress(keys),
             (keys, bytes, checkpoint) -> {
                 var key = keys.getFirst();
                 if (sharded) {
@@ -168,6 +171,10 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
         var batch = new ArrayList<ShardedNavigationPage.Key>();
         int limit = sharded ? NavigationTransferAddress.MAX_PHYSICAL_PAGES : 1;
         for (var key : keys) {
+            if (individualReads.contains(key)) {
+                batches.add(List.of(key));
+                continue;
+            }
             batch.add(key);
             if (batch.size() == limit) {
                 batches.add(List.copyOf(batch));
@@ -243,6 +250,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
         downloads.tick(tick, this::install, this::failBatch);
         boolean readinessChanged = preload.tick(tick);
         if (readinessChanged && preloaded()) cancelRequests();
+        if (!individualReads.isEmpty()) request(individualReads, tick);
         if (!landingPages.isEmpty()) {
             landingPages.removeIf(key -> cache.contains(transferKey(key)));
             request(landingPages, tick);
@@ -271,6 +279,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
         for (var entry : lookups.entrySet()) {
             if (!keys.contains(entry.getKey())) cache.putPrefetched(entry.getKey(), entry.getValue());
         }
+        individualReads.removeAll(lookups.keySet());
     }
 
     synchronized void fragment(NavigationGraphFragmentPayload payload, int tick) {
@@ -278,17 +287,44 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
             preload.fragment(payload, tick);
         } else if (payload.page() < -1) paths.fragment(payload, tick);
         else {
-            var key = payload.address().physical();
-            if (sharded != (key != null)) return;
+            var keys = addressedPages(payload.address());
+            if (keys.isEmpty()) return;
             PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PHYSICAL_PAGE_FRAGMENTS, 1);
-            var keys = sharded ? payload.address().physicalPages() : List.of(transferKey(
-                ShardedNavigationPage.Key.nodes(new NavigationPageId(payload.page()), 0)));
-            if (keys.isEmpty()) keys = List.of(key);
             downloads.fragment(keys, payload, tick, this::failBatch);
         }
     }
 
+    synchronized void readFailed(NavigationReadFailurePayload payload, int tick) {
+        var address = payload.address();
+        var failure = new NavigationAssetException(payload.kind(), "Server could not read the requested navigation asset", null);
+        if (address.preloadPage() >= 0) {
+            preload.readFailed(address, NavigationAssetException.retryable(failure), tick);
+        } else if (address.value() < -1) {
+            paths.readFailed(address, failure, tick);
+        } else {
+            var keys = addressedPages(address);
+            if (!keys.isEmpty()) downloads.readFailed(keys, address.attempt(), failure, tick, this::failBatch);
+        }
+    }
+
+    private List<ShardedNavigationPage.Key> addressedPages(NavigationTransferAddress address) {
+        var key = address.physical();
+        if (sharded != (key != null)) return List.of();
+        if (!sharded) return List.of(transferKey(ShardedNavigationPage.Key.nodes(new NavigationPageId(address.value()), 0)));
+        return address.physicalPages().isEmpty() ? List.of(key) : address.physicalPages();
+    }
+
     private void failBatch(List<ShardedNavigationPage.Key> keys, Throwable failure) {
+        if (sharded && !NavigationAssetException.retryable(failure)
+                && (keys.size() > 1 || !individualReads.contains(keys.getFirst()))) {
+            for (var key : keys) {
+                if (cache.contains(key) || individualReads.contains(key)) continue;
+                if (individualReads.size() == MAX_OUTSTANDING * NavigationTransferAddress.MAX_PHYSICAL_PAGES)
+                    individualReads.remove(individualReads.iterator().next());
+                individualReads.add(key);
+            }
+            return;
+        }
         for (var key : keys) fail(key, failure);
     }
 
@@ -297,12 +333,14 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
             retryAt.put(page, tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS);
             return;
         }
+        individualReads.remove(page);
         if (!cache.contains(page)) cache.put(page, new NavigationPageLookup.Failed(page.coordinate(), failure));
         ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_ARTIFACT, failure);
     }
 
     synchronized void cancelRequests() {
         clearLandingPrefetch();
+        individualReads.clear();
         paths.cancelRequests();
         downloads.cancelRequests();
     }
@@ -313,6 +351,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
             paths.close();
             downloads.close();
             retryAt.clear();
+            individualReads.clear();
             cache.close();
         }
         return preload.retire();

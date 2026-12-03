@@ -283,9 +283,8 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public DetachedStorageDrain detachPrimaryLobbyForShutdown(RuntimeMap runtime, AutoCloseable pin) {
         var detached = retirements.detachPrimaryLobby(runtime);
-        if (detached != null) otherArtifactWorkers = detached.otherWorkers();
-        return DetachedStorageDrain.releaseAfterRetrying("primary lobby artifacts",
-            detached == null ? CompletableFuture.completedFuture(null) : detached.cleanup(), pin);
+        otherArtifactWorkers = detached.otherWorkers();
+        return DetachedStorageDrain.releaseAfterRetrying("primary lobby artifacts", detached.cleanup(), pin);
     }
 
     @Override
@@ -579,6 +578,14 @@ public final class MinecraftWorldHost implements WorldHost {
         preparations.releasePreparation(runtime);
     }
     @Override public void activatePreparedRuntime(RuntimeMap runtime) { preparations.activatePreparedRuntime(runtime); }
+
+    @Override public ChunkPreparationHandle preparePortalChunks(RuntimeMap runtime, java.util.Set<Long> chunks) {
+        return preparations.preparePortalChunks(runtime, chunks);
+    }
+
+    @Override public void releasePortalChunks(RuntimeMap runtime, ChunkPreparationHandle handle) {
+        preparations.releasePortalChunks(runtime, handle);
+    }
 
     @Override
     public PreparationTimeouts preparationTimeouts() { return config.preparationTimeouts(); }

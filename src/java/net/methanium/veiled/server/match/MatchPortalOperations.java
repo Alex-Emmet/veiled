@@ -22,6 +22,15 @@ public final class MatchPortalOperations {
         this.observing = observing;
     }
 
+    public boolean destinationPending(ServerPlayer player) {
+        return destinationPending(activeMatch.get(), player);
+    }
+
+    private static boolean destinationPending(net.methanium.veiled.server.lifecycle.ActiveMatch active, ServerPlayer player) {
+        return active != null && active.runtimeMap().level() == player.level()
+            && active.session().host() instanceof MinecraftMatchHost host && host.portalDestinationPending(player);
+    }
+
     public boolean mayUseMatchPortal(ServerPlayer player, net.minecraft.server.level.ServerLevel level,
             net.minecraft.core.BlockPos pos) {
         return mayUseMatchPortal(player, level, pos, player.position());
@@ -45,7 +54,7 @@ public final class MatchPortalOperations {
         var active = activeMatch.get();
         if (active == null || active.runtime().world().level() != level || active.portalAccess() == null)
             return net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.UNRESTRICTED;
-        if (!playerInputsAllowed.test(active.session()))
+        if (!playerInputsAllowed.test(active.session()) || destinationPending(active, player))
             return net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.ACCESS_DENIED;
         if (active.portalStates() != null && active.portalStates().isNightLocked(pos))
             return net.methanium.veiled.infrastructure.acoustic.access.PortalInteractionDecision.NIGHT_LOCKED;
@@ -67,7 +76,7 @@ public final class MatchPortalOperations {
         if (observing.test(player.getUUID())) return false;
         var active = activeMatch.get();
         if (active == null || !playerInputsAllowed.test(active.session()) || active.portalAccess() == null
-                || active.runtime().world().level() != player.level()
+                || destinationPending(active, player) || active.runtime().world().level() != player.level()
                 || !player.isWithinBlockInteractionRange(pos, 0.0)) return false;
         return active.portalAccess().knock(player, pos);
     }
@@ -78,6 +87,7 @@ public final class MatchPortalOperations {
         if (active == null || !playerInputsAllowed.test(active.session()) || active.runtimeMap().level() != level
                 || active.portalStates() == null || active.portalAccess() == null)
             return net.minecraft.world.InteractionResult.PASS;
+        if (destinationPending(active, player)) return net.minecraft.world.InteractionResult.FAIL;
         return active.portalStates().operate(player, hit, active.portalAccess());
     }
 

@@ -101,8 +101,9 @@ public final class MapEditorWorldController {
         this.worlds = worlds;
         this.revisionCommitter = revisionCommitter;
         this.runtimes = runtimes;
-        this.cleanup = new EditorRuntimeCleanup(server, maps, worlds, runtimes);
-        this.checkpoints = new EditorCheckpointPublication(server, maps, repository, worlds, revisionCommitter, runtimes, panoramas, cleanup, this::cancel);
+        var serverTasks = ServerThreadExecutor.duringShutdown(server);
+        this.cleanup = new EditorRuntimeCleanup(server, maps, worlds, runtimes, serverTasks);
+        this.checkpoints = new EditorCheckpointPublication(server, maps, repository, worlds, revisionCommitter, runtimes, panoramas, cleanup, this::cancel, serverTasks);
         this.cleanup.setReleaseBlocked(checkpoints::releaseBlocked);
         this.maxWorkspaces = maxWorkspaces;
     }

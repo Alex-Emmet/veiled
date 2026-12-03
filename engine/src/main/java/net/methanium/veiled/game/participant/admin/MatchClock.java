@@ -3,21 +3,12 @@ package net.methanium.veiled.game.participant.admin;
 public final class MatchClock {
     private boolean initialized;
     private boolean paused;
-    private boolean activationHeld;
+    private boolean preparationHeld;
     private long serverSample;
     private long logicalTick;
     public void initialize(long tick) {
-        initialize(tick, false);
-    }
-
-    public void initializeForActivation(long tick) {
-        initialize(tick, true);
-    }
-
-    private void initialize(long tick, boolean holdActivation) {
         if (initialized) throw new IllegalStateException("Match clock already initialized");
         initialized = true;
-        activationHeld = holdActivation;
         serverSample = logicalTick = tick;
     }
     public boolean initialized() { return initialized; }
@@ -25,17 +16,21 @@ public final class MatchClock {
         if (!initialized) throw new IllegalStateException("Match clock is not initialized");
         if (tick < serverSample) throw new IllegalArgumentException("Server clock moved backwards");
         long elapsed = Math.subtractExact(tick, serverSample);
-        long next = paused || activationHeld ? logicalTick : Math.addExact(logicalTick, elapsed);
+        long next = paused || preparationHeld ? logicalTick : Math.addExact(logicalTick, elapsed);
         serverSample = tick;
         return logicalTick = next;
     }
 
-    public boolean activationHeld() { return activationHeld; }
-
-    public void releaseActivation(long serverTick) {
-        if (!activationHeld) throw new IllegalStateException("Activation hold is not owned");
+    public void holdPreparation(long serverTick) {
+        if (preparationHeld) throw new IllegalStateException("Preparation hold is already owned");
         sample(serverTick);
-        activationHeld = false;
+        preparationHeld = true;
+    }
+
+    public void releasePreparation(long serverTick) {
+        if (!preparationHeld) throw new IllegalStateException("Preparation hold is not owned");
+        sample(serverTick);
+        preparationHeld = false;
     }
     public boolean pause(long tick) {
         sample(tick);

@@ -79,32 +79,33 @@ class MatchLifecycleOwnershipTest {
     }
 
     @Test
-    void preparingNightDefersTheClockAndDirectParticipantActionsUntilActivationCommits() {
+    void preparingActivationDefersInitialNightAndDirectParticipantActionsUntilCommit() {
         var host = new net.methanium.veiled.game.fixtures.EngineTestHost();
         host.tick = 100;
         var session = copySession(TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk"), host);
         session.prepareRules();
         session.players().forEach(player -> session.initializeParticipant(player.id()));
         session.prepareActivation();
-        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
+        assertEquals(MatchPhase.STARTING, session.phase());
         var participant = session.players().getFirst().id();
         assertFalse(session.participantInputsCommitted());
         assertFalse(session.playerActions().shopMutationsAllowed(participant, true));
 
         host.tick = 10_000;
         session.tick(host.tick);
-        assertEquals(100, session.currentTick());
-        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
+        assertEquals(0, session.currentTick());
+        assertEquals(MatchPhase.STARTING, session.phase());
         var denied = assertThrows(net.methanium.veiled.game.session.error.GameRuleException.class, session::requirePlayerInputs);
         assertEquals("MATCH_STARTING", denied.code());
 
-        session.requireActivationCommit(host.tick);
+        session.requireActivationCommit();
         session.commitActivation(host.tick);
+        assertEquals(MatchPhase.NIGHT_SELECTION, session.phase());
         assertTrue(session.participantInputsCommitted());
         session.requirePlayerInputs();
-        assertEquals(100, session.currentTick());
+        assertEquals(10_000, session.currentTick());
         session.tick(++host.tick);
-        assertEquals(101, session.currentTick());
+        assertEquals(10_001, session.currentTick());
     }
 
     @Test

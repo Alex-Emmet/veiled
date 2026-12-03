@@ -9,8 +9,10 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
+import net.methanium.veiled.game.content.core.roles.state.HarbingerCommitments.HarbingerMark;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.fixtures.EngineTestHost;
 import net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport;
 import net.methanium.veiled.game.fixtures.SystemProperties;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
@@ -26,6 +28,7 @@ import net.methanium.veiled.game.knowledge.information.domain.RegistrationCountD
 import net.methanium.veiled.game.knowledge.information.publicmodel.PublicWorldQuery;
 import net.methanium.veiled.game.knowledge.information.value.InformationSubject;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
+import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress;
@@ -390,6 +393,39 @@ class ProductionDomainBudgetTest {
             session.tick(tick);
             assertEquals(1, spyEntries(spy));
         });
+    }
+
+    @Test
+    void morningHarbingerDeclarationsPreserveOrderAndRandomStreamAcrossBudgets() {
+        var ordinary = harbingerMorning("10000");
+        assertEquals(ordinary, harbingerMorning("1"));
+    }
+
+    private static long harbingerMorning(String allowance) {
+        var random = new long[1];
+        SystemProperties.with("veiled.resolution.operationsPerTick", allowance, () -> {
+            var session = ExpandedRoleTestSupport.session("harbinger", "monk", "soldier", "empath", "washerwoman");
+            var source = session.players().getFirst();
+            var firstTarget = session.players().get(2).id();
+            var secondTarget = session.players().get(1).id();
+            SessionTestAccess.beginInitialNight(session, 0);
+            long tick = 1;
+            while (!session.resolution().stable() && tick < 10_000) session.tick(tick++);
+            assertTrue(session.resolution().stable(), session.resolution().failure());
+            var context = session.factContext();
+            session.ledger().causalFact(context, new HarbingerMark(source.id(), firstTarget, 0, source.roleGeneration()));
+            session.ledger().causalFact(context, new HarbingerMark(source.id(), secondTarget, 0, source.roleGeneration()));
+            session.forceCloseNightSelection();
+            while (session.phase() != MatchPhase.FREE_DAY && tick < 10_000) session.tick(tick++);
+
+            assertEquals(MatchPhase.FREE_DAY, session.phase(), session.resolution().failure());
+            assertEquals(List.of(session.playerName(firstTarget), session.playerName(secondTarget)),
+                session.publicDeclarations().stream().map(PublicDeclaration::argument).toList());
+            var host = (EngineTestHost) session.host();
+            assertEquals(2, host.publicSplashes.stream().filter(splash -> splash.title().equals("public.veiled.harbinger.title")).count());
+            random[0] = session.random().nextLong();
+        });
+        return random[0];
     }
 
     @Test

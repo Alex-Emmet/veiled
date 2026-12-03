@@ -70,7 +70,7 @@ public final class MapAdministrationService {
     public void publishWorkspaceChanged(MapEditorWorkspace workspace) { editor.publishWorkspaceChanged(workspace); }
     public void publishProgress(MapEditorWorkspace workspace) { editor.publishProgress(workspace); }
     public void acknowledgeCheckpoint(UUID workspaceId, MapRepository.PersistedDefinition receipt, MapDraftState savedState, long worldRevision) {
-        editor().acknowledgeCheckpoint(workspaceId, receipt, savedState, worldRevision);
+        editor.acknowledgeCheckpoint(workspaceId, receipt, savedState, worldRevision);
     }
     public void requireCanCreate(ServerPlayer admin, String id) { editor().requireCanCreate(admin, id); }
     public void requireCanEdit(ServerPlayer admin, String id) { editor().requireCanEdit(admin, id); }

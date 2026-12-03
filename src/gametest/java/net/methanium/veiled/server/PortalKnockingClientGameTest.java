@@ -1,5 +1,6 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.spatial.portal.PortalInteractionRule;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.client.session.*;
@@ -35,6 +36,7 @@ import net.methanium.veiled.game.content.role.setup.*;
 import net.methanium.veiled.game.content.role.roster.model.*;
 import net.methanium.veiled.game.content.role.roster.search.*;
 import net.methanium.veiled.game.content.role.roster.calibration.*;
+import net.methanium.veiled.game.participant.player.GamePlayer.RoleMutation;
 import net.methanium.veiled.position.RuntimePositionPlan;
 import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
@@ -98,7 +100,8 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                     var ownHouse = new PositionRegion(5.5, -60, 0.5, 0, 0, 1);
                     var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "client-knock", "Client knock", "test",
                         new CircularPlayArea(3, 0, 16), house,
-                        List.of(new PlayerSlot(house, house), new PlayerSlot(ownHouse, ownHouse)), List.of(house), GameConfigs.standard(), 1);
+                        List.of(new PlayerSlot(house, house), new PlayerSlot(ownHouse, ownHouse)), List.of(house), GameConfigs.standard(), 1,
+                        ownHouse);
                     var grid = new AcousticGrid(0, 6, -61, -58, -1, 1);
                     var cells = new BlockState[grid.cellCount()];
                     java.util.Arrays.fill(cells, Blocks.STONE.defaultBlockState());
@@ -120,6 +123,8 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                         Set.of(player.getUUID()), Map.of(occupant[0].getUUID(), "HouseOccupant", player.getUUID(), "Knocker"), prepared,
                         new RoleRoster(Map.of(), List.of(), counts), net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
                     matchId[0] = session.matchId().value();
+                    for (var participant : session.players())
+                        RoleMutation.initialize(participant, new RoleInstance(session.content().role("soldier")), null, List.of());
                     session.player(occupant[0].getUUID()).setSeatIndex(0);
                     session.player(player.getUUID()).setSeatIndex(1);
                     net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
@@ -145,7 +150,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                         net.minecraft.world.phys.Vec3.atCenterOf(door), Direction.EAST, door, false);
                     var denied = new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload(
                         matchId[0], dimension, 1, MatchPhase.FREE_DAY, false, false, List.of(
-                            new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.DoorInteractionRule(
+                            new PortalInteractionRule(
                                 door, Direction.EAST, panelFace[0], false, true, false, false)));
                     net.methanium.veiled.client.session.ClientPortalPolicyState.receive(denied);
                     if (net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()
@@ -155,7 +160,7 @@ public final class PortalKnockingClientGameTest implements FabricClientGameTest 
                         throw new AssertionError("Denied protected-door click must not predict an opening");
                     var authorized = new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload(
                         matchId[0], dimension, 2, MatchPhase.FREE_DAY, false, false, List.of(
-                            new net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.DoorInteractionRule(
+                            new PortalInteractionRule(
                                 door, Direction.EAST, panelFace[0], true, true, false, false)));
                     net.methanium.veiled.client.session.ClientPortalPolicyState.receive(authorized);
                     if (net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()

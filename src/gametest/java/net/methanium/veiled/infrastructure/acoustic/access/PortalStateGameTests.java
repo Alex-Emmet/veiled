@@ -125,6 +125,7 @@ public final class PortalStateGameTests {
                 try {
                     for (var phase : List.of(MatchPhase.NIGHT_SELECTION, MatchPhase.NIGHT_RESOLUTION, MatchPhase.MORNING)) {
                         controller.synchronize(phase);
+                        controller.reconcilePhysicalStates();
                         for (var cell : List.of(pos, pos.above())) {
                             var state = level.getBlockState(cell);
                             helper.assertTrue(DoorGeometry.blockedFace(state) == originalClosedFace, phase + " changed the collision face");
@@ -141,6 +142,7 @@ public final class PortalStateGameTests {
                             == level.getBlockState(pos.above()).getValue(net.minecraft.world.level.block.DoorBlock.FACING), "Door halves share physical facing");
                     }
                     controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                    controller.reconcilePhysicalStates();
                     helper.assertTrue(controller.physicallySettled(pos), "Both door halves must verify before settlement");
                     var closed = level.getBlockState(pos);
                     helper.assertFalse(level.setBlock(pos, closed.setValue(BlockStateProperties.OPEN, true), 2),
@@ -161,6 +163,7 @@ public final class PortalStateGameTests {
                     }
                     var nightRooms = topology.nightRooms();
                     controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                    controller.reconcilePhysicalStates();
                     helper.assertTrue(level.getBlockState(pos).getBlock() == block
                         && level.getBlockState(pos.above()).getBlock() == block,
                         "Night must restore a deleted administrative boundary instead of crashing the match");
@@ -215,6 +218,7 @@ public final class PortalStateGameTests {
                         "An external write cannot close the wedged door");
 
                     controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                    controller.reconcilePhysicalStates();
                     helper.assertTrue(controller.isWedged(pos), "The wedge stays installed at night");
                     helper.assertFalse(controller.removeWedge(pos, wedge), "The wedge cannot be removed during night");
                     helper.assertFalse(level.getBlockState(pos).getValue(DoorBlock.OPEN)
@@ -231,6 +235,7 @@ public final class PortalStateGameTests {
                     helper.assertFalse(controller.installWedge(player, hit, wedge), "A breached door cannot be wedged");
 
                     controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                    controller.reconcilePhysicalStates();
                     controller.synchronize(MatchPhase.FREE_DAY);
                     player.setPos(interior);
                     var closedHit = new BlockHitResult(Vec3.atCenterOf(pos), inside, pos, false);
@@ -310,6 +315,7 @@ public final class PortalStateGameTests {
                     var controller = new MatchPortalStateController(level, topology, ownership);
                     try {
                         controller.synchronize(MatchPhase.NIGHT_SELECTION);
+                        controller.reconcilePhysicalStates();
                         var locked = level.getBlockState(pos);
                         helper.assertTrue(TrapdoorGeometry.blockedFace(locked) == face, "Night restores published trapdoor plate " + face);
                         helper.assertTrue(TrapdoorGeometry.medium(locked) == portal.medium(), "Night preserves waterlogging");

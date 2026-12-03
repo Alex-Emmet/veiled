@@ -11,11 +11,13 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
+import net.fabricmc.api.EnvType;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.infrastructure.information.FileInformationCandidateStore;
 import net.minecraft.server.MinecraftServer;
 
@@ -60,7 +62,10 @@ public final class ServerRuntime {
 
     public static void register() {
         net.methanium.veiled.server.hosting.HostedAdmissions.register();
-        ServerLifecycleEvents.SERVER_STARTING.register(net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap::beforeLevelsOpen);
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+            requireReleasedPrimarySave(server);
+            net.methanium.veiled.server.lobby.bootstrap.PrimaryLobbyBootstrap.beforeLevelsOpen(server);
+        });
         net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
             if (!net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking.canSend(handler,
                     net.methanium.veiled.network.payload.spatial.SpatialProtocolPayload.TYPE))
@@ -218,7 +223,7 @@ public final class ServerRuntime {
             try {
                 net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server);
                 net.methanium.veiled.infrastructure.voice.WaitingVoiceBindings.stopped(server);
-                settleStoppedServer(server, manager, stop.settled());
+                settleStoppedServer(server, manager, stop);
                 tickStarted.remove(server);
                 if (net.methanium.veiled.debug.MemoryDiagnostics.enabled()) {
                     net.methanium.veiled.Veiled.LOGGER.info(
@@ -228,7 +233,7 @@ public final class ServerRuntime {
             } finally {
                 telemetryEvent("server.stopped");
                 net.methanium.veiled.telemetry.TelemetryHub.unregisterThread(Thread.currentThread());
-                if (server.isDedicatedServer()) {
+                if (server.isDedicatedServer() && FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER) {
                     var attempt = net.methanium.veiled.telemetry.TelemetryHub.requestClose();
                     if (attempt.tryBeginOwnerQuiescence()) attempt.completeOwnerQuiescence(net.methanium.veiled.telemetry.OwnerQuiescenceOutcome.COMPLETED);
                     net.methanium.veiled.telemetry.TelemetryHub.finishClose(attempt);
@@ -272,6 +277,16 @@ public final class ServerRuntime {
         });
     }
 
+    private static void requireReleasedPrimarySave(MinecraftServer server) {
+        var storage = ((net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess) server).veiled$storageAccess();
+        var path = storage.getDimensionPath(net.minecraft.world.level.Level.OVERWORLD).toAbsolutePath().normalize();
+        synchronized (STOPS) {
+            if (STOPS.values().stream().anyMatch(stop -> stop.ownsPrimarySave(path))) {
+                throw new IllegalStateException("Primary save release remains unresolved: " + path);
+            }
+        }
+    }
+
     public static void finishOwnerThreadStop(MinecraftServer server) {
         var stop = stopOperation(server);
         var manager = MANAGERS.get(server);
@@ -296,20 +311,27 @@ public final class ServerRuntime {
         stopOperation(server).closePrimarySave(storage);
     }
 
-    private static void settleStoppedServer(MinecraftServer server, GameManager manager, CompletableFuture<Void> settled) {
+    private static void settleStoppedServer(MinecraftServer server, GameManager manager,
+            net.methanium.veiled.server.lifecycle.ServerStopOperation stop) {
         var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
-        var candidates = closeInformationCandidates(server, manager);
-        CompletableFuture.allOf(settled, candidates, HostedAdmissions.release(server)).whenComplete((ignored, failure) -> {
+        var released = stop.releaseFinalResources(() -> {
+            var dependencies = CompletableFuture.allOf(stop.settled(), closeInformationCandidates(server, manager));
+            return HostedAdmissions.releaseAfter(server, context, dependencies).thenRun(() -> {
+                synchronized (MANAGERS) {
+                    if (MANAGERS.get(server) != manager || !HostedAdmissions.finishRelease(server, context)) {
+                        throw new IllegalStateException("Server ownership changed during final release");
+                    }
+                    MANAGERS.remove(server, manager);
+                }
+                STOPS.remove(server, stop);
+            });
+        });
+        released.whenComplete((ignored, failure) -> {
             if (failure != null) {
                 net.methanium.veiled.Veiled.LOGGER.error("Server shutdown retained save ownership", failure);
-                return;
-            }
-            STOPS.remove(server);
-            synchronized (MANAGERS) {
-                if (MANAGERS.get(server) != manager) return;
-                if (HostedAdmissions.finishRelease(server, context)) MANAGERS.remove(server, manager);
             }
         });
+        if (server.isDedicatedServer()) server.managedBlock(released::isDone);
     }
 
     private static CompletableFuture<Void> closeInformationCandidates(MinecraftServer server, GameManager manager) {

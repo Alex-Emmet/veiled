@@ -1,5 +1,6 @@
 #include "/lib/pipeline/features.glsl"
 #include "/lib/color.glsl"
+#include "/lib/optics/coverage.glsl"
 #include "/lib/skylight.glsl"
 #include "/lib/atmosphere/environment.glsl"
 
@@ -99,7 +100,7 @@ uniform vec4 entityColor;
 uniform int entityId;
 #include "/lib/lighting/entity_policy.glsl"
 #endif
-#ifdef SKY
+#if defined(SKY) || defined(TERRAIN)
 uniform int renderStage;
 #endif
 
@@ -167,6 +168,13 @@ void main() {
     bool softCelestial = renderStage == MC_RENDER_STAGE_SUN || renderStage == MC_RENDER_STAGE_MOON;
 #else
     const bool softCelestial = false;
+#endif
+#ifdef TERRAIN
+    bool cutoutTerrain = renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT
+        || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED;
+    if (cutoutTerrain) {
+        if (!veiledCoveredByCutout(texel.a, veiledTerrainCutout)) discard;
+    } else
 #endif
     if (surface.a <= 0.0 || (!softCelestial && surface.a < alphaTestRef)) discard;
 #endif
@@ -244,7 +252,8 @@ void main() {
                 vec2 mappedNormal;
                 if (veiledApplyMaterialMap(physical, veiledSurfaceAtlasControls(surfaceMaterial, uv, materialLod),
                         mappedNormal)) {
-                    vec3 perturbed = veiledMappedNormal(shadingNormal, positionDx, positionDy, uvDx, uvDy, mappedNormal);
+                    vec4 tangentFrame = veiledTangentFrame(shadingNormal, positionDx, positionDy, uvDx, uvDy);
+                    vec3 perturbed = veiledMappedNormal(shadingNormal, tangentFrame, mappedNormal);
                     if (dot(perturbed, normalWorld) > 0.0 && dot(perturbed, incident) < 0.0) shadingNormal = perturbed;
                 }
             }
@@ -264,6 +273,8 @@ void main() {
     vec3 secondaryDebug = veiledSecondaryDebugRadiance;
 #elif VEILED_RENDER_DEBUG == 26
     uint directDebugFlags = veiledDirectReceiverFlags;
+#elif VEILED_RENDER_DEBUG == 32
+    uint directWorkLimit = veiledDirectWorkLimit;
 #endif
 #endif
 #if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
@@ -447,6 +458,11 @@ void main() {
     else if ((flags & directUnsupportedEmitter) != 0u) radiance = vec3(0.9, 0.8, 0.1);
     else radiance = vec3(1.0, 0.0, 0.0);
 #endif
+#elif VEILED_RENDER_DEBUG == 32
+    radiance = vec3(0.0);
+#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    radiance = vec3(equal(uvec3(directWorkLimit), uvec3(directLimitSources, directLimitTerrain, directLimitActors)));
+#endif
 #elif VEILED_RENDER_DEBUG == 29
     radiance = vec3(0.0);
 #if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
@@ -474,7 +490,7 @@ void main() {
     if (lpvInside(cell) && lpvMatches(sampledLpvState(0), sampledLpvState(1), frameCounter)) {
         uint word = sampledMaterial(cell);
         radiance = vec3(float(materialFaces(word)) / 63.0,
-            luminance(materialEmission(word)), sampledLpvLight(cell).a / 16.0);
+            luminance(materialEmission(word)), sampledLpvLight(cell).a / lpvTintFadeSeconds);
     }
 #endif
 #endif
@@ -527,17 +543,25 @@ void main() {
 #endif
             reactive = 1.0;
     }
+#ifdef VEILED_REFLECTION_RECEIVER
+    if (reflectiveReceiver && !veiledReflectionComplete(reflectionStatus)) reactive = 1.0;
+#endif
 #ifdef VEILED_ACTOR_BLOCKERS
     if (veiledActorShadowReactive) reactive = 1.0;
 #endif
 #if defined(VEILED_FORWARD_ATMOSPHERE) && !defined(VEILED_SURFACE_DEBUG) && !defined(VEILED_LIGHTING_DEBUG) && VEILED_RENDER_DEBUG != 10
     if (veiledForwardPass != 0) {
+#if VEILED_RENDER_DEBUG == 28
+        float distance = forwardAtmosphereEndpoint(viewPosition, gl_FragCoord.xy).distanceAlongRay;
+        radiance = vec3(0.0, clamp(log2(1.0 + distance) / 8.0, 0.0, 1.0), 1.0);
+#else
         FogResult transfer = forwardAtmosphere(viewPosition, gl_FragCoord.xy);
 #ifdef VEILED_FORWARD_ALPHA
         radiance = applyAtmosphere(transfer, radiance);
         direct = vec4(transfer.signedShaft, 0.0, 0.0, surface.a);
 #else
         radiance *= transfer.transmittance;
+#endif
 #endif
     }
 #endif

@@ -1,91 +1,93 @@
 package net.methanium.veiled.client.atmosphere;
 
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class RendererOptionPolicy {
-    private static final String LPV = "VEILED_LPV";
-    private static final String REPLACE = "VEILED_LPV_REPLACE";
-    private static final String DIRECT = "VEILED_DIRECT_BLOCK_LIGHTS";
-    private static final String ACTOR_SHADOWS = "VEILED_ACTOR_SHADOWS";
-    private static final String COLORED_CELESTIAL = "VEILED_COLORED_CELESTIAL_SHADOWS";
-    private static final String REFLECTIONS = "VEILED_REFLECTIONS";
-    private static final String REFLECTION_DENOISE = "VEILED_REFLECTION_DENOISE";
-    private static final String PERSISTENCE = "VISUAL_PERSISTENCE";
-    private static final String TAA = "VEILED_TAA";
-    private static final String LAYERED = "VEILED_LAYERED_ATMOSPHERE";
-    private static final String FOG_VOLUME = "VEILED_FOG_VOLUME";
-    private static final String WATER_REFRACTION = "VEILED_WATER_REFRACTION";
-    private static final String ACTOR_AMBIENT_OCCLUSION = "VEILED_ACTOR_AMBIENT_OCCLUSION";
+    public static Decision resolve(Map<String, Boolean> requested, Map<String, Integer> environment,
+            Map<String, String> resourceFailures) {
+        var macros = new HashMap<>(environment);
+        requested.forEach((name, enabled) -> {
+            if (enabled) macros.put(name, 1);
+        });
 
-    public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
-            boolean perBufferBlending) {
-        return resolve(requested, bridgeFailure, lpvFailure, perBufferBlending, "optical scene adapter unavailable");
-    }
+        Map<String, String> disabled = new HashMap<>();
+        RendererCapabilities.OPTIONS.forEach((name, requirement) -> {
+            if (!Boolean.TRUE.equals(requested.get(name))) return;
 
-    public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
-            boolean perBufferBlending, String directFailure) {
-        return resolve(requested, bridgeFailure, lpvFailure, perBufferBlending, directFailure, null, null, null);
-    }
-
-    public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
-            boolean perBufferBlending, String directFailure, String actorFailure, String reflectionFailure,
-            String coloredCelestialFailure) {
-        return resolve(requested, bridgeFailure, lpvFailure, perBufferBlending, directFailure, actorFailure,
-            reflectionFailure, coloredCelestialFailure, null, null, null);
-    }
-
-    public static Decision resolve(Map<String, Boolean> requested, String bridgeFailure, String lpvFailure,
-            boolean perBufferBlending, String directFailure, String actorFailure, String reflectionFailure,
-            String coloredCelestialFailure, String denoiseFailure, String fogVolumeFailure, String waterRefractionFailure) {
-        Map<String, String> disabled = new LinkedHashMap<>();
-        for (String option : new String[]{LPV, REPLACE, DIRECT, ACTOR_SHADOWS, REFLECTIONS, COLORED_CELESTIAL, TAA,
-                LAYERED, PERSISTENCE, REFLECTION_DENOISE, FOG_VOLUME, WATER_REFRACTION, ACTOR_AMBIENT_OCCLUSION}) {
-            if (!Boolean.TRUE.equals(requested.get(option))) continue;
-
-            String reason = bridgeFailure;
-            if (reason == null) {
-                reason = switch (option) {
-                    case LPV -> lpvFailure;
-                    case REPLACE -> "legacy LPV intensity replacement removed";
-                    case DIRECT -> Boolean.TRUE.equals(requested.get(LPV))
-                        ? (lpvFailure != null ? lpvFailure : directFailure) : "direct lighting requires LPV";
-                    case ACTOR_SHADOWS, REFLECTIONS -> {
-                        if (!Boolean.TRUE.equals(requested.get(DIRECT))) yield "requires traced terrain";
-                        String terrainFailure = disabled.get(DIRECT);
-                        yield terrainFailure != null ? terrainFailure
-                            : option.equals(ACTOR_SHADOWS) ? actorFailure : reflectionFailure;
-                    }
-                    case REFLECTION_DENOISE -> {
-                        if (!Boolean.TRUE.equals(requested.get(REFLECTIONS)) || !Boolean.TRUE.equals(requested.get(TAA)))
-                            yield "reflection reconstruction requires reflections and TAA";
-                        if (disabled.containsKey(REFLECTIONS)) yield disabled.get(REFLECTIONS);
-                        yield disabled.getOrDefault(TAA, denoiseFailure);
-                    }
-                    case FOG_VOLUME -> {
-                        if (!Boolean.TRUE.equals(requested.get("VEILED_FOG")) || !Boolean.TRUE.equals(requested.get(LAYERED)))
-                            yield "fog volume requires fog and layered atmosphere";
-                        yield disabled.getOrDefault(LAYERED, fogVolumeFailure);
-                    }
-                    case WATER_REFRACTION -> {
-                        if (!Boolean.TRUE.equals(requested.get(REFLECTIONS)) || !Boolean.TRUE.equals(requested.get(LAYERED))) {
-                            yield "water refraction requires reflections and layered atmosphere";
-                        }
-                        if (disabled.containsKey(REFLECTIONS)) yield disabled.get(REFLECTIONS);
-                        yield disabled.getOrDefault(LAYERED, waterRefractionFailure);
-                    }
-                    case COLORED_CELESTIAL -> coloredCelestialFailure;
-                    case TAA, LAYERED, PERSISTENCE, ACTOR_AMBIENT_OCCLUSION ->
-                        perBufferBlending ? null : "Iris per-buffer blending unavailable";
-                    default -> throw new IllegalArgumentException(option);
-                };
-            }
-            if (reason != null) disabled.put(option, reason);
+            String failure = requirement.failure(macros, resourceFailures);
+            if (failure != null) disabled.put(name, failure);
+        });
+        if (Boolean.TRUE.equals(requested.get("VEILED_LPV_REPLACE"))) {
+            disabled.put("VEILED_LPV_REPLACE", "legacy LPV intensity replacement removed");
         }
+
         Map<String, Boolean> effective = new HashMap<>(requested);
-        disabled.keySet().forEach(option -> effective.put(option, false));
+        disabled.keySet().forEach(name -> effective.put(name, false));
         return new Decision(Map.copyOf(requested), Map.copyOf(effective), Map.copyOf(disabled));
+    }
+
+    static Requirement option(String name) {
+        String unavailable = switch (name) {
+            case "VEILED_HOST_BUILD" -> "requires the Veiled host bridge";
+            case "IRIS_FEATURE_PER_BUFFER_BLENDING" -> "Iris per-buffer blending unavailable";
+            case "IRIS_FEATURE_CUSTOM_IMAGES" -> "Iris custom images unavailable";
+            case "IRIS_FEATURE_COMPUTE_SHADERS" -> "Iris compute shaders unavailable";
+            case "LIGHT_GLARE" -> "light glare is disabled";
+            default -> "requires " + name;
+        };
+        return (macros, failures) -> {
+            if (macros.containsKey(name) || name.equals("VEILED_HOST_BUILD")) {
+                String failure = failures.get(name);
+                if (failure != null) return failure;
+            }
+            return macros.containsKey(name) ? null : unavailable;
+        };
+    }
+
+    static Requirement minimum(String name, int required) {
+        return (macros, failures) -> {
+            int available = macros.getOrDefault(name, 0);
+            if (available >= required) return null;
+
+            return switch (name) {
+                case "MAX_COLOR_BUFFERS" -> "Iris named color targets: " + available + " available, " + required + " required";
+                case "REFLECTION_DEPTH" -> "reflection depth is zero";
+                case "MC_GLSL_VERSION" -> "requires GLSL " + required;
+                default -> "requires " + name + " >= " + required;
+            };
+        };
+    }
+
+    static Requirement all(Requirement... requirements) {
+        return (macros, failures) -> {
+            for (var requirement : requirements) {
+                String failure = requirement.failure(macros, failures);
+                if (failure != null) return failure;
+            }
+            return null;
+        };
+    }
+
+    static Requirement any(Requirement... requirements) {
+        return (macros, failures) -> {
+            String failure = null;
+            for (var requirement : requirements) {
+                String reason = requirement.failure(macros, failures);
+                if (reason == null) return null;
+                if (failure == null) failure = reason;
+            }
+            return failure;
+        };
+    }
+
+    static Requirement not(Requirement requirement, String reason) {
+        return (macros, failures) -> requirement.failure(macros, failures) == null ? reason : null;
+    }
+
+    @FunctionalInterface
+    interface Requirement {
+        String failure(Map<String, Integer> macros, Map<String, String> resourceFailures);
     }
 
     public record Decision(Map<String, Boolean> requested, Map<String, Boolean> effective,

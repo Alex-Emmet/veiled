@@ -36,23 +36,11 @@ public final class ClientTemporalFrame {
     private ClientTemporalFrame() {}
 
     public static void enter(CameraRenderState state, boolean alternate, boolean classicTransparency) {
-        VIEWS.push(new View(state, alternate, classicTransparency, false));
+        VIEWS.push(new View(state, alternate, classicTransparency));
     }
 
     public static void leave() {
         VIEWS.pop();
-    }
-
-    public static void recordWaterLayer(boolean clear) {
-        var view = VIEWS.peek();
-        if (view == null || !view.classic() || view.alternate()) return;
-        VIEWS.pop();
-        VIEWS.push(new View(view.camera(), false, true, clear));
-    }
-
-    public static boolean waterLayerClear() {
-        var view = VIEWS.peek();
-        return view != null && view.waterLayerClear();
     }
 
     public static void freeze(Object currentPipeline, boolean compatible, boolean localEmissionSupported,
@@ -175,5 +163,5 @@ public final class ClientTemporalFrame {
                         int width, int height, float shadowCoverage, LightingInvalidationPlan lighting,
                         Vector4f localLightMin, Vector4f localLightMax, Vector4f cameraDelta) {}
 
-    private record View(CameraRenderState camera, boolean alternate, boolean classic, boolean waterLayerClear) {}
+    private record View(CameraRenderState camera, boolean alternate, boolean classic) {}
 }

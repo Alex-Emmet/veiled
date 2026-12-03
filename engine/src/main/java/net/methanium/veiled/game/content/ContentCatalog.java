@@ -5,6 +5,8 @@ import net.methanium.veiled.game.mechanics.win.rules.*;
 
 import java.util.Collection;
 import net.methanium.veiled.game.content.core.roles.policies.CoreAcquisitionPolicies;
+import net.methanium.veiled.game.content.core.roles.state.HarbingerCommitments;
+import net.methanium.veiled.game.content.core.roles.state.HostageOrders;
 import net.methanium.veiled.game.content.role.transition.policy.AcquisitionDescriptor;
 import net.methanium.veiled.game.knowledge.information.publicmodel.LethalDeclaration;
 import java.util.Map;
@@ -23,7 +25,15 @@ import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
         Map<String, RosterPreset> presets, java.util.List<net.methanium.veiled.game.mechanics.win.rules.MatchWinBlockerRule> winBlockers,
         Map<String, net.methanium.veiled.game.mechanics.win.evidence.WinEvidenceProvider> winEvidence,
-        Map<String, LethalDeclaration> publicLethalDeclarations, Map<String, AcquisitionDescriptor> acquisitionPolicies) {
+        Map<String, LethalDeclaration> publicLethalDeclarations, Map<String, AcquisitionDescriptor> acquisitionPolicies,
+        RoleLifecycleContributions lifecycle) {
+    public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
+            Map<String, RosterPreset> presets, java.util.List<MatchWinBlockerRule> winBlockers,
+            Map<String, WinEvidenceProvider> winEvidence, Map<String, LethalDeclaration> publicLethalDeclarations,
+            Map<String, AcquisitionDescriptor> acquisitionPolicies) {
+        this(roles, abilities, presets, winBlockers, winEvidence, publicLethalDeclarations, acquisitionPolicies,
+            RoleLifecycleContributions.NONE);
+    }
     public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
             Map<String, RosterPreset> presets, java.util.List<MatchWinBlockerRule> winBlockers,
             Map<String, WinEvidenceProvider> winEvidence) {
@@ -37,6 +47,7 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
         this(roles, abilities, presets, blockers, Map.of());
     }
     public ContentCatalog {
+        java.util.Objects.requireNonNull(lifecycle);
         ContentValidator.validatePublicRoleExpansions(roles);
         winBlockers = java.util.List.copyOf(winBlockers);
         winEvidence = Map.copyOf(winEvidence);
@@ -60,7 +71,11 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
                 (first, second) -> { throw new IllegalArgumentException("Duplicate preset"); }, java.util.LinkedHashMap::new)),
             net.methanium.veiled.game.content.core.rules.CoreWinBlockers.declarations(),
             net.methanium.veiled.game.content.core.rules.CoreWinEvidence.declarations(),
-            net.methanium.veiled.game.content.core.CorePublicLethalPolicies.declarations(), CoreAcquisitionPolicies.declarations());
+            net.methanium.veiled.game.content.core.CorePublicLethalPolicies.declarations(), CoreAcquisitionPolicies.declarations(),
+            new RoleLifecycleContributions(java.util.List.of(new RoleLifecycleContributions.NightOpening("spy_grimoire",
+                round -> round == 0, ability -> ability.definition().id().equals("spy_grimoire"))),
+                java.util.List.of(new RoleLifecycleContributions.MorningDeclaration("harbinger_marked", HarbingerCommitments::morningDeclaration)),
+                java.util.List.of(new RoleLifecycleContributions.PostInformation("hostage_kill", HostageOrders::postInformation))));
     }
 
     public RoleDefinition role(String id) {

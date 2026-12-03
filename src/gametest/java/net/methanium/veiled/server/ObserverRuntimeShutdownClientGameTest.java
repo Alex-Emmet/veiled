@@ -11,6 +11,7 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.game.session.state.AcousticSessionFixture;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.audience.ObserverMode;
@@ -37,6 +38,7 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         level.setBlock(new BlockPos(0, 79, 0), Blocks.STONE.defaultBlockState(), 2);
                         var spawn = new PositionRegion(.5, 80, .5, 0, 0, 1);
                         match[0] = new ObserverTestMatch(manager, level, spawn, List.of(UUID.randomUUID()), owned[0]);
+                        AcousticSessionFixture.beginPresentation(match[0].session);
                         manager.observerLifecycle().observe(server.getPlayerList().getPlayer(id[0]), ObserverMode.NORMAL);
                     });
                     context.waitFor(client -> ClientAudienceState.inObservedMatch() && ClientAudienceState.view() != null);
@@ -67,8 +69,10 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                             if (stage == MatchShutdownStage.OBSERVER_EVACUATION) throw new IllegalStateException("Injected evacuation failure");
                         };
                         if (!manager.shutdownCoordinator().stopGame()) throw new AssertionError("Termination request was rejected");
-                        manager.shutdown.tickTermination(server.getTickCount());
-                        if (manager.shutdown.finishRetryFailures == 0) throw new AssertionError("Evacuation fault was not exercised");
+                    });
+                    world.waitFor(server -> ServerRuntime.get(server).shutdown.finishRetryFailures > 0);
+                    world.runOnServer(server -> {
+                        var manager = ServerRuntime.get(server);
                         if (manager.session() != match[0].session || server.getLevel(owned[0].level().dimension()) == null)
                             throw new AssertionError("Failed evacuation lost runtime ownership");
                         if (!manager.observers().observing(id[0])) throw new AssertionError("Injected evacuation unexpectedly completed");
@@ -79,6 +83,8 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         return entry != null && entry.header.key().matchId().equals(recapMatch[0]) && entry.recap != null;
                     });
                     context.runOnClient(client -> {
+                        if (!net.methanium.veiled.client.recap.ClientMatchRecapStore.latest().recap.aborted())
+                            throw new AssertionError("Manual stop acquired a match outcome");
                         if (client.gui.screen() instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen)
                             throw new AssertionError("Recap opened before observer evacuation and runtime release");
                     });

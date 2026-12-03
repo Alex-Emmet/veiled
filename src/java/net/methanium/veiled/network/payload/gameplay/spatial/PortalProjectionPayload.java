@@ -112,20 +112,4 @@ public final class PortalProjectionPayload {
         @Override public Type<Request> type() { return TYPE; }
     }
 
-    public record Installed(UUID request, PortalProjectionHeader header, Address address) implements CustomPacketPayload {
-        public static final Type<Installed> TYPE = new Type<>(Veiled.id("portal_projection_installed_v1"));
-        public static final StreamCodec<RegistryFriendlyByteBuf, Installed> CODEC = StreamCodec.of((out, value) -> {
-            out.writeUUID(value.request());
-            PortalProjectionWire.writeHeader(out, value.header());
-            PortalProjectionWire.writeAddress(out, value.address());
-        }, in -> new Installed(in.readUUID(), PortalProjectionWire.readHeader(in), PortalProjectionWire.readAddress(in)));
-
-        public Installed {
-            Objects.requireNonNull(request);
-            if (!Objects.requireNonNull(header).coverage().contains(Objects.requireNonNull(address)))
-                throw new IllegalArgumentException("Portal receipt is outside coverage");
-        }
-
-        @Override public Type<Installed> type() { return TYPE; }
-    }
 }

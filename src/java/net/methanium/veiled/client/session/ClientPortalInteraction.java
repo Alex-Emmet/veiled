@@ -34,6 +34,9 @@ public final class ClientPortalInteraction {
 
             var lower = state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? pos.below() : pos;
             var policy = ClientPortalPolicyState.current();
+            boolean matchWorld = ClientPortalPolicyState.isMatchWorld((net.minecraft.client.multiplayer.ClientLevel) level);
+            if (matchWorld && (policy == null || !ClientPortalPolicyState.known(lower))) return InteractionResult.FAIL;
+
             var stack = player.getItemInHand(hand);
             var kind = VeiledItems.kind(stack.getItem());
             if (!level.getEntitiesOfClass(MountedDeviceEntity.class, new AABB(lower),
@@ -44,12 +47,9 @@ public final class ClientPortalInteraction {
                 return deny(player, "message.veiled.device.wedge_held");
             }
 
-            if (!ClientPortalPolicyState.isMatchWorld((net.minecraft.client.multiplayer.ClientLevel) level))
-                return InteractionResult.PASS;
-            if (policy == null) return InteractionResult.FAIL;
+            if (!matchWorld) return InteractionResult.PASS;
             boolean wedge = kind == ItemKind.DOOR_WEDGE && stack.has(VeiledItems.ITEM_INSTANCE);
 
-            if (!wedge && !ClientPortalPolicyState.known(lower)) return InteractionResult.FAIL;
             var rule = ClientPortalPolicyState.door(lower);
             if (rule == null && !wedge) return InteractionResult.PASS;
             if (policy.nightLocked()) return deny(player, "message.veiled.portal.night_locked");

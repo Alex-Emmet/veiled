@@ -7,6 +7,7 @@
 uniform usampler3D veiledOpticalBaselineTex;
 uniform usampler3D veiledOpticalValidityTex;
 uniform bool veiledOpticalSceneReady;
+uniform ivec3 veiledOpticalSceneAnchor;
 uniform vec2 veiledOpticalWorldHeight;
 uniform int veiledOpticalHistoryGeneration;
 uniform ivec3 veiledDirtySeedMin;
@@ -55,7 +56,8 @@ const uint directGenerationMismatch = 512u;
 const uint directReadyFrames = 3u;
 
 bool opticalBaselineDescriptorMatches() {
-    return veiledHostCompatible() && veiledInteractiveView && veiledOpticalSceneReady;
+    return veiledHostCompatible() && veiledOpticalSceneReady
+        && all(equal(veiledOpticalSceneAnchor, cameraPositionInt));
 }
 
 ivec3 opticalTextureCell(ivec3 cell) {
@@ -91,6 +93,11 @@ uint opticalMaterialData(ivec3 cell) {
 
 uint opticalMaterialId(ivec3 cell) {
     return opticalMaterialData(cell) & VEILED_SCENE_ID_MASK;
+}
+
+vec3 opticalCellTint(ivec3 cell) {
+    uint color = texelFetch(veiledOpticalBaselineTex, opticalTextureCell(cell), 0).g;
+    return vec3((uvec3(color) >> uvec3(16u, 8u, 0u)) & 255u) / 255.0;
 }
 
 uint opticalMaterialFromData(uint data) {
@@ -147,6 +154,10 @@ bool directPublicationMatches(int frame) {
         && readDirectStatus(directMaterialStamp) == lpvMaterialStamp()
         && readDirectStatus(directWorldLow) == uint(veiledRenderEpoch.x)
         && readDirectStatus(directWorldHigh) == uint(veiledRenderEpoch.y);
+}
+
+bool previousDirectPublicationMatches() {
+    return veiledInteractiveView && directPublicationMatches(frameCounter - 1);
 }
 
 ivec3 directPublicationOrigin() {

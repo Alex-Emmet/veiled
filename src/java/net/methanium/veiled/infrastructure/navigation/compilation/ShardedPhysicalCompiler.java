@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
@@ -34,6 +35,11 @@ public final class ShardedPhysicalCompiler {
 
     public static String compile(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned, Runnable checkpoint)
             throws IOException {
+        return compile(geometry, target, pinned, NavigationMovementProfile.V5, checkpoint);
+    }
+
+    public static String compile(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
+            NavigationMovementProfile profile, Runnable checkpoint) throws IOException {
         try (var scope = PerformanceTimer.start(PerformanceStage.NAVIGATION_COMPILE)) {
             var legacy = pinned == null ? new NavigationSamplingAnchors(geometry.definition()) : null;
             return ShardedNavigationFile.write(target, sink -> {
@@ -44,7 +50,7 @@ public final class ShardedPhysicalCompiler {
                     try (var arcs = new ShardedArcSpool(target.getParent())) {
                         var output = new WindowOutput(window, arcs, checkpoint);
                         var anchors = pinned == null ? legacy : pinned.window(window);
-                        var traversal = NavigationGraphCompiler.startWindow(geometry, window, anchors, checkpoint, output);
+                        var traversal = NavigationGraphCompiler.startWindow(geometry, window, anchors, profile, checkpoint, output);
                         boolean complete;
                         do {
                             checkpoint.run();
@@ -80,7 +86,14 @@ public final class ShardedPhysicalCompiler {
     public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
             PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint,
             java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace) {
-        return new PhysicalNavigationCompilation(geometry, target, anchors, cpu, io, checkpoint,
+        return compileAsync(geometry, target, anchors, NavigationMovementProfile.V5, cpu, io, checkpoint,
+            cleanupAdmission, partitions, trace);
+    }
+
+    public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
+            PinnedSamplingAnchors anchors, NavigationMovementProfile profile, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace) {
+        return new PhysicalNavigationCompilation(geometry, target, anchors, profile, cpu, io, checkpoint,
             cleanupAdmission, partitions, trace).start();
     }
 

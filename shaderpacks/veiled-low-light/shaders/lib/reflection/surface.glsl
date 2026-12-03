@@ -3,6 +3,7 @@
 
 #include "/lib/reflection/surface_catalogue.glsl"
 #include "/lib/reflection/ggx.glsl"
+#include "/lib/optics/tangent_frame.glsl"
 #include "/lib/scene/block_atlas.glsl"
 
 uniform sampler2D veiledSurfaceControls;
@@ -146,21 +147,6 @@ vec3 veiledGgxReflectance(VeiledPhysicalMaterial material, float nv) {
             veiledGgxBasis(material.lookup, min(index + 1, veiledGgxBasisIntervals)), fract(cosine));
     }
     return mix(vec3(basis.x), vec3(basis.y), material.f0);
-}
-
-vec3 veiledMappedNormal(vec3 normal, vec3 dx, vec3 dy, vec2 uvDx, vec2 uvDy, vec2 xy) {
-    float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
-    if (abs(determinant) < 1e-14) return normal;
-    vec3 tangent = (dx * uvDy.y - dy * uvDx.y) / determinant;
-    vec3 bitangent = (dy * uvDx.x - dx * uvDy.x) / determinant;
-    tangent -= normal * dot(normal, tangent);
-    if (dot(tangent, tangent) < 1e-12 || dot(bitangent, bitangent) < 1e-12) return normal;
-    tangent = normalize(tangent);
-    vec3 perpendicular = cross(normal, tangent);
-    float handedness = dot(perpendicular, bitangent);
-    if (abs(handedness) < 1e-6) return normal;
-    return normalize(xy.x * tangent + xy.y * sign(handedness) * perpendicular
-        + sqrt(max(1.0 - dot(xy, xy), 1e-6)) * normal);
 }
 
 #endif

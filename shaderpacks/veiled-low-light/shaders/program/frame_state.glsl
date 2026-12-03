@@ -4,6 +4,7 @@
 #include "/lib/temporal/jitter.glsl"
 
 #ifdef DARK_ADAPTATION
+#include "/lib/skylight.glsl"
 const bool colortex0MipmapEnabled = true;
 #endif
 
@@ -75,6 +76,7 @@ void main() {
         target,
         1.0 - exp(-min(frameTime, 0.25) / seconds)
     );
+    if (veiledPanoramaMoonPhase != 0) sensitivity = 1.0 - daylight();
 #endif
 
     eye = vec4(

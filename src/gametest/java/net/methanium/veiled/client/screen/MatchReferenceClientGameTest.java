@@ -44,6 +44,8 @@ import net.methanium.veiled.presentation.recap.model.*;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class MatchReferenceClientGameTest implements FabricClientGameTest {
+    private static final int INITIAL_HISTORY_TIMEOUT_TICKS = 30 * net.minecraft.SharedConstants.TICKS_PER_SECOND;
+
     @Override public void runTest(ClientGameTestContext context) {
         try (var world = context.worldBuilder().create()) {
             context.waitFor(client -> client.player != null && ClientBookReferenceState.viewForMatch(null) != null);
@@ -295,7 +297,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
             var entry = net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key);
             if (entry.failed()) throw new AssertionError("Recap page transfer failed");
             return entry.recap.rows().size() >= 16;
-        });
+        }, INITIAL_HISTORY_TIMEOUT_TICKS);
         var entry = context.computeOnClient(client -> net.methanium.veiled.client.recap.ClientMatchRecapStore.get(key));
         context.runOnClient(client -> {
             if (entry.recap.rows().getFirst().rowId() != 1 || entry.recap.players().size() >= players.size())

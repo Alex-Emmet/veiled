@@ -38,7 +38,7 @@ public final class WorldPreparationService {
     private net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor workers;
     private final ArrayDeque<ChunkLoadQueue> queues = new ArrayDeque<>();
     private final ArrayDeque<StorageRetirement> storageRetirements = new ArrayDeque<>();
-    private final java.util.Set<PreparedChunkLease> retiring = new java.util.LinkedHashSet<>();
+    private final java.util.SequencedSet<PreparedChunkLease> retiring = new LinkedHashSet<>();
     private final java.util.Set<PreparedChunkLease> leases = new java.util.HashSet<>();
     private final CompletableFuture<Void> closed = new CompletableFuture<>();
     private final String metricOwner = java.util.UUID.randomUUID().toString();
@@ -84,12 +84,27 @@ public final class WorldPreparationService {
     private void advanceRetirement(WorldWorkBudget budget) {
         advanceStorageRetirement(budget);
         int remaining = limits.chunkReleasesPerTick();
-        var releases = retiring.iterator();
-        while (releases.hasNext() && remaining > 0 && budget.tryProbe()) {
-            var lease = releases.next();
-            remaining -= lease.retire(remaining, budget);
-            if (!lease.retiring()) releases.remove();
-            if (lease.released()) leases.remove(lease);
+        for (int visits = retiring.size(); visits > 0 && remaining > 0 && budget.tryProbe(); visits--) {
+            var lease = retiring.removeFirst();
+            int grant = Math.ceilDiv(remaining, visits);
+            int used = grant;
+            var previousFailure = lease.retirementFailure;
+            try {
+                used = lease.retire(grant, budget);
+                if (previousFailure == null && lease.retirementFailure != null) {
+                    net.methanium.veiled.Veiled.LOGGER.warn("Chunk ticket retirement remains pending for {}", lease.levelId(), lease.retirementFailure);
+                }
+            } catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.warn("Chunk retirement acknowledgement failed for {}", lease.levelId(), failure);
+            } finally {
+                remaining -= used;
+                if (lease.retiring()) {
+                    if (used == 0) retiring.addFirst(lease);
+                    else retiring.addLast(lease);
+                }
+                if (lease.released()) leases.remove(lease);
+            }
+            if (used == 0 && lease.retiring()) break;
         }
     }
 

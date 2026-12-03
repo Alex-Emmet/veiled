@@ -10,8 +10,9 @@ public final class ShaderGpuTimings implements AutoCloseable {
     private static final int SAMPLE_INTERVAL = 30;
 
     private final Thread owner = Thread.currentThread();
-    private final QueryRing world = new QueryRing();
-    private final QueryRing details = new QueryRing();
+    private final QueryRing world = new QueryRing(CAPACITY);
+    private final QueryRing details = new QueryRing(CAPACITY);
+    private final QueryRing passes = new QueryRing(128);
     private long frame;
     private boolean inWorld, closed;
 
@@ -32,6 +33,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
         frame++;
         world.poll();
         details.poll();
+        passes.poll();
         if (sampleFrame()) world.begin("world", frame);
         return true;
     }
@@ -40,6 +42,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
         checkThread();
         if (!inWorld) return;
         details.end(false);
+        passes.end(false);
         world.end(complete);
         inWorld = false;
     }
@@ -59,14 +62,22 @@ public final class ShaderGpuTimings implements AutoCloseable {
     }
 
     public void measure(String stage, Runnable render) {
+        measure(details, stage, render);
+    }
+
+    public void measurePass(String stage, Runnable render) {
+        measure(passes, stage, render);
+    }
+
+    private void measure(QueryRing ring, String stage, Runnable render) {
         checkThread();
-        boolean started = sampleFrame() && details.begin(stage, frame);
+        boolean started = sampleFrame() && ring.begin(stage, frame);
         boolean complete = false;
         try {
             render.run();
             complete = true;
         } finally {
-            if (started) details.end(complete);
+            if (started) ring.end(complete);
         }
     }
 
@@ -86,25 +97,29 @@ public final class ShaderGpuTimings implements AutoCloseable {
         closed = true;
         world.close();
         details.close();
+        passes.close();
     }
 
     private static final class QueryRing {
-        private final int[] queries = new int[CAPACITY * 2];
-        private final String[] stages = new String[CAPACITY];
-        private final long[] frames = new long[CAPACITY];
+        private final int[] queries;
+        private final String[] stages;
+        private final long[] frames;
         private int head, pending, skipped, aborted;
         private int open = -1;
 
-        QueryRing() {
+        QueryRing(int capacity) {
+            queries = new int[capacity * 2];
+            stages = new String[capacity];
+            frames = new long[capacity];
             GL15C.glGenQueries(queries);
         }
 
         boolean begin(String stage, long frame) {
-            if (open >= 0 || pending == CAPACITY) {
+            if (open >= 0 || pending == stages.length) {
                 skipped++;
                 return false;
             }
-            open = (head + pending++) % CAPACITY;
+            open = (head + pending++) % stages.length;
             stages[open] = stage;
             frames[open] = frame;
             GL33C.glQueryCounter(queries[open * 2], GL33C.GL_TIMESTAMP);
@@ -129,7 +144,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
                     long end = GL33C.glGetQueryObjectui64(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT);
                     LogUtils.getLogger().info("Veiled shader GPU frame {} stage {} time {} ns", frames[head], stages[head], end - start);
                 }
-                head = (head + 1) % CAPACITY;
+                head = (head + 1) % stages.length;
                 pending--;
             }
             if (skipped != 0 || aborted != 0) {

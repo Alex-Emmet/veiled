@@ -125,12 +125,29 @@ final class RuntimeRetirements {
         if (lease.ownership() != WorldLifecycleOwnership.SERVER_PRIMARY)
             throw new IllegalArgumentException("Detachment requires the primary lobby binding");
 
-        preparations.cancelPreparation(runtime);
-        preparations.releaseSpatialAcoustics(lease.id());
-        artifacts.releaseRuntime(lease.id());
-        var detached = preparations.detachPrimaryLobbyPreparation(runtime);
+        var id = lease.id();
+        work.beginRetirement(id);
+        cancelPreparation.accept(runtime);
+        preparations.releaseSpatialAcoustics(id);
+        artifacts.releaseRuntime(id);
+
+        var preparation = preparations.detachPrimaryLobbyPreparation(runtime);
+        var retirement = retirements.get(id);
+        var cleanup = CompletableFuture.allOf(preparation.cleanup(), work.detach(id));
+        if (retirement != null && retirement.sourceCleanup != null) {
+            cleanup = CompletableFuture.allOf(cleanup, retirement.sourceCleanup);
+        }
+
         leases.remove(lease);
-        return detached;
+        queued.remove(id);
+        if (retirement != null) {
+            retirements.remove(id, retirement);
+            cleanup.whenComplete((ignored, failure) -> {
+                if (failure == null) retirement.settled.complete(null);
+                else retirement.settled.completeExceptionally(failure);
+            });
+        }
+        return new RuntimePreparationCoordinator.DetachedPrimaryPreparation(cleanup, preparation.otherWorkers());
     }
 
     void tick(WorldWorkBudget budget) {
@@ -147,7 +164,10 @@ final class RuntimeRetirements {
 
     boolean advance(RuntimeMap runtime, WorldWorkBudget budget) {
         var id = runtime.runtimeId();
-        var retirement = retirements.computeIfAbsent(id, ignored -> new Retirement(runtime, server.getTickCount()));
+        var retirement = retirements.computeIfAbsent(id, ignored -> {
+            leases.require(runtime, runtime.purpose());
+            return new Retirement(runtime, server.getTickCount());
+        });
         if (retirement.runtime.level() != runtime.level() || retirement.runtime.purpose() != runtime.purpose()) {
             throw new IllegalStateException("Retirement runtime identity changed: " + id);
         }
@@ -336,6 +356,15 @@ final class RuntimeRetirements {
         void forget(String runtimeId) {
             if (!settled(runtimeId)) throw new IllegalStateException("Runtime work still pending: " + runtimeId);
             runtimes.remove(runtimeId);
+        }
+
+        CompletableFuture<Void> detach(String runtimeId) {
+            requireOwner();
+            var state = runtimes.get(runtimeId);
+            var receipt = CompletableFuture.allOf(state.pending.stream()
+                .map(Work::receipt).toArray(CompletableFuture[]::new));
+            runtimes.remove(runtimeId, state);
+            return receipt;
         }
 
         void beginShutdown() {

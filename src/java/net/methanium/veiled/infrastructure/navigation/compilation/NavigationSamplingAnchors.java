@@ -6,7 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import java.util.function.Consumer;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.spatial.SpatialDestinations;
 import net.minecraft.world.level.ChunkPos;
@@ -14,7 +14,6 @@ import net.minecraft.world.phys.Vec3;
 
 final class NavigationSamplingAnchors {
     private static final int TILE_SIZE = 4;
-    private static final double CONNECTION_RADIUS = 1.5;
 
     record Anchor(double x, double z) {
         boolean lattice() {
@@ -59,14 +58,11 @@ final class NavigationSamplingAnchors {
         return anchors;
     }
 
-    void addNearby(Vec3 point, Map<Anchor, List<NavigationNode>> landings, Set<NavigationNode> candidates) {
-        if (landings.isEmpty()) return;
-        for (int x = tile(point.x - CONNECTION_RADIUS); x <= tile(point.x + CONNECTION_RADIUS); x++) {
-            for (int z = tile(point.z - CONNECTION_RADIUS); z <= tile(point.z + CONNECTION_RADIUS); z++) {
+    void visitNearby(Vec3 point, double radius, Consumer<Anchor> visit) {
+        for (int x = tile(point.x - radius); x <= tile(point.x + radius); x++) {
+            for (int z = tile(point.z - radius); z <= tile(point.z + radius); z++) {
                 for (var anchor : tiles.getOrDefault(ChunkPos.pack(x, z), List.of())) {
-                    if (Math.hypot(point.x - anchor.x(), point.z - anchor.z()) <= CONNECTION_RADIUS) {
-                        candidates.addAll(landings.getOrDefault(anchor, List.of()));
-                    }
+                    if (Math.hypot(point.x - anchor.x(), point.z - anchor.z()) <= radius) visit.accept(anchor);
                 }
             }
         }

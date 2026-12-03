@@ -6,7 +6,7 @@ def flavor = providers.gradleProperty('veiledShaderTarget').getOrElse('veiled')
 if (!(flavor in ['veiled', 'standalone'])) {
     throw new GradleException('veiledShaderTarget must be veiled or standalone')
 }
-if (!(contract.schemaVersion instanceof Integer) || contract.schemaVersion != 1 ||
+if (!(contract.schemaVersion instanceof Integer) || contract.schemaVersion != 2 ||
         !(contract.rendererAbi instanceof Integer) || contract.rendererAbi <= 0) {
     throw new GradleException('Unsupported renderer contract schema or ABI')
 }
@@ -42,8 +42,8 @@ if (!(contract.booleanDefaults instanceof Map) || !contract.booleanDefaults ||
         }) {
     throw new GradleException('Invalid renderer boolean defaults')
 }
-if (!(contract.profiles instanceof Map) || !contract.profiles) {
-    throw new GradleException('Missing renderer profiles')
+if (!(contract.celestialShadowResolution instanceof Integer) || contract.celestialShadowResolution <= 0) {
+    throw new GradleException('Invalid celestial shadow resolution')
 }
 def fogVolume = contract.fogVolume
 if (fogVolume.extraSamplers != 2 || !(fogVolume.slices instanceof Integer) || fogVolume.slices < 2 || fogVolume.slices > 64
@@ -59,6 +59,63 @@ int fogRows = (fogVolume.slices + fogVolume.tilesPerRow - 1).intdiv(fogVolume.ti
 def fogLayouts = fogVolume.layouts.collect { width, height ->
     [columns: [width, height], atlas: [width * fogVolume.tilesPerRow, height * fogRows + 1]]
 }
+Map numericOptions = [
+    FOG_VOLUME_LAYOUT: [value: 0, allowed: (0..<fogLayouts.size()).toList()],
+    LPV_SIZE: [value: contract.volumeSizes.first(), allowed: contract.volumeSizes],
+    SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities],
+    REFLECTION_DEPTH: contract.reflectionDepth,
+    REFLECTION_WORK: contract.reflectionWork,
+    ACTOR_SHADOW_WORK: contract.actorShadowWork
+]
+Map optionSpecs = contract.booleanDefaults.collectEntries { name, value ->
+    [(name): [type: 'boolean', defaultValue: value]]
+} + numericOptions.collectEntries { name, entry ->
+    [(name): [type: 'integer', defaultValue: entry.value, allowed: entry.allowed]]
+}
+if (!(contract.optionOwners instanceof Map)) throw new GradleException('Missing generated option ownership')
+Map owners = [:]
+contract.optionOwners.each { owner, names ->
+    if (!(owner in ['quality', 'appearance', 'diagnostic']) || !(names instanceof List)) {
+        throw new GradleException("Invalid option owner ${owner}")
+    }
+    names.each { name ->
+        if (!optionSpecs.containsKey(name) || owners.containsKey(name)) {
+            throw new GradleException("Unknown or repeated owned option ${name}")
+        }
+        owners[name] = owner
+    }
+}
+if (owners.keySet() != optionSpecs.keySet()) {
+    throw new GradleException('Every generated option needs one owner')
+}
+optionSpecs.each { name, spec -> spec.owner = owners[name] }
+ext.veiledValidateOptionValue = { String name, Object value ->
+    Map spec = optionSpecs[name]
+    boolean valid = spec != null && (spec.type == 'boolean'
+        ? value instanceof Boolean
+        : value instanceof Integer && spec.allowed.contains(value))
+    if (!valid) throw new GradleException("Invalid ${name}: ${value}")
+}
+Map profileOptions = optionSpecs.findAll { name, spec -> spec.owner == 'quality' }
+if (!(contract.profileBase instanceof Map) || contract.profileBase.keySet() != profileOptions.keySet()) {
+    throw new GradleException('profileBase must set every quality option')
+}
+contract.profileBase.each { name, value -> veiledValidateOptionValue(name, value) }
+def expandProfiles = { Map profiles ->
+    profiles.collectEntries { name, overrides ->
+        if (!(name ==~ /[A-Z][A-Z0-9_]*/) || !(overrides instanceof Map)
+                || !profileOptions.keySet().containsAll(overrides.keySet())) {
+            throw new GradleException("Invalid renderer profile ${name}")
+        }
+        overrides.each { option, value -> veiledValidateOptionValue(option, value) }
+        [(name): contract.profileBase + overrides]
+    }
+}
+if (!(contract.profiles instanceof Map) || !contract.profiles || !(contract.gatedProfiles instanceof Map)
+        || !Collections.disjoint(contract.profiles.keySet(), contract.gatedProfiles.keySet())) {
+    throw new GradleException('Missing or overlapping renderer profiles')
+}
+
 def requirements = contract.resourceRequirements
 def resourceKeys = ['vertexSamplers', 'fragmentSamplers', 'computeSamplers', 'combinedSamplers',
     'vertexImages', 'fragmentImages', 'computeImages', 'combinedImages', 'drawBuffers'] as Set
@@ -74,24 +131,11 @@ ext.veiledRendererContract = [
     file: contractFile, flavor: flavor, schema: contract.schemaVersion, abi: contract.rendererAbi,
     defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes, sourceBinSize: binSize,
     lanternSourceCapacity: contract.lanternSourceCapacity,
+    celestialShadowResolution: contract.celestialShadowResolution,
     resourceRequirements: requirements,
     fogVolume: [extraSamplers: fogVolume.extraSamplers, slices: fogVolume.slices, tilesPerRow: fogVolume.tilesPerRow, layouts: fogLayouts],
-    numericOptions: [
-        FOG_VOLUME_LAYOUT: [value: 0, allowed: (0..<fogLayouts.size()).toList()],
-        LPV_SIZE: [value: contract.volumeSizes.first(), allowed: contract.volumeSizes],
-        SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities],
-        REFLECTION_DEPTH: contract.reflectionDepth,
-        REFLECTION_WORK: contract.reflectionWork,
-        ACTOR_SHADOW_WORK: contract.actorShadowWork
-    ],
-    profiles: contract.profiles.collectEntries { name, overrides ->
-        if (!(name ==~ /[A-Z][A-Z0-9_]*/) || !(overrides instanceof Map) ||
-                !contract.booleanDefaults.keySet().containsAll(overrides.keySet()) ||
-                overrides.values().any { !(it instanceof Boolean) }) {
-            throw new GradleException("Invalid renderer profile ${name}")
-        }
-        [(name): contract.booleanDefaults + overrides]
-    }
+    numericOptions: numericOptions, optionSpecs: optionSpecs, profileOptions: profileOptions,
+    profiles: expandProfiles(contract.profiles), gatedProfiles: expandProfiles(contract.gatedProfiles)
 ]
 
 ext.veiledOptionHeader = { Map values, Map numeric ->
@@ -102,15 +146,24 @@ ext.veiledOptionHeader = { Map values, Map numeric ->
     }.join('\n') + '\n\n#endif\n'
 }
 
-ext.veiledOption = { String name -> [expression: "defined(${name})".toString(), test: { it.containsKey(name) }] }
+ext.veiledOption = { String name -> [
+    expression: "defined(${name})".toString(), test: { it.containsKey(name) },
+    java: "option(\"${name}\")".toString()
+] }
 ext.veiledFeature = { String name -> veiledOption("IRIS_FEATURE_${name}") }
 ext.veiledMinimum = { String name, int minimum ->
-    [expression: "${name} >= ${minimum}".toString(), test: { (it[name] ?: 0) >= minimum }]
+    [expression: "${name} >= ${minimum}".toString(), test: { (it[name] ?: 0) >= minimum },
+        java: "minimum(\"${name}\", ${minimum})".toString()]
 }
 ext.veiledAll = { Object... conditions ->
-    [expression: conditions*.expression.join(' && '), test: { env -> conditions.every { it.test(env) } }]
+    [expression: conditions*.expression.join(' && '), test: { env -> conditions.every { it.test(env) } },
+        java: "all(${conditions*.java.join(', ')})".toString()]
 }
 ext.veiledAny = { Object... conditions ->
-    [expression: '(' + conditions*.expression.join(' || ') + ')', test: { env -> conditions.any { it.test(env) } }]
+    [expression: '(' + conditions*.expression.join(' || ') + ')', test: { env -> conditions.any { it.test(env) } },
+        java: "any(${conditions*.java.join(', ')})".toString()]
 }
-ext.veiledNot = { condition -> [expression: "!(${condition.expression})".toString(), test: { !condition.test(it) }] }
+ext.veiledNot = { condition, String reason = 'conflicting shader options' ->
+    [expression: "!(${condition.expression})".toString(), test: { !condition.test(it) },
+        java: "not(${condition.java}, \"${reason}\")".toString()]
+}

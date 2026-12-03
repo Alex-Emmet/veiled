@@ -3,6 +3,7 @@ package net.methanium.veiled.server.match;
 import net.methanium.veiled.game.session.contract.*;
 import net.methanium.veiled.game.session.state.*;
 
+import java.util.ArrayDeque;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -15,6 +16,7 @@ import net.methanium.veiled.presentation.journal.storage.MatchJournal;
 import net.methanium.veiled.presentation.journal.storage.PendingNarrativeProjection;
 import net.methanium.veiled.presentation.recap.ending.MatchEndPlan;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.spatial.SpatialContextUpdate;
 import net.methanium.veiled.presentation.recap.FinalMatchProjection;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -41,6 +43,7 @@ import net.methanium.veiled.config.model.VeiledTicks;
 public final class MinecraftPresentation implements MatchPresentation {
     private static final long RESULT_PREPARATION_NANOS = TimeUnit.SECONDS.toNanos(5);
     private static final String MATCH_TEAM_NAME = "veiled_game";
+    private static final int NOTICE_SENDS_PER_TICK = 128;
     // C2 is baked into this sample, 18 semitones below F#3, to avoid Minecraft's 0.5 pitch floor.
     private static final Holder<SoundEvent> VOTE_NO = Holder.direct(
         SoundEvent.createVariableRangeEvent(Veiled.id("vote_no")));
@@ -60,6 +63,9 @@ public final class MinecraftPresentation implements MatchPresentation {
     private final MinecraftMatchHost minecraft;
     private final VoicePolicyService voice;
     private final PublicLifeState publicLife = new PublicLifeState();
+    private record PendingNotice(UUID recipient, SpatialContextUpdate context, SplashPayload payload, long expiresAt) {}
+    private final ArrayDeque<PendingNotice> notices = new ArrayDeque<>();
+    private final OutputDeliveryAttempts<PendingNotice> noticeAttempts = new OutputDeliveryAttempts<>();
     private long nextEventId;
 
     public MinecraftPresentation(GameSession session, MinecraftServer server, MinecraftMatchHost minecraft,
@@ -206,6 +212,8 @@ public final class MinecraftPresentation implements MatchPresentation {
         PlayerTeam team = server.getScoreboard().getPlayerTeam(MATCH_TEAM_NAME);
         if (team != null) server.getScoreboard().removePlayerTeam(team);
         publicLife.clear();
+        notices.clear();
+        noticeAttempts.clear();
     }
 
     public static void clearStaleMatchTeam(MinecraftServer server) {
@@ -254,8 +262,11 @@ public final class MinecraftPresentation implements MatchPresentation {
         for (ServerPlayer listener : voter.level().players()) {
             // Extend attenuation to reach every listener without moving the sound's origin.
             float volume = Math.max(1.0F, (float) (listener.position().distanceTo(origin) / 16.0 + 1.0));
-            listener.connection.send(new ClientboundSoundPacket(sound, SoundSource.BLOCKS,
-                origin.x, origin.y, origin.z, volume, pitch, seed));
+            var packet = new ClientboundSoundPacket(sound, SoundSource.BLOCKS, origin.x, origin.y, origin.z, volume, pitch, seed);
+            try { listener.connection.send(packet); }
+            catch (RuntimeException failure) {
+                Veiled.LOGGER.debug("Could not submit vote sound to {}", listener.getUUID(), failure);
+            }
         }
     }
 
@@ -269,13 +280,42 @@ public final class MinecraftPresentation implements MatchPresentation {
 
     public void splash(UUID id, String title, String subtitle, String argument,
             net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
-        sendSplash(id, new SplashPayload(title, subtitle, argument, duration(priority), priority, group,
+        retainSplash(id, new SplashPayload(title, subtitle, argument, duration(priority), priority, group,
             Long.toString(++nextEventId), session.matchId().value(), session.phase()));
     }
 
-    private void sendSplash(UUID id, SplashPayload payload) {
-        ServerPlayer player = minecraft.player(id);
-        if (player != null) ServerPlayNetworking.send(player, payload);
+    private void retainSplash(UUID id, SplashPayload payload) {
+        minecraft.requireOwnerThread();
+        var player = minecraft.player(id);
+        var manager = ServerRuntime.find(server);
+        if (player == null || manager == null) return;
+        notices.addLast(new PendingNotice(id, manager.spatialContexts().current(player), payload,
+            server.getTickCount() + payload.durationTicks()));
+    }
+
+    public void publishNotices(long tick) {
+        minecraft.requireOwnerThread();
+        if (notices.isEmpty()) return;
+        var manager = ServerRuntime.find(server);
+        if (manager == null || manager.session() != session) {
+            notices.clear();
+            noticeAttempts.clear();
+            return;
+        }
+        int remaining = Math.min(notices.size(), NOTICE_SENDS_PER_TICK);
+        while (remaining-- > 0) {
+            var notice = notices.removeFirst();
+            var payload = notice.payload();
+            var player = minecraft.player(notice.recipient());
+            if (tick >= notice.expiresAt() || player == null
+                    || !notice.context().equals(manager.spatialContexts().current(player))
+                    || ("phase".equals(payload.group()) && payload.originPhase() != session.phase())) {
+                noticeAttempts.forget(notice);
+                continue;
+            }
+            if (!noticeAttempts.submit(notice, tick, () -> ServerPlayNetworking.send(player, payload)))
+                notices.addLast(notice);
+        }
     }
 
     private long duration(UiNoticePriority priority) {
@@ -300,10 +340,10 @@ public final class MinecraftPresentation implements MatchPresentation {
             net.methanium.veiled.network.notice.UiNoticePriority priority, String group) {
         var payload = new SplashPayload(title, subtitle, argument, duration(priority), priority, group,
             Long.toString(++nextEventId), session.matchId().value(), session.phase());
-        for (GamePlayer player : session.players()) sendSplash(player.id(), payload);
+        for (GamePlayer player : session.players()) retainSplash(player.id(), payload);
         var manager = net.methanium.veiled.server.ServerRuntime.find(server);
         if (manager != null) for (var entry : manager.observers().entries()) {
-            if (entry.matchId().equals(session.matchId())) sendSplash(entry.playerId(), payload);
+            if (entry.matchId().equals(session.matchId())) retainSplash(entry.playerId(), payload);
         }
     }
     @Override

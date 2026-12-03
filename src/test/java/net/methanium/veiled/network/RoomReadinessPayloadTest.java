@@ -33,6 +33,7 @@ import java.util.*;
 import net.methanium.veiled.item.LanternObservation;
 import net.methanium.veiled.network.payload.match.StartMatchPayload;
 import net.methanium.veiled.network.payload.match.MatchClientLoadingPayload;
+import net.methanium.veiled.network.payload.match.MatchClientReadyPayload;
 import net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload;
 import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.spatial.portal.PortalProjectionHeader;
@@ -110,6 +111,13 @@ class RoomReadinessPayloadTest {
             MatchPortalLoadingPayload.CODEC.encode(buffer, payload);
             assertEquals(payload, MatchPortalLoadingPayload.CODEC.decode(buffer));
             assertFalse(buffer.isReadable());
+
+            var usable = new MatchClientReadyPayload.PortalUsability(request, header.key());
+            var receipt = new MatchClientReadyPayload(match, loading.token(), usable);
+            MatchClientReadyPayload.CODEC.encode(buffer, receipt);
+            assertEquals(receipt, MatchClientReadyPayload.CODEC.decode(buffer));
+            assertThrows(IllegalArgumentException.class, () -> new MatchClientReadyPayload(UUID.randomUUID(), loading.token(), usable));
+
             var empty = new MatchPortalLoadingPayload(loading, request, header, List.of());
             MatchPortalLoadingPayload.CODEC.encode(buffer, empty);
             assertEquals(empty, MatchPortalLoadingPayload.CODEC.decode(buffer));

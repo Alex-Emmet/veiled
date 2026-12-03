@@ -161,7 +161,7 @@ public final class ShardedNavigationFile implements AutoCloseable {
     }
 
     PhysicalRoutingHierarchy routingHierarchy(int format, Runnable checkpoint) throws IOException {
-        var builder = new PhysicalRoutingHierarchy.Builder(format == PagedNavigationFile.CROSSING_HIERARCHY_FORMAT, checkpoint);
+        var builder = new PhysicalRoutingHierarchy.Builder(format >= PagedNavigationFile.CROSSING_HIERARCHY_FORMAT, checkpoint);
         ShardedNavigationDirectory.visit(file, directory, (key, payload) ->
             builder.accept(decode(key, payload, checkpoint)), checkpoint);
         return builder.finish();

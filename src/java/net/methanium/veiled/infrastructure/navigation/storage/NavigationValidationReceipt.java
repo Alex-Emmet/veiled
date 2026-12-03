@@ -49,7 +49,7 @@ public record NavigationValidationReceipt(String contentHash, String movementPro
     private static int validatorVersion(int format) {
         return switch (format) {
             case PagedNavigationFile.DESTINATION_HINTS_FORMAT, PagedNavigationFile.ROUTING_HIERARCHY_FORMAT,
-                PagedNavigationFile.CROSSING_HIERARCHY_FORMAT -> DESTINATION_HINTS_VALIDATOR;
+                PagedNavigationFile.CROSSING_HIERARCHY_FORMAT, PagedNavigationFile.FORMAT_VERSION -> DESTINATION_HINTS_VALIDATOR;
             case PagedNavigationFile.STABLE_DESTINATION_FORMAT -> STABLE_DESTINATION_VALIDATOR;
             default -> HISTORICAL_VALIDATOR;
         };

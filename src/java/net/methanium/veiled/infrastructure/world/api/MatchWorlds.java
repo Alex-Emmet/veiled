@@ -30,6 +30,14 @@ public interface MatchWorlds extends RuntimeReleaseWorlds {
     CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime, Consumer<MatchPreparationProgress> progress);
     void cancelPreparation(RuntimeMap runtime);
     void activatePreparedRuntime(RuntimeMap runtime);
+    default net.methanium.veiled.infrastructure.world.preparation.ChunkPreparationHandle preparePortalChunks(
+            RuntimeMap runtime, java.util.Set<Long> chunks) {
+        throw new UnsupportedOperationException("Live portal preparation is unavailable");
+    }
+    default void releasePortalChunks(RuntimeMap runtime,
+            net.methanium.veiled.infrastructure.world.preparation.ChunkPreparationHandle handle) {
+        handle.cancel();
+    }
     PreparationTimeouts preparationTimeouts();
     PreparationLimits preparationLimits();
 }

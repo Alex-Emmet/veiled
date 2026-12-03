@@ -3,11 +3,12 @@ package net.methanium.veiled.infrastructure.navigation.graph;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.minecraft.core.BlockPos;
 
 /** Published standard-player movement geometry. Adjacency and portal IDs are revision-local. */
 public final class NavigationGraph {
-    public static final String STANDARD_PLAYER = "standing-player-0.6x1.8-v5";
+    public static final String STANDARD_PLAYER = MapCompatibility.LEGACY_MOVEMENT_PROFILE;
 
     private final long revision;
     private final String movementProfile;

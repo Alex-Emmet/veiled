@@ -9,15 +9,18 @@ import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend
 import net.methanium.veiled.infrastructure.world.storage.IoProgress;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.minecraft.server.MinecraftServer;
 
 public final class RuntimeWorldAcquisition {
     private final MinecraftServer server;
+    private final java.util.concurrent.Executor serverTasks;
     private final DynamicDimensionBackend backend;
     private final RuntimeLeaseRegistry leases;
 
     public RuntimeWorldAcquisition(MinecraftServer server, DynamicDimensionBackend backend, RuntimeLeaseRegistry leases) {
         this.server = server;
+        this.serverTasks = ServerThreadExecutor.duringShutdown(server);
         this.backend = backend;
         this.leases = leases;
     }
@@ -71,7 +74,7 @@ public final class RuntimeWorldAcquisition {
                 }
                 throw failure;
             }
-        }, server);
+        }, serverTasks);
         var quiesced = result.handle((runtime, failure) -> {
             if (runtime != null || clone.result().isCompletedExceptionally()) rollback.complete(null);
             return (Void) null;

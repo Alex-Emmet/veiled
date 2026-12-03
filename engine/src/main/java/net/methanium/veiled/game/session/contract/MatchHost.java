@@ -67,4 +67,7 @@ public interface MatchHost {
     MatchPresentation presentation(GameSession session);
     MatchViews views(GameSession session);
     default void tickMatchAdapters(GameSession session) {}
+    default void beginPhasePreparation(PhasePreparationRequest request) {}
+    default boolean phasePrepared(PhasePreparationRequest request) { return true; }
+    default void finishPhasePreparation(PhasePreparationRequest request, boolean committed) {}
 }

@@ -6,12 +6,15 @@
 
 #include "/lib/scene/triangle.glsl"
 #include "/lib/scene/cell_event.glsl"
+#include "/lib/optics/coverage.glsl"
+#include "/lib/optics/tangent_frame.glsl"
 
 int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDistance, float maxDistance,
-        int entryAxes, float footprint, float spread, inout int workBudget,
-        out float distance, out vec3 normal, out vec2 uv, out bool tinted) {
+        int entryAxes, float footprint, float spread, bool shadingFrame, inout int workBudget,
+        out float distance, out vec3 normal, out vec4 tangentFrame, out vec2 uv, out bool tinted) {
     distance = maxDistance;
     normal = vec3(0.0);
+    tangentFrame = vec4(0.0);
     uv = vec2(0.0);
     tinted = false;
     int model = int((data >> VEILED_SCENE_CUBE_SHIFT) & VEILED_SCENE_CUBE_MASK);
@@ -32,7 +35,13 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             vec2 tangents = axis == 0 ? point.yz : axis == 1 ? point.xz : point.xy;
             distance = minDistance;
             normal[axis] = -sign(direction[axis]);
-            uv = veiledSceneTexcoord(face, model, tangents);
+            mat3x2 uvFrame = veiledSceneUvFrame(face, model, false);
+            uv = uvFrame * vec3(1.0, tangents);
+            if (shadingFrame) {
+                vec3 edgeU = axis == 0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                vec3 edgeV = axis == 2 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+                tangentFrame = veiledTangentFrame(normal, edgeU, edgeV, uvFrame[1], uvFrame[2]);
+            }
             return 1;
         }
         return 0;
@@ -40,6 +49,8 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
     if (quadCount > VEILED_SCENE_TERRAIN_MAX_QUADS) return -1;
 
     int status = 0;
+    uint hitFace = VEILED_SCENE_CUBE_FACES;
+    bool hitCutout = false;
     for (int i = 0; i < int(quadCount); ++i) {
         if (workBudget <= 0) return -2;
         workBudget--;
@@ -47,6 +58,7 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
         uvec4 first = texelFetch(veiledSceneCubeFacesTex, base, 0);
         uint face = first.w & 7u;
         if (face < VEILED_SCENE_CUBE_FACES && (enabledFaces & (1u << face)) == 0u) continue;
+        bool cutout = (first.w & VEILED_SCENE_TERRAIN_CUTOUT) != 0u;
 
         vec3 positions[4];
         positions[0] = uintBitsToFloat(first.xyz);
@@ -62,23 +74,35 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             if (!veiledSceneTriangle(origin, direction, positions[0], positions[b], positions[c], true,
                     candidate, weights, candidateNormal)) continue;
             if (candidate < cellEventLowerTime(minDistance) || candidate > cellEventUpperTime(distance)) continue;
-            if (status != 0 && candidate >= distance) continue;
+            if (status != 0) {
+                bool coplanar = shadingFrame && face == hitFace && face < VEILED_SCENE_CUBE_FACES
+                    && cutout != hitCutout && candidate >= cellEventLowerTime(distance);
+                const uint planarOverlay = VEILED_SCENE_TERRAIN_PLANAR_VALID | VEILED_SCENE_TERRAIN_PLANAR_OVERLAY;
+                bool layeredFace = coplanar && (veiledSceneFaceLayers(int(face), model) & planarOverlay) == planarOverlay;
+                if (layeredFace ? !cutout : candidate >= distance) continue;
+            }
 
             vec2 uv0 = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, base + ivec2(1, 0), 0).xy);
             vec2 uv1 = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, base + ivec2(2 * b + 1, 0), 0).xy);
             vec2 uv2 = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, base + ivec2(2 * c + 1, 0), 0).xy);
             vec2 candidateUv = mat3x2(uv0, uv1, uv2) * weights;
-            if ((first.w & VEILED_SCENE_TERRAIN_CUTOUT) != 0u) {
+            if (cutout) {
                 if (workBudget <= 0) return -2;
                 workBudget--;
                 float lod = log2(max(footprint + candidate * spread, 1.0));
-                if (textureLod(veiledBlockAtlas, candidateUv, lod).a < 0.5) continue;
+                if (!veiledCoveredByCutout(textureLod(veiledBlockAtlas, candidateUv, lod).a, veiledTerrainCutout)) continue;
             }
 
             status = 1;
             distance = clamp(candidate, minDistance, maxDistance);
+            hitFace = face;
+            hitCutout = cutout;
             normal = candidateNormal;
             uv = candidateUv;
+            if (shadingFrame) {
+                tangentFrame = veiledTangentFrame(normal, positions[b] - positions[0], positions[c] - positions[0],
+                    uv1 - uv0, uv2 - uv0);
+            }
             tinted = (first.w & VEILED_SCENE_TERRAIN_TINTED) != 0u;
         }
     }

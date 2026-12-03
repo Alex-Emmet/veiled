@@ -40,12 +40,17 @@ public final class NavigationBytes implements AutoCloseable {
     }
 
     public static NavigationBytes read(FileChannel file, NavigationAccounting accounting, Runnable checkpoint) throws IOException {
+        return read(file, accounting, checkpoint, Long.MAX_VALUE);
+    }
+
+    public static NavigationBytes read(FileChannel file, NavigationAccounting accounting, Runnable checkpoint, long encodedLimit)
+            throws IOException {
         checkpoint.run();
         long length = file.size();
         if (length > NavigationArtifactCodec.MAX_BYTES)
             throw new InvalidNavigationArtifactException("Navigation file exceeds size limit");
 
-        try (var buffer = allocate((int) length, accounting)) {
+        try (var buffer = allocate((int) length, accounting, encodedLimit)) {
             var input = new CancellationInputStream(Channels.newInputStream(file), checkpoint);
             if (input.readNBytes(buffer.bytes, 0, buffer.bytes.length) != length || input.read() != -1)
                 throw new IOException("Navigation file size changed during read");
@@ -54,9 +59,13 @@ public final class NavigationBytes implements AutoCloseable {
     }
 
     public static Buffer allocate(int length, NavigationAccounting accounting) throws IOException {
+        return allocate(length, accounting, Long.MAX_VALUE);
+    }
+
+    public static Buffer allocate(int length, NavigationAccounting accounting, long encodedLimit) throws IOException {
         if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES)
             throw new InvalidNavigationArtifactException("Invalid navigation artifact length");
-        var reservation = accounting.retain(NavigationAccounting.Kind.ENCODED_BYTES, length);
+        var reservation = accounting.retainEncoded(length, encodedLimit);
         try {
             return new Buffer(new byte[length], reservation);
         } catch (Throwable failure) {

@@ -32,6 +32,7 @@ import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.CompiledBoundaryVolume;
 import net.methanium.veiled.server.lobby.LobbyRelease;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
+import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.methanium.veiled.server.spatial.PlayerMovementPlan;
 import net.methanium.veiled.server.spatial.VoiceContributionSink;
 import net.methanium.veiled.spatial.SpatialContextId;
@@ -45,6 +46,7 @@ final class RuntimePreparationCoordinator {
         ChunkPreparationHandle preparation;
         MatchChunkPreparation match;
         MatchChunkPreparation prefetch;
+        ChunkPreparationHandle phasePortals;
         RoomBorderCleanupJob cleanup;
         TemplateBorderCursor templateBorders;
         MatchPortalGeometryValidator.Job portalValidation;
@@ -111,7 +113,7 @@ final class RuntimePreparationCoordinator {
             java.util.List<net.minecraft.core.BlockPos> borders, Set<Long> borderChunks, CompiledBoundaryVolume boundary) {}
 
     private final java.util.SequencedMap<String, State> states = new java.util.LinkedHashMap<>();
-    private final MinecraftServer server;
+    private final java.util.concurrent.Executor serverTasks;
     private final WorldPreparationService preparation;
     private final RuntimeArtifactResidency artifactResidency;
     private final BiFunction<RuntimeMap, WorldPurpose, WorldLease> leases;
@@ -136,7 +138,8 @@ final class RuntimePreparationCoordinator {
     RuntimePreparationCoordinator(MinecraftServer server, WorldPreparationService preparation, RuntimeArtifactResidency artifacts,
             BiFunction<RuntimeMap, WorldPurpose, WorldLease> leases, VeiledWorldConfig config, WorldIoExecutor geometryTasks,
             WorldIoExecutor artifactIo, java.util.concurrent.ExecutorService acousticRuntimeWorkers) {
-        this.server = server; this.preparation = preparation; this.artifactResidency = artifacts; this.leases = leases;
+        this.serverTasks = ServerThreadExecutor.duringShutdown(server);
+        this.preparation = preparation; this.artifactResidency = artifacts; this.leases = leases;
         this.config = config; this.geometryTasks = geometryTasks; this.acousticRuntimeWorkers = acousticRuntimeWorkers;
         this.artifactIo = artifactIo;
         preparation.configure(config.preparationLimits(), geometryTasks);
@@ -144,7 +147,7 @@ final class RuntimePreparationCoordinator {
     private WorldLease requireLease(RuntimeMap runtime, WorldPurpose purpose) { return leases.apply(runtime, purpose); }
     private State state(RuntimeMap runtime) { return states.computeIfAbsent(runtime.runtimeId(), ignored -> new State()); }
     private void prune(String id, State state) {
-        if (state.spatial == null && state.preparation == null && state.match == null && state.prefetch == null
+        if (state.spatial == null && state.preparation == null && state.match == null && state.prefetch == null && state.phasePortals == null
                 && state.cleanup == null && state.templateBorders == null
                 && state.portalValidation == null && state.progress == null && state.acousticPreparation == null
                 && (state.retiredChunks == null || state.retiredChunks.state() == java.util.concurrent.Future.State.SUCCESS))
@@ -169,8 +172,8 @@ final class RuntimePreparationCoordinator {
             net.methanium.veiled.server.lifecycle.DetachedStorageDrain.releaseAfterRetrying(
                 "Unclaimed lobby artifact", CompletableFuture.completedFuture(null), resource).settled());
         var read = artifactResidency.lobbyRead(runtime, release, installed, cancellation, cleanup::retire);
-        var work = artifactIo.submitCancellable(() -> net.methanium.veiled.debug.performance.PerformanceTimer.measure(
-            PerformanceStage.ACOUSTIC_ARTIFACT_READ, read), cancellation::request, cleanup::retire);
+        var work = artifactIo.submitCancellableTimed(PerformanceStage.ACOUSTIC_ARTIFACT_READ,
+            read, cancellation::request, cleanup::retire);
         var mailbox = new OwnerResultMailbox<>(work, cleanup::retire);
         owned.spatial = new LobbyPreparationJob(runtime, installed, contextId, sink, cancellation, mailbox, cleanup, clock);
         return owned.spatial.handle();
@@ -202,15 +205,22 @@ final class RuntimePreparationCoordinator {
             java.util.function.Supplier<CompletableFuture<Void>> otherWorkers) {}
 
     DetachedPrimaryPreparation detachPrimaryLobbyPreparation(RuntimeMap runtime) {
-        var owned = states.get(runtime.runtimeId());
-        if (owned == null || owned.spatial == null) return null;
+        var id = runtime.runtimeId();
+        var owned = states.get(id);
+        if (owned == null) return new DetachedPrimaryPreparation(CompletableFuture.completedFuture(null), null);
+
         var spatial = owned.spatial;
-        var attempt = spatial.handle();
-        attempt.cancel();
-        owned.spatial = null;
-        prune(runtime.runtimeId(), owned);
-        return new DetachedPrimaryPreparation(CompletableFuture.allOf(attempt.artifactCleanup(), spatial.chunkSettlement()),
-            spatial.otherArtifactWorkers(artifactIo));
+        if (spatial != null) {
+            var attempt = spatial.handle();
+            attempt.cancel();
+            owned.retainRetirement(CompletableFuture.allOf(attempt.workersFinished(), attempt.settled(),
+                attempt.artifactCleanup(), spatial.chunkSettlement()));
+        }
+
+        var cleanup = owned.retiredChunks == null ? CompletableFuture.<Void>completedFuture(null) : owned.retiredChunks;
+        var detached = new DetachedPrimaryPreparation(cleanup, spatial == null ? null : spatial.otherArtifactWorkers(artifactIo));
+        states.remove(id, owned);
+        return detached;
     }
 
     CompletableFuture<PreparedMatchRuntime> prepareMatchWorld(RuntimeMap runtime,
@@ -229,7 +239,7 @@ final class RuntimePreparationCoordinator {
                 requireMatchPreparation(runtime, owned, chunks);
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.LOADING_ACOUSTICS));
                 return artifactResidency.load(runtime, chunks);
-            }, server).thenComposeAsync(loaded -> {
+            }, serverTasks).thenComposeAsync(loaded -> {
                 requireMatchPreparation(runtime, owned, chunks);
                 var definition = runtime.definition();
                 progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.VALIDATING_ACOUSTICS));
@@ -252,7 +262,7 @@ final class RuntimePreparationCoordinator {
                 });
                 return planning.workerFinished().whenComplete((nothing, failure) -> artifact.close())
                     .thenCompose(nothing -> planning.completion());
-            }, server).thenComposeAsync(geometry -> {
+            }, serverTasks).thenComposeAsync(geometry -> {
                 requireMatchPreparation(runtime, owned, chunks);
                 var loaded = artifactResidency.retainRuntime(runtime, chunks);
                 var topology = loaded.topology();
@@ -270,7 +280,7 @@ final class RuntimePreparationCoordinator {
                         () -> requireMatchPreparation(runtime, owned, chunks));
                     owned.portalValidation = validation;
                     return validation.future();
-                }, server).thenComposeAsync(ignored -> {
+                }, serverTasks).thenComposeAsync(ignored -> {
                     requireMatchPreparation(runtime, owned, chunks);
                     progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.PREPARING_SESSION));
                     var acoustic = new AcousticRuntime(runtime.level(), topology, config.acousticSearchMode(), acousticRuntimeWorkers);
@@ -298,15 +308,15 @@ final class RuntimePreparationCoordinator {
                         if (failure != null) acoustic.release();
                     });
                     return ready;
-                }, server);
-            }, server).whenCompleteAsync((ignored, failure) -> {
+                }, serverTasks);
+            }, serverTasks).whenCompleteAsync((ignored, failure) -> {
                 artifactResidency.releasePreparation(chunks);
                 if (states.get(runtime.runtimeId()) == owned && owned.match == chunks) {
                     owned.progress = null;
                     if (failure != null) artifactResidency.releaseRuntime(runtime.runtimeId());
                 }
                 prune(runtime.runtimeId(), owned);
-            }, server);
+            }, serverTasks);
     }
 
     private CompletableFuture<Void> removeRoomBorders(RuntimeMap runtime, State owned, MatchChunkPreparation chunks,
@@ -320,12 +330,12 @@ final class RuntimePreparationCoordinator {
             progress.accept(MatchPreparationProgress.stage(MatchPreparationStage.REMOVING_ROOM_BORDERS));
             owned.cleanup = new RoomBorderCleanupJob(runtime.level(), geometry.borders());
             return owned.cleanup.future();
-        }, server).whenCompleteAsync((ignored, failure) -> {
+        }, serverTasks).whenCompleteAsync((ignored, failure) -> {
             if (owned.preparation != borderChunks) return;
             owned.retainRetirement(borderChunks.settlement());
             borderChunks.cancel();
             owned.preparation = null;
-        }, server);
+        }, serverTasks);
     }
 
     private void requireMatchPreparation(RuntimeMap runtime, State owned, MatchChunkPreparation handle) {
@@ -356,7 +366,7 @@ final class RuntimePreparationCoordinator {
         owned.preparation = handle;
         return handle.future().thenAcceptAsync(prepared -> {
             requirePreparation(runtime, expected, owned, handle);
-        }, server);
+        }, serverTasks);
     }
     void releasePreparation(RuntimeMap runtime) {
         var owned = states.get(runtime.runtimeId());
@@ -389,6 +399,7 @@ final class RuntimePreparationCoordinator {
             owned.prefetch.cancel();
             owned.prefetch = null;
         }
+        if (owned.phasePortals != null) releasePortalChunks(runtime, owned.phasePortals);
         if (owned.preparation != null) {
             owned.retainRetirement(owned.preparation.settlement());
             owned.preparation.cancel();
@@ -415,8 +426,26 @@ final class RuntimePreparationCoordinator {
             chunks.release();
             owned.prefetch = null;
             prune(runtime.runtimeId(), owned);
-        }, server);
+        }, serverTasks);
     }
+    ChunkPreparationHandle preparePortalChunks(RuntimeMap runtime, Set<Long> chunks) {
+        requireLease(runtime, WorldPurpose.MATCH);
+        var owned = state(runtime);
+        if (owned.phasePortals != null) throw new IllegalStateException("Portal chunks are already owned by " + runtime.runtimeId());
+        var handle = preparation.prepareRequiredChunks(runtime.level(), chunks);
+        owned.phasePortals = handle;
+        return handle;
+    }
+
+    void releasePortalChunks(RuntimeMap runtime, ChunkPreparationHandle handle) {
+        var owned = states.get(runtime.runtimeId());
+        if (owned == null || owned.phasePortals != handle) return;
+        owned.retainRetirement(handle.settlement());
+        owned.phasePortals = null;
+        handle.cancel();
+        prune(runtime.runtimeId(), owned);
+    }
+
     void cancelPreparation(RuntimeMap runtime) {
         var owned = states.get(runtime.runtimeId());
         if (owned != null && owned.spatial != null) owned.spatial.handle().cancel();
@@ -443,10 +472,10 @@ final class RuntimePreparationCoordinator {
             borders.check();
             requireLease(runtime, WorldPurpose.PREVIEW);
             return publish.get();
-        }, server).whenCompleteAsync((ignored, failure) -> {
+        }, serverTasks).whenCompleteAsync((ignored, failure) -> {
             owned.templateBorders = null;
             prune(runtime.runtimeId(), owned);
-        }, server).copy();
+        }, serverTasks).copy();
     }
 
     private void prepareTemplateBorders(RuntimeMap runtime, State owned, TemplateBorderCursor borders,
@@ -460,11 +489,11 @@ final class RuntimePreparationCoordinator {
                 requireLease(runtime, WorldPurpose.PREVIEW);
                 return batch.positions().isEmpty() ? CompletableFuture.completedFuture(batch.complete())
                     : cleanTemplateBorderColumn(runtime, owned, borders, batch).thenApply(ignored -> batch.complete());
-            }, server).whenCompleteAsync((complete, failure) -> {
+            }, serverTasks).whenCompleteAsync((complete, failure) -> {
                 if (failure != null) completion.completeExceptionally(failure);
                 else if (complete) completion.complete(null);
                 else prepareTemplateBorders(runtime, owned, borders, completion);
-            }, server);
+            }, serverTasks);
         } catch (RuntimeException | Error failure) {
             completion.completeExceptionally(failure);
         }
@@ -483,13 +512,13 @@ final class RuntimePreparationCoordinator {
             var cleanup = new RoomBorderCleanupJob(runtime.level(), batch.positions());
             owned.cleanup = cleanup;
             return cleanup.future();
-        }, server);
+        }, serverTasks);
         return cleaned.handleAsync((ignored, failure) -> {
             if (owned.preparation == handle) owned.preparation = null;
             handle.cancel();
             return retired.thenCompose(settled -> failure == null
                 ? CompletableFuture.<Void>completedFuture(null) : CompletableFuture.<Void>failedFuture(failure));
-        }, server).thenCompose(receipt -> receipt);
+        }, serverTasks).thenCompose(receipt -> receipt);
     }
 
     private void requirePreparation(RuntimeMap runtime, WorldPurpose purpose, State owned, ChunkPreparationHandle handle) {

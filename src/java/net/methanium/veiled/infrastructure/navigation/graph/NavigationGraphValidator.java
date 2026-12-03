@@ -18,7 +18,8 @@ public final class NavigationGraphValidator {
     private NavigationGraphValidator() {}
     static void validate(long revision, String profile, List<NavigationNode> nodes,
             List<List<NavigationEdge>> adjacency, List<BlockPos> portals, Runnable checkpoint) {
-        if (revision < 0 || !NavigationGraph.STANDARD_PLAYER.equals(profile) || nodes.size() > MAX_NODES
+        if (revision < 0 || !net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.supported(profile)
+                || nodes.size() > MAX_NODES
                 || adjacency.size() != nodes.size() || portals.size() > 65536)
             throw new IllegalArgumentException("Invalid navigation graph header");
         long edges = 0;

@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.session;
 
+import net.methanium.veiled.spatial.portal.PortalInteractionRule;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -16,7 +17,7 @@ public final class ClientPortalPolicyState {
     private static UUID activeMatch;
     private static Identifier activeDimension;
     private record Installed(PortalInteractionSnapshotPayload snapshot,
-            Map<BlockPos, PortalInteractionSnapshotPayload.DoorInteractionRule> byPosition) {}
+            Map<BlockPos, PortalInteractionRule> byPosition) {}
 
     private static Installed installed;
     private static net.methanium.veiled.network.payload.match.MatchClientLoadingPayload loading;
@@ -25,7 +26,8 @@ public final class ClientPortalPolicyState {
 
     public static void loading(net.methanium.veiled.network.payload.match.MatchClientLoadingPayload next) {
         if (next.equals(loading)) return;
-        matchLoading(next.matchId(), Identifier.parse(next.dimension()));
+        var dimension = Identifier.parse(next.dimension());
+        if (!next.matchId().equals(activeMatch) || !dimension.equals(activeDimension)) matchLoading(next.matchId(), dimension);
         loading = next;
     }
 
@@ -62,6 +64,9 @@ public final class ClientPortalPolicyState {
     }
 
     public static boolean isMatchWorld(net.minecraft.client.multiplayer.ClientLevel level) {
+        var context = ClientSpatialState.context();
+        if (context != null && context.kind() == net.methanium.veiled.spatial.SpatialContextKind.MATCH)
+            return level.dimension().identifier().toString().equals(context.dimension());
         return activeMatch != null && activeDimension != null
             && level.dimension().identifier().equals(activeDimension);
     }
@@ -70,7 +75,7 @@ public final class ClientPortalPolicyState {
         if (ClientPortalPages.usesProtocol() || activeMatch == null || !activeMatch.equals(next.matchId())
                 || !next.dimension().equals(activeDimension)
                 || installed != null && next.revision() < installed.snapshot().revision()) return;
-        Map<BlockPos, PortalInteractionSnapshotPayload.DoorInteractionRule> entries = new HashMap<>();
+        Map<BlockPos, PortalInteractionRule> entries = new HashMap<>();
         for (var rule : next.doors()) entries.put(rule.lowerPosition(), rule);
         installed = new Installed(next, Map.copyOf(entries));
     }
@@ -86,18 +91,18 @@ public final class ClientPortalPolicyState {
         return installed != null && level != null && isMatchWorld(level) ? installed.snapshot() : null;
     }
 
-    public static PortalInteractionSnapshotPayload.DoorInteractionRule door(BlockPos lower) {
+    public static PortalInteractionRule door(BlockPos lower) {
         if (ClientPortalPages.active()) {
             var lookup = ClientPortalPages.lookup(lower);
             if (lookup.availability() != net.methanium.veiled.spatial.portal.PortalProjectionCache.Availability.PROTECTED) return null;
             var geometry = lookup.geometry();
-            return new PortalInteractionSnapshotPayload.DoorInteractionRule(lower, geometry.exterior(), geometry.closedPanelFace(),
+            return new PortalInteractionRule(lower, geometry.exterior(), geometry.closedPanelFace(),
                 lookup.ownerOverride(), (lookup.policyFlags() & 2) != 0, (lookup.policyFlags() & 4) != 0, (lookup.policyFlags() & 8) != 0);
         }
         return current() == null ? null : installed.byPosition().get(lower);
     }
 
-    public static boolean mayUse(Player player, PortalInteractionSnapshotPayload.DoorInteractionRule rule,
+    public static boolean mayUse(Player player, PortalInteractionRule rule,
             net.minecraft.world.level.block.state.BlockState state) {
         var policy = current();
         if (policy == null || policy.nightLocked()) return false;

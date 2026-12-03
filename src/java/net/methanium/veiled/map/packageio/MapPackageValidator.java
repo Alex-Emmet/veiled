@@ -49,7 +49,8 @@ public final class MapPackageValidator {
         if (!MapDefinition.supportsInstalledSchema(expected.mapSchema()) || !PagedAcousticFile.supports(expected.acousticFormat())
                 || !PagedNavigationFile.supports(expected.navigationFormat())
                     && expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION
-                || !expected.movementProfile().equals(NavigationGraph.STANDARD_PLAYER)) throw new IOException("Unsupported artifact contract");
+                || !expected.movementProfile().equals(PagedNavigationFile.movement(expected.navigationFormat()).id()))
+            throw new IOException("Unsupported artifact contract");
         try {
             Path metadata = PackagePaths.resolve(root, manifest.definitionPath());
             var json = StrictJson.read(metadata, limits.maximumJsonBytes());
@@ -85,13 +86,14 @@ public final class MapPackageValidator {
             PublishedNavigationInput pinned = null;
             if (manifest.hasPinnedNavigation()) {
                 pinned = PackageNavigation.validate(root, map, release.compatibility().navigationFormat(),
-                    expected.movementProfile(), navigationStore, cancellation);
+                    release.compatibility().movementProfile(), navigationStore, cancellation);
             } else {
                 var navigation = navigationStore.validate(template, artifactRevision, NavigationValidationInput.from(map), cancellation::check);
                 if (navigation.formatVersion() != release.compatibility().navigationFormat()) {
                     throw new IOException("Navigation format differs from the published package contract");
                 }
-                if (!navigation.movementProfile().equals(expected.movementProfile())) throw new IOException("Incompatible movement profile");
+                if (!navigation.movementProfile().equals(release.compatibility().movementProfile()))
+                    throw new IOException("Incompatible movement profile");
             }
             if ((manifest.preview() == null) != (map.cartography() == null)) throw new IOException("Map cartography preview is missing or unexpected");
             if (manifest.preview() != null) {

@@ -80,7 +80,7 @@ public final class ImmutableMapPublication {
                     candidate.worldTemplateId(), candidate.artifactRevision(), world),
                 AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, binding), navigationRequired,
                 NavigationValidationReceipt.publicationCompatibility(navigationFormat,
-                    NavigationGraph.STANDARD_PLAYER, navigation));
+                    PagedNavigationFile.movement(navigationFormat).id(), navigation));
             var preserved = java.util.EnumSet.noneOf(ArtifactKind.class);
             for (var kind : ArtifactKind.values()) {
                 if (kind == ArtifactKind.MAP_DEFINITION) continue;
@@ -140,7 +140,7 @@ public final class ImmutableMapPublication {
             throws IOException, SQLException {
         return begin(repository, source, definition, operation, actor, worldSnapshot, worldContract, navigation.hasAuthoredIntent(),
             NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.FORMAT_VERSION,
-                NavigationGraph.STANDARD_PLAYER, navigation));
+                PagedNavigationFile.movement(PagedNavigationFile.FORMAT_VERSION).id(), navigation));
     }
 
     private static ImmutableMapPublication begin(PublicationRepository repository, Revision source, MapDefinition definition,

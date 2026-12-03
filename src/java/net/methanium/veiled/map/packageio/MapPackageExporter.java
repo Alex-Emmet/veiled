@@ -45,6 +45,7 @@ import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
@@ -192,10 +193,10 @@ public final class MapPackageExporter {
                 }
             }
             long sourceSchema = StrictJson.integer(mapMetadata, "schemaVersion");
+            int navigationFormat = NavigationArtifactStore.format(root.resolve("payload/worlds/navigation/" + revision + ".bin"));
             var compatibility = new MapCompatibility(minecraftVersion, Math.toIntExact(sourceSchema),
                 AcousticArtifactStore.format(root.resolve("payload/worlds/acoustics/" + revision + ".bin")),
-                NavigationArtifactStore.format(root.resolve("payload/worlds/navigation/" + revision + ".bin")),
-                NavigationGraph.STANDARD_PLAYER,
+                navigationFormat, PagedNavigationFile.movement(navigationFormat).id(),
                 config.veiledBuildFingerprint(), config.registryProfileFingerprint(), List.copyOf(stems));
             PanoramaDescriptor panorama = null;
             if (map.panorama() != null) {

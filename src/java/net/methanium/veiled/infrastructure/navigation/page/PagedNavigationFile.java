@@ -17,7 +17,6 @@ import java.nio.file.StandardOpenOption;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCompiler;
@@ -28,6 +27,8 @@ import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -42,10 +43,10 @@ public final class PagedNavigationFile implements AutoCloseable {
     public static final int DESTINATION_HINTS_FORMAT = 10;
     public static final int ROUTING_HIERARCHY_FORMAT = 11;
     public static final int CROSSING_HIERARCHY_FORMAT = 12;
-    public static final int FORMAT_VERSION = CROSSING_HIERARCHY_FORMAT;
+    public static final int FORMAT_VERSION = MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT;
     static final int MAGIC = 0x564e5047;
     private static final String MOVEMENT_PROFILE_HASH = NavigationBytes.contentHash(
-        NavigationGraph.STANDARD_PLAYER.getBytes(java.nio.charset.StandardCharsets.UTF_8), () -> {});
+        NavigationMovementProfile.V5.id().getBytes(java.nio.charset.StandardCharsets.UTF_8), () -> {});
     public static final int HEADER_BYTES = 4 * 2 + 8 * 7 + 4 + 32 * 2;
     // Both overlay formats retain the original physical section offsets and add a root footer.
     public static final int CURRENT_HEADER_BYTES = HEADER_BYTES + PathAssetDirectory.ROOT_BYTES;
@@ -216,7 +217,7 @@ public final class PagedNavigationFile implements AutoCloseable {
         }
         var root = decodeRoot(ByteBuffer.wrap(header, 0, HEADER_BYTES), paths == null ? length : physicalLength);
         var identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, checkpoint), version,
-            NavigationGraph.STANDARD_PLAYER);
+            NavigationMovementProfile.V5.id());
         return new PagedNavigationFile(file, root, identity, header, paths, null, null);
     }
 
@@ -235,8 +236,7 @@ public final class PagedNavigationFile implements AutoCloseable {
         var roads = RoadAssetDirectory.root(ByteBuffer.wrap(extension), sectorLength + contextBytes(format), length);
         var sharded = ShardedNavigationFile.decodeRoot(file, header, sectorLength);
         var root = new Root(shardedRevision(header), sectorLength + contextBytes(format), 0, new Totals(0, 0, 0), null);
-        var identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, checkpoint), format,
-            NavigationGraph.STANDARD_PLAYER);
+        var identity = new NavigationArtifactIdentity(NavigationBytes.contentHash(header, checkpoint), format, movement(format).id());
         return new PagedNavigationFile(file, root, identity, header, null, sharded, roads);
     }
 
@@ -257,7 +257,11 @@ public final class PagedNavigationFile implements AutoCloseable {
     }
 
     static boolean routingHierarchyFormat(int format) {
-        return format == ROUTING_HIERARCHY_FORMAT || format == CROSSING_HIERARCHY_FORMAT;
+        return format == ROUTING_HIERARCHY_FORMAT || format == CROSSING_HIERARCHY_FORMAT || format == FORMAT_VERSION;
+    }
+
+    public static NavigationMovementProfile movement(int format) {
+        return format == FORMAT_VERSION ? NavigationMovementProfile.V6 : NavigationMovementProfile.V5;
     }
 
     public static int detectFormat(InputStream input) throws IOException {

@@ -36,6 +36,7 @@ import net.methanium.veiled.map.cartography.raster.PixelTile;
 import net.methanium.veiled.map.cartography.raster.RasterPageAddress;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 import net.methanium.veiled.map.validation.MapWorldValidator;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.assembly.ServerStorageServices;
 import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
@@ -224,12 +225,20 @@ public final class NativePrimaryLobbyClientGameTest implements FabricClientGameT
                 }
                 var runtime = manager.publicLobby().readyLobby().orElseThrow();
                 var navigation = runtime.prepared().navigation();
+                boolean navigationInInventory = false;
+                try (var inventory = installed.assets().inventory(new IoCancellation())) {
+                    for (var artifact = inventory.next(); artifact != null; artifact = inventory.next()) {
+                        navigationInInventory |= artifact.sha256().equals(navigation.hash())
+                            && artifact.length() == navigation.metadata().encodedBytes();
+                    }
+                } catch (IOException failure) {
+                    throw new AssertionError("Could not read the installed lobby inventory", failure);
+                }
                 if (release.format() != LobbyRelease.FORMAT || !release.hasPinnedNavigation()
                         || !release.publicationId().equals(published.operationId()) || !release.equals(installed.release())
                         || runtime.prepared().world().level() != server.overworld() || !navigation.hasPaths()
                         || navigation.metadata().formatVersion() != PagedNavigationFile.FORMAT_VERSION
-                        || release.artifacts().stream().noneMatch(artifact -> artifact.sha256().equals(navigation.hash())
-                            && artifact.length() == navigation.metadata().encodedBytes())) {
+                        || !navigationInInventory) {
                     throw new AssertionError("The primary Overworld did not admit players with the sealed native navigation");
                 }
             });

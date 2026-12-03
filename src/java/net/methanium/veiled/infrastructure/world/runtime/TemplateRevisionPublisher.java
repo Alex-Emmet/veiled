@@ -5,6 +5,7 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.debug.performance.PerformanceStage;
@@ -12,14 +13,16 @@ import net.minecraft.server.MinecraftServer;
 
 final class TemplateRevisionPublisher {
     private final MinecraftServer server;
+    private final Executor serverTasks;
     private final RuntimeLevelRegistry runtimes;
     private final WorldTemplateStore templates;
     private final WorldTemplateStore matchTemplates;
     private final WorldIoExecutor io;
 
     TemplateRevisionPublisher(MinecraftServer server, RuntimeLevelRegistry runtimes, WorldTemplateStore templates,
-            WorldTemplateStore matchTemplates, WorldIoExecutor io) {
+            WorldTemplateStore matchTemplates, WorldIoExecutor io, Executor serverTasks) {
         this.server = server;
+        this.serverTasks = serverTasks;
         this.runtimes = runtimes;
         this.templates = templates;
         this.matchTemplates = matchTemplates;
@@ -57,7 +60,7 @@ final class TemplateRevisionPublisher {
         var preparation = runtimes.beginSourceSnapshot(source);
         var result = new CompletableFuture<Void>();
         result.whenComplete((ignored, failure) -> {
-            if (result.isCancelled()) server.execute(preparation::cancel);
+            if (result.isCancelled()) serverTasks.execute(preparation::cancel);
         });
 
         preparation.ready().thenComposeAsync(ignored -> {
@@ -72,7 +75,7 @@ final class TemplateRevisionPublisher {
                 return null;
             });
             return copy.workerFinished().thenCompose(returned -> copy.completion());
-        }, server).whenCompleteAsync((ignored, failure) -> {
+        }, serverTasks).whenCompleteAsync((ignored, failure) -> {
             try {
                 runtimes.releaseSourceSnapshot(preparation);
                 finalized.run();
@@ -83,7 +86,7 @@ final class TemplateRevisionPublisher {
             }
             if (failure != null) result.completeExceptionally(failure);
             else result.complete(null);
-        }, server);
+        }, serverTasks);
         return result;
     }
 

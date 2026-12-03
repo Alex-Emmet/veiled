@@ -33,8 +33,30 @@ class MapOpticalPaletteValidatorTest {
         assertTrue(report.fingerprint().matches("[0-9a-f]{64}"));
         assertTrue(report.warnings().stream().allMatch(issue -> issue.severity() == IssueSeverity.WARNING));
         assertTrue(report.warnings().stream().noneMatch(issue -> issue.path().contains("andesite")));
-        var emission = report.warnings().stream().filter(issue -> issue.code().equals("map.optical.catalogue_emission")).findFirst().orElseThrow();
-        assertEquals(List.of("minecraft:wall_torch:facing=west", "2"), emission.arguments());
-        assertEquals(new IssueLocation(1, 4, 2), emission.location());
+        assertEquals(1, report.warnings().size());
+        var warning = report.warnings().getFirst();
+        assertEquals("map.optical.catalogue_transport", warning.code());
+        assertEquals(List.of("minecraft:wall_torch:facing=west", "2"), warning.arguments());
+        assertEquals(new IssueLocation(1, 4, 2), warning.location());
+    }
+
+    @Test
+    void wallTorchVariantsHaveEmissionAndVisibilityButUnknownTransport() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var palette = new MapOpticalPaletteValidator(new RectangleArea(0, 0, 15, 15), 0, 0);
+        palette.beginSection(0, 0, 0);
+        int x = 0;
+        for (var block : List.of(Blocks.WALL_TORCH, Blocks.SOUL_WALL_TORCH, Blocks.REDSTONE_WALL_TORCH)) {
+            for (var direction : Direction.Plane.HORIZONTAL) {
+                var state = block.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, direction);
+                palette.accept(x++, 0, 0, state);
+            }
+        }
+
+        var report = palette.report();
+        assertNotNull(report);
+        assertEquals(x, report.warnings().size());
+        assertTrue(report.warnings().stream().allMatch(issue -> issue.code().equals("map.optical.catalogue_transport")));
     }
 }

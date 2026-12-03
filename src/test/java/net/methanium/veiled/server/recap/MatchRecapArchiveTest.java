@@ -225,10 +225,9 @@ class MatchRecapArchiveTest {
             var entry = archive.capture(key, recap(key.matchId(), player, 64), Set.of(player));
             advanceUntil(archive, () -> entry.state() == MatchRecapArchive.State.READY);
         }
-        long archiveBytes;
-        try (var files = Files.walk(directory)) {
-            archiveBytes = files.filter(Files::isRegularFile).mapToLong(file -> file.toFile().length()).sum();
-        }
+        var sections = Arrays.stream(RecapArchiveSection.values()).map(section -> Integer.toString(section.tag()))
+            .collect(Collectors.toSet());
+        long archiveBytes = new RecapArchivePageStore(directory, sections).recover().getFirst().bytes();
 
         var next = new RecapKey(room, UUID.randomUUID());
         var archive = new MatchRecapArchive(directory, new RecapArchivePolicy(archiveBytes, 0));

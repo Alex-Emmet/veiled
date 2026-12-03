@@ -1,5 +1,6 @@
 package net.methanium.veiled.server.runtime;
 
+import java.util.concurrent.Executor;
 import net.methanium.veiled.server.*;
 
 import net.methanium.veiled.map.model.MapDefinition;
@@ -19,6 +20,7 @@ import net.minecraft.server.MinecraftServer;
 
 public final class MapRecoveryCoordinator implements net.methanium.veiled.map.publication.ReservedPublicationRecovery {
     private final MinecraftServer server;
+    private final Executor serverTasks;
     private final MapRepository maps;
     private final WorldTemplateStore templateStore;
     private final AcousticArtifactStore acousticArtifacts;
@@ -31,7 +33,9 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
     public MapRecoveryCoordinator(MinecraftServer server, MapRepository maps, WorldTemplateStore templateStore,
             AcousticArtifactStore acousticArtifacts, MapDeletionTransactionStore deletionTransactions,
             MapSaveTransactionStore mapSaveTransactions, RecoveryWorlds worldHost, MapStorageCoordinator mapStorage, MapSaveRecovery recovery) {
-        this.server = server; this.maps = maps; this.templateStore = templateStore; this.acousticArtifacts = acousticArtifacts;
+        this.server = server;
+        this.serverTasks = ServerThreadExecutor.duringShutdown(server);
+        this.maps = maps; this.templateStore = templateStore; this.acousticArtifacts = acousticArtifacts;
         this.deletionTransactions = deletionTransactions; this.mapSaveTransactions = mapSaveTransactions;
         this.worldHost = worldHost; this.mapStorage = mapStorage; this.recovery = recovery;
     }
@@ -63,7 +67,7 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
         return mapStorage.submit(reservation, () -> recoverDeletionsDetached(mapId)).thenApplyAsync(result -> {
             installDeletionRecovery(result);
             return result.report();
-        }, server);
+        }, serverTasks);
     }
 
     public void recoverMapDeletions() {
@@ -94,11 +98,11 @@ public final class MapRecoveryCoordinator implements net.methanium.veiled.map.pu
             if (mapId != null && recovery.blocksMap(mapId))
                 throw new IllegalStateException("Map recovery remains blocked: " + mapId);
             if (result.deletions() != null) installDeletionRecovery(result.deletions());
-        }, server).whenCompleteAsync((ignored, failure) -> worldHost.invalidateTemplateAvailability(), server);
+        }, serverTasks).whenCompleteAsync((ignored, failure) -> worldHost.invalidateTemplateAvailability(), serverTasks);
     }
     public java.util.concurrent.CompletableFuture<Void> retryMapRecovery() {
         var reservation = mapStorage.reserve();
-        return recoverReserved(reservation, null).whenCompleteAsync((ignored, failure) -> reservation.close(), server);
+        return recoverReserved(reservation, null).whenCompleteAsync((ignored, failure) -> reservation.close(), serverTasks);
     }
 
     @Override public java.util.concurrent.CompletableFuture<Boolean> reconcile(MapStorageCoordinator.Reservation reservation, String mapId) {

@@ -124,7 +124,7 @@ vec4 sampleLightVolume(vec3 playerPosition) {
 
     if (weights <= 0.0) return vec4(0.0);
     vec4 light = sum / weights;
-    return vec4(light.rgb, coverage * smoothstep(0.0, 5.0, light.a));
+    return vec4(light.rgb, coverage * smoothstep(0.0, lpvTintFadeSeconds, light.a));
 }
 
 #endif

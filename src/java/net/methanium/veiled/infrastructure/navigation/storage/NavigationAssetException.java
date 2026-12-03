@@ -7,7 +7,8 @@ public final class NavigationAssetException extends IOException {
     public enum Kind {
         TRANSIENT_TRANSFER,
         INCOMPATIBLE_ARTIFACT,
-        INVALID_ARTIFACT
+        INVALID_ARTIFACT,
+        READ_UNAVAILABLE
     }
 
     private final Kind kind;

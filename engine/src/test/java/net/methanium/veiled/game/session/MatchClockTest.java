@@ -5,24 +5,26 @@ import org.junit.jupiter.api.Test;
 import net.methanium.veiled.game.participant.admin.MatchClock;
 
 class MatchClockTest {
-    @Test void activationHoldAbsorbsLoadingTime() {
-        var clock = new MatchClock();
-        clock.initializeForActivation(100);
+    private final MatchClock clock = new MatchClock();
+
+    @Test void preparationHoldAbsorbsLoadingTime() {
+        clock.initialize(100);
+        clock.holdPreparation(100);
         assertFalse(clock.paused());
         assertEquals(100, clock.sample(10_000));
-        clock.releaseActivation(10_000);
+        clock.releasePreparation(10_000);
         assertEquals(101, clock.sample(10_001));
-        assertThrows(IllegalStateException.class, () -> clock.releaseActivation(10_001));
+        assertThrows(IllegalStateException.class, () -> clock.releasePreparation(10_001));
     }
 
-    @Test void activationHoldAndAdminPauseReleaseIndependently() {
-        var clock = new MatchClock();
-        clock.initializeForActivation(100);
+    @Test void preparationHoldAndAdminPauseReleaseIndependently() {
+        clock.initialize(100);
+        clock.holdPreparation(100);
         assertTrue(clock.pause(200));
         assertTrue(clock.resume(300));
         assertEquals(100, clock.sample(400));
         assertTrue(clock.pause(500));
-        clock.releaseActivation(600);
+        clock.releasePreparation(600);
         assertEquals(100, clock.sample(700));
         assertTrue(clock.paused());
         assertTrue(clock.resume(800));
@@ -30,7 +32,6 @@ class MatchClockTest {
     }
 
     @Test void pauseAndResumeAreIdempotentAndDoNotAccumulateOffsets() {
-        var clock = new MatchClock();
         clock.initialize(100);
         assertTrue(clock.pause(110));
         assertFalse(clock.pause(200));

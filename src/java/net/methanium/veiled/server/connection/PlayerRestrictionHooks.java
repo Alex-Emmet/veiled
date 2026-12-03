@@ -54,9 +54,11 @@ public final class PlayerRestrictionHooks {
                 manager.observerInteractions().portalFeedback().sendIfApplicable(serverPlayer, hit.getBlockPos());
                 return InteractionResult.FAIL;
             }
-            if (ObserverInteractionPolicy.administrator(serverPlayer, manager)) return InteractionResult.PASS;
             BlockPos pos = hit.getBlockPos();
             var state = level.getBlockState(pos);
+            if (requiresPortalAuthorization(state) && manager.matchPortals().destinationPending(serverPlayer))
+                return InteractionResult.FAIL;
+            if (ObserverInteractionPolicy.administrator(serverPlayer, manager)) return InteractionResult.PASS;
             var expected = manager.session();
             try {
                 InteractionResult placedItemResult = PlacedItemNetworking.useOnBlock(serverPlayer, serverLevel, hand, hit);
@@ -130,7 +132,10 @@ public final class PlayerRestrictionHooks {
                 ? InteractionResult.FAIL : InteractionResult.PASS;
         });
         net.fabricmc.fabric.api.event.player.AttackBlockCallback.EVENT.register((player, level, hand, pos, direction) -> {
-            if (player instanceof ServerPlayer serverPlayer && interactionBlocked(serverPlayer)) return InteractionResult.FAIL;
+            if (player instanceof ServerPlayer serverPlayer && (interactionBlocked(serverPlayer)
+                    || requiresPortalAuthorization(level.getBlockState(pos))
+                        && ServerRuntime.get(serverPlayer.level().getServer()).matchPortals().destinationPending(serverPlayer)))
+                return InteractionResult.FAIL;
             if (player.isSpectator() || player.mayBuild()
                     || !(level.getBlockState(pos).getBlock() instanceof DoorBlock)) return InteractionResult.PASS;
             if (player instanceof ServerPlayer serverPlayer) {

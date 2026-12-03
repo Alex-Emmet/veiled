@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.session;
 
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -10,11 +11,13 @@ import net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload;
 import net.methanium.veiled.spatial.portal.PortalProjectionCache;
 import net.methanium.veiled.spatial.portal.PortalProjectionHeader;
 import net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address;
+import net.methanium.veiled.spatial.portal.PortalProjectionHeader.Bounds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 
 public final class ClientPortalPages {
-    private static final PortalProjectionCache cache = new PortalProjectionCache();
+    private static PortalProjectionCache cache = new PortalProjectionCache();
+    private static PortalProjectionCache displayed;
     private static UUID request, connection, retiredRequest, pageConnection;
     private static PortalProjectionHeader newest;
     private static PortalProjectionPayload.Status status;
@@ -55,6 +58,8 @@ public final class ClientPortalPages {
         if (sameRequest && header.equals(cache.currentHeader()) && status == PortalProjectionPayload.Status.ACTIVE
                 && payload.status() == PortalProjectionPayload.Status.STAGED) return;
         if (!payload.request().equals(request) || !currentConnection.equals(connection)) {
+            if (!sameContext) clearDisplayed();
+            if (cache == displayed) cache = new PortalProjectionCache();
             cache.begin(currentConnection, payload.request(), header.key().matchId(), header.key().contextId(),
                 header.key().contextSequence(), header.dimension());
             request = payload.request();
@@ -68,7 +73,10 @@ public final class ClientPortalPages {
         ClientPortalPolicyState.pageMode(header.key().matchId(), header.dimension());
         if (payload.status() != PortalProjectionPayload.Status.ACTIVE && payload.status() != PortalProjectionPayload.Status.STAGED) {
             status = payload.status();
-            if (payload.status() == PortalProjectionPayload.Status.RETIRED) retiredRequest = payload.request();
+            if (payload.status() == PortalProjectionPayload.Status.RETIRED) {
+                retiredRequest = payload.request();
+                clearDisplayed();
+            }
             cache.clear();
             cache.begin(connection, request, header.key().matchId(), header.key().contextId(), header.key().contextSequence(), header.dimension());
             return;
@@ -95,10 +103,9 @@ public final class ClientPortalPages {
         if (!active || request == null || !request.equals(payload.request()) || !connection().equals(connection)
                 || !matches(payload.header()) || !payload.header().equals(cache.currentHeader())) return;
         try {
-            var installed = cache.install(connection, request, payload.page());
-            if (installed.isPresent() && ClientPlayNetworking.canSend(PortalProjectionPayload.Installed.TYPE))
-                ClientPlayNetworking.send(new PortalProjectionPayload.Installed(request, payload.header(), installed.orElseThrow()));
+            cache.install(connection, request, payload.page());
         } catch (IOException invalid) {
+            if (cache == displayed) clearDisplayed();
             cache.clear();
             var key = payload.header().key();
             cache.begin(connection, request, key.matchId(), key.contextId(), key.contextSequence(), payload.header().dimension());
@@ -114,27 +121,56 @@ public final class ClientPortalPages {
             if (preparation == null || !preparation.request().equals(request) || !preparation.header().equals(header)) return;
             cache.readyFor(header, required);
         } else {
-            for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++)
-                cache.lookup(client.player.blockPosition().offset(x * 8, y * 8, z * 8));
+            var needed = new HashSet<>(header.coverage().reachable(client.player));
+            needed.addAll(required);
+            boolean ready = cache.readyFor(header, needed);
+            if (ready && (header.format() != PortalProjectionHeader.WINDOW_FORMAT
+                    || header.coverage().contains(Bounds.reachableBounds(client.player)))) {
+                if (displayed != cache) clearDisplayed();
+                displayed = cache;
+            }
         }
         long tick = client.level.getGameTime();
         if (tick < nextRequest) return;
         nextRequest = tick + 5;
         var addresses = cache.pendingRequests(8);
-        if (!addresses.isEmpty()) ClientPlayNetworking.send(new PortalProjectionPayload.Request(request, header.key(), header.dimension(), addresses));
+        if (addresses.isEmpty()) return;
+        var packet = new PortalProjectionPayload.Request(request, header.key(), header.dimension(), addresses);
+        try { ClientPlayNetworking.send(packet); }
+        catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.debug("Could not submit portal page demand", failure);
+        }
     }
 
     static boolean active() { return active; }
     static boolean usesProtocol() { return connection().equals(pageConnection); }
+
     static PortalProjectionHeader current() {
-        var header = cache.currentHeader();
-        return status == PortalProjectionPayload.Status.ACTIVE && header != null && matches(header)
-            && connection().equals(connection) ? header : null;
+        if (displayed == null || newest == null || !connection().equals(connection)) return null;
+        var header = displayed.currentHeader();
+        if (header == null || !matches(header) || status == PortalProjectionPayload.Status.RETIRED
+                || !compatiblePolicy(header, newest)) return null;
+        return header;
     }
+
+    private static boolean compatiblePolicy(PortalProjectionHeader current, PortalProjectionHeader replacement) {
+        return current.key().policyRevision() == replacement.key().policyRevision()
+            && current.phase() == replacement.phase() && current.nightLocked() == replacement.nightLocked()
+            && current.administratorEligible() == replacement.administratorEligible();
+    }
+
     static PortalProjectionCache.Lookup lookup(BlockPos lower) {
-        return current() == null ? new PortalProjectionCache.Lookup(PortalProjectionCache.Availability.UNKNOWN, null, 0, false) : cache.lookup(lower);
+        return current() == null ? new PortalProjectionCache.Lookup(PortalProjectionCache.Availability.UNKNOWN, null, 0, false)
+            : displayed.lookup(lower);
     }
+
+    private static void clearDisplayed() {
+        if (displayed != null) displayed.clear();
+        displayed = null;
+    }
+
     static void clear() {
+        clearDisplayed();
         cache.clear();
         request = null;
         connection = null;

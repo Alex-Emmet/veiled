@@ -23,6 +23,13 @@ public final class NavigationAccounting {
         return charge;
     }
 
+    synchronized Charge retainEncoded(long bytes, long limit) throws NavigationCapacityException {
+        if (bytes > limit) throw new NavigationCapacityException(NavigationCapacityException.Reason.EXCEEDS_LIMIT);
+        if (used[Kind.ENCODED_BYTES.ordinal()] > limit - bytes)
+            throw new NavigationCapacityException(NavigationCapacityException.Reason.BUSY);
+        return retain(Kind.ENCODED_BYTES, bytes);
+    }
+
     public final class Charge implements AutoCloseable {
         private final int index;
         private long amount;

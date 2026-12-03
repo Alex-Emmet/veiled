@@ -11,101 +11,111 @@ import java.nio.file.StandardOpenOption;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 
 final class PackageSourceLocks {
     private static final Map<Path, Pin> PINS = new HashMap<>();
 
+    @FunctionalInterface
+    interface ChannelCloser {
+        void close(FileChannel channel) throws IOException;
+    }
+
     private static final class Pin {
-        final FileChannel channel;
         final FileLock lock;
         final boolean shared;
+        final ChannelCloser closer;
         int users = 1;
-        boolean lockReleased;
-        boolean cleanupRetained;
+        final CompletableFuture<Void> released = new CompletableFuture<>();
 
-        Pin(FileChannel channel, FileLock lock, boolean shared) {
-            this.channel = channel;
+        Pin(FileLock lock, boolean shared, ChannelCloser closer) {
             this.lock = lock;
             this.shared = shared;
-        }
-
-        void release() throws IOException {
-            if (!lockReleased) {
-                lock.release();
-                lockReleased = true;
-            }
-            channel.close();
+            this.closer = closer;
         }
     }
 
     private PackageSourceLocks() {}
 
-    static synchronized Closeable acquire(Path file) throws IOException {
-        var key = file.toAbsolutePath().normalize();
+    static Lease acquire(Path file) throws IOException {
+        return acquire(file, FileChannel::close);
+    }
+
+    static synchronized Lease acquire(Path file, ChannelCloser closer) throws IOException {
+        var key = lockKey(file);
         var pin = PINS.get(key);
         if (pin != null) {
             if (pin.users == 0) throw new PackageInUseException();
             if (!pin.shared) throw new OverlappingFileLockException();
             pin.users++;
         } else {
-            pin = openPin(key, true);
+            pin = openPin(key, true, closer);
         }
-        return lease(key, pin);
+        return new Lease(key, pin);
     }
 
-    static synchronized Closeable exclusive(Path file) throws IOException {
-        var key = file.toAbsolutePath().normalize();
+    static synchronized Lease exclusive(Path file) throws IOException {
+        var key = lockKey(file);
         if (PINS.containsKey(key)) throw new PackageInUseException();
-        return lease(key, openPin(key, false));
+        return new Lease(key, openPin(key, false, FileChannel::close));
     }
 
-    private static Closeable lease(Path key, Pin retained) {
-        return new Closeable() {
-            private boolean closed;
+    static final class Lease implements Closeable {
+        private final Path key;
+        private final Pin pin;
+        private CompletableFuture<Void> release;
 
-            @Override public void close() throws IOException {
-                synchronized (PackageSourceLocks.class) {
-                    if (!closed) {
-                        closed = true;
-                        retained.users--;
-                    }
-                    if (retained.users == 0 && PINS.get(key) == retained) {
-                        try {
-                            retained.release();
-                        } catch (IOException failure) {
-                            if (!retained.cleanupRetained) {
-                                retained.cleanupRetained = true;
-                                retire(this);
-                            }
-                            throw failure;
-                        }
-                        PINS.remove(key);
+        private Lease(Path key, Pin pin) {
+            this.key = key;
+            this.pin = pin;
+        }
+
+        CompletableFuture<Void> requestRelease() {
+            synchronized (PackageSourceLocks.class) {
+                if (release != null) return release.copy();
+                if (--pin.users > 0) {
+                    release = CompletableFuture.completedFuture(null);
+                } else {
+                    release = pin.released;
+                    try {
+                        // Closing the dedicated channel releases its file lock.
+                        pin.closer.close(pin.lock.channel());
+                        PINS.remove(key, pin);
+                        release.complete(null);
+                    } catch (IOException | RuntimeException failure) {
+                        release.completeExceptionally(failure);
                     }
                 }
+                return release.copy();
             }
-        };
+        }
+
+        @Override public void close() throws IOException {
+            ResourceCleanup.awaitIoRelease(requestRelease());
+        }
     }
 
-    private static Pin openPin(Path key, boolean shared) throws IOException {
-        Files.createDirectories(key.getParent());
+    private static Path lockKey(Path file) throws IOException {
+        var path = file.toAbsolutePath().normalize();
+        var parent = Files.createDirectories(path.getParent()).toRealPath();
+        return parent.resolve(path.getFileName());
+    }
+
+    private static Pin openPin(Path key, boolean shared, ChannelCloser closer) throws IOException {
         var channel = FileChannel.open(key, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
         try {
             var lock = channel.tryLock(0, Long.MAX_VALUE, shared);
             if (lock == null) throw new PackageInUseException();
-            var pin = new Pin(channel, lock, shared);
+            var pin = new Pin(lock, shared, closer);
             PINS.put(key, pin);
             return pin;
         } catch (OverlappingFileLockException busy) {
-            retire(channel);
-            throw new PackageInUseException();
+            var failure = new PackageInUseException();
+            ResourceCleanup.closeAfterFailure(channel, failure);
+            throw failure;
         } catch (IOException | RuntimeException | Error failure) {
-            retire(channel);
+            ResourceCleanup.closeAfterFailure(channel, failure);
             throw failure;
         }
-    }
-
-    static void retire(AutoCloseable resource) {
-        DetachedStorageDrain.releaseAfterRetrying("Installed package source", CompletableFuture.completedFuture(null), resource);
     }
 }

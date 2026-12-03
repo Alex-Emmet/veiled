@@ -208,4 +208,24 @@ class ClientNavigationCacheTest {
             return new Sample(graph, bytes, NavigationArtifactCodec.hash(bytes));
         }
     }
+
+    @Test void busyLegacyPinIsDistinctFromMissingEntry(@TempDir Path directory) throws Exception {
+        var sample = Sample.create();
+        var lock = Files.createDirectories(directory.resolve("locks")).resolve(sample.hash() + ".lock");
+        var accounting = new NavigationAccounting();
+        try (var cache = new ClientNavigationCache(directory, accounting)) {
+            assertNull(cache.load(sample.hash()));
+            Files.write(directory.resolve(sample.hash() + ".bin"), sample.bytes());
+            try (var channel = java.nio.channels.FileChannel.open(lock, java.nio.file.StandardOpenOption.WRITE);
+                    var exclusive = channel.lock()) {
+                var failure = assertThrows(NavigationCapacityException.class, () -> cache.load(sample.hash()));
+                assertEquals(NavigationCapacityException.Reason.BUSY, failure.reason());
+                assertNull(cache.loadPaged(sample.hash(), new byte[0], sample.bytes().length, new IoCancellation()));
+            }
+            try (var artifact = cache.load(sample.hash())) {
+                assertEquals(sample.graph(), artifact.graph());
+            }
+        }
+        assertEquals(0, accounting.usage().encodedBytes());
+    }
 }

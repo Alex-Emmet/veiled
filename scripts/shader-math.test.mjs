@@ -87,6 +87,64 @@ const subtract = (a, b) => a.map((value, i) => value - b[i]);
 const scale = (a, factor) => a.map(value => value * factor);
 const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 
+test('reflection fallback drops partial radiance and leaves the primary sample intact', () => {
+    const primary = { radiance: 0.6, opacity: 0.35, retainedDiffuse: 1 };
+    const sample = (status, contribution, reconstruct, terminal = false) => {
+        const accepted = status === 'hit' && Number.isFinite(contribution);
+        const base = accepted
+            ? { radiance: primary.radiance * 0.7, opacity: 1, retainedDiffuse: 0.7 }
+            : primary;
+        const raw = accepted && reconstruct ? contribution : 0;
+        return { ...base, radiance: base.radiance + (accepted && !reconstruct ? contribution : 0),
+            raw, history: accepted && reconstruct, reactive: !accepted || !reconstruct, terminal: accepted && terminal };
+    };
+    for (const reconstruct of [false, true]) {
+        for (const [status, radiance] of [['unknown', 0.4], ['budget', 1], ['clear', 0.2], ['hit', Infinity]]) {
+            assert.deepEqual(sample(status, radiance, reconstruct), {
+                ...primary, raw: 0, history: false, reactive: true, terminal: false
+            });
+        }
+        near(sample('hit', 0, reconstruct).radiance, primary.radiance * 0.7);
+        assert.equal(sample('hit', 0, reconstruct).history, reconstruct);
+        assert.equal(sample('hit', 0.4, reconstruct, true).terminal, true);
+    }
+
+    const frames = [sample('hit', 0.4, true), sample('unknown', 0.4, true), sample('hit', 0, true)];
+    assert.deepEqual(frames.map(frame => frame.history), [true, false, true]);
+    assert.deepEqual(frames.map(frame => frame.reactive), [false, true, false]);
+    near(frames[1].radiance + frames[1].raw, primary.radiance);
+});
+
+test('captured UV orientation determines the shading normal', () => {
+    const normal = [0, 0, 1];
+    const normalMap = [0.6, 0.2];
+    const cross = ([x, y, z], [u, v, w]) => [y * w - z * v, z * u - x * w, x * v - y * u];
+    const mapped = (edgeU, edgeV, [u, v], [s, t]) => {
+        const determinant = u * t - s * v;
+        if (Math.abs(determinant) < 1e-14) return normal;
+        let tangent = scale(subtract(scale(edgeU, t), scale(edgeV, v)), 1 / determinant);
+        tangent = subtract(tangent, scale(normal, dot(tangent, normal)));
+        tangent = scale(tangent, 1 / Math.hypot(...tangent));
+        const perpendicular = cross(normal, tangent);
+        const uvV = scale(subtract(scale(edgeV, u), scale(edgeU, s)), 1 / determinant);
+        const bitangent = scale(perpendicular, Math.sign(dot(perpendicular, uvV)));
+        return add(add(scale(tangent, normalMap[0]), scale(bitangent, normalMap[1])),
+            scale(normal, Math.sqrt(1 - dot(normalMap, normalMap))));
+    };
+    const x = [1, 0, 0];
+    const y = [0, 1, 0];
+    const up = Math.sqrt(0.6);
+    const cases = [
+        [x, y, [0, -1], [1, 0], [-0.2, 0.6, up]],
+        [x, y, [-1, 0], [0, 1], [-0.6, 0.2, up]],
+        [scale(y, 3), scale(x, -2), [1, 0], [0, 1], [-0.2, 0.6, up]],
+        [x, y, [0, 0], [1, 0], normal]
+    ];
+    for (const [edgeU, edgeV, uvU, uvV, expected] of cases) {
+        mapped(edgeU, edgeV, uvU, uvV).forEach((value, i) => near(value, expected[i]));
+    }
+});
+
 function warp(point, strength) {
     return scale(point, 1 / (1 - strength + strength * Math.hypot(...point)));
 }

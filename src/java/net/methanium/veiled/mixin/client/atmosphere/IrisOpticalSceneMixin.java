@@ -1,6 +1,7 @@
 package net.methanium.veiled.mixin.client.atmosphere;
 
 import com.google.common.collect.ImmutableSet;
+import com.mojang.logging.LogUtils;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.Set;
@@ -18,6 +19,8 @@ import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL45C;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -63,7 +66,20 @@ abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess {
             var options = pack.getShaderPackOptions();
             var effective = options.getOptionValues();
             boolean host = VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST;
-            if (host) veiled$timings = ShaderGpuTimings.create();
+            if (host) {
+                veiled$timings = ShaderGpuTimings.create();
+                if (veiled$timings != null && GL.getCapabilities().OpenGL45) {
+                    for (var image : customImages) {
+                        if (!image.getName().startsWith("veiled")) continue;
+                        int id = image.getId();
+                        LogUtils.getLogger().info("Veiled shader image {} {} {}x{}x{}",
+                            image.getName(), image.getInternalFormat(),
+                            GL45C.glGetTextureLevelParameteri(id, 0, GL45C.GL_TEXTURE_WIDTH),
+                            GL45C.glGetTextureLevelParameteri(id, 0, GL45C.GL_TEXTURE_HEIGHT),
+                            GL45C.glGetTextureLevelParameteri(id, 0, GL45C.GL_TEXTURE_DEPTH));
+                    }
+                }
+            }
             if (host && options.getOptionSet().isBooleanOption("VEILED_DIRECT_BLOCK_LIGHTS")
                     && effective.getBooleanValueOrDefault("VEILED_DIRECT_BLOCK_LIGHTS")) {
                 boolean actors = veiled$usesActorSamplers
@@ -81,6 +97,7 @@ abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess {
                 var target = net.minecraft.client.Minecraft.getInstance().gameRenderer.mainRenderTarget();
                 veiled$timings.recordCpu("optical scene " + target.width + "x" + target.height + " "
                     + veiled$scene.captureStatus(), System.nanoTime() - start);
+                veiled$scene.recordTimings(veiled$timings);
             }
         }
     }

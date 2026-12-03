@@ -22,6 +22,10 @@ final class ActorAtlas {
     private final Set<Region> refreshed = new HashSet<>();
     private int atlasX, atlasY, shelfHeight;
     private boolean atlasFull;
+    private int resourceEpoch;
+    private SceneCaptureBudget budget;
+    private boolean transferDeferred;
+    private long copyNanos;
 
     ActorAtlas(int atlas) {
         this.atlas = atlas;
@@ -35,11 +39,23 @@ final class ActorAtlas {
         regions.clear();
     }
 
-    void beginFrame() {
+    void beginFrame(SceneCaptureBudget publicationBudget, int epoch) {
+        budget = publicationBudget;
+        resourceEpoch = epoch;
+        transferDeferred = false;
+        copyNanos = 0;
         textures.clear();
         refreshed.clear();
         if (atlasFull) reset();
     }
+
+    boolean takeTransferDeferred() {
+        boolean deferred = transferDeferred;
+        transferDeferred = false;
+        return deferred;
+    }
+
+    long copyNanos() { return copyNanos; }
 
     void close() {
         GL45C.glDeleteTextures(atlas);
@@ -80,7 +96,10 @@ final class ActorAtlas {
         Position position = regions.get(region);
         boolean dynamic = sprite == null || sprite.contents().isAnimated();
         if (position != null) {
-            if (dynamic && refreshed.add(region)) copyRegion(view, region, position);
+            if (dynamic && !refreshed.contains(region)) {
+                if (!copyRegion(view, region, position)) return null;
+                refreshed.add(region);
+            }
             return position;
         }
 
@@ -96,8 +115,9 @@ final class ActorAtlas {
             if (atlasY + regionHeight <= ATLAS_SIZE) {
                 position = new Position(width, height, atlasX - x, atlasY - y,
                     atlasX | atlasY << 16, (atlasX + regionWidth - 1) | (atlasY + regionHeight - 1) << 16,
-                    ReflectionControlAtlas.controlSlot(sprite, view.texture()), dynamic ? null : region);
-                copyRegion(view, region, position);
+                    ReflectionControlAtlas.controlSlot(sprite, view.texture()),
+                    dynamic ? null : new ContentStamp(region, resourceEpoch));
+                if (!copyRegion(view, region, position)) return null;
                 regions.put(region, position);
                 refreshed.add(region);
                 atlasX += regionWidth;
@@ -109,14 +129,22 @@ final class ActorAtlas {
         return position;
     }
 
-    private void copyRegion(GlTextureView view, Region region, Position position) {
+    private boolean copyRegion(GlTextureView view, Region region, Position position) {
+        if (!budget.hasCpuTime() || !budget.reserveTransfer(4L * region.width * region.height)) {
+            transferDeferred = true;
+            return false;
+        }
+        long start = System.nanoTime();
         GL45C.glCopyImageSubData(view.glId(), GL45C.GL_TEXTURE_2D, region.level, region.x, region.y, 0,
             atlas, GL45C.GL_TEXTURE_2D, 0, region.x + position.offsetX, region.y + position.offsetY,
             0, region.width, region.height, 1);
+        copyNanos += System.nanoTime() - start;
+        return true;
     }
 
     record Region(GpuTexture texture, TextureAtlasSprite sprite, int level, int x, int y, int width, int height) {}
+    record ContentStamp(Region region, int resourceEpoch) {}
     record Position(int width, int height, int offsetX, int offsetY, int min, int max, int controlSlot,
-            Region stableTexture) {}
+            ContentStamp content) {}
 
 }

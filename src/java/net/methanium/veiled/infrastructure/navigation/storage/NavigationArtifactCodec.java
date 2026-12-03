@@ -115,7 +115,7 @@ public final class NavigationArtifactCodec {
                 throw new InvalidNavigationArtifactException("Unsupported navigation format");
             long revision = input.readLong();
             String profile = input.readUTF();
-            if (revision < 0 || !NavigationGraph.STANDARD_PLAYER.equals(profile))
+            if (revision < 0 || !net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.supported(profile))
                 throw new InvalidNavigationArtifactException("Invalid navigation graph header");
 
             int portalCount = count(input.readInt(), 65536);

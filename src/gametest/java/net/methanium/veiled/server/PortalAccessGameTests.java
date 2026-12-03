@@ -30,6 +30,9 @@ import net.methanium.veiled.game.content.role.roster.model.*;
 import net.methanium.veiled.game.content.role.roster.search.*;
 import net.methanium.veiled.game.content.role.roster.calibration.*;
 import net.methanium.veiled.position.RuntimePositionPlan;
+import net.methanium.veiled.server.connection.ClientReadinessTracker;
+import net.methanium.veiled.server.lifecycle.PendingPortalPreparation;
+import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -86,13 +89,19 @@ public final class PortalAccessGameTests {
                     Map.of(owner.getUUID(), "Owner"), prepared, new RoleRoster(Map.of(), List.of(), counts),
                     net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 1);
                 session.player(owner.getUUID()).setSeatIndex(0);
-                net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
-                var access = new MatchPortalAccessService(session, topology, level);
                 level.setBlock(pos, published, 2);
                 var houseRooms = Set.of(topology.nightRooms().roomAt(inside));
                 new net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator().validate(level, topology, houseRooms);
-                var states = new net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController(level, topology, access.ownership(), houseRooms);
+                var readiness = new ClientReadinessTracker(session.matchId().value(), List.of(owner.getUUID()));
+                var portals = new PendingPortalPreparation(session, prepared, manager.worldHost, readiness);
+                var access = portals.access();
+                var states = portals.states();
                 try {
+                    helper.assertTrue(portals.step(), "Single-entrance fixture must finish portal preparation");
+                    portals.transfer();
+                    portals.adopt();
+                    ((MinecraftMatchHost) session.host()).installPortalPreparation(portals);
+                    net.methanium.veiled.game.session.state.AcousticSessionFixture.phase(session, MatchPhase.FREE_DAY);
                     states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.FREE_DAY);
                     manager.matchRuntime.replaceForFixture(new net.methanium.veiled.server.lifecycle.ActiveMatch(session, prepared, access, states));
                     owner.setGameMode(net.minecraft.world.level.GameType.ADVENTURE);
@@ -117,6 +126,13 @@ public final class PortalAccessGameTests {
                     level.setBlockAndUpdate(pos.east(), Blocks.REDSTONE_BLOCK.defaultBlockState());
                     helper.assertTrue(level.getBlockState(pos).equals(opened), "Daytime redstone cannot alter " + face + " entrance");
                     helper.assertFalse(level.setBlock(pos, published, 2), "Untrusted day writes cannot close the entrance either");
+                    portals.destinationPlaced(owner);
+                    helper.assertTrue(owner.gameMode.useItemOn(owner, level, owner.getMainHandItem(), InteractionHand.MAIN_HAND, hit)
+                        == InteractionResult.FAIL, "The owner must wait for usable portal policy after placement");
+                    guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+                    helper.assertTrue(level.getBlockState(pos).getValue(BlockStateProperties.OPEN)
+                        == published.getValue(BlockStateProperties.OPEN), "The owner's placement must not hold another player");
+
                 } finally {
                     states.release();
                     access.release();
@@ -271,6 +287,9 @@ public final class PortalAccessGameTests {
             guest.gameMode.useItemOn(guest, level, guest.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
             helper.assertTrue(level.getBlockState(door).getValue(BlockStateProperties.OPEN), "Authorized doorway guest can reopen under day protection");
             states.synchronize(net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION);
+            helper.assertTrue(states.isNightLocked(door) && states.isNightLocked(door.above()), "Pending night locks both halves before repair");
+            states.reconcilePhysicalStates();
+            helper.assertTrue(states.physicallySettled(door), "The bounded repair verifies the published entrance");
             for (var pos : List.of(door, door.above())) {
                 helper.assertFalse(level.getBlockState(pos).getValue(BlockStateProperties.OPEN), "Night entry closes both halves");
                 var nightHit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.EAST, pos, false);

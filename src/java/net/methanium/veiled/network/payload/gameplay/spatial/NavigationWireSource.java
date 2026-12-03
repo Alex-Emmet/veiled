@@ -35,6 +35,7 @@ record NavigationWireSource(UUID match, long sequence, String hash) {
         } else if (physical != null) {
             writePhysical(output, physical);
         }
+        output.writeVarLong(page.attempt());
     }
 
     private static void writePhysical(RegistryFriendlyByteBuf output, ShardedNavigationPage.Key physical) {
@@ -46,7 +47,7 @@ record NavigationWireSource(UUID match, long sequence, String hash) {
 
     static NavigationTransferAddress readPage(RegistryFriendlyByteBuf input) {
         long value = input.readVarLong();
-        return switch (input.readUnsignedByte()) {
+        var address = switch (input.readUnsignedByte()) {
             case 0 -> new NavigationTransferAddress(value);
             case 1 -> new NavigationTransferAddress(new ShardedNavigationPage.Key(new NavigationPageId(value), input.readVarLong(),
                 input.readVarInt(), ShardedNavigationPage.Kind.fromCode(input.readUnsignedByte()), input.readVarLong()));
@@ -59,9 +60,9 @@ record NavigationWireSource(UUID match, long sequence, String hash) {
                 for (int i = 0; i < count; i++) keys.add(new ShardedNavigationPage.Key(
                     new NavigationPageId(input.readVarLong()), input.readVarLong(), input.readVarInt(),
                     ShardedNavigationPage.Kind.fromCode(input.readUnsignedByte()), input.readVarLong()));
-                var address = new NavigationTransferAddress(keys);
-                if (address.value() != value) throw new IllegalArgumentException("Invalid physical batch primary");
-                yield address;
+                var batch = new NavigationTransferAddress(keys);
+                if (batch.value() != value) throw new IllegalArgumentException("Invalid physical batch primary");
+                yield batch;
             }
             case 3 -> {
                 if (value != -1) throw new IllegalArgumentException("Invalid navigation preload address");
@@ -69,5 +70,6 @@ record NavigationWireSource(UUID match, long sequence, String hash) {
             }
             default -> throw new IllegalArgumentException("Unknown navigation address namespace");
         };
+        return address.withAttempt(input.readVarLong());
     }
 }

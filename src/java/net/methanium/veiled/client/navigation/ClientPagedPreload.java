@@ -160,7 +160,7 @@ final class ClientPagedPreload {
             int fragments = Math.toIntExact(NavigationFragmentLayout.count(length, NavigationTransferData.FRAGMENT_BYTES));
             incoming = new NavigationFragmentAssembler(length, fragments, accounting);
             ClientPlayNetworking.send(new NavigationGraphRequestPayload(manifest.matchId(), manifest.contextSequence(),
-                manifest.hash(), NavigationTransferAddress.preload(page)));
+                manifest.hash(), NavigationTransferAddress.preload(page).withAttempt(attempts)));
         } catch (IOException | RuntimeException failure) {
             if (incoming != null) incoming.close();
             incoming = null;
@@ -170,7 +170,8 @@ final class ClientPagedPreload {
     }
 
     void fragment(NavigationGraphFragmentPayload payload, int tick) {
-        if (incoming == null || payload.address().preloadPage() != page || payload.length() != download.pageLength(page)) return;
+        if (incoming == null || payload.address().preloadPage() != page || payload.address().attempt() != attempts
+                || payload.length() != download.pageLength(page)) return;
         deadline = tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS;
         try {
             if (!incoming.accept(payload.index(), payload.bytes())) return;
@@ -193,6 +194,18 @@ final class ClientPagedPreload {
         writing = opening.work().admitted();
         if (!writing) deadline = tick + 1;
         opening.work().workerFinished().whenComplete((ignored, failure) -> complete.close());
+    }
+
+    void readFailed(NavigationTransferAddress address, boolean retryable, int tick) {
+        if (incoming == null || address.preloadPage() != page || address.attempt() != attempts) return;
+        incoming.close();
+        incoming = null;
+        if (retryable) {
+            deadline = tick + 20;
+        } else {
+            state = State.NETWORK_ONLY;
+            downloadCleanup.start();
+        }
     }
 
     private Opening open(Callable<ClientNavigationReader> load, IoCancellation cancellation) {

@@ -48,25 +48,32 @@ void main() {
     float cloudOpacity = 0.0;
     float support;
     bool reconstructed;
+    uint reason;
 #ifdef VEILED_FOG_VOLUME_ACTIVE
     bool ambientKnown;
 #ifdef VEILED_VISIBLE_CLOUDS
     vec4 cloudSample;
     float cloudDistance;
-    bool cloudReconstructed = reconstructAtmosphere(colortex12, colortex13, endpoint, cloudSample, cloudDistance, support);
+    uint cloudReason;
+    bool cloudReconstructed = reconstructAtmosphere(colortex12, colortex13, endpoint, cloudSample, cloudDistance, support, cloudReason);
     CloudResult cloud = CloudResult(cloudSample.rgb, cloudSample.a, cloudDistance);
-    if (!cloudReconstructed || !validCloudLayer(cloud, endpoint.distanceAlongRay)) cloud = integrateVisibleCloud(endpoint);
+    if (cloudReconstructed && !validCloudLayer(cloud, endpoint.distanceAlongRay)) {
+        cloudReason = atmosphereDepthRejected;
+        cloudReconstructed = false;
+    }
+    if (!cloudReconstructed) cloud = integrateVisibleCloud(endpoint);
     cloudOpacity = cloud.opacity;
-    JointFog fog = layeredMedium(endpoint, cloudOpacity > 0.0 ? cloud.distanceAlongRay : 0.0, reconstructed, ambientKnown);
+    JointFog fog = layeredMedium(endpoint, cloudOpacity > 0.0 ? cloud.distanceAlongRay : 0.0, reconstructed, ambientKnown, reason);
+    if (reason == atmosphereAccepted) reason = cloudReason;
     transfer = insertRepresentativeCloud(fog, cloud);
 #else
-    transfer = layeredMedium(endpoint, 0.0, reconstructed, ambientKnown).toEnd;
+    transfer = layeredMedium(endpoint, 0.0, reconstructed, ambientKnown, reason).toEnd;
 #endif
     support = reconstructed ? (ambientKnown ? 1.0 : 0.5) : 0.0;
 #else
     vec4 fogSample;
     float signedShaft;
-    reconstructed = reconstructAtmosphere(colortex14, colortex15, endpoint, fogSample, signedShaft, support);
+    reconstructed = reconstructAtmosphere(colortex14, colortex15, endpoint, fogSample, signedShaft, support, reason);
 
     if (reconstructed) {
         cloudOpacity = fogSample.a;
@@ -94,7 +101,7 @@ void main() {
 #if VEILED_RENDER_DEBUG == 27
     scene.rgb = transfer.radiance;
 #elif VEILED_RENDER_DEBUG == 28
-    scene.rgb = vec3(1.0 - support, support, float(!reconstructed));
+    scene.rgb = atmosphereDiagnostic(reason, support);
 #elif VEILED_RENDER_DEBUG == 10
     scene.rgb = vec3(float(!reconstructed), support, reconstructed ? cloudOpacity : 0.0);
 #elif !defined(VEILED_SURFACE_DEBUG) && !defined(VEILED_LIGHTING_DEBUG)

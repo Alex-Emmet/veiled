@@ -13,7 +13,7 @@ final class PhysicalRoutingHeader {
         roads(header);
         return PhysicalRoutingHierarchy.decode(ByteBuffer.wrap(header,
             ShardedNavigationFile.HEADER_BYTES + PagedNavigationFile.SHARDED_CONTEXT_BYTES, PhysicalRoutingHierarchy.BYTES).slice(),
-            format == PagedNavigationFile.CROSSING_HIERARCHY_FORMAT);
+            format >= PagedNavigationFile.CROSSING_HIERARCHY_FORMAT);
     }
 
     static void verify(PagedNavigationFile artifact, Runnable checkpoint) throws IOException {

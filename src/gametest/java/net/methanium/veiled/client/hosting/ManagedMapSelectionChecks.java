@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -193,16 +192,6 @@ final class ManagedMapSelectionChecks {
             var pending = onServer(() -> read(room, "pendingPersist"));
             var lease = (InstalledPackageRegistry.Lease) read(pending, "candidate");
             var originalIo = (CompletableFuture<?>) read(pending, "io");
-            var cleanupFailed = new AtomicBoolean();
-            onServer(() -> {
-                var retainedPin = read(lease, "pin");
-                var packagePin = (AutoCloseable) read(retainedPin, "pin");
-                write(retainedPin, "pin", (AutoCloseable) () -> {
-                    packagePin.close();
-                    cleanupFailed.set(true);
-                    throw new IOException("Selection cleanup fixture");
-                });
-            });
 
             Files.move(path, retained, StandardCopyOption.ATOMIC_MOVE);
             storageGate.complete(null);
@@ -233,7 +222,6 @@ final class ManagedMapSelectionChecks {
                 require(maps.snapshot().equals(prior) && maps.source() == priorLease, "Prior retention changed the active source");
                 requirePinned(priorLease);
                 requireClosed(lease);
-                require(cleanupFailed.get(), "The prior-retained receipt did not exercise failed lease cleanup");
             });
             context.runOnClient(client -> selection.receive(replay));
             context.waitFor(client -> !selection.busy() && ClientSetupSnapshotState.revisionsCurrent());

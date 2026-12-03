@@ -28,6 +28,7 @@ uniform sampler2D colortex18;
 #include "/lib/pipeline/depth.glsl"
 #include "/lib/pipeline/hand_depth.glsl"
 uniform float frameTimeCounter;
+uniform int veiledPanoramaMoonPhase;
 uniform float blindness;
 uniform float darknessFactor;
 in vec2 uv;
@@ -73,7 +74,7 @@ void main() {
 
     vec3 display = toSrgb(veiledDisplayLinear(response));
 #ifdef FILM_GRAIN
-    float tick = frameTimeCounter * 28.0;
+    float tick = veiledPanoramaMoonPhase == 0 ? frameTimeCounter * 28.0 : 0.0;
     vec2 pixel = floor(gl_FragCoord.xy);
     float noise = mix(grain(pixel, floor(tick)), grain(pixel, floor(tick) + 1.0), fract(tick));
     float amplitude = 0.013 * (1.0 - smoothstep(0.00015, 0.013, perception.a));

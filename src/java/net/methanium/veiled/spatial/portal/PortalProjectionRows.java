@@ -18,7 +18,7 @@ public final class PortalProjectionRows {
         return encode(snapshot.doors().stream().filter(door -> Address.containing(door.lowerPosition()).equals(address)).toList(), kind);
     }
 
-    public static byte[] encode(java.util.List<PortalInteractionSnapshotPayload.DoorInteractionRule> doors, Kind kind) throws IOException {
+    public static byte[] encode(java.util.List<PortalInteractionRule> doors, Kind kind) throws IOException {
         var rows = new ArrayList<Row>();
         for (var door : doors) {
             switch (kind) {

@@ -107,6 +107,10 @@ final class SceneActorGeometry {
         return (first + end) / 2;
     }
 
+    long uploadBytes() {
+        return (long) Math.max(0, count - dirtyFirst) * STRIDE * Integer.BYTES;
+    }
+
     void upload(int texture, int x, int y) {
         int length = count - dirtyFirst;
         if (length <= 0) return;

@@ -53,10 +53,11 @@ final class NightLifecycle {
             for (var opportunity : opportunities.completedValue()) {
                 session.ledger().grimoireOpportunity(session.factContext(), opportunity);
             }
-            if (openingRound == 0) {
+            for (var contribution : session.content().lifecycle().nightOpening()) {
+                if (!contribution.eligibleRound().test(openingRound)) continue;
                 session.resolution().enqueueAutomaticEvaluation(List.of(new GameEvent.NightStep(openingRound,
                         net.methanium.veiled.game.mechanics.ability.policy.ResolutionStep.INFORMATION)),
-                    ability -> ability.definition().id().equals("spy_grimoire"));
+                    contribution.abilityFilter());
             }
         });
         session.resolution().pump();

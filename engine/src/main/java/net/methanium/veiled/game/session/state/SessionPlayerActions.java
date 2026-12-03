@@ -84,7 +84,7 @@ public final class SessionPlayerActions {
     }
     public boolean shopMutationsAllowed(UUID playerId, boolean physicalAccess) {
         return physicalAccess && session.participantInputsCommitted() && session.findPlayer(playerId) != null
-            && !session.paused() && !session.finished() && !session.resolution().evaluating()
+            && !session.phasePreparationPending() && !session.paused() && !session.finished() && !session.resolution().evaluating()
             && session.resolution().status() != net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED
             && session.phase() != MatchPhase.STARTING && session.phase() != MatchPhase.GAME_END;
     }

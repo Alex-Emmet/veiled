@@ -34,6 +34,7 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 final class RuntimeDimensionCloner {
 
     private final MinecraftServer server;
+    private final java.util.concurrent.Executor serverTasks;
     private final RuntimeLevelRegistry runtimes;
     private final WorldTemplateStore templates;
     private final WorldTemplateStore matchTemplates;
@@ -56,8 +57,10 @@ final class RuntimeDimensionCloner {
     private final java.util.Map<String, java.util.function.Consumer<IoProgress>> creationProgress = new java.util.HashMap<>();
 
     RuntimeDimensionCloner(MinecraftServer server, RuntimeLevelRegistry runtimes, WorldTemplateStore templates,
-            WorldTemplateStore matchTemplates, WorldIoExecutor io, CompletableFuture<Void> recoveryReady, Path runtimeRoot) {
+            WorldTemplateStore matchTemplates, WorldIoExecutor io, CompletableFuture<Void> recoveryReady, Path runtimeRoot,
+            java.util.concurrent.Executor serverTasks) {
         this.server = server;
+        this.serverTasks = serverTasks;
         this.runtimes = runtimes;
         this.templates = templates;
         this.matchTemplates = matchTemplates;
@@ -99,8 +102,8 @@ final class RuntimeDimensionCloner {
                 if (resolved == null) return CompletableFuture.failedFuture(
                     new IllegalStateException("Missing map template revision: " + template.templateId()));
                 return beginClone(source, resolved, targetId, cancelled, progress, cleanupReceipts);
-            }, server);
-        }, server);
+            }, serverTasks);
+        }, serverTasks);
         attached.whenCompleteAsync((level, failure) -> {
             waitingClones.remove(targetId, cancelled);
             creationProgress.remove(targetId, progress);
@@ -123,7 +126,7 @@ final class RuntimeDimensionCloner {
                 quiesced.completeExceptionally(handoffFailure);
                 settled.completeExceptionally(handoffFailure);
             }
-        }, server);
+        }, serverTasks);
         return new DynamicDimensionBackend.CloneWork(result, quiesced, settled);
     }
 
@@ -212,7 +215,7 @@ final class RuntimeDimensionCloner {
                     }
                     return runtimes.attachRuntime(targetId, storage, targetKey, stem, root, stemSourceId,
                         cleanupReceipts::add, level -> retireClone(targetId, level));
-                }, server);
+                }, serverTasks);
             } catch (Throwable failure) {
                 ready = CompletableFuture.failedFuture(failure);
             }
@@ -227,7 +230,7 @@ final class RuntimeDimensionCloner {
                         throw cleanup;
                     }
                 }
-            }, server);
+            }, serverTasks);
         } catch (Throwable failure) {
             preparing.remove(targetId);
             cloneCancellations.remove(targetId, cancelled);

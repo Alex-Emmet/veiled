@@ -67,6 +67,18 @@ class ShopPayloadTest {
     }
 
     @Test
+    void notificationKeepsItsCommittedOrderIdentity() {
+        var payload = new ShopNotificationPayload(UUID.randomUUID(), UUID.randomUUID(), "veiled:camera", "delivered", 350);
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        try {
+            ShopNotificationPayload.CODEC.encode(buffer, payload);
+            assertEquals(payload, ShopNotificationPayload.CODEC.decode(buffer));
+            assertEquals(0, buffer.readableBytes());
+            assertEquals("shop_notification_v2", payload.type().id().getPath());
+        } finally { buffer.release(); }
+    }
+
+    @Test
     void malformedShopStatusIsRejected() {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {

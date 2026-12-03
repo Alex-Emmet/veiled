@@ -10,32 +10,38 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
-import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
 final class RuntimeStorageRelease {
+    private static final String VERSION = "runtime-release-v1\n";
+    private static final String STORAGE_CLOSED = VERSION + "storage-closed\n";
+    private static final String QUARANTINED = VERSION + "quarantined\n";
     private static final Map<Path, Set<CompletableFuture<Void>>> WORKERS = new HashMap<>();
+    private static final Map<Path, Exception> FAILED_CLOSES = new HashMap<>();
+
+    record Quarantine(Path directory, Path receipt) {}
 
     private final Path source;
-    private final Path target;
-    private final Path receipt;
+    private final Quarantine quarantine;
     private final WorldIoExecutor.ThrowingRunnable closeStorage;
+    private Exception closeFailure;
     private boolean storageClosed;
-    private boolean quarantined;
 
     RuntimeStorageRelease(Path source, Path trashRoot, WorldIoExecutor.ThrowingRunnable closeStorage) {
-        this(source, trashRoot, UUID.randomUUID(), closeStorage);
+        this.source = source;
+        this.quarantine = quarantine(source, trashRoot, UUID.randomUUID());
+        this.closeStorage = closeStorage;
     }
 
-    private RuntimeStorageRelease(Path source, Path trashRoot, UUID operation, WorldIoExecutor.ThrowingRunnable closeStorage) {
-        this.source = source;
-        this.target = trashRoot.resolve(source.getFileName() + "-" + operation);
-        this.receipt = trashRoot.resolve("release-" + operation + ".receipt");
-        this.closeStorage = closeStorage;
+    private static Quarantine quarantine(Path source, Path trashRoot, UUID operation) {
+        return new Quarantine(trashRoot.resolve(source.getFileName() + "-" + operation),
+            trashRoot.resolve("release-" + operation + ".receipt"));
     }
 
     static void recover(Path runtimeRoot, Path trashRoot) throws Exception {
@@ -53,73 +59,97 @@ final class RuntimeStorageRelease {
                 try (var input = Files.newInputStream(receipt, LinkOption.NOFOLLOW_LINKS)) {
                     value = new String(input.readNBytes(512), StandardCharsets.UTF_8);
                 }
-                String prefix = "runtime-release-v1\nstorage-closed\n";
+                boolean alreadyQuarantined = value.startsWith(QUARANTINED);
+                String prefix = alreadyQuarantined ? QUARANTINED : STORAGE_CLOSED;
                 if (!value.startsWith(prefix)) throw new IOException("Invalid runtime release receipt: " + receipt);
                 String id = value.substring(prefix.length());
                 if (!id.matches("[a-z0-9_.:-]{1,255}") || id.equals(".") || id.equals(".."))
                     throw new IOException("Invalid runtime identity in release receipt: " + receipt);
-                var release = new RuntimeStorageRelease(runtimeRoot.resolve(id), trashRoot, operation, () -> {});
-                if (!release.receipt.equals(receipt)) throw new IOException("Noncanonical runtime release receipt: " + receipt);
-                release.storageClosed = true;
-                release.clean();
+                var source = runtimeRoot.resolve(id);
+                var quarantine = quarantine(source, trashRoot, operation);
+                if (!quarantine.receipt().equals(receipt)) throw new IOException("Noncanonical runtime release receipt: " + receipt);
+                if (!alreadyQuarantined) {
+                    validateReleasePaths(source, quarantine);
+                    DurableFiles.quarantine(source, quarantine.directory());
+                }
+                RuntimeTrashDisposal.delete(quarantine, FileTreeOps::deleteTree);
             }
         }
     }
 
     static synchronized CompletableFuture<Void> workersForRoot(Path runtimeRoot) {
-        var workers = WORKERS.get(runtimeRoot.toAbsolutePath().normalize());
-        return workers == null ? CompletableFuture.completedFuture(null)
-            : CompletableFuture.allOf(workers.toArray(CompletableFuture[]::new));
+        Path root = runtimeRoot.toAbsolutePath().normalize();
+        var workers = WORKERS.get(root);
+        if (workers == null) return requireClosed(root);
+        return CompletableFuture.allOf(workers.toArray(CompletableFuture[]::new)).thenCompose(ignored -> requireClosed(root));
     }
 
-    WorldIoExecutor.Submission<Void> submit(WorldIoExecutor io) {
+    private static synchronized CompletableFuture<Void> requireClosed(Path root) {
+        var failure = FAILED_CLOSES.get(root);
+        return failure == null ? CompletableFuture.completedFuture(null) : CompletableFuture.failedFuture(failure);
+    }
+
+    WorldIoExecutor.Submission<Quarantine> submit(WorldIoExecutor io) {
         synchronized (RuntimeStorageRelease.class) {
-            var work = io.submitTimed(PerformanceStage.DEFERRED_CLEANUP, this::clean);
-            if (!work.admitted()) return work;
-            var root = source.getParent().toAbsolutePath().normalize();
-            var workers = WORKERS.computeIfAbsent(root, ignored -> new HashSet<>());
-            var finished = work.workerFinished();
-            workers.add(finished);
-            finished.whenComplete((ignored, failure) -> {
-                synchronized (RuntimeStorageRelease.class) {
-                    workers.remove(finished);
-                    if (workers.isEmpty()) WORKERS.remove(root);
-                }
-            });
-            return work;
+            if (closeFailure != null) {
+                return new WorldIoExecutor.Submission<>(false, CompletableFuture.failedFuture(closeFailure),
+                    CompletableFuture.completedFuture(null));
+            }
+            return submitTracked(source.getParent(), io, PerformanceStage.DEFERRED_CLEANUP, this::closeAndQuarantine);
         }
     }
 
-    private Void clean() throws Exception {
+    static synchronized <T> WorldIoExecutor.Submission<T> submitTracked(Path runtimeRoot, WorldIoExecutor io,
+            PerformanceStage stage, Callable<T> operation) {
+        var work = io.submitTimed(stage, operation);
+        if (!work.admitted()) return work;
+        var root = runtimeRoot.toAbsolutePath().normalize();
+        var workers = WORKERS.computeIfAbsent(root, ignored -> new HashSet<>());
+        var finished = work.workerFinished();
+        workers.add(finished);
+        finished.whenComplete((ignored, failure) -> {
+            synchronized (RuntimeStorageRelease.class) {
+                workers.remove(finished);
+                if (workers.isEmpty()) WORKERS.remove(root);
+            }
+        });
+        return work;
+    }
+
+    private Quarantine closeAndQuarantine() throws Exception {
         if (!storageClosed) {
             try (var ignored = PerformanceTimer.start(PerformanceStage.STORAGE_CLOSE)) {
                 closeStorage.run();
+            } catch (Exception failure) {
+                synchronized (RuntimeStorageRelease.class) {
+                    closeFailure = failure;
+                    FAILED_CLOSES.putIfAbsent(source.getParent().toAbsolutePath().normalize(), failure);
+                }
+                throw failure;
             }
             storageClosed = true;
         }
-        if (Files.isSymbolicLink(source.getParent()) || Files.isSymbolicLink(source)
-                || Files.isSymbolicLink(target.getParent()) || Files.isSymbolicLink(target) || Files.isSymbolicLink(receipt)) {
-            throw new IOException("Symbolic link in runtime cleanup paths: " + source + " or " + target);
-        }
-        if (Files.notExists(receipt, LinkOption.NOFOLLOW_LINKS)) writeReceipt();
-        if (!quarantined) {
-            DurableFiles.quarantine(source, target);
-            quarantined = true;
-        }
-        try (var ignored = PerformanceTimer.start(PerformanceStage.RUNTIME_COPY_DELETION)) {
-            FileTreeOps.deleteTree(target);
-        }
-        if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Quarantine still exists: " + target);
-        Files.deleteIfExists(receipt);
-        DurableFiles.forceDirectory(receipt.getParent());
-        return null;
+        validateReleasePaths(source, quarantine);
+        if (Files.notExists(quarantine.receipt(), LinkOption.NOFOLLOW_LINKS)) writeReceipt(STORAGE_CLOSED);
+        DurableFiles.quarantine(source, quarantine.directory());
+        writeReceipt(QUARANTINED);
+        return quarantine;
     }
 
-    private void writeReceipt() throws IOException {
+    private static void validateReleasePaths(Path source, Quarantine quarantine) throws IOException {
+        var target = quarantine.directory();
+        if (Files.isSymbolicLink(source.getParent()) || Files.isSymbolicLink(source)
+                || Files.isSymbolicLink(target.getParent()) || Files.isSymbolicLink(target) || Files.isSymbolicLink(quarantine.receipt())) {
+            throw new IOException("Symbolic link in runtime cleanup paths: " + source + " or " + target);
+        }
+    }
+
+    private void writeReceipt(String phase) throws IOException {
+        var receipt = quarantine.receipt();
         DurableFiles.createDirectories(receipt.getParent());
         var temporary = Files.createTempFile(receipt.getParent(), "release-", ".tmp");
         try {
-            Files.writeString(temporary, "runtime-release-v1\nstorage-closed\n" + source.getFileName());
+            Files.writeString(temporary, phase + source.getFileName(), StandardCharsets.UTF_8);
             DurableFiles.replace(temporary, receipt);
         } finally {
             Files.deleteIfExists(temporary);

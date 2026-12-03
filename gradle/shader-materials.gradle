@@ -7,8 +7,9 @@ ext.generateVeiledMaterials = { File source, File shaders ->
         supported: true, celestialThinSheet: false, blocks: ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air']]
     def shapes = ['unknown', 'air', 'opaqueCube', 'boundaryPlane', 'crossPlane', 'transmittingVolume',
         'slabApproximation', 'stairApproximation', 'invisibleLight', 'waterloggedLight', 'unsupported',
-        'standingLanternApproximation', 'hangingLanternApproximation', 'floorTorch']
+        'standingLanternApproximation', 'hangingLanternApproximation', 'floorTorch', 'wallTorch']
     def lanternFamilies = ['standingLanternApproximation', 'hangingLanternApproximation']
+    def authoredFamilies = lanternFamilies + ['wallTorch']
     def transmission = [[1.0, 1.0, 1.0], [0.85, 0.85, 0.85], [0.52, 0.73, 0.89], [0.85, 0.35, 0.28]]
     def palettes = [[0.73, 0.86, 1.02], [1.0, 0.63, 0.32], [0.48, 0.80, 1.0], [1.0, 0.54, 0.85]]
     def unknown = air + [shape: 'unknown', transmission: [0.0, 0.0, 0.0], emissionColor: palettes[0],
@@ -16,6 +17,7 @@ ext.generateVeiledMaterials = { File source, File shaders ->
     def visibilityKinds = ['unknown', 'voxel', 'baked', 'cutout', 'volume', 'bounded']
     def transportKinds = ['unknown', 'exact', 'bounded']
     def emitterKinds = ['unknown', 'quadrature']
+    def emitterGeometries = ['legacy', 'bakedBounds']
     def fields = [Faces: [0, 6], DescriptorIndex: [6, 10], EmissionLevel: [16, 4], DynamicFlags: [20, 8],
         Priority: [28, 4]]
     def pack = { Map values ->
@@ -65,7 +67,7 @@ ext.generateVeiledMaterials = { File source, File shaders ->
                 throw new GradleException("Invalid shader material row in ${name}: ${line}")
             }
             boolean floorTorch = columns.length == 10 && columns[9] == 'floorTorch'
-            String family = columns.length == 10 && (columns[9] in lanternFamilies) ? columns[9] : 'unsupported'
+            String family = columns.length == 10 && (columns[9] in authoredFamilies) ? columns[9] : 'unsupported'
             List<Double> diffuse = null
             if (columns.length == 10 && !floorTorch && family == 'unsupported') {
                 def channels = columns[9].split(',', -1)
@@ -176,7 +178,7 @@ ext.generateVeiledMaterials = { File source, File shaders ->
         String shape = descriptor.shape
         descriptor.visibilityKind = switch (shape) {
             case 'air', 'opaqueCube', 'invisibleLight' -> 'voxel'
-            case 'boundaryPlane', 'floorTorch' -> 'baked'
+            case 'boundaryPlane', 'floorTorch', 'wallTorch' -> 'baked'
             case 'crossPlane' -> 'cutout'
             case 'transmittingVolume' -> 'volume'
             case 'standingLanternApproximation', 'hangingLanternApproximation' -> 'bounded'
@@ -189,15 +191,20 @@ ext.generateVeiledMaterials = { File source, File shaders ->
             default -> 'unknown'
         }
         descriptor.reflectanceKnown = shape in ['air', 'opaqueCube', 'boundaryPlane', 'transmittingVolume', 'invisibleLight']
-        descriptor.emitterKind = descriptor.supported || shape == 'floorTorch' ? 'quadrature' : 'unknown'
+        descriptor.emitterKind = descriptor.supported || shape in ['floorTorch', 'wallTorch'] ? 'quadrature' : 'unknown'
+        descriptor.emitterGeometry = shape == 'wallTorch' ? 'bakedBounds' : 'legacy'
         ['transmission', 'reflectance', 'emissionColor'].each { field ->
             if (descriptor[field].any { !Double.isFinite(it as double) || it < 0 || (field != 'emissionColor' && it > 1) }) {
                 throw new GradleException("Invalid optical descriptor ${index} ${field}: ${descriptor[field]}")
             }
         }
-        if (!(descriptor.shape in shapes)) throw new GradleException("Unknown optical shape for descriptor ${index}")
+        if (!(shape in shapes) || !(descriptor.visibilityKind in visibilityKinds)
+                || !(descriptor.transportKind in transportKinds) || !(descriptor.emitterKind in emitterKinds)
+                || !(descriptor.emitterGeometry in emitterGeometries)) {
+            throw new GradleException("Invalid capabilities for optical descriptor ${index}")
+        }
     }
-    int schemaVersion = 3
+    int schemaVersion = 4
     double emitterRange = 6.0
     double emitterMaximum = Math.ceil(palettes.flatten().max().doubleValue() * 3.6 * 1000.0) / 1000.0 + 0.001
     def manifest = [schemaVersion: schemaVersion, surfaceFingerprint: surfaces.fingerprint, fields: fields,
@@ -230,9 +237,11 @@ ${branches}
     String shapeConstants = shapes.withIndex().collect { shape, index ->
         "const uint OPTICAL_${shape.replaceAll(/([a-z])([A-Z])/, '$1_$2').toUpperCase(Locale.ROOT)} = ${index}u;"
     }.join('\n')
-    String capabilityConstants = [VISIBILITY: visibilityKinds, TRANSPORT: transportKinds, EMITTER: emitterKinds]
+    String capabilityConstants = [VISIBILITY: visibilityKinds, TRANSPORT: transportKinds, EMITTER: emitterKinds,
+        EMITTER_GEOMETRY: emitterGeometries]
         .collectMany { kind, values -> values.withIndex().collect { value, index ->
-            "const uint OPTICAL_${kind}_${value.toUpperCase(Locale.ROOT)} = ${index}u;"
+            String constant = value.replaceAll(/([a-z])([A-Z])/, '$1_$2').toUpperCase(Locale.ROOT)
+            "const uint OPTICAL_${kind}_${constant} = ${index}u;"
         } }.join('\n')
     int emissionShift = fields.EmissionLevel[0]
     int priorityShift = fields.Priority[0]
@@ -267,6 +276,7 @@ ${descriptorAccessor('VisibilityKind', 'uint') { visibilityKinds.indexOf(it.visi
 ${descriptorAccessor('TransportKind', 'uint') { transportKinds.indexOf(it.transportKind) + 'u' }}
 ${descriptorAccessor('ReflectanceKnown', 'bool') { it.reflectanceKnown }}
 ${descriptorAccessor('EmitterKind', 'uint') { emitterKinds.indexOf(it.emitterKind) + 'u' }}
+${descriptorAccessor('EmitterGeometry', 'uint') { emitterGeometries.indexOf(it.emitterGeometry) + 'u' }}
 ${descriptorAccessor('FullCube', 'bool') { it.fullCube }}
 ${descriptorAccessor('Glow', 'uint') { it.glow + 'u' }}
 ${descriptorAccessor('Reflectance', 'vec3') { vector(it.reflectance) }}

@@ -51,7 +51,6 @@ public final class PortalProjectionWire {
 
     public static PortalProjectionHeader readHeader(RegistryFriendlyByteBuf in) {
         int format = in.readVarInt();
-        if (format != 1) throw new IllegalArgumentException("Unsupported portal page format");
         var key = readKey(in);
         var dimension = in.readIdentifier();
         var coverage = new Bounds(readAddress(in), readAddress(in));

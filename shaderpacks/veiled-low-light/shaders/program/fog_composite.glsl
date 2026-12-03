@@ -40,11 +40,12 @@ void main() {
     vec4 fog;
     float signedShaft;
     float support;
+    uint reason;
 
     bool reconstructed = reconstructAtmosphere(
         colortex14, colortex15,
         endpoint,
-        fog, signedShaft, support
+        fog, signedShaft, support, reason
     );
 
     float transmittance;
@@ -64,7 +65,7 @@ void main() {
     scene.rgb = fog.rgb;
     return;
 #elif VEILED_RENDER_DEBUG == 28
-    scene.rgb = vec3(1.0 - support, support, float(!reconstructed));
+    scene.rgb = atmosphereDiagnostic(reason, support);
     return;
 #elif VEILED_RENDER_DEBUG == 10
     scene.rgb = max(scene.rgb, reconstructed ? vec3(0.0) : vec3(0.0, 1.0, 0.0));

@@ -2,7 +2,9 @@ package net.methanium.veiled.spatial;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -10,6 +12,7 @@ import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.TestServerProperties;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.navigation.ClientNavigationService;
@@ -27,7 +30,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
@@ -89,18 +91,26 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
     record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence, Runnable detach) {}
 
     @Override public void runTest(ClientGameTestContext test) {
-        if (System.getenv("VEILED_BENCHMARK_PHYSICAL_NAVIGATION") != null) {
+        boolean benchmark = System.getenv("VEILED_BENCHMARK_PHYSICAL_NAVIGATION") != null;
+        var budget = FabricLoader.getInstance().getConfigDir().resolve("veiled/navigation-cache.json");
+        try {
+            Files.createDirectories(budget.getParent());
+            Files.writeString(budget, benchmark ? "0" : "67108864", StandardOpenOption.CREATE_NEW);
             try {
-                for (int sample = 1; sample <= 3; sample++) RoughPhysicalNavigationBenchmark.run(test, sample);
-            } catch (IOException failure) {
-                throw new UncheckedIOException(failure);
+                if (benchmark) {
+                    PhysicalNavigationBenchmark.run(test);
+                } else {
+                    verifyGuidance(test, false, true, false);
+                    verifyGuidance(test, true, false, false);
+                    verifyGuidance(test, true, true, false);
+                    verifyGuidance(test, true, true, true);
+                }
+            } finally {
+                Files.delete(budget);
             }
-            return;
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
         }
-        verifyGuidance(test, false, true, false);
-        verifyGuidance(test, true, false, false);
-        verifyGuidance(test, true, true, false);
-        verifyGuidance(test, true, true, true);
     }
 
     static UUID readyPlayer(ClientGameTestContext test) {
@@ -170,6 +180,8 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                     });
 
                     if (!authored) {
+                        long cacheHits = PerformanceRegistry.shared.snapshot().counters().get(PerformanceCounter.NAVIGATION_OBSTACLE_CACHE_HITS);
+                        test.waitFor(client -> PerformanceRegistry.shared.snapshot().counters().get(PerformanceCounter.NAVIGATION_OBSTACLE_CACHE_HITS) > cacheHits);
                         var offset = fixture.start().add(0, 0, .9);
                         var before = PerformanceRegistry.shared.snapshot();
                         world.runOnServer(server -> {
@@ -475,7 +487,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         var spatial = new SpatialMetadata(List.of(new NamedLocation("paged-goal", "veiled.tutorial.status.active", goal)), List.of());
         var definition = definition(fixture, paths);
         var metadata = transfer.metadata();
-        var release = new LobbyRelease(MAP, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
+        var release = new LobbyRelease(MAP, LobbyRelease.LEGACY_FORMAT, metadata.movementProfile(), definition,
             List.of(new LobbyRelease.Artifact("navigation.bin", metadata.encodedBytes(), metadata.contentHash())));
         int x = (int) spawn.x(), y = (int) spawn.y(), z = (int) spawn.z();
         var grid = new AcousticGrid(x - 1, x + 4, y, y + 2, z - 1, z + 1);
@@ -505,9 +517,10 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
     static MapDefinition definition(Fixture fixture, PathNetworkDefinition paths) {
         var spawn = region(fixture.start());
         var spatial = new SpatialMetadata(List.of(new NamedLocation("paged-goal", "veiled.tutorial.status.active", region(fixture.goal()))), List.of());
+        double length = fixture.start().distanceTo(fixture.goal());
         return new MapDefinition(MapDefinition.CURRENT_SCHEMA, MAP, "Paged navigation", MAP,
-            fixture.start().distanceTo(fixture.goal()) > 10
-                ? new CircularPlayArea((fixture.start().x + fixture.goal().x) / 2, fixture.start().z, 32)
+            length > 10
+                ? new CircularPlayArea((fixture.start().x + fixture.goal().x) / 2, fixture.start().z, Math.max(32, length / 2 + 6))
                 : new CircularPlayArea(fixture.start().x, fixture.start().z, 6),
             new VerticalPlayBounds((int) fixture.start().y - 1, (int) fixture.start().y + 3),
             spawn, List.of(), List.of(), GameConfigs.standard(), REVISION, null, null, REVISION, MapKind.LOBBY, spatial, null, paths);

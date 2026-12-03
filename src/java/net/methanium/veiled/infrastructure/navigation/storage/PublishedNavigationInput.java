@@ -2,7 +2,6 @@ package net.methanium.veiled.infrastructure.navigation.storage;
 
 import java.io.IOException;
 import java.util.function.Function;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
@@ -23,7 +22,7 @@ public record PublishedNavigationInput(PinnedNavigationIdentity identity, Source
     public static PublishedNavigationInput capture(MapDefinition definition, Revision revision, Receipt receipt,
             Function<Revision, View> pin, Runnable checkpoint) throws IOException {
         int format = receipt.compatibility().formatVersion();
-        var movement = NavigationGraph.STANDARD_PLAYER;
+        var movement = PagedNavigationFile.movement(format).id();
         var legacy = NavigationValidationReceipt.publicationCompatibility(format, movement, NavigationValidationInput.from(definition));
         if (!PagedNavigationFile.stableDestinations(format) && receipt.compatibility().equals(legacy)) return null;
 

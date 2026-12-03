@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.game.mechanics.choice.CascadeId;
 
@@ -37,7 +38,7 @@ public final class RuleResolutionCoordinator {
             ExactWork<net.methanium.veiled.game.mechanics.action.resolution.EffectApplicationResult> work,
             Runnable committed) {}
     private Application application;
-    private record PendingEvaluation(ExactWork<List<AbilityResolution>> work, Runnable committed) {}
+    private record PendingEvaluation(ExactWork<?> work, Runnable completed) {}
     private final Deque<PendingEvaluation> pendingEvaluations = new ArrayDeque<>();
     private final Deque<Runnable> terminalCleanup = new ArrayDeque<>();
     private Long cleanupTick;
@@ -64,12 +65,24 @@ public final class RuleResolutionCoordinator {
 
     public void requestSettlement() { if (!abandoned && status != ResolutionStatus.FAILED) unsettled(); }
     public void enqueueChoiceEvaluation(ExactWork<List<AbilityResolution>> work, Runnable committed) {
+        enqueueWork(work, results -> beginApplication(results, DeathCause.ABILITY, committed));
+    }
+
+    public <T> void enqueueWork(ExactWork<T> work, Consumer<T> completed) {
+        enqueueWork(work, completed, true);
+    }
+
+    public void enqueueBoundaryWork(ExactWork<Void> work) {
+        enqueueWork(work, ignored -> {}, false);
+    }
+
+    private <T> void enqueueWork(ExactWork<T> work, Consumer<T> completed, boolean notify) {
         if (abandoned || status == ResolutionStatus.FAILED) {
             work.cancel();
             return;
         }
-        pendingEvaluations.addLast(new PendingEvaluation(work, committed));
-        unsettled();
+        pendingEvaluations.addLast(new PendingEvaluation(work, () -> completed.accept(work.completedValue())));
+        unsettled(notify);
         session.choices().synchronizeInputDeadlines(session.currentTick());
     }
 
@@ -198,6 +211,7 @@ public final class RuleResolutionCoordinator {
     private boolean driving;
     private boolean notifying;
     private boolean settled = true;
+    private boolean notifyOnSettlement;
     private CascadeId cascade = new CascadeId(UUID.randomUUID());
 
     public CascadeId cascade() { return cascade; }
@@ -254,8 +268,11 @@ public final class RuleResolutionCoordinator {
         eventBatches.addLast(List.copyOf(events));
     }
 
-    private void unsettled() {
+    private void unsettled() { unsettled(true); }
+
+    private void unsettled(boolean notify) {
         if (settled) {
+            notifyOnSettlement = false;
             cascade = new CascadeId(UUID.randomUUID());
             if (!driving) {
                 cascadeCandidates = 0;
@@ -264,6 +281,7 @@ public final class RuleResolutionCoordinator {
             }
             settled = false;
         }
+        notifyOnSettlement |= notify;
         status = ResolutionStatus.RUNNING;
     }
 
@@ -374,7 +392,7 @@ public final class RuleResolutionCoordinator {
                         return;
                     }
                     pendingEvaluations.removeFirst();
-                    beginApplication(pending.work().completedValue(), DeathCause.ABILITY, pending.committed());
+                    pending.completed().run();
                     continue;
                 }
                 if (cursor == null && !eventBatches.isEmpty()) {
@@ -459,11 +477,13 @@ public final class RuleResolutionCoordinator {
         }
         if (stable() && !settled) {
             settled = true;
-            notifying = true;
-            try {
-                session.onResolutionStable();
-            } finally {
-                notifying = false;
+            if (notifyOnSettlement) {
+                notifying = true;
+                try {
+                    session.onResolutionStable();
+                } finally {
+                    notifying = false;
+                }
             }
         }
     }

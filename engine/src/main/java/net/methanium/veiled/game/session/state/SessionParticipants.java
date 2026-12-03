@@ -69,16 +69,24 @@ final class SessionParticipants {
 
     void activate() {
         prepareActivation();
-        if (session.phase() == MatchPhase.GAME_END) commitTerminalActivation(session.host().currentTick());
-        else commitActivation(session.host().currentTick());
+        commitActivation(session.host().currentTick());
     }
 
     void prepareActivation() {
         if (state != StartupState.PREPARED) throw new IllegalStateException("Session is not prepared");
         requireJournalReady();
         if (initialized.size() != session.players().size()) throw new IllegalStateException("Participants are not initialized");
-        lifecycle.initializeActivationClock(session.host().currentTick());
         state = StartupState.ACTIVATING;
+    }
+
+    void requireActivationCommit() {
+        session.host().requireOwnerThread();
+        if (state != StartupState.ACTIVATING) throw new IllegalStateException("Session is not activating");
+    }
+
+    void commitActivation(long tick) {
+        requireActivationCommit();
+        lifecycle.sampleMatchClock(tick);
         shutdown.presentationStarted = true;
         session.presentation().beginMatch();
         session.audit("match_seed", Long.toString(session.seed()));
@@ -89,33 +97,12 @@ final class SessionParticipants {
         for (GamePlayer player : session.players()) {
             session.presentation().notice(player.id(), new net.methanium.veiled.game.session.contract.MatchNotice(net.methanium.veiled.game.session.contract.MatchNotice.Kind.ROLE_ASSIGNMENT, player.role().apparentDefinition().nameTranslationKey(), "splash.veiled.role.subtitle", "", "role_assignment"));
         }
+        state = session.phase() == MatchPhase.GAME_END ? StartupState.TERMINAL : StartupState.ACTIVE;
     }
 
     private void requireJournalReady() {
         if (!session.journal().ready().isDone()) throw new IllegalStateException("Journal is opening");
         session.journal().ready().join();
-    }
-
-    private void requireActivating() {
-        if (state != StartupState.ACTIVATING) throw new IllegalStateException("Session is not activating");
-    }
-
-    void requireActivationCommit(long tick) {
-        session.host().requireOwnerThread();
-        requireActivating();
-        lifecycle.validateActivationSample(tick);
-    }
-
-    void commitActivation(long tick) {
-        requireActivating();
-        lifecycle.releaseActivationClock(tick);
-        state = StartupState.ACTIVE;
-    }
-
-    void commitTerminalActivation(long tick) {
-        requireActivating();
-        lifecycle.releaseActivationClock(tick);
-        state = StartupState.TERMINAL;
     }
 
     boolean awaitingActivation() { return state == StartupState.PREPARED || state == StartupState.ACTIVATING; }

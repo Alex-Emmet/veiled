@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
@@ -77,6 +78,10 @@ public final class SpatialNavigationDelivery {
     private final NavigationTransferData data;
     private final SpatialTransfers<Delivery> deliveries;
     private final HashMap<NavigationAccessSnapshot, AccessProjection> projections = new HashMap<>();
+    private final AtomicInteger pageReads = new AtomicInteger();
+    private final AtomicInteger preloadReads = new AtomicInteger();
+    private int pageTurn;
+    private int preloadTurn;
     private long accessRevision;
     private AccessProjection lastProjection;
     public SpatialNavigationDelivery(MinecraftServer server, PlayerSpatialContexts contexts, SpatialContextView context, NavigationTransferData data) {
@@ -89,9 +94,15 @@ public final class SpatialNavigationDelivery {
         var scheduler = ServerRuntime.get(server).assetSendScheduler();
         if (data.paged()) {
             projections.values().forEach(this::prepareAccess);
-            for (var delivery : deliveries.active()) offerAccess(delivery, scheduler);
-            tickPages(false);
-            tickPages(true);
+            var active = List.copyOf(deliveries.active());
+            for (var delivery : active) {
+                offerAccess(delivery, scheduler);
+                if (delivery.pages == null) continue;
+                if (!deliveries.canPublish(delivery)) delivery.retired();
+                else delivery.pages.tick(() -> deliveries.canPublish(delivery));
+            }
+            admitPageReads(active, false);
+            admitPageReads(active, true);
             return;
         }
         if (!data.wholeAvailable()) return;
@@ -138,19 +149,30 @@ public final class SpatialNavigationDelivery {
         }
     }
 
-    private void tickPages(boolean preload) {
-        int slots = pagePrefetchSlots(preload);
-        for (var delivery : deliveries.active()) {
-            if (delivery.pages == null) continue;
-            if (!deliveries.canPublish(delivery)) delivery.retired();
-            else slots -= delivery.pages.tick(slots, preload, () -> deliveries.canPublish(delivery));
-        }
-    }
-
-    private int pagePrefetchSlots(boolean preload) {
+    private void admitPageReads(List<Delivery> deliveriesInOrder, boolean preload) {
+        int peers = deliveriesInOrder.size();
+        if (peers == 0) return;
+        var activeReads = preload ? preloadReads : pageReads;
         int limit = preload ? MAX_PREFETCHED_PRELOAD_PAGES : MAX_PREFETCHED_PAGES;
-        return limit - deliveries.active().stream().mapToInt(delivery ->
-            delivery.pages == null ? 0 : delivery.pages.active(preload)).sum();
+        int next = (preload ? preloadTurn : pageTurn) % peers;
+        int idle = 0;
+        while (idle < peers && activeReads.get() < limit) {
+            var delivery = deliveriesInOrder.get(next);
+            next = (next + 1) % peers;
+            if (delivery.pages == null || !deliveries.canPublish(delivery)) {
+                idle++;
+                continue;
+            }
+            var outcome = delivery.pages.admit(preload);
+            if (outcome == NavigationPageDelivery.Admission.BUSY) break;
+            if (outcome == NavigationPageDelivery.Admission.EMPTY) idle++;
+            else {
+                activeReads.incrementAndGet();
+                idle = 0;
+            }
+        }
+        if (preload) preloadTurn = next;
+        else pageTurn = next;
     }
 
     private void publish(Delivery delivery, NavigationAccessSnapshot access) {
@@ -263,8 +285,10 @@ public final class SpatialNavigationDelivery {
         var recipient = deliveries.requestRecipient(player, id, sequence);
         if (recipient == null) return;
         if (recipient.pages == null) recipient.pages = new NavigationPageDelivery(
-            ServerRuntime.get(server).assetSendScheduler(), data, context, recipient);
-        recipient.pages.request(address, () -> pagePrefetchSlots(address.preloadPage() >= 0));
+            ServerRuntime.get(server).assetSendScheduler(), data, context, recipient,
+            preload -> (preload ? preloadReads : pageReads).decrementAndGet());
+        recipient.pages.request(address);
+        if (deliveries.active().size() == 1) admitPageReads(List.of(recipient), address.preloadPage() >= 0);
     }
     public void forget(UUID player) { deliveries.forget(player); }
     public void forget(ServerPlayer player) { deliveries.forget(player); }

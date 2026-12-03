@@ -66,7 +66,6 @@ public final class GameplayNetworking {
         PayloadTypeRegistry.clientboundPlay().register(PortalProjectionPayload.Header.TYPE, PortalProjectionPayload.Header.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PortalProjectionPayload.Page.TYPE, PortalProjectionPayload.Page.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(PortalProjectionPayload.Request.TYPE, PortalProjectionPayload.Request.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(PortalProjectionPayload.Installed.TYPE, PortalProjectionPayload.Installed.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GameplayRequestProtocol.Control.TYPE, GameplayRequestProtocol.Control.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(GameplayRequestProtocol.Scope.TYPE, GameplayRequestProtocol.Scope.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(GameplayRequestProtocol.Window.TYPE, GameplayRequestProtocol.Window.CODEC);
@@ -90,6 +89,7 @@ public final class GameplayNetworking {
             net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(NavigationReadFailurePayload.TYPE, NavigationReadFailurePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload.TYPE,
@@ -181,7 +181,7 @@ public final class GameplayNetworking {
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE, (payload, context) -> {
             var manager = ServerRuntime.get(context.server());
             if (manager.participantNetwork().admit(context.server(), context.player(), READY))
-                manager.startup().clientReady(context.player().getUUID(), payload.matchId(), payload.token());
+                manager.startup().clientReady(context.player(), payload);
         });
         ServerPlayNetworking.registerGlobalReceiver(ToggleHandPayload.TYPE, (payload, context) ->
             mutate(context, BROADCAST, "toggle_hand", payload.header(), ToggleHandPayload.CODEC, payload, manager ->

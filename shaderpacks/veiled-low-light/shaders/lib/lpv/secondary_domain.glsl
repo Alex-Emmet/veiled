@@ -40,11 +40,14 @@ uint secondaryDomainStamp() {
     return bounds.x | (bounds.y << 8u) | (bounds.z << 16u) | (bounds.w << 24u);
 }
 
-bool secondaryCellInSolveDomain(ivec3 cell) {
+bool secondaryCellInSolveDomain(ivec3 cell, ivec4 bounds) {
     int guard = int(directGuard);
     if (any(lessThan(cell, ivec3(guard))) || any(greaterThanEqual(cell, lpvSize - guard))) return false;
-    ivec4 bounds = secondaryDomainBounds();
     return all(greaterThanEqual(cell.xz, bounds.xy)) && all(lessThanEqual(cell.xz, bounds.zw));
+}
+
+bool secondaryCellInSolveDomain(ivec3 cell) {
+    return secondaryCellInSolveDomain(cell, secondaryDomainBounds());
 }
 
 bool secondaryUsesIntervals() {

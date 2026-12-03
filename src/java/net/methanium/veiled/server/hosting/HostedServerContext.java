@@ -14,7 +14,7 @@ import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 
 public record HostedServerContext(SessionKey session, UUID owner, VeiledStoragePaths storage, SharingMode sharingMode,
         AdmissionPolicy admissionPolicy, AdmissionLimits admissionLimits, InstalledPackageRegistry.Lease source,java.util.Set<UUID> approvedPlayers,
-        net.methanium.veiled.hosting.HostLaunchRequest launch, UUID expectedCommit, java.io.Closeable profileLease,
+        net.methanium.veiled.hosting.HostLaunchRequest launch, UUID expectedCommit, RoomProfileRepository.ProfileLease profileLease,
         java.util.concurrent.atomic.AtomicReference<HostedMapAdvertisement> advertisement) {
     public HostedServerContext {
         Objects.requireNonNull(session);

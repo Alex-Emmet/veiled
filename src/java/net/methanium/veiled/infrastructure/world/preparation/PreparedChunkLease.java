@@ -22,6 +22,7 @@ public final class PreparedChunkLease {
     private Long retry;
     private boolean fullRelease;
     private long releasedChunks;
+    RuntimeException retirementFailure;
 
     PreparedChunkLease(ServerLevel level, Set<Long> chunks, int radius, LongConsumer releaseTicket,
             Consumer<PreparedChunkLease> retire) {
@@ -80,10 +81,11 @@ public final class PreparedChunkLease {
                 && (budget == null || budget.tryAction())) {
             var entry = partial.firstEntry();
             examined++;
-            try {
-                releaseChunk(entry.getKey());
-            } catch (RuntimeException failure) {
-                return examined;
+            long chunk = entry.getKey();
+            if (chunks.contains(chunk)) {
+                if (!retireTicket(chunk)) return examined;
+                chunks.remove(chunk);
+                releasedChunks = Math.incrementExact(releasedChunks);
             }
             partial.pollFirstEntry();
             entry.getValue().run();
@@ -99,11 +101,11 @@ public final class PreparedChunkLease {
             }
             examined++;
             if (!retained.contains(retry)) {
-                try { releaseTicket.accept(retry); }
-                catch (RuntimeException failure) { return examined; }
+                if (!retireTicket(retry)) return examined;
                 cursor.remove();
                 releasedChunks = Math.incrementExact(releasedChunks);
                 var acknowledged = partial.remove(retry);
+                retry = null;
                 if (acknowledged != null) acknowledged.run();
             }
             retry = null;
@@ -111,7 +113,20 @@ public final class PreparedChunkLease {
         return examined;
     }
 
+    private boolean retireTicket(long chunk) {
+        try {
+            releaseTicket.accept(chunk);
+            retirementFailure = null;
+            return true;
+        } catch (RuntimeException failure) {
+            retirementFailure = failure;
+            return false;
+        }
+    }
+
     boolean retiring() { return cursor != null || !partial.isEmpty(); }
+
+    net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> levelId() { return level.dimension(); }
 
     private void requireOwner() {
         if (!level.getServer().isSameThread())

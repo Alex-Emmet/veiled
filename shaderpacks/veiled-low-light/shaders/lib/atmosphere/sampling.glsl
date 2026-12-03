@@ -1,6 +1,20 @@
 #ifndef VEILED_ATMOSPHERE_SAMPLING_GLSL
 #define VEILED_ATMOSPHERE_SAMPLING_GLSL
 
+const uint atmosphereAccepted = 0u;
+const uint atmosphereDescriptorRejected = 1u;
+const uint atmosphereDepthRejected = 2u;
+const uint atmosphereSupportRejected = 3u;
+const uint atmosphereMediumUnavailable = 4u;
+
+vec3 atmosphereDiagnostic(uint reason, float support) {
+    if (reason == atmosphereAccepted) return vec3(0.0, support, 0.0);
+    if (reason == atmosphereDescriptorRejected) return vec3(0.65, 0.0, 0.9);
+    if (reason == atmosphereDepthRejected) return vec3(1.0, 0.18, 0.0);
+    if (reason == atmosphereMediumUnavailable) return vec3(0.0, 0.65, 1.0);
+    return vec3(1.0, 0.0, 0.0);
+}
+
 bool atmosphereAxisFits(int fullSize, int lowSize) {
     if (lowSize <= 0 || lowSize > fullSize) return false;
     if (fullSize == lowSize) return true;

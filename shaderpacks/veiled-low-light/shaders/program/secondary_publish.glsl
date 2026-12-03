@@ -10,7 +10,7 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 
 void main() {
     uint flags = readDirectStatus(directFlags);
-    writeDirectStatus(directPreviousCertificate, uint(directPublicationMatches(frameCounter - 1)));
+    writeDirectStatus(directPreviousCertificate, uint(previousDirectPublicationMatches()));
     bool intervals = secondaryUsesIntervals();
     bool reusable = opticalBaselineDescriptorMatches() && flags == 0u;
     writeDirectStatus(directIterateReusable, reusable ? 1u : 0u);
@@ -21,7 +21,7 @@ void main() {
     }
     writeDirectStatus(directFlags, flags);
     uint domain = secondaryDomainStamp();
-    uint streak = publishedDirectSceneMatches(frameCounter - 1) && readDirectStatus(directDomainStamp) == domain
+    uint streak = veiledInteractiveView && publishedDirectSceneMatches(frameCounter - 1) && readDirectStatus(directDomainStamp) == domain
         ? readDirectStatus(directStreak) : 0u;
     bool complete = (reusable && flags == 0u) || intervals;
     writeDirectStatus(directStreak, complete ? min(streak + 1u, directReadyFrames + 4u) : 0u);

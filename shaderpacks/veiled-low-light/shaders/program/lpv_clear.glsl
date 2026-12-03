@@ -23,7 +23,8 @@ void main() {
 
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
     imageStore(veiledCutouts, cell, uvec4(0u));
-    if (all(lessThan(cell, ivec3(lpvLightBinsPerAxis))) && !publishedDirectSceneMatches(frameCounter - 1)) {
+    if (all(lessThan(cell, ivec3(lpvLightBinsPerAxis)))
+            && !(veiledInteractiveView && publishedDirectSceneMatches(frameCounter - 1))) {
         clearLpvLightBin(cell);
     }
 #endif

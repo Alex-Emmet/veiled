@@ -7,7 +7,6 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 import net.methanium.veiled.debug.performance.PerformanceStage;
-import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
@@ -99,6 +98,10 @@ public final class NavigationTransferData {
         return prefetchPages((lease, cancellation) -> physical(lease).transferBatch(key, batchBudget, delivered, cancellation::check));
     }
 
+    public WorldIoExecutor.CancellableSubmission<Fragment> prefetchPhysical(ShardedNavigationPage.Key key) {
+        return prefetch((lease, cancellation) -> lease.pagedFile().transfer(key, cancellation::check));
+    }
+
     public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(List<ShardedNavigationPage.Key> requested, int budget,
             BitSet delivered) {
         return prefetchPages((lease, cancellation) -> physical(lease).transferRequested(requested, budget, delivered, cancellation::check));
@@ -160,12 +163,12 @@ public final class NavigationTransferData {
         var readerFinished = new CompletableFuture<Void>();
         var leaseRetired = retireSource.apply(readerFinished, lease);
         try {
-            var work = worker.submitCancellable(() -> PerformanceTimer.measure(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> {
+            var work = worker.submitCancellableTimed(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> {
                 cancellation.check();
                 var pages = operation.read(lease, cancellation);
                 cancellation.check();
                 return new Fragment(pages, accounting.retain(NavigationAccounting.Kind.ENCODED_BYTES, pages.bytes().length));
-            }), cancellation::request, Fragment::close);
+            }, cancellation::request, Fragment::close);
             work.workerFinished().thenRun(() -> readerFinished.complete(null));
             return new TransferSubmission(work, CompletableFuture.allOf(work.cleanupFinished(), leaseRetired));
         } catch (RuntimeException | Error failure) {

@@ -1,5 +1,12 @@
 package net.methanium.veiled.server.match;
 
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.methanium.veiled.game.items.economy.ShopOrderEvent;
+import net.methanium.veiled.game.session.contract.PhasePreparationRequest;
+import net.methanium.veiled.network.payload.gameplay.shop.ShopNotificationPayload;
+import net.methanium.veiled.network.payload.photography.PhotographOutcome;
+import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
+import net.methanium.veiled.server.lifecycle.PendingPortalPreparation;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
@@ -68,8 +75,50 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private MatchViewPublisher viewPublisher;
+    private PendingPortalPreparation portals;
     private final ShopViewPublisher shopViews = new ShopViewPublisher();
+    private final OutputDeliveryAttempts<ShopOrderEvent> shopEvents = new OutputDeliveryAttempts<>();
+    private final OutputDeliveryAttempts<UUID> exposureResults = new OutputDeliveryAttempts<>();
     public ShopViewPublisher shopViews() { return shopViews; }
+
+    public void installPortalPreparation(PendingPortalPreparation preparation) {
+        requireOwnerThread();
+        if (portals != null) throw new IllegalStateException("Portal preparation is already installed");
+        portals = preparation;
+    }
+
+    @Override public void beginPhasePreparation(PhasePreparationRequest request) {
+        requireOwnerThread();
+        if (portals != null) portals.beginPhase(request);
+    }
+
+    @Override public boolean phasePrepared(PhasePreparationRequest request) {
+        return portals == null || portals.phasePrepared(request, server, ServerRuntime.get(server).boundaries());
+    }
+
+    @Override public void finishPhasePreparation(PhasePreparationRequest request, boolean committed) {
+        if (portals != null) portals.finishPhase(request, committed);
+    }
+
+    void tickPortalReadiness() {
+        if (portals != null) portals.tick(server, ServerRuntime.get(server).boundaries());
+    }
+
+    void failPortalPreparation(RuntimeException failure) {
+        if (portals != null) portals.failPhase(failure);
+    }
+
+    public void acceptPortalReadiness(ServerPlayer player, net.methanium.veiled.network.payload.match.MatchClientReadyPayload receipt) {
+        if (portals != null) portals.acceptClient(player, receipt, ServerRuntime.get(server).boundaries());
+    }
+    void portalDestinationPlaced(ServerPlayer player) {
+        if (portals != null) portals.destinationPlaced(player);
+    }
+
+    boolean portalDestinationPending(ServerPlayer player) {
+        return portals != null && portals.destinationPending(player);
+    }
+
     private final MinecraftServer server;
     private final PreparedMatchRuntime runtime;
     private final java.util.function.Consumer<ServerPlayer> lobbyEntry;
@@ -120,15 +169,15 @@ public final class MinecraftMatchHost implements MatchHost {
     }
 
     private void drainShopEvents(GameSession session) {
+        requireOwnerThread();
         if (session.paused() || session.itemSystems().closing()) return;
+        long tick = server.getTickCount();
         session.shop().publishEvents(session.itemSystems().allowanceForTick(session.currentTick()), event -> {
             ServerPlayer recipient = player(event.buyer());
             if (recipient == null) return false;
-            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(recipient,
-                new net.methanium.veiled.network.payload.gameplay.shop.ShopNotificationPayload(
-                    session.matchId().value(), event.definitionId(),
-                    event.status().name().toLowerCase(java.util.Locale.ROOT), event.amount()));
-            return true;
+            var payload = new ShopNotificationPayload(session.matchId().value(), event.orderId(),
+                event.definitionId(), event.status().name().toLowerCase(java.util.Locale.ROOT), event.amount());
+            return shopEvents.submit(event, tick, () -> ServerPlayNetworking.send(recipient, payload));
         });
     }
 
@@ -147,16 +196,16 @@ public final class MinecraftMatchHost implements MatchHost {
 
     @Override public java.util.Set<UUID> deliverExposureCompletions(GameSession session,
             java.util.Map<UUID, net.methanium.veiled.game.items.photography.PhotographyService.ExposureCompletion> completions) {
+        requireOwnerThread();
         var delivered = new java.util.HashSet<UUID>();
+        long tick = server.getTickCount();
         completions.forEach((exposureId, completion) -> {
             ServerPlayer recipient = player(completion.playerId());
             if (recipient == null) return;
-            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(recipient,
-                new net.methanium.veiled.network.payload.photography.PhotographResultPayload(
-                    session.matchId().value(), exposureId,
-                    net.methanium.veiled.network.payload.photography.PhotographOutcome.SAVED,
-                    "message.veiled.photograph.saved"));
-            delivered.add(exposureId);
+            var payload = new PhotographResultPayload(session.matchId().value(), exposureId,
+                PhotographOutcome.SAVED, "message.veiled.photograph.saved");
+            if (exposureResults.submit(exposureId, tick, () -> ServerPlayNetworking.send(recipient, payload)))
+                delivered.add(exposureId);
         });
         return java.util.Set.copyOf(delivered);
     }

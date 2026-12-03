@@ -1,8 +1,8 @@
 # key	faces	transmission	palette	emission	fullCube	rank	glow	blocks	optional shape, light origin, or linear diffuse RGB
 0	63	0	0	0	1	4	0	minecraft:stone minecraft:cobblestone minecraft:stone_bricks minecraft:gravel	0.25,0.25,0.25
-1	0	0	1	14	0	5	1	minecraft:wall_torch
+1	0	0	1	14	0	5	1	minecraft:wall_torch	wallTorch
 2	0	0	1	15	0	5	1	minecraft:lantern:waterlogged=true minecraft:fire
-3	0	0	2	10	0	5	1	minecraft:soul_wall_torch minecraft:soul_lantern:waterlogged=true minecraft:soul_fire
+3	0	0	2	10	0	5	1	minecraft:soul_lantern:waterlogged=true minecraft:soul_fire
 4	63	0	1	15	1	6	2	minecraft:glowstone minecraft:shroomlight minecraft:redstone_lamp:lit=true minecraft:ochre_froglight
 5	63	0	2	15	1	6	2	minecraft:sea_lantern minecraft:verdant_froglight
 6	63	0	3	15	1	6	2	minecraft:pearlescent_froglight
@@ -12,7 +12,7 @@
 10	0	3	0	0	0	3	0	minecraft:red_stained_glass minecraft:red_stained_glass_pane
 11	0	1	0	0	0	3	0	minecraft:oak_leaves minecraft:spruce_leaves minecraft:birch_leaves minecraft:oak_fence minecraft:spruce_fence minecraft:iron_bars
 12	63	0	0	0	0	4	0	minecraft:tinted_glass minecraft:redstone_lamp:lit=false
-13	0	1	1	7	0	5	0	minecraft:redstone_torch:lit=true minecraft:redstone_wall_torch:lit=true
+13	0	1	1	7	0	5	0	minecraft:redstone_torch:lit=true
 14	0	1	1	1	0	5	0	minecraft:brown_mushroom
 15	0	0	0	0	0	3	0	minecraft:wheat minecraft:carrots minecraft:potatoes minecraft:beetroots
 16	0	0	0	0	0	3	0	minecraft:short_grass minecraft:tall_grass minecraft:fern minecraft:large_fern minecraft:dandelion minecraft:poppy minecraft:dead_bush
@@ -54,6 +54,8 @@
 55	63	0	1	9	1	5	0	minecraft:deepslate_redstone_ore:lit=true	0.191,0.081,0.084
 56	63	0	1	9	1	5	0	minecraft:redstone_ore:lit=true	0.293,0.178,0.178
 57	0	2	0	0	0	3	0	minecraft:water
+65	0	0	2	10	0	5	1	minecraft:soul_wall_torch	wallTorch
+66	0	1	1	7	0	5	0	minecraft:redstone_wall_torch:lit=true	wallTorch
 160	0	0	1	15	0	5	1	minecraft:lantern:hanging=false:waterlogged=false	standingLanternApproximation
 161	0	0	1	15	0	5	1	minecraft:lantern:hanging=true:waterlogged=false	hangingLanternApproximation
 162	0	0	2	10	0	5	1	minecraft:soul_lantern:hanging=false:waterlogged=false	standingLanternApproximation

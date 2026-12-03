@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.compilation.CapturedAcousticSections;
 import net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedArcSpool;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
@@ -29,6 +30,7 @@ final class PhysicalNavigationCompilation {
     private final CapturedMapGeometry source;
     private final Path target;
     private final PinnedSamplingAnchors anchors;
+    private final NavigationMovementProfile profile;
     private NavigationSamplingAnchors legacy;
     private final Runnable checkpoint;
     private final PartitionWindow partitions;
@@ -41,11 +43,12 @@ final class PhysicalNavigationCompilation {
     private boolean stopped;
 
     PhysicalNavigationCompilation(CapturedMapGeometry source, Path target, PinnedSamplingAnchors anchors,
-            Executor cpu, Executor io, Runnable checkpoint, Consumer<AutoCloseable> cleanupAdmission,
+            NavigationMovementProfile profile, Executor cpu, Executor io, Runnable checkpoint, Consumer<AutoCloseable> cleanupAdmission,
             PartitionWindow partitions, PreparationTrace trace) {
         this.source = source;
         this.target = target;
         this.anchors = anchors;
+        this.profile = profile;
         this.checkpoint = checkpoint;
         this.partitions = partitions;
         this.trace = trace;
@@ -193,7 +196,7 @@ final class PhysicalNavigationCompilation {
             completion.whenComplete((ignored, failure) -> scheduling.io(PhysicalNavigationCompilation.this::advance));
             steps.cpu(() -> {
                 try (var measurement = NavigationWork.measure(metrics, DISCOVER_NODES)) {
-                    traversal = NavigationGraphCompiler.startWindow(geometry, window, windowAnchors, checkpoint, output);
+                    traversal = NavigationGraphCompiler.startWindow(geometry, window, windowAnchors, profile, checkpoint, output);
                 }
                 buildBatch();
             });

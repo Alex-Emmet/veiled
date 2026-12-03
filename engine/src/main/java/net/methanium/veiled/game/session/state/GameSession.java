@@ -73,6 +73,7 @@ public final class GameSession {
         host.requireOwnerThread();
         if (phase() == MatchPhase.GAME_END || finished()) throw new GameRuleException("MATCH_TERMINATING");
         if (!participantInputsCommitted()) throw new GameRuleException("MATCH_STARTING");
+        if (phasePreparationPending()) throw new GameRuleException("RESOLUTION_PENDING");
         if (paused()) throw new GameRuleException("MATCH_PAUSED");
         if (resolution().evaluating()) throw new GameRuleException("RESOLUTION_PENDING");
         if (resolution().status() == net.methanium.veiled.game.mechanics.resolution.ResolutionStatus.FAILED)
@@ -457,17 +458,26 @@ public final class GameSession {
         if (phase() == MatchPhase.GAME_END) { advanceGameEndClock(currentTick); return; }
         initializeClock(currentTick);
         long matchTick = currentTick();
+        if (phasePreparationPending()) {
+            views.mutate(lifecycle::advancePhasePreparation);
+            return;
+        }
         if (paused()) return;
         itemSystems.settleExposures(this, matchTick);
         views.mutate(() -> {
             lifecycle.tick(matchTick);
-            host.tickMatchAdapters(this);
+            if (!phasePreparationPending()) host.tickMatchAdapters(this);
             resolution().publishProgress();
         });
-        SessionSystems.finishItemTick(this, itemSystems, matchTick);
+        if (!phasePreparationPending()) SessionSystems.finishItemTick(this, itemSystems, matchTick);
     }
 
     public void advanceGameEndClock(long currentTick) { lifecycle.advanceGameEndClock(currentTick, participants.awaitingActivation()); }
+    public boolean phasePreparationPending() { return lifecycle.phasePreparationPending(); }
+    public MatchPhase portalPhase() { return lifecycle.portalPhase(); }
+    public net.methanium.veiled.game.session.contract.PhasePreparationRequest reserveInitialNightPreparation() {
+        return lifecycle.reserveInitialNightPreparation();
+    }
     public void advanceTerminalPreparation(long tick) { lifecycle.advanceTerminalPreparation(tick); }
     public boolean prepareRelease(long serverTick, java.util.function.BooleanSupplier shutdownAllowance) {
         return shutdown.prepareRelease(serverTick, shutdownAllowance);
@@ -545,10 +555,9 @@ public final class GameSession {
     public void activate() { participants.activate(); }
     public void prepareActivation() { participants.prepareActivation(); }
     public void commitActivation(long tick) { participants.commitActivation(tick); }
-    public void commitTerminalActivation(long tick) { participants.commitTerminalActivation(tick); }
     public boolean participantInputsCommitted() { return participants.inputsCommitted(); }
 
-    public void requireActivationCommit(long tick) { participants.requireActivationCommit(tick); }
+    public void requireActivationCommit() { participants.requireActivationCommit(); }
 
     private void resetTestJournal() {
         participants.activateForTesting();

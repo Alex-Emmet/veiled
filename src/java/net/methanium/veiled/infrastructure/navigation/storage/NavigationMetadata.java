@@ -23,7 +23,8 @@ public record NavigationMetadata(long artifactRevision, int formatVersion, Strin
             case PagedNavigationFile.ROUTED_OVERLAY_FORMAT -> ROUTED_OVERLAY_SEMANTICS;
             case PagedNavigationFile.SHARDED_ROUTED_FORMAT -> SHARDED_ROUTED_SEMANTICS;
             case PagedNavigationFile.STABLE_DESTINATION_FORMAT, PagedNavigationFile.DESTINATION_HINTS_FORMAT,
-                PagedNavigationFile.ROUTING_HIERARCHY_FORMAT, PagedNavigationFile.CROSSING_HIERARCHY_FORMAT -> STABLE_DESTINATION_SEMANTICS;
+                PagedNavigationFile.ROUTING_HIERARCHY_FORMAT, PagedNavigationFile.CROSSING_HIERARCHY_FORMAT,
+                PagedNavigationFile.FORMAT_VERSION -> STABLE_DESTINATION_SEMANTICS;
             case NavigationArtifactCodec.FORMAT_VERSION, PagedNavigationFile.HISTORICAL_FORMAT -> NavigationArtifactCodec.SEMANTICS;
             default -> throw new IllegalArgumentException("Unsupported navigation format " + format);
         };

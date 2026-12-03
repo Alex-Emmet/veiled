@@ -3,6 +3,7 @@ package net.methanium.veiled.server.hosting;
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -14,20 +15,25 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.persistence.h2.H2ProfileDatabase;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 
 public final class RoomProfileRepository {
     private static final int MAX_PROFILES = 1024;
+    private static final Map<Path, ProfileLease> OPEN_PROFILES = new HashMap<>();
     private static final String SCHEMA = """
         CREATE TABLE room_profile (
             profile_id UUID PRIMARY KEY,
@@ -117,8 +123,44 @@ public final class RoomProfileRepository {
         return path;
     }
 
-    public Closeable acquire(Profile profile) throws IOException {
-        return lock(path(profile).resolve(".profile.lock"));
+    public ProfileLease acquire(Profile profile) throws IOException {
+        var file = path(profile).toRealPath().resolve(".profile.lock");
+        synchronized (OPEN_PROFILES) {
+            if (OPEN_PROFILES.containsKey(file)) throw new IOException("Room profile is in use");
+            var lease = new ProfileLease(file, lock(file));
+            OPEN_PROFILES.put(file, lease);
+            return lease;
+        }
+    }
+
+    public static final class ProfileLease implements Closeable {
+        private final Path file;
+        private final FileLock lock;
+        private final CompletableFuture<Void> released = new CompletableFuture<>();
+
+        private ProfileLease(Path file, FileLock lock) {
+            this.file = file;
+            this.lock = lock;
+        }
+
+        public CompletableFuture<Void> requestRelease() {
+            synchronized (OPEN_PROFILES) {
+                if (!released.isDone()) {
+                    try {
+                        lock.channel().close();
+                        OPEN_PROFILES.remove(file, this);
+                        released.complete(null);
+                    } catch (IOException | RuntimeException failure) {
+                        released.completeExceptionally(failure);
+                    }
+                }
+                return released.copy();
+            }
+        }
+
+        @Override public void close() throws IOException {
+            ResourceCleanup.awaitIoRelease(requestRelease());
+        }
     }
 
     private Profile mutate(UUID id, String name, H2ProfileDatabase.Task<Profile> operation) throws IOException {
@@ -181,7 +223,7 @@ public final class RoomProfileRepository {
         DurableFiles.createDirectories(root);
         boolean completed = false;
         T result = null;
-        try (var lock = lock(root.resolve(".index.lock"));
+        try (var channel = lock(root.resolve(".index.lock")).channel();
                 var database = new H2ProfileDatabase(root, "room-profiles", SCHEMA, this::importLegacy)) {
             result = operation.run(database);
             completed = true;
@@ -269,16 +311,15 @@ public final class RoomProfileRepository {
         }
     }
 
-    private static FileChannel lock(Path file) throws IOException {
+    private static FileLock lock(Path file) throws IOException {
         var channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
         try {
-            if (channel.tryLock() == null) throw new IOException("Room profile is in use");
-            return channel;
-        } catch (OverlappingFileLockException busy) {
-            channel.close();
-            throw new IOException("Room profile is in use", busy);
+            var lock = channel.tryLock();
+            if (lock == null) throw new IOException("Room profile is in use");
+            return lock;
         } catch (IOException | RuntimeException failure) {
-            channel.close();
+            ResourceCleanup.closeAfterFailure(channel, failure);
+            if (failure instanceof OverlappingFileLockException) throw new IOException("Room profile is in use", failure);
             throw failure;
         }
     }

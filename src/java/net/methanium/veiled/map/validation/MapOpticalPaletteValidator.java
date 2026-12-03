@@ -126,7 +126,7 @@ public final class MapOpticalPaletteValidator {
         try (var stream = MapOpticalPaletteValidator.class.getResourceAsStream(CATALOGUE)) {
             if (stream == null) throw new IllegalStateException("Missing " + CATALOGUE);
             var contents = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
-            if (contents.get("schemaVersion").getAsInt() != 3) throw new IllegalStateException("Unsupported optical catalogue schema");
+            if (contents.get("schemaVersion").getAsInt() != 4) throw new IllegalStateException("Unsupported optical catalogue schema");
             var rules = new HashMap<String, List<Rule>>();
             for (var element : contents.getAsJsonArray("descriptors")) {
                 var descriptor = element.getAsJsonObject();

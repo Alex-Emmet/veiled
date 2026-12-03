@@ -12,24 +12,22 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 
 void main() {
     uint reuse = 0u;
-    if (opticalBaselineDescriptorMatches() && directPublicationMatches(frameCounter - 1)
-            && all(equal(directPublicationOrigin(), cameraPositionInt))) {
+    if (opticalBaselineDescriptorMatches() && previousDirectPublicationMatches()) {
         uint previousGeneration = readDirectStatus(directSceneGeneration);
         uint generation = uint(veiledOpticalHistoryGeneration);
         bool unchanged = previousGeneration == generation;
-        if (unchanged) reuse |= directReuseSources;
+        bool sameOrigin = all(equal(directPublicationOrigin(), cameraPositionInt));
+        if (unchanged && sameOrigin) reuse |= directReuseSources;
         uvec3 sky = uvec3(readDirectStatus(directSkyRed), readDirectStatus(directSkyGreen),
             readDirectStatus(directSkyBlue));
-        if (!veiledOpticalAnimatedAtlas && all(equal(sky, floatBitsToUint(skyIrradiance())))
-                && readDirectStatus(directCutoutDependency) == 0u
-                && readDirectStatus(directDomainStamp) == secondaryDomainStamp()) {
-            if (unchanged) {
+        if (!veiledOpticalAnimatedAtlas && readDirectStatus(directCutoutDependency) == 0u) {
+            if (unchanged && sameOrigin && readDirectStatus(directDomainStamp) == secondaryDomainStamp()
+                    && all(equal(sky, floatBitsToUint(skyIrradiance())))) {
                 if (readDirectStatus(directFlags) == 0u) reuse |= directReuseSecondary;
                 if (readDirectStatus(directIntervalPublished) != 0u) reuse |= directReuseIntervals;
             }
-            if (readDirectStatus(directIterateReusable) != 0u
-                    && (unchanged || (generation == previousGeneration + 1u
-                        && all(lessThanEqual(veiledDirtySeedMin, veiledDirtySeedMax))))) {
+            if (unchanged || (generation == previousGeneration + 1u
+                    && all(lessThanEqual(veiledDirtySeedMin, veiledDirtySeedMax)))) {
                 reuse |= directReuseCleanSeeds;
             }
         }

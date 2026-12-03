@@ -458,6 +458,7 @@ public final class GameManager {
         var bootstrap = PrimaryLobbyBootstrap.find(server);
         var atmosphereDrain = atmosphere.close();
 
+        cleanup.run("next-tick tasks", () -> nextTick.clear(server));
         cleanup.run("approved-player admission", () -> detachedApprovals =
             new DetachedStorageDrain("approved-player storage", HostedAdmissions.beginStorageShutdown(server)));
         cleanup.run("LAN listing", lanListing::clear);
@@ -532,8 +533,6 @@ public final class GameManager {
         cleanup.run("locator policy", locatorPolicy::restore);
         cleanup.run("voice policy", voice::shutdown);
         cleanup.run("voice routes", () -> net.methanium.veiled.server.spatial.VoiceRoutingRegistry.closeServer(server));
-        if (cleanup.report().isSettled()) cleanup.run("next-tick tasks", () -> nextTick.clear(server));
-
         if (detachedApprovals != null) {
             var approvalDrain = detachedApprovals.settled();
             deadline.await(server, approvalDrain::isDone);

@@ -24,6 +24,7 @@ class RoomProfileRepositoryTest {
         var repository=new RoomProfileRepository(root);var profile=repository.create(UUID.randomUUID(),"Room");
         try(var owner=repository.acquire(profile)) {
             assertThrows(IOException.class,() -> new RoomProfileRepository(root).acquire(profile));
+            owner.requestRelease().get();
         }
         try(var next=repository.acquire(profile)){assertNotNull(next);}
         assertThrows(IllegalArgumentException.class,() -> new RoomProfileRepository.Profile(UUID.randomUUID(),"../foreign","Room"));

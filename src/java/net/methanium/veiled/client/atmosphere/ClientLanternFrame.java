@@ -48,13 +48,17 @@ public final class ClientLanternFrame {
         return changed;
     }
 
-    public static void enterView(CameraRenderState camera, boolean interactive) {
+    public static void enterView(CameraRenderState camera, boolean includesLanterns, boolean alternate) {
         var client = Minecraft.getInstance();
-        VIEWS.push(new WorldCapture(camera, interactive ? ClientLanternEmitters.current(client) : null));
+        var view = new WorldCapture(camera, includesLanterns ? ClientLanternEmitters.current(client) : null);
+        VIEWS.push(view);
+        if (alternate) view.previousSources = current;
+        if (alternate) current = List.of();
     }
 
     public static void leaveView() {
-        VIEWS.pop();
+        var previous = VIEWS.pop().previousSources;
+        if (previous != null) current = previous;
     }
 
     public static void extractAnchor(Entity entity, EntityRenderState state) {
@@ -258,6 +262,7 @@ public final class ClientLanternFrame {
     private record WorldAnchor(UUID entityUuid, int networkId, LanternObservation groundReceipt) {}
 
     private static final class WorldCapture {
+        List<Source> previousSources;
         final CameraRenderState camera;
         final LanternEmitterPayload snapshot;
         final HashMap<UUID, Vector3f> positions = new HashMap<>();

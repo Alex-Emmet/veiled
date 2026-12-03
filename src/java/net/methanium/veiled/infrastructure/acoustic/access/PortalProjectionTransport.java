@@ -12,8 +12,6 @@ import net.methanium.veiled.network.payload.gameplay.spatial.PortalProjectionPay
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.spatial.portal.PortalProjectionHeader;
 import net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address;
-import net.methanium.veiled.spatial.portal.PortalProjectionHeader.Bounds;
-import net.methanium.veiled.spatial.portal.PortalProjectionInstallation;
 import net.methanium.veiled.spatial.portal.PortalProjectionKey;
 import net.methanium.veiled.spatial.portal.PortalProjectionPage.Kind;
 import net.methanium.veiled.spatial.portal.PortalProjectionTree;
@@ -25,11 +23,9 @@ public final class PortalProjectionTransport {
     private final Map<UUID, Transfer> transfers = new HashMap<>();
     private long generation;
     private boolean staged;
-    record Preparation(UUID request, PortalProjectionHeader header, boolean installed) {}
     private final net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor encoder =
         new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Portal-Projection", 8);
     private final java.util.function.BiPredicate<ServerPlayer, PortalProjectionSnapshot> stillCurrent;
-    private final java.util.function.LongSupplier policyRevision;
 
     private static final class Transfer {
         final ServerPlayer player;
@@ -40,13 +36,11 @@ public final class PortalProjectionTransport {
         final Object job = new Object();
         CompletableFuture<PortalProjectionTree> worker;
         final LinkedHashSet<Address> wanted = new LinkedHashSet<>();
-        final Map<Address, PortalProjectionInstallation> installations = new HashMap<>();
-        final LinkedHashSet<Address> installed = new LinkedHashSet<>();
         PortalProjectionHeader header;
         PortalProjectionTree tree;
         Address sending;
         int kind;
-        boolean failed;
+        RuntimeException failure;
         volatile boolean retired;
         int leases;
         long nextHeader;
@@ -74,11 +68,9 @@ public final class PortalProjectionTransport {
         }
     }
 
-    PortalProjectionTransport(UUID match, java.util.function.BiPredicate<ServerPlayer, PortalProjectionSnapshot> stillCurrent,
-            java.util.function.LongSupplier policyRevision) {
+    PortalProjectionTransport(UUID match, java.util.function.BiPredicate<ServerPlayer, PortalProjectionSnapshot> stillCurrent) {
         this.match = match;
         this.stillCurrent = stillCurrent;
-        this.policyRevision = policyRevision;
     }
 
     static void request(ServerPlayer player, PortalProjectionPayload.Request request) {
@@ -86,53 +78,41 @@ public final class PortalProjectionTransport {
         if (owner != null) owner.accept(player, request);
     }
 
-    static void installed(ServerPlayer player, PortalProjectionPayload.Installed receipt) {
-        var owner = ACTIVE.get(receipt.header().key().matchId());
-        if (owner == null) return;
-        var transfer = owner.transfers.get(player.getUUID());
-        if (transfer == null || !owner.current(transfer) || transfer.header == null) return;
-        var installation = transfer.installations.get(receipt.address());
-        if (installation != null && installation.installed(player.connection,
-                new PortalProjectionInstallation.Receipt(receipt.request(), receipt.header(), receipt.address()))) {
-            transfer.installed.remove(receipt.address());
-            transfer.installed.add(receipt.address());
-            if (transfer.installed.size() > 128) transfer.installed.remove(transfer.installed.iterator().next());
-        }
+    static boolean supports(ServerPlayer player) {
+        return ServerPlayNetworking.canSend(player, PortalProjectionPayload.Header.TYPE)
+            && ServerPlayNetworking.canSend(player, PortalProjectionPayload.Page.TYPE);
     }
 
-    boolean synchronize(ServerPlayer player, PortalProjectionSnapshot signature, long policyRevision) {
-        if (!ServerPlayNetworking.canSend(player, PortalProjectionPayload.Header.TYPE)
-                || !ServerPlayNetworking.canSend(player, PortalProjectionPayload.Page.TYPE)) {
-            var obsolete = transfers.remove(player.getUUID());
-            if (obsolete != null) cancel(obsolete);
-            return false;
+    void synchronize(ServerPlayer player, PortalProjectionSnapshot signature, long policyRevision) {
+        if (!supports(player)) {
+            retire(player.getUUID());
+            return;
         }
         var previousOwner = ACTIVE.putIfAbsent(match, this);
         if (previousOwner != null && previousOwner != this) throw new IllegalStateException("Portal projection owner already exists");
         var contexts = ServerRuntime.get(player.level().getServer()).spatialContexts();
         var current = contexts.current(player);
         var context = current.context().orElse(null);
-        if (context == null || !context.dimension().equals(signature.dimension().toString())) {
-            var obsolete = transfers.remove(player.getUUID());
-            if (obsolete != null) cancel(obsolete);
-            return true;
+        if (context == null || context.kind() != net.methanium.veiled.spatial.SpatialContextKind.MATCH
+                || !context.dimension().equals(signature.dimension().toString())) {
+            retire(player.getUUID());
+            return;
         }
         var transfer = transfers.get(player.getUUID());
         if (transfer == null || transfer.connection != player.connection || !transfer.signature.equals(signature)
-                || transfer.key.policyRevision() != policyRevision
                 || !transfer.key.contextId().equals(context.id()) || transfer.key.contextSequence() != current.contextSequence()) {
             if (transfer != null) cancel(transfer);
             generation = Math.incrementExact(generation);
             var key = new PortalProjectionKey(match, context.id(), current.contextSequence(), 0, policyRevision, generation);
             transfer = new Transfer(player, signature, key);
             transfers.put(player.getUUID(), transfer);
-            var address = Address.containing(player.blockPosition());
-            var loading = new PortalProjectionHeader(1, key, signature.dimension(), new Bounds(address, address),
-                "0".repeat(64), "0".repeat(64), "0".repeat(64), signature.phase(), true, false);
+            var loading = new PortalProjectionHeader(PortalProjectionHeader.WINDOW_FORMAT, key, signature.dimension(),
+                signature.coverage(), "0".repeat(64), "0".repeat(64), "0".repeat(64),
+                signature.phase(), signature.nightLocked(), signature.administratorBypass());
             transfer.loading = loading;
-            ServerPlayNetworking.send(player, new PortalProjectionPayload.Header(transfer.request, loading, PortalProjectionPayload.Status.LOADING));
+            sendHeader(transfer, loading, PortalProjectionPayload.Status.LOADING);
         }
-        if (transfer.failed) return true;
+        if (transfer.failure != null) return;
         if (transfer.worker == null) {
             var capture = transfer;
             var admission = encoder.submit(() -> PortalProjectionTree.build(capture.signature, () -> capture.retired));
@@ -141,24 +121,30 @@ public final class PortalProjectionTransport {
         if (transfer.header == null && transfer.worker != null && transfer.worker.isDone() && current(transfer)) {
             try {
                 transfer.tree = transfer.worker.join();
-                transfer.header = new PortalProjectionHeader(1, transfer.key, signature.dimension(), transfer.tree.coverage(),
+                transfer.header = new PortalProjectionHeader(PortalProjectionHeader.WINDOW_FORMAT, transfer.key, signature.dimension(), transfer.tree.coverage(),
                     transfer.tree.root(Kind.GEOMETRY), transfer.tree.root(Kind.POLICY), transfer.tree.root(Kind.OVERLAY),
                     signature.phase(), signature.nightLocked(), signature.administratorBypass());
-                ServerPlayNetworking.send(player, new PortalProjectionPayload.Header(transfer.request, transfer.header, status()));
-                transfer.nextHeader = player.level().getGameTime() + 20;
+                transfer.nextHeader = 0;
             } catch (RuntimeException failure) {
-                transfer.failed = true;
+                transfer.failure = failure;
                 net.methanium.veiled.Veiled.LOGGER.warn("Portal projection encoding failed for {}", player.getUUID(), failure);
             }
         }
         if (transfer.header != null && current(transfer)) {
             if (player.level().getGameTime() >= transfer.nextHeader) {
-                ServerPlayNetworking.send(player, new PortalProjectionPayload.Header(transfer.request, transfer.header, status()));
+                sendHeader(transfer, transfer.header, status());
                 transfer.nextHeader = player.level().getGameTime() + 20;
             }
             offer(transfer);
         }
-        return true;
+    }
+
+    private void sendHeader(Transfer transfer, PortalProjectionHeader header, PortalProjectionPayload.Status status) {
+        var payload = new PortalProjectionPayload.Header(transfer.request, header, status);
+        try { ServerPlayNetworking.send(transfer.player, payload); }
+        catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.debug("Could not submit portal header to {}", transfer.player.getUUID(), failure);
+        }
     }
 
     private PortalProjectionPayload.Status status() {
@@ -171,25 +157,30 @@ public final class PortalProjectionTransport {
         transfers.values().forEach(transfer -> transfer.nextHeader = 0);
     }
 
-    Preparation preparation(ServerPlayer player, java.util.Set<Address> required) {
+    MatchPortalAccessService.Preparation preparation(ServerPlayer player) {
         var transfer = transfers.get(player.getUUID());
-        if (transfer == null || transfer.player != player || transfer.header == null || !current(transfer)) return null;
-        return new Preparation(transfer.request, transfer.header, required.stream().filter(transfer.header.coverage()::contains)
-            .allMatch(transfer.installed::contains));
+        if (transfer == null || transfer.player != player || !current(transfer)) return null;
+        if (transfer.failure != null) throw transfer.failure;
+        if (transfer.header == null) return null;
+        var required = transfer.header.coverage().reachable(player);
+        return new MatchPortalAccessService.Preparation(transfer.request, transfer.header, required);
     }
 
     void retain(java.util.Set<UUID> present) {
         for (var id : java.util.List.copyOf(transfers.keySet())) {
-            if (present.contains(id)) continue;
-            cancel(transfers.remove(id));
+            if (!present.contains(id)) retire(id);
         }
+    }
+
+    private void retire(UUID player) {
+        var obsolete = transfers.remove(player);
+        if (obsolete != null) cancel(obsolete);
     }
 
     private boolean current(Transfer transfer) {
         return !transfer.retired && transfers.get(transfer.player.getUUID()) == transfer && transfer.player.connection == transfer.connection
             && transfer.connection.isAcceptingMessages()
             && transfer.signature.dimension().equals(transfer.player.level().dimension().identifier())
-            && transfer.key.policyRevision() == policyRevision.getAsLong()
             && stillCurrent.test(transfer.player, transfer.signature)
             && ServerRuntime.get(transfer.player.level().getServer()).spatialContexts()
                 .matches(transfer.player, transfer.key.contextId(), transfer.key.contextSequence());
@@ -202,15 +193,8 @@ public final class PortalProjectionTransport {
                 || !transfer.header.dimension().equals(request.dimension())) return;
         for (var address : request.addresses()) {
             if (!transfer.header.coverage().contains(address) || transfer.wanted.size() >= 32
-                    || !transfer.installations.containsKey(address) && transfer.installations.size() >= 32) continue;
+                    || address.equals(transfer.sending)) continue;
             transfer.wanted.add(address);
-            var previous = transfer.installations.remove(address);
-            if (previous != null) previous.close();
-            var ownership = transfer.retain();
-            transfer.installations.put(address, new PortalProjectionInstallation(player.connection, transfer.request,
-                transfer.header, java.util.Set.of(address), () -> {
-                    try { ownership.close(); } finally { transfer.installations.remove(address); }
-                }));
         }
         offer(transfer);
     }
@@ -228,13 +212,13 @@ public final class PortalProjectionTransport {
                 transfer.kind = 0;
             }
             try {
-                var page = transfer.tree.page(transfer.key, transfer.sending, Kind.values()[transfer.kind++]);
+                var page = transfer.tree.page(transfer.key, transfer.sending, Kind.values()[transfer.kind]);
                 sender.send(new PortalProjectionPayload.Page(transfer.request, transfer.header, page));
             } catch (IOException failure) {
-                transfer.failed = true;
+                transfer.failure = new java.io.UncheckedIOException("Could not read the portal projection", failure);
                 return false;
             }
-            if (transfer.kind == Kind.values().length) transfer.sending = null;
+            if (++transfer.kind == Kind.values().length) transfer.sending = null;
             return transfer.sending != null || !transfer.wanted.isEmpty();
         }, transfer::retain);
     }
@@ -243,14 +227,12 @@ public final class PortalProjectionTransport {
         transfer.retired = true;
         ServerRuntime.get(transfer.player.level().getServer()).assetSendScheduler().cancel(transfer.job);
         if (transfer.worker != null) transfer.worker.cancel(false);
-        for (var installation : java.util.List.copyOf(transfer.installations.values())) installation.close();
         transfer.wanted.clear();
         transfer.sending = null;
         if (transfer.leases == 0) transfer.tree = null;
     }
 
-    void release() {
-        ACTIVE.remove(match, this);
+    void retireProjections() {
         for (var transfer : java.util.List.copyOf(transfers.values())) {
             try {
                 if (transfer.player.connection == transfer.connection && transfer.connection.isAcceptingMessages())
@@ -261,13 +243,16 @@ public final class PortalProjectionTransport {
             } finally { cancel(transfer); }
         }
         transfers.clear();
+    }
+
+    void release() {
+        ACTIVE.remove(match, this);
+        retireProjections();
         encoder.drain();
     }
 
     public static void registerReceivers() {
         ServerPlayNetworking.registerGlobalReceiver(PortalProjectionPayload.Request.TYPE,
             (payload, context) -> request(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(PortalProjectionPayload.Installed.TYPE,
-            (payload, context) -> installed(context.player(), payload));
     }
 }

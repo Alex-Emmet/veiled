@@ -19,6 +19,7 @@ import net.irisshaders.iris.targets.RenderTarget;
 import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
 import net.methanium.veiled.client.atmosphere.RendererContract;
+import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
 import net.methanium.veiled.client.atmosphere.temporal.ActorTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
@@ -114,8 +115,10 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
             veiled$reportedFogVolumeTargetFailure = true;
             LogUtils.getLogger().warn("Veiled fog volume disabled because the allocated Iris targets do not match");
         }
+        float shadowCoverage = veiled$shadowCoverage();
+        ClientRenderView.recordShadowCoverage(shadowCoverage);
         ClientTemporalFrame.freeze(this, contract, contract && !veiled$usesLpv, denoise, fog,
-            SystemTimeUniforms.COUNTER.getAsInt(), target.width, target.height, veiled$shadowCoverage());
+            SystemTimeUniforms.COUNTER.getAsInt(), target.width, target.height, shadowCoverage);
         var frame = ClientTemporalFrame.current();
         if (frame.active()) GuidanceTemporalUniform.prepare(frame);
     }
@@ -159,7 +162,8 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
             ? shadowDirectives.getVoxelDistance() * (multiplier < 0.0f ? 1.0f : multiplier)
             : (multiplier >= 0.0f ? shadowDirectives.getDistance() * multiplier
                 : (culling == ShadowCullState.DISTANCE ? terrain : chunks * 16.0f));
-        return Math.max(-1.0f, Math.min(terrain, distance) - 2.0f);
+        float covered = Math.min(terrain, distance) - 2.0f;
+        return covered > 0.0f ? covered : -1.0f;
     }
 
     @Override

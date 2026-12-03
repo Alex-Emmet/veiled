@@ -5,6 +5,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.PriorityQueue;
@@ -83,7 +84,7 @@ final class PagedForwardSearch {
     // Null leaves an over-budget search to the spillable planner.
     PagedRouteResult advance(int budget, RouteWindow previous, NavigationDeadline deadline) throws IOException {
         resumeParked(deadline);
-        int newlyParked = 0;
+        var newlyParked = new HashSet<Key>();
         for (int work = 0; work < budget && deadline.canStartStep(); work++) {
             deadline.recordWork(1);
             if (traced) return advanceWindow(previous, budget - work, deadline);
@@ -118,7 +119,7 @@ final class PagedForwardSearch {
                 else if (!expand(next, deadline.checkpoint())) return null;
             } catch (NavigationPagePending pending) {
                 parked.add(new Parked(next, pending.key()));
-                if (++newlyParked == PAGE_BATCH_SIZE && budget - work > 1)
+                if (newlyParked.add(pending.key()) && newlyParked.size() == PAGE_BATCH_SIZE && budget - work > 1)
                     return incomplete(requestedPages());
             }
         }

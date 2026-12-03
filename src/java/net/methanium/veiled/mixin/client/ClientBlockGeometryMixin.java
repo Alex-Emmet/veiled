@@ -1,5 +1,6 @@
-package net.methanium.veiled.mixin.client.voice;
+package net.methanium.veiled.mixin.client;
 
+import net.methanium.veiled.client.navigation.ClientNavigationService;
 import net.methanium.veiled.client.voice.VeiledSpatialVoice;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -11,12 +12,14 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(LevelChunk.class)
-public abstract class VoiceGeometryMixin {
+public abstract class ClientBlockGeometryMixin {
     @Inject(method = "setBlockState", at = @At("RETURN"))
-    private void veiled$voiceGeometryChanged(BlockPos pos, BlockState state, int flags,
+    private void veiled$clientGeometryChanged(BlockPos pos, BlockState state, int flags,
                                             CallbackInfoReturnable<BlockState> ci) {
         if (ci.getReturnValue() != null && !ci.getReturnValue().equals(state)
-                && ((LevelChunk) (Object) this).getLevel() instanceof ClientLevel level)
+                && ((LevelChunk) (Object) this).getLevel() instanceof ClientLevel level) {
+            ClientNavigationService.invalidateGeometry();
             VeiledSpatialVoice.geometryChanged(level, pos);
+        }
     }
 }

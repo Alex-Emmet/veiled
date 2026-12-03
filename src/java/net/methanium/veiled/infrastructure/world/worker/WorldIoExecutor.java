@@ -3,6 +3,10 @@ package net.methanium.veiled.infrastructure.world.worker;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.debug.performance.PerformanceTimer;
 
 public final class WorldIoExecutor implements AutoCloseable {
     private final java.util.concurrent.ThreadPoolExecutor executor;
@@ -127,16 +131,29 @@ public final class WorldIoExecutor implements AutoCloseable {
         return submitTimed(stage, operation).completion();
     }
 
-    public <T> Submission<T> submitTimed(net.methanium.veiled.debug.performance.PerformanceStage stage,
+    public <T> Submission<T> submitTimed(PerformanceStage stage,
             Callable<T> operation) {
         long submitted = System.nanoTime();
-        var work = submit(() -> {
-            net.methanium.veiled.debug.performance.PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
-            return net.methanium.veiled.debug.performance.PerformanceTimer.measure(stage, operation);
-        });
-        work.completion().whenComplete((ignored, failure) -> net.methanium.veiled.debug.performance.PerformanceRegistry.shared
+        var work = submit(timedOperation(stage, submitted, operation));
+        work.completion().whenComplete((ignored, failure) -> PerformanceRegistry.shared
             .recordWall(stage, System.nanoTime() - submitted));
         return work;
+    }
+
+    public <T> CancellableSubmission<T> submitCancellableTimed(PerformanceStage stage, Callable<T> operation,
+            Runnable cancelResources, Consumer<T> discardResult) {
+        long submitted = System.nanoTime();
+        var work = submitCancellable(timedOperation(stage, submitted, operation), cancelResources, discardResult);
+        work.workerFinished().whenComplete((ignored, failure) -> PerformanceRegistry.shared
+            .recordWall(stage, System.nanoTime() - submitted));
+        return work;
+    }
+
+    private static <T> Callable<T> timedOperation(PerformanceStage stage, long submitted, Callable<T> operation) {
+        return () -> {
+            PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
+            return PerformanceTimer.measure(stage, operation);
+        };
     }
 
     public CompletableFuture<Void> runTimed(net.methanium.veiled.debug.performance.PerformanceStage stage, ThrowingRunnable operation) {

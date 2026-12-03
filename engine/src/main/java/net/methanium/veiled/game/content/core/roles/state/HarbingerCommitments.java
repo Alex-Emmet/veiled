@@ -22,6 +22,8 @@ import java.util.UUID;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.action.*;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
 
@@ -74,12 +76,12 @@ public final class HarbingerCommitments {
             && (ability.definition().trigger() == AbilityTrigger.ACTIVE_NIGHT || ability.definition().trigger() == AbilityTrigger.EACH_NIGHT);
     }
 
-    public static void announceMorning(GameSession session) {
-        for (var fact : session.ledger().timeline()) {
-            if (!(fact.value() instanceof HarbingerMark mark) || mark.round() + 1 != session.round()) continue;
-            var notice = new PublicNoticeEffect("public.veiled.harbinger.title", "public.veiled.harbinger.marked", session.playerName(mark.target()));
-            session.recordPublicDeclaration(notice);
-            session.presentation().noticeAll(new net.methanium.veiled.game.session.contract.MatchNotice(net.methanium.veiled.game.session.contract.MatchNotice.Kind.PUBLIC_DECLARATION, notice.titleTranslationKey(), notice.subtitleTranslationKey(), notice.argument(), "declaration"));
-        }
+    public static ExactWork<List<PublicNoticeEffect>> morningDeclaration(GameSession session) {
+        var notices = new SegmentedList.Builder<PublicNoticeEffect>();
+        int round = session.round();
+        return ExactWork.forEach(session.ledger().factValues(HarbingerMark.class), mark -> {
+            if (mark.round() + 1 == round) notices.add(new PublicNoticeEffect(
+                "public.veiled.harbinger.title", "public.veiled.harbinger.marked", session.playerName(mark.target())));
+        }).map(ignored -> notices.seal());
     }
 }

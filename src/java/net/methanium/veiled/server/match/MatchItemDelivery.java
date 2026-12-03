@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
-import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.items.item.model.DeliveryTarget;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.MatchItem;
@@ -93,12 +92,7 @@ final class MatchItemDelivery {
         if (session.paused() || session.itemSystems().closing()) return;
         if (serverTick < nextPreparationAttempt) return;
         nextPreparationAttempt = serverTick + 20;
-        try {
-            session.itemSystems().retryShopPreparation(session.currentTick());
-        } catch (RuntimeException failure) {
-            Veiled.LOGGER.error("Shop order preparation retry failed for match {}",
-                session.matchId().value(), failure);
-        }
+        session.itemSystems().retryShopPreparation(session.currentTick());
     }
 
     private void deliverMatchItem(GameSession session, MatchItem item) {

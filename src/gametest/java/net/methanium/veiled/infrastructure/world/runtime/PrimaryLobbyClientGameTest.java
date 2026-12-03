@@ -269,7 +269,7 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
                     }
                     test.waitTicks(20);
                     test.runOnClient(LobbyStatusClientChecks::longStatusAndRevokedBrowser);
-                    world.getServer().runOnServer(server -> {
+                    var retiredMap = world.getServer().computeOnServer(server -> {
                         var manager = ServerRuntime.get(server);
                         var check = manager.startup().checkStart();
                         if (check.players().size() != 6 || check.issues().stream().noneMatch(issue -> issue.code().equals("room.tutorial.invalid")))
@@ -292,12 +292,17 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
                                 || voice != null && voice.status() == SpatialVoiceSnapshot.Status.ACTIVE) {
                             throw new AssertionError("Primary scene retirement left admission or voice active");
                         }
-                        var deadline = net.methanium.veiled.server.lifecycle.ShutdownDeadline.after(
-                            java.time.Duration.ofSeconds(5), System::nanoTime);
-                        if (!lobby.finishShutdown(deadline).isSettled()
-                                || bootstrap.pins().activelyPinned(map.worldTemplateId(), map.artifactRevision())) {
-                            throw new AssertionError("Primary scene drainage retained its active artifact pin");
-                        }
+                        return map;
+                    });
+                    var deadline = net.methanium.veiled.server.lifecycle.ShutdownDeadline.after(
+                        java.time.Duration.ofSeconds(5), System::nanoTime);
+                    world.getServer().waitFor(server -> {
+                        var outcome = ServerRuntime.get(server).publicLobby().finishShutdown(deadline);
+                        boolean pinned = PrimaryLobbyBootstrap.find(server).pins().activelyPinned(
+                            retiredMap.worldTemplateId(), retiredMap.artifactRevision());
+                        if (outcome.isSettled() == pinned)
+                            throw new AssertionError("Primary scene pin disagrees with drainage outcome: " + outcome);
+                        return outcome.isSettled();
                     });
                 }
                 legacyResume(test, save, storage, playerId);

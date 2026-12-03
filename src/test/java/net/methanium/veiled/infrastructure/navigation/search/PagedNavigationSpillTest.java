@@ -312,7 +312,8 @@ final class PagedNavigationSpillTest {
             page(3, List.of(), List.of(ref(2))));
 
         @Override public NavigationArtifactIdentity identity() {
-            return new NavigationArtifactIdentity("1".repeat(64), PagedNavigationFile.FORMAT_VERSION, NavigationGraph.STANDARD_PLAYER);
+            return new NavigationArtifactIdentity("1".repeat(64), PagedNavigationFile.FORMAT_VERSION,
+                PagedNavigationFile.movement(PagedNavigationFile.FORMAT_VERSION).id());
         }
 
         @Override public NavigationPageLookup acquire(NavigationPageId id) {

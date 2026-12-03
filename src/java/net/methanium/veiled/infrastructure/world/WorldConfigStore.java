@@ -66,7 +66,9 @@ public final class WorldConfigStore {
                 Integer.parseInt(values.getProperty("preparationChunkCompletionsPerTick", "64")),
                 Long.parseLong(values.getProperty("preparationChunkNanosPerTick", "2000000")),
                 Integer.parseInt(values.getProperty("preparationChunkReleasesPerTick", "128")),
-                Integer.parseInt(values.getProperty("maxEditorWorkspaces", Integer.toString(PreparationLimits.DEFAULT.maxEditorWorkspaces()))));
+                Integer.parseInt(values.getProperty("maxEditorWorkspaces", Integer.toString(PreparationLimits.DEFAULT.maxEditorWorkspaces()))),
+                Integer.parseInt(values.getProperty("preparationPortalUnitsPerTick", Integer.toString(PreparationLimits.DEFAULT.portalUnitsPerTick()))),
+                Long.parseLong(values.getProperty("preparationPortalNanosPerTick", Long.toString(PreparationLimits.DEFAULT.portalNanosPerTick()))));
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.detailed(
                 Boolean.parseBoolean(values.getProperty("performanceDetailedTracing", "false")));
             boolean writeRecovery = installedSpawn == null && (!Files.exists(path) || !values.containsKey("recoveryLevelId"));
@@ -99,6 +101,8 @@ public final class WorldConfigStore {
                 values.setProperty("preparationParticipantNanosPerTick", Long.toString(limits.participantNanosPerTick()));
                 values.setProperty("preparationBorderBlocksPerTick", Integer.toString(limits.borderBlocksPerTick()));
                 values.setProperty("preparationBorderNanosPerTick", Long.toString(limits.borderNanosPerTick()));
+                values.setProperty("preparationPortalUnitsPerTick", Integer.toString(limits.portalUnitsPerTick()));
+                values.setProperty("preparationPortalNanosPerTick", Long.toString(limits.portalNanosPerTick()));
                 values.setProperty("performanceDetailedTracing", "false");
                 values.setProperty("navigationGraphSharing", "true");
                 values.setProperty("navigationPublicationMode", "REQUIRED");

@@ -1,12 +1,22 @@
 package net.methanium.veiled.server.lifecycle;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
+import net.methanium.veiled.game.session.contract.PhasePreparationRequest;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalAccessService;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalGeometryValidator;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController;
-import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGeometryView.KnownRoom;
+import net.methanium.veiled.infrastructure.world.api.MatchWorlds;
+import net.methanium.veiled.infrastructure.world.preparation.ChunkPreparationHandle;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
+import net.methanium.veiled.network.payload.match.MatchClientReadyPayload;
+import net.methanium.veiled.server.connection.ClientReadinessTracker;
+import net.methanium.veiled.server.spatial.SpatialBoundaryService;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PendingPortalPreparation implements AutoCloseable {
@@ -14,17 +24,35 @@ public final class PendingPortalPreparation implements AutoCloseable {
     private final PreparedMatchRuntime runtime;
     private final MatchPortalAccessService access;
     private final MatchPortalStateController states;
-    private boolean transferred, closed;
+    private final Set<Long> entranceChunks;
+    private final MatchWorlds worlds;
+    private final ClientReadinessTracker readiness;
+    private PhasePreparationRequest initialNight;
+    private record LoadingSubmission(long token, long retryTick) {}
+    private final Map<UUID, LoadingSubmission> loadingSubmissions = new HashMap<>();
+    private final Map<UUID, ServerPlayer> destinations = new HashMap<>();
+    private PhasePreparationRequest request;
+    private ChunkPreparationHandle phaseChunks;
+    private RuntimeException phaseFailure;
+    private boolean transferred, activated, closed;
 
-    public PendingPortalPreparation(GameSession session, PreparedMatchRuntime runtime) {
+    public PendingPortalPreparation(GameSession session, PreparedMatchRuntime runtime, MatchWorlds worlds,
+            ClientReadinessTracker readiness) {
         this.session = session;
         this.runtime = runtime;
+        this.worlds = worlds;
+        this.readiness = readiness;
+        initialNight = session.reserveInitialNightPreparation();
         var rooms = Set.copyOf(runtime.positions().houseRooms().values());
         var plan = runtime.portalPlan();
         if (plan == null) plan = MatchPortalGeometryValidator.plan(runtime.acoustics().topology(), rooms);
+        entranceChunks = plan.entranceChunks();
         access = new MatchPortalAccessService(session, runtime.acoustics().topology(), runtime.world().level(), plan);
         access.beginPreparation();
-        try { states = MatchPortalStateController.prepare(runtime.world().level(), access.ownership(), rooms, plan); }
+        try {
+            states = MatchPortalStateController.prepare(runtime.world().level(), access.ownership(), rooms, plan,
+                worlds.preparationLimits());
+        }
         catch (RuntimeException | Error failure) {
             try { access.release(); } catch (RuntimeException cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
@@ -33,88 +61,106 @@ public final class PendingPortalPreparation implements AutoCloseable {
 
     public boolean step() {
         if (closed) throw new IllegalStateException("Portal preparation is closed");
-        if (!states.prepareStep(32)) return false;
-        states.synchronize(session.phase());
-        if (!states.readyForAdoption()) return false;
-        access.synchronize(states, session.phase());
+        states.synchronize(initialNight.target());
+        if (!states.prepareStep()) return false;
+        access.synchronize(states, initialNight.target());
         return true;
     }
 
-    private MatchPortalAccessService.Preparation preparation(ServerPlayer player) {
-        var participant = session.findPlayer(player.getUUID());
-        if (participant == null) throw new IllegalArgumentException("Portal preparation recipient is outside the roster");
-        var membership = runtime.acoustics().topology().lookupRoom(player.blockPosition());
-        if (!(membership instanceof KnownRoom occupied)) return null;
-        if (occupied.room() == null) throw new IllegalStateException("Portal preparation requires an admitted occupied room");
-        return access.preparation(player, session.runtimePositions().houseRoom(participant.seatIndex()), occupied.room());
-    }
-
     public record Readiness(int required, int received) {}
-    private record PortalReadinessIdentity(boolean activated, Object projection) {}
+    private record PortalReadinessIdentity(PhasePreparationRequest phase, long occupiedChunk,
+            MatchPortalAccessService.Preparation projection) {}
 
-    private net.methanium.veiled.server.connection.ClientReadinessTracker.Dependencies dependencies(ServerPlayer player,
-            net.methanium.veiled.spatial.BoundaryUpdate boundary, MatchPortalAccessService.Preparation portals, boolean activated) {
-        return new net.methanium.veiled.server.connection.ClientReadinessTracker.Dependencies(player.connection,
+    private ClientReadinessTracker.Dependencies dependencies(ServerPlayer player,
+            net.methanium.veiled.spatial.BoundaryUpdate boundary, MatchPortalAccessService.Preparation portals) {
+        return new ClientReadinessTracker.Dependencies(player.connection,
             boundary.contextId().value(), boundary.contextSequence(), boundary.boundaryRevision(),
-            new PortalReadinessIdentity(activated, portals.identity()));
+            new PortalReadinessIdentity(request == null && !activated ? initialNight : request,
+                net.minecraft.world.level.ChunkPos.pack(player.blockPosition()), portals));
     }
 
-    public boolean matchesClientReadiness(ServerPlayer player,
-            net.methanium.veiled.server.spatial.SpatialBoundaryService boundaries,
-            net.methanium.veiled.server.connection.ClientReadinessTracker readiness, boolean activated) {
-        if (player.level() != runtime.world().level() || !states.readyForAdoption()) return false;
+    private boolean matchesClientReadiness(ServerPlayer player, SpatialBoundaryService boundaries) {
+        if (player.level() != runtime.world().level()
+                || ((!activated || request != null) && !states.readyForAdoption())) return false;
         var boundary = boundaries.installed(player);
-        var portals = preparation(player);
-        if (portals == null) {
-            readiness.forget(player.getUUID());
-            return false;
-        }
-        return boundary.isPresent() && portals.installed()
-            && readiness.matches(player.getUUID(), dependencies(player, boundary.orElseThrow(), portals, activated));
+        var portals = access.preparation(player);
+        return boundary.isPresent() && portals != null
+            && readiness.matches(player.getUUID(), dependencies(player, boundary.orElseThrow(), portals));
     }
 
-    public Readiness synchronizeClients(net.minecraft.server.MinecraftServer server,
-            net.methanium.veiled.server.spatial.SpatialBoundaryService boundaries,
-            net.methanium.veiled.server.connection.ClientReadinessTracker readiness, boolean activated) {
+    public void acceptClient(ServerPlayer player, MatchClientReadyPayload receipt, SpatialBoundaryService boundaries) {
+        var id = player.getUUID();
+        if ((activated && request == null && !destinationPending(player))
+                || !Objects.equals(readiness.token(id), receipt.token()) || !matchesClientReadiness(player, boundaries))
+            return;
+        var portals = access.preparation(player);
+        var usability = new MatchClientReadyPayload.PortalUsability(portals.request(), portals.header().key());
+        if (!Objects.equals(usability, receipt.portalUsability())) return;
+        if (readiness.accept(id, receipt.matchId(), receipt.token(), true, true, true, true) && request == null) {
+            destinations.remove(id, player);
+            loadingSubmissions.remove(id);
+        }
+    }
+
+    public Readiness synchronizeClients(MinecraftServer server, SpatialBoundaryService boundaries) {
         int required = 0, received = 0;
         for (var participant : session.players()) {
             var player = server.getPlayerList().getPlayer(participant.id());
             participant.setConnected(player != null);
             if (player == null) continue; // Offline roster members retain roles and may rejoin the active match.
             required++;
-            if (player.level() != runtime.world().level()) {
-                readiness.forget(participant.id());
-                continue;
-            }
-            var boundary = boundaries.installed(player);
-            var portals = preparation(player);
-            if (boundary.isEmpty() || portals == null) {
-                readiness.forget(participant.id());
-                continue;
-            }
-            var dependencies = dependencies(player, boundary.orElseThrow(), portals, activated);
-            readiness.bind(participant.id(), dependencies);
-            if (readiness.acknowledged(participant.id()) && portals.installed()) { received++; continue; }
-            if (readiness.acknowledged(participant.id())) {
-                readiness.forget(participant.id());
-                readiness.bind(participant.id(), dependencies);
-            }
-            if (readiness.token(participant.id()) == null) {
-                long token = readiness.request(participant.id());
-                var loading = new net.methanium.veiled.network.payload.match.MatchClientLoadingPayload(session.matchId().value(),
-                    runtime.world().level().dimension().identifier().toString(), player.blockPosition().getX() >> 4,
-                    player.blockPosition().getZ() >> 4, token, boundary.orElseThrow().contextId().value(),
-                    boundary.orElseThrow().contextSequence(), boundary.orElseThrow().boundaryRevision());
-                if (portals.header() == null) net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, loading);
-                else net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
-                    new net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload(loading, portals.request(),
-                        portals.header(), portals.required().stream().sorted(java.util.Comparator.comparingInt(
-                            net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::x).thenComparingInt(
-                            net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::y).thenComparingInt(
-                            net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::z)).toList()));
-            }
+            if (synchronizeClient(player, server, boundaries)) received++;
         }
         return new Readiness(required, received);
+    }
+
+    private boolean synchronizeClient(ServerPlayer player, MinecraftServer server, SpatialBoundaryService boundaries) {
+        var id = player.getUUID();
+        if (player.level() != runtime.world().level()) {
+            readiness.forget(id);
+            return false;
+        }
+        var boundary = boundaries.installed(player).orElse(null);
+        var portals = access.preparation(player);
+        if (boundary == null || portals == null) {
+            readiness.forget(id);
+            return false;
+        }
+        readiness.bind(id, dependencies(player, boundary, portals));
+        if (readiness.acknowledged(id)) return true;
+
+        long token = readiness.request(id);
+        long tick = server.getTickCount();
+        var submission = loadingSubmissions.get(id);
+        if (submission != null && submission.token() == token && tick < submission.retryTick()) return false;
+
+        var loading = new net.methanium.veiled.network.payload.match.MatchClientLoadingPayload(session.matchId().value(),
+            runtime.world().level().dimension().identifier().toString(), player.blockPosition().getX() >> 4,
+            player.blockPosition().getZ() >> 4, token, boundary.contextId().value(),
+            boundary.contextSequence(), boundary.boundaryRevision());
+        var payload = new net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload(loading, portals.request(),
+            portals.header(), portals.required().stream().sorted(java.util.Comparator.comparingInt(
+                net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::x).thenComparingInt(
+                net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::y).thenComparingInt(
+                net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::z)).toList());
+        loadingSubmissions.put(id, new LoadingSubmission(token, tick + 20));
+        try { net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload); }
+        catch (RuntimeException failure) {
+            net.methanium.veiled.Veiled.LOGGER.debug("Could not submit portal readiness to {}", id, failure);
+        }
+        return false;
+    }
+
+    public void destinationPlaced(ServerPlayer player) {
+        var id = player.getUUID();
+        if (!activated || closed || player.level() != runtime.world().level() || session.findPlayer(id) == null) return;
+        destinations.put(id, player);
+        readiness.forget(id);
+        loadingSubmissions.remove(id);
+    }
+
+    public boolean destinationPending(ServerPlayer player) {
+        return destinations.get(player.getUUID()) == player;
     }
 
     public long completed() { return states.preparationCompleted(); }
@@ -129,8 +175,77 @@ public final class PendingPortalPreparation implements AutoCloseable {
 
     public void adopt() {
         states.adoptPrepared();
-        access.adoptPrepared();
-        access.synchronize(states, session.phase());
+        activated = true;
+    }
+
+    public void beginPhase(PhasePreparationRequest phase) {
+        if (!transferred || closed || request != null || !phase.match().equals(session.matchId()))
+            throw new IllegalStateException("Portal phase preparation is not available");
+        request = phase;
+        initialNight = null;
+        access.beginPreparation();
+        states.synchronize(phase.target());
+        if (!states.readyForAdoption()) phaseChunks = worlds.preparePortalChunks(runtime.world(), entranceChunks);
+    }
+
+    public void tick(MinecraftServer server, SpatialBoundaryService boundaries) {
+        destinations.entrySet().removeIf(entry -> {
+            if (server.getPlayerList().getPlayer(entry.getKey()) == entry.getValue()
+                    && entry.getValue().level() == runtime.world().level()) return false;
+            readiness.forget(entry.getKey());
+            loadingSubmissions.remove(entry.getKey());
+            return true;
+        });
+        if (request != null) {
+            if (states.readyForAdoption()) synchronizeClients(server, boundaries);
+            return;
+        }
+        destinations.values().forEach(player -> synchronizeClient(player, server, boundaries));
+    }
+
+    public boolean phasePrepared(PhasePreparationRequest phase, MinecraftServer server, SpatialBoundaryService boundaries) {
+        requirePhase(phase);
+        if (phaseFailure != null) throw phaseFailure;
+        if (phaseChunks != null) {
+            if (!phaseChunks.future().isDone()) return false;
+            phaseChunks.future().join();
+        }
+        if (!states.readyForAdoption()) return false;
+        for (var participant : session.players()) {
+            var player = server.getPlayerList().getPlayer(participant.id());
+            if (player != null && (!readiness.acknowledged(participant.id()) || !matchesClientReadiness(player, boundaries)))
+                return false;
+        }
+        return true;
+    }
+
+    public void finishPhase(PhasePreparationRequest phase, boolean committed) {
+        if (!committed && request == null && phase.equals(initialNight)) {
+            access.cancelPreparation();
+            initialNight = null;
+            loadingSubmissions.clear();
+            return;
+        }
+        requirePhase(phase);
+        if (phaseChunks != null) {
+            worlds.releasePortalChunks(runtime.world(), phaseChunks);
+            phaseChunks = null;
+        }
+        if (committed) {
+            access.adoptPrepared();
+            destinations.clear();
+        } else access.cancelPreparation();
+        request = null;
+        phaseFailure = null;
+        loadingSubmissions.clear();
+    }
+
+    public void failPhase(RuntimeException failure) {
+        if (request != null && phaseFailure == null) phaseFailure = failure;
+    }
+
+    private void requirePhase(PhasePreparationRequest phase) {
+        if (!phase.equals(request)) throw new IllegalStateException("Portal phase preparation was superseded");
     }
 
     @Override public void close() {

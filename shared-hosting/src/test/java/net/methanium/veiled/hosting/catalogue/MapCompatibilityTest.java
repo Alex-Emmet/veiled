@@ -27,6 +27,20 @@ class MapCompatibilityTest {
             .map(MapCompatibility.Mismatch::category).toList());
     }
 
+    @Test void sparseJumpFormatKeepsThePreviousMovementReadable() {
+        var stems = List.of("minecraft:overworld");
+        var historical = new MapCompatibility("26.3", 12, 12, 12, MapCompatibility.LEGACY_MOVEMENT_PROFILE,
+            "build", "content", stems);
+        var current = historical.withNavigationFormat(MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT);
+        var mislabeled = new MapCompatibility("26.3", 12, 12, 12, MapCompatibility.SPARSE_JUMP_MOVEMENT_PROFILE,
+            "build", "content", stems);
+
+        assertEquals(MapCompatibility.SPARSE_JUMP_MOVEMENT_PROFILE, current.movementProfile());
+        assertTrue(historical.canLoadOn(current));
+        assertFalse(current.canLoadOn(historical));
+        assertEquals(List.of("movement"), mislabeled.mismatches(current).stream().map(MapCompatibility.Mismatch::category).toList());
+    }
+
     @Test void routedHostReadsPublishedNavigationFormats() {
         var routed = new MapCompatibility("26.3", 10, 6, 7, "movement-v1", "build", "content",
             List.of("minecraft:overworld"));

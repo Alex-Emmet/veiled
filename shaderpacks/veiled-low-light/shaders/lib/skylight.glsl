@@ -7,6 +7,7 @@
 uniform float sunAngle;
 uniform float rainStrength;
 uniform int moonPhase;
+uniform int veiledPanoramaMoonPhase;
 uniform bool hasSkylight;
 
 #ifdef VEILED_NEEDS_SHADOW_MAP
@@ -20,12 +21,16 @@ float daylight() {
     return smoothstep(-0.12, 0.28, elevation);
 }
 
+int currentMoonPhase() {
+    return veiledPanoramaMoonPhase == 0 ? moonPhase : veiledPanoramaMoonPhase - 1;
+}
+
 float moonPhaseAngle() {
-    return float(moonPhase) * 0.78539816;
+    return float(currentMoonPhase()) * 0.78539816;
 }
 
 float moonIlluminatedFraction() {
-    return moonPhase == 4 ? 0.0 : 0.5 + 0.5 * cos(moonPhaseAngle());
+    return currentMoonPhase() == 4 ? 0.0 : 0.5 + 0.5 * cos(moonPhaseAngle());
 }
 
 float directMoonlight() {

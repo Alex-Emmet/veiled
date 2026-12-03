@@ -25,10 +25,15 @@ bool fogPrefixFinite(vec4 value) {
 }
 
 bool readFogColumn(ivec2 column, int slice, float fraction, vec2 expectedGuide,
-        out FogResult fog, out bool ambientKnown) {
+        out FogResult fog, out bool ambientKnown, out uint reason) {
     vec4 guide = texelFetch(colortex15, fogPrefixPixel(column, 0), 0);
-    if (!fogPrefixFinite(guide) || guide.w != 1.0 || guide.y != expectedGuide.y
-            || (guide.y < 0.5 && abs(guide.x - expectedGuide.x) > 0.015)) return false;
+    reason = atmosphereSupportRejected;
+    if (!fogPrefixFinite(guide) || guide.w != 1.0) return false;
+    if (guide.y != expectedGuide.y
+            || (guide.y < 0.5 && abs(guide.x - expectedGuide.x) > 0.015)) {
+        reason = atmosphereDepthRejected;
+        return false;
+    }
 
     ivec2 a = fogPrefixPixel(column, slice);
     ivec2 b = fogPrefixPixel(column, slice + 1);
@@ -49,11 +54,13 @@ bool readFogColumn(ivec2 column, int slice, float fraction, vec2 expectedGuide,
     return true;
 }
 
-bool sampleFogVolume(AtmosphereEndpoint endpoint, float cloudDistance, out JointFog fog, out bool ambientKnown) {
+bool sampleFogVolume(AtmosphereEndpoint endpoint, float cloudDistance, out JointFog fog, out bool ambientKnown,
+        out uint reason) {
     fog = JointFog(clearFog(), clearFog());
     ambientKnown = false;
     ivec2 fullExtent = textureSize(depthtex1, 0);
     float logLimit = fogVolumeLogLimit();
+    reason = atmosphereDescriptorRejected;
     if (any(lessThan(endpoint.pixel, ivec2(0))) || any(greaterThanEqual(endpoint.pixel, fullExtent))
             || !fogVolumeMatches(fullExtent, logLimit)) return false;
 
@@ -79,8 +86,11 @@ bool sampleFogVolume(AtmosphereEndpoint endpoint, float cloudDistance, out Joint
             ivec2 column = ivec2(x == 0 ? ax.lower : ax.upper, y == 0 ? ay.lower : ay.upper);
             FogResult end;
             bool endKnown;
-            if (!readFogColumn(column, slice.x, fraction.x, guide, end, endKnown)) return false;
-            if (!first && ambientKnown != endKnown) return false;
+            if (!readFogColumn(column, slice.x, fraction.x, guide, end, endKnown, reason)) return false;
+            if (!first && ambientKnown != endKnown) {
+                reason = atmosphereMediumUnavailable;
+                return false;
+            }
             ambientKnown = endKnown;
             first = false;
             fog.toEnd.radiance += end.radiance * weight;
@@ -89,13 +99,14 @@ bool sampleFogVolume(AtmosphereEndpoint endpoint, float cloudDistance, out Joint
             if (cloudDistance > 0.0) {
                 FogResult cloud;
                 bool cloudKnown;
-                if (!readFogColumn(column, slice.y, fraction.y, guide, cloud, cloudKnown)) return false;
+                if (!readFogColumn(column, slice.y, fraction.y, guide, cloud, cloudKnown, reason)) return false;
                 fog.toCloud.radiance += cloud.radiance * weight;
                 fog.toCloud.transmittance += cloud.transmittance * weight;
                 fog.toCloud.signedShaft += cloud.signedShaft * weight;
             }
         }
     }
+    reason = first ? atmosphereSupportRejected : ambientKnown ? atmosphereAccepted : atmosphereMediumUnavailable;
     return !first;
 }
 

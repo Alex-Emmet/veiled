@@ -7,6 +7,7 @@ import org.lwjgl.opengl.GL45C;
 
 public final class LanternSourceTexture implements AutoCloseable {
     private static final int SOURCE_TEXELS = RendererContract.LANTERN_SOURCE_TEXELS;
+    public static final long MAX_UPLOAD_BYTES = 16L * (1 + SOURCE_TEXELS * RendererContract.LANTERN_SOURCE_CAPACITY);
 
     private final int texture;
     private int generation;

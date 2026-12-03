@@ -19,7 +19,7 @@ void main() {
         else if (secondaryCellInSolveDomain(cell)) {
             history = packSecondaryInterval(RadianceInterval(vec3(0.0), vec3(secondaryFieldBound())));
         }
-    } else if (opticalBaselineDescriptorMatches() && directPublicationMatches(frameCounter - 1)
+    } else if (opticalBaselineDescriptorMatches() && previousDirectPublicationMatches()
             && readDirectStatus(directIterateReusable) != 0u && secondaryCellInSolveDomain(cell)
             && opticalCellKnown(cell) && lpvInside(oldCell)) {
         // The current seed and stencil validate this starting point before display.

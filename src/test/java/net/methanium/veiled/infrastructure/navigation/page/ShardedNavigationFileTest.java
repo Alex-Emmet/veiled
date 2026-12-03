@@ -83,6 +83,23 @@ final class ShardedNavigationFileTest {
         }
     }
 
+    @Test void individualProofIsReadableAfterAnotherPageBreaksTheBatch(@TempDir Path root) throws IOException {
+        var stage = root.resolve("batch.bin");
+        var neighbor = new NavigationNodeRef(COORDINATE, 1, 0);
+        var healthy = new ShardedNavigationPage.Nodes(ShardedNavigationPage.Key.nodes(COORDINATE, 0), List.of(node(ORIGIN, 0, 0)));
+        var damaged = new ShardedNavigationPage.Nodes(ShardedNavigationPage.Key.nodes(COORDINATE, 1), List.of(node(neighbor, 0, 0)));
+        var identity = ShardedNavigationFile.write(stage, List.of(healthy, damaged), CHECKPOINT);
+        try (var source = ShardedNavigationFile.open(stage, identity, CHECKPOINT);
+                var output = FileChannel.open(stage, StandardOpenOption.WRITE)) {
+            long offset = source.pageStorageOffset(damaged.key(), CHECKPOINT);
+            output.write(ByteBuffer.wrap(new byte[] {(byte) 0xff}), offset);
+            assertThrows(InvalidNavigationArtifactException.class, () -> source.transferRequested(
+                List.of(healthy.key(), damaged.key()), PagedNavigationFile.MAX_SHARDED_TRANSFER_BYTES, CHECKPOINT));
+            var proof = source.transfer(healthy.key(), CHECKPOINT);
+            assertEquals(healthy, source.receive(healthy.key(), proof, CHECKPOINT).page());
+        }
+    }
+
     @Test
     void sealedArtifactServesAuthenticatedContinuedRoutesToTheRuntimePlanner(@TempDir Path root) throws IOException {
         var stage = root.resolve("navigation.bin");

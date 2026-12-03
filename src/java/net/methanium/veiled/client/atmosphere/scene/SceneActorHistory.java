@@ -1,6 +1,8 @@
 package net.methanium.veiled.client.atmosphere.scene;
 
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 import org.joml.Matrix4fc;
 
 final class SceneActorHistory {
@@ -10,9 +12,12 @@ final class SceneActorHistory {
     private int size;
     private boolean complete;
     private boolean changed;
+    private Map<Integer, Integer> previousActors = new HashMap<>();
+    private Map<Integer, Integer> currentActors = new HashMap<>();
 
     void begin() {
         size = 0;
+        currentActors.clear();
     }
 
     int beginActor() {
@@ -43,13 +48,17 @@ final class SceneActorHistory {
         current[size++] = light;
     }
 
-    void finishActor(int offset, int parts, int key, int appearance, double x, double y, double z) {
+    boolean finishActor(int offset, int parts, int key, int appearance, double x, double y, double z) {
         current[offset] = parts;
         current[offset + 1] = key;
         current[offset + 2] = appearance;
         current[offset + 3] = Double.doubleToLongBits(x);
         current[offset + 4] = Double.doubleToLongBits(y);
         current[offset + 5] = Double.doubleToLongBits(z);
+        currentActors.put(key, offset);
+        var old = previousActors.get(key);
+        return old != null && previous[old] == parts
+            && Arrays.equals(current, offset, size, previous, old, old + size - offset);
     }
 
     void finish(boolean complete) {
@@ -60,6 +69,9 @@ final class SceneActorHistory {
         previous = current;
         current = old;
         previousSize = size;
+        var oldActors = previousActors;
+        previousActors = currentActors;
+        currentActors = oldActors;
     }
 
     boolean blocked() {

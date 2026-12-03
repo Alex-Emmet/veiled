@@ -39,6 +39,7 @@ import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -49,7 +50,7 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.world.hosting.RuntimeWorldAcquisition;
 
 final class PublicationWorldOwner {
-    private final MinecraftServer server;
+    private final java.util.concurrent.Executor serverTasks;
     private final DynamicDimensionBackend backend;
     private final net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases;
     private final VeiledWorldConfig config;
@@ -61,7 +62,7 @@ final class PublicationWorldOwner {
     private final Function<RuntimeMap, CompletableFuture<Void>> retire;
     private final RuntimeArtifactResidency.Submitter io;
     PublicationWorldOwner(MinecraftServer server, DynamicDimensionBackend backend, net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry leases, VeiledWorldConfig config, RuntimePreparationCoordinator preparations, SpatialArtifactPins artifactPins, net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore acousticArtifacts, RuntimeArtifactResidency artifactResidency, RuntimeWorldAcquisition acquire, Function<RuntimeMap, CompletableFuture<Void>> retire, RuntimeArtifactResidency.Submitter io) {
-        this.server = server;
+        this.serverTasks = ServerThreadExecutor.duringShutdown(server);
         this.backend = backend;
         this.leases = leases;
         this.config = config;
@@ -109,7 +110,7 @@ final class PublicationWorldOwner {
                         return prepareMatchTemplate(definition, topology, source, runtime ->
                             backend.stageTemplateRevisionAsync(templateId, revision, runtime.runtimeId(),
                                 templates.matchVariants(), PublicationProgress.NONE));
-                    }, server).thenCompose(ignored -> io.<Void>submit(PerformanceStage.TEMPLATE_COPY, () -> {
+                    }, serverTasks).thenCompose(ignored -> io.<Void>submit(PerformanceStage.TEMPLATE_COPY, () -> {
                         var cancellation = new IoCancellation();
                         repository.install(intent, PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
                             owned -> PublishedWorldSnapshot.capture(owned, templates.revisionPath(templateId, revision),
@@ -122,7 +123,7 @@ final class PublicationWorldOwner {
             }
             return workflow.whenComplete((ignored, failure) ->
                 artifactResidency.retireCleanup(() -> FileTreeOps.deleteTree(staging)));
-        }, server).copy();
+        }, serverTasks).copy();
     }
 
     private CompletableFuture<Void> prepareMatchTemplate(MapDefinition definition, AcousticTopology topology,
@@ -141,8 +142,8 @@ final class PublicationWorldOwner {
                     }
                     if (cleanup != null) throw new CompletionException(cleanup);
                     return (Void) null;
-                }), server).thenCompose(Function.identity());
-            }, server);
+                }), serverTasks).thenCompose(Function.identity());
+            }, serverTasks);
     }
 
     private void requirePublicationLease(RuntimeMap editorWorld, MapDefinition definition) {

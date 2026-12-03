@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
@@ -38,6 +39,7 @@ final class EditorCheckpointPublication {
     private final MapRepository repository;
     private final MapAdministrationService maps;
     private final MinecraftServer server;
+    private final Executor serverTasks;
     private final EditorInspectionWorlds worlds;
     private final EditorPublicationPreflight preflight;
     final DetachedEditorCheckpoints detached;
@@ -47,14 +49,16 @@ final class EditorCheckpointPublication {
 
     EditorCheckpointPublication(MinecraftServer server, MapAdministrationService maps, MapRepository repository,
             EditorInspectionWorlds worlds, MapRevisionCommitter revisionCommitter, EditorRuntimeRegistry runtimes,
-            PanoramaStore panoramas, EditorRuntimeCleanup cleanup, java.util.function.Consumer<ServerPlayer> cancel) {
+            PanoramaStore panoramas, EditorRuntimeCleanup cleanup, java.util.function.Consumer<ServerPlayer> cancel,
+            Executor serverTasks) {
         this.server = server;
+        this.serverTasks = serverTasks;
         this.maps = maps;
         this.repository = repository;
         this.worlds = worlds;
         this.revisionCommitter = revisionCommitter;
         this.runtimes = runtimes;
-        preflight = new EditorPublicationPreflight(server, maps, repository, worlds, runtimes);
+        preflight = new EditorPublicationPreflight(server, maps, repository, worlds, runtimes, serverTasks);
         this.panoramas = panoramas;
         this.cleanup = cleanup;
         this.cancel = cancel;
@@ -316,7 +320,7 @@ final class EditorCheckpointPublication {
                 if (save.timedOut) throw VeiledOperationException.translated("error.veiled.map.acoustic_compilation_timeout");
                 if (failure != null) throw new java.util.concurrent.CompletionException(failure);
                 return topology;
-            }, server).thenComposeAsync(topology -> {
+            }, serverTasks).thenComposeAsync(topology -> {
                 progress(workspace, save, net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.VALIDATING_MEDIA);
                 long queued = save.trace.now();
                 return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.DEFERRED_CLEANUP, () -> {
@@ -341,7 +345,7 @@ final class EditorCheckpointPublication {
                         return topology;
                     }
                 });
-            }, server).thenComposeAsync(topology -> {
+            }, serverTasks).thenComposeAsync(topology -> {
                 requireSaveStillCurrent(save);
                 if (kind == MapSaveTransaction.SaveKind.PUBLISHED && !metadataOnly) {
                     var staged = topology.stagedNavigation().orElse(null);
@@ -374,14 +378,14 @@ final class EditorCheckpointPublication {
                 return result.thenAcceptAsync(outcome -> {
                     finishCommit(workspace, save, outcome);
                     MapRevisionCommitter.requireComplete(outcome);
-                }, server);
-            }, server).exceptionallyComposeAsync(failure -> {
+                }, serverTasks);
+            }, serverTasks).exceptionallyComposeAsync(failure -> {
                 if (save.immutablePublication == null || save.outcome != null) return CompletableFuture.failedFuture(failure);
                 return revisionCommitter.abortImmutableAsync(save.immutablePublication, failure).thenCompose(outcome -> {
                     finishCommit(workspace, save, outcome);
                     return CompletableFuture.failedFuture(failure);
                 });
-            }, server);
+            }, serverTasks);
             var publicationIdentity = net.methanium.veiled.debug.performance.ObservedOperationIdentity.root(save.operation);
             save.result = save.result.whenCompleteAsync((ignored, failure) -> {
                 pendingSaves.remove(id, save);
@@ -441,7 +445,7 @@ final class EditorCheckpointPublication {
                         throw committed;
                     }
                 }
-            }, server);
+            }, serverTasks);
             return save.result.copy();
         } catch (RuntimeException | Error failure) {
             pendingSaves.remove(id, save);
@@ -474,7 +478,7 @@ final class EditorCheckpointPublication {
                 var source = publication.intent().source();
                 return compile(save, new NavigationCompileSource(source, () -> repository.pinPathSource(source), false,
                     publication.hasAuthoredPaths()));
-            }, server);
+            }, serverTasks);
         } else {
             save.compilation = metadataOnly || request.kind() == MapSaveTransaction.SaveKind.DRAFT
                 ? CompletableFuture.completedFuture(null) : compile(save, null);
@@ -524,12 +528,12 @@ final class EditorCheckpointPublication {
                 maps.publishProgress(workspace);
                 recoverySaves.remove(workspace.mapId(), save);
                 releaseCheckpointIfSaved(workspace, save);
-            }, server).whenCompleteAsync((ignored, failure) -> {
+            }, serverTasks).whenCompleteAsync((ignored, failure) -> {
                 pendingRecoveries.remove(workspace.id());
                 workspace.endSave();
                 maps.publishWorkspaceChanged(workspace);
                 retireIfIdle(workspace);
-            }, server);
+            }, serverTasks);
             pendingRecoveries.put(workspace.id(), result);
             if (result.isDone()) pendingRecoveries.remove(workspace.id(), result);
             return result.copy();

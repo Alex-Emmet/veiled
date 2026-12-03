@@ -86,10 +86,11 @@ public final class ObserverTestMatch implements AutoCloseable {
         previous = manager.matchRuntime.active();
         var slots = participants.stream().map(id -> new PlayerSlot(spawn,
             new PositionRegion(spawn.x() + 20, spawn.y(), spawn.z(), 0, 0, 1))).toList();
+        var meeting = new PositionRegion(spawn.x() - 8, spawn.y(), spawn.z(), 0, 0, 1);
         var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "observer-test", "Observer test", "test",
             pagedBoundary == null ? new CircularPlayArea(spawn.x(), spawn.z(), 32) : pagedBoundary,
-            VerticalPlayBounds.aroundPositions(spawn, spawn, slots, List.of(spawn)),
-            spawn, slots, List.of(spawn), GameConfigs.standard(), 1, spawn, cartography, 1,
+            VerticalPlayBounds.aroundPositions(spawn, meeting, slots, List.of(spawn)),
+            spawn, slots, List.of(spawn), GameConfigs.standard(), 1, meeting, cartography, 1,
             net.methanium.veiled.map.model.MapKind.MATCH, net.methanium.veiled.map.spatial.SpatialMetadata.EMPTY, null,
             net.methanium.veiled.map.navigation.PathNetworkDefinition.EMPTY,
             pagedBoundary == null ? null : BoundaryGeometryContract.V2.compilerVersion());

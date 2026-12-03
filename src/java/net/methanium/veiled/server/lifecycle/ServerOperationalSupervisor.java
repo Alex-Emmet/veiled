@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.server.diagnostic.ServerDiagnostics;
+import net.methanium.veiled.server.match.MinecraftPresentation;
 import net.minecraft.server.MinecraftServer;
 
 /** Runs the ordered operational and independent recovery steps for one server. */
@@ -132,7 +133,10 @@ public final class ServerOperationalSupervisor {
             if (active.paused()) subsystem(PerformanceStage.SERVER_PAUSE_MOVEMENT, () -> operations.match().enforcePause().accept(active));
             else operations.match().clearPause().run();
         }
-        if (tick % 20 == 0) subsystem(PerformanceStage.SERVER_MATCH_PUBLICATION_RETRY, () -> active.views().retryPendingPublications());
+        subsystem(PerformanceStage.SERVER_MATCH_PUBLICATION_RETRY, () -> {
+            if (active.presentation() instanceof MinecraftPresentation presentation) presentation.publishNotices(tick);
+            if (tick % 20 == 0) active.views().retryPendingPublications();
+        });
         if (active.finished() || operations.match().terminating().test(active) || operations.match().session().get() != active) return;
         subsystem(PerformanceStage.SERVER_PORTALS, () -> operations.match().portals().accept(active));
         if (!active.paused()) subsystem(PerformanceStage.SERVER_MAP_BOUNDARY, () -> operations.match().boundary().accept(active));

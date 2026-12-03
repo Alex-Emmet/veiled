@@ -6,6 +6,18 @@ import net.methanium.veiled.game.session.lifecycle.*;
 public final class AcousticSessionFixture {
     private AcousticSessionFixture() {}
 
+    public static void beginPresentation(GameSession session) {
+        try {
+            var field = GameSession.class.getDeclaredField("shutdown");
+            field.setAccessible(true);
+            var shutdown = (SessionShutdown) field.get(session);
+            shutdown.presentationStarted = true;
+            session.presentation().beginMatch();
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Could not start fixture presentation", failure);
+        }
+    }
+
     public static void phase(GameSession session, MatchPhase phase) {
         switch (phase) {
             case FREE_DAY -> session.beginFreeDayForTesting(0);

@@ -3,20 +3,27 @@ package net.methanium.veiled.client.panorama.minecraft;
 import net.methanium.veiled.hosting.catalogue.panorama.PanoramaLimits;
 
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.function.Consumer;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
+import net.fabricmc.loader.api.FabricLoader;
+import net.irisshaders.iris.uniforms.CapturedRenderingState;
+import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene.TerrainSnapshot;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.mixin.client.panorama.PanoramaRendererAccess;
 import net.minecraft.client.*;
+import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3d;
 
 /** One square target and one readback at a time. Never changes the player's position or rotation. */
 public final class MinecraftPanoramaCapture {
     public enum Phase { WAITING_FOR_SCENE, CAPTURING, ENCODING }
     public record View(Vec3 origin,float yaw,float pitch) {}
+    public record Atmosphere(long clock, float sunAngle, float moonAngle, int moonPhase, float rain, Vec3 sky, Vec3 fog) {}
     private static final float[] YAW={-90,90,0,0,0,180},PITCH={0,0,-90,90,0,0};
     private static Run run;
     private static View extracting;
@@ -25,17 +32,39 @@ public final class MinecraftPanoramaCapture {
         final Consumer<Throwable> complete;
         final Object level;
         final Vec3 origin;
+        final Atmosphere atmosphere;
         final long started=System.nanoTime();
         CaptureTarget target;
+        TerrainSnapshot opticalSnapshot, faceOpticalSnapshot;
         volatile Phase phase=Phase.WAITING_FOR_SCENE;
         int face;
-        boolean waiting,cancelled;
+        boolean waiting,cancelled,opticalPending;
         Run(Path root,Consumer<Throwable> complete) {
             this.root=root;this.complete=complete;var client=Minecraft.getInstance();level=client.level;
             origin=client.gameRenderer.mainCamera().position();
+            if (client.level == null) {
+                atmosphere = null;
+                return;
+            }
+            var probe = client.gameRenderer.mainCamera().attributeProbe();
+            float delta = client.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+            var sky = probe.getValue(EnvironmentAttributes.SKY_COLOR, delta);
+            atmosphere = new Atmosphere(client.level.getDefaultClockTime(),
+                probe.getValue(EnvironmentAttributes.SUN_ANGLE, delta),
+                probe.getValue(EnvironmentAttributes.MOON_ANGLE, delta),
+                probe.getValue(EnvironmentAttributes.MOON_PHASE, delta).index(),
+                Math.clamp(client.level.getRainLevel(delta), 0.0f, 1.0f),
+                new Vec3(sky.x(), sky.y(), sky.z()), capturedFogColor());
         }
     }
     private MinecraftPanoramaCapture() {}
+
+    private static Vec3 capturedFogColor() {
+        if (!FabricLoader.getInstance().isModLoaded("iris")) return Vec3.ZERO;
+        Vector3d color = CapturedRenderingState.INSTANCE.getFogColor();
+        return new Vec3(color.x, color.y, color.z);
+    }
+
     private static final class CaptureTarget extends RenderTarget {
         CaptureTarget(){
             super("Veiled panorama capture",GpuFormat.RGBA8_UNORM,GpuFormat.D32_FLOAT);
@@ -44,6 +73,21 @@ public final class MinecraftPanoramaCapture {
         }
     }
     public static View view() { return extracting; }
+
+    public static Atmosphere atmosphere() {
+        return extracting == null || run == null ? null : run.atmosphere;
+    }
+
+    public static boolean wantsOpticalScene() {
+        return extracting != null && run != null && (run.face == 0 || run.opticalSnapshot != null);
+    }
+
+    public static void observeOpticalScene(TerrainSnapshot snapshot, boolean pending) {
+        if (extracting == null || run == null) return;
+        run.faceOpticalSnapshot = snapshot;
+        run.opticalPending = pending;
+    }
+
     public static boolean busy() { return run!=null; }
     public static Phase phase(){return run==null?null:run.phase;}
     public static void begin(Path root,Consumer<Throwable> complete) {
@@ -72,8 +116,18 @@ public final class MinecraftPanoramaCapture {
             scene.cameraRenderState.entityRenderState.isLiving=false;
             renderer.gameRenderState().guiRenderState.isHudHidden=true;
             scene.entityRenderStates.clear();scene.playerRenderState.reset();scene.particlesRenderState.reset();scene.weatherRenderState.reset();
+            current.faceOpticalSnapshot = null;
+            current.opticalPending = false;
             renderer.renderLevel();
-            if(!client.levelRenderer.hasRenderedAllSections()){current.phase=Phase.WAITING_FOR_SCENE;return;}
+            if (current.face != 0 && !Objects.equals(current.opticalSnapshot, current.faceOpticalSnapshot)) {
+                finish(current, new java.util.concurrent.CancellationException("Panorama optical scene changed"));
+                return;
+            }
+            if (!client.levelRenderer.hasRenderedAllSections() || current.opticalPending) {
+                current.phase = Phase.WAITING_FOR_SCENE;
+                return;
+            }
+            current.opticalSnapshot = current.faceOpticalSnapshot;
             current.phase=Phase.CAPTURING;
             current.waiting=true;
             readback(current);

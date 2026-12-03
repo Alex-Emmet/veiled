@@ -14,21 +14,40 @@ import net.methanium.veiled.client.atmosphere.ClientShaderAtmosphere;
 import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.reflection.ReflectionControlAtlas;
+import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
+import net.methanium.veiled.client.panorama.minecraft.MinecraftPanoramaCapture;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.HandTemporalFrame;
+import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.uniforms.CommonUniforms", remap = false)
 abstract class IrisAtmosphereUniformMixin {
     @Unique
     private static boolean veiled$loggedRegistration;
+
+    @Inject(method = "getRainStrength", at = @At("HEAD"), cancellable = true)
+    private static void veiled$freezeRain(CallbackInfoReturnable<Float> callback) {
+        var atmosphere = MinecraftPanoramaCapture.atmosphere();
+        if (atmosphere != null) callback.setReturnValue(atmosphere.rain());
+    }
+
+    @Inject(method = "getSkyColor", at = @At("HEAD"), cancellable = true)
+    private static void veiled$freezeSkyColor(CallbackInfoReturnable<Vector3d> callback) {
+        var atmosphere = MinecraftPanoramaCapture.atmosphere();
+        if (atmosphere != null) {
+            var color = atmosphere.sky();
+            callback.setReturnValue(new Vector3d(color.x, color.y, color.z));
+        }
+    }
 
     @Inject(method = "addDynamicUniforms", at = @At("TAIL"))
     private static void veiled$registerForwardStage(DynamicUniformHolder uniforms, FogMode fog, CallbackInfo callback) {
@@ -45,14 +64,20 @@ abstract class IrisAtmosphereUniformMixin {
             PackDirectives directives, CallbackInfo callback) {
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledAtmosphere", ClientShaderAtmosphere::uniform);
         uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "veiledCloudScale", ClientShaderAtmosphere::cloudScale);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledPanoramaMoonPhase", () -> {
+            var atmosphere = MinecraftPanoramaCapture.atmosphere();
+            return atmosphere == null ? 0 : atmosphere.moonPhase() + 1;
+        });
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledRenderEpoch", ClientShaderHistory::uniform);
         uniforms.uniform1i(UniformUpdateFrequency.ONCE, "veiledRendererAbi", () -> RendererContract.ABI);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledOpticalSceneReady", IrisOpticalScene::ready);
+        uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledOpticalSceneAnchor", IrisOpticalScene::viewAnchor);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledOpticalAnimatedAtlas", IrisOpticalScene::usesAnimatedAtlas);
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledOpticalWorldHeight", IrisOpticalScene::worldHeightRange);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTraceSceneReady", IrisOpticalScene::traceable);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledSceneIncludesActors", IrisOpticalScene::includesActors);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorHistoryBlocked", IrisOpticalScene::actorHistoryBlocked);
-        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledWaterLayerClear", ClientTemporalFrame::waterLayerClear);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledWaterLayerClear", ClientRenderView::waterLayerClear);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledReflectionSceneSerial", IrisOpticalScene::reflectionSceneSerial);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMin", IrisOpticalScene::dirtySeedMin);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMax", IrisOpticalScene::dirtySeedMax);
@@ -79,7 +104,7 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledInteractiveView",
             () -> ClientTemporalFrame.current().interactive());
         uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "veiledCasterDistance",
-            () -> ClientTemporalFrame.current().shadowCoverage());
+            ClientRenderView::shadowCoverage);
         if (!veiled$loggedRegistration) {
             veiled$loggedRegistration = true;
             LogUtils.getLogger().info("Registered Veiled atmosphere and history uniforms with Iris");

@@ -3,9 +3,14 @@ package net.methanium.veiled.client.atmosphere.scene;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_CAPACITY;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_CORNERS;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_GENERATION_MASK;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_BOUNDS_MAX;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_BOUNDS_MIN;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_CUTOUT;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_HEADER;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_MAX_QUADS;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_OVERLAY;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_OVERLAY_TINTED;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_VALID;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_TINTED;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_QUAD_TEXELS;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_WIDTH;
@@ -157,6 +162,10 @@ final class BakedCubeFaces implements AutoCloseable {
     void pin(int index) { ++leases[index - 1]; }
     void release(int index) { --leases[index - 1]; }
 
+    long uploadBytes() {
+        return (long) dirty.cardinality() * ROW_SIZE * Integer.BYTES;
+    }
+
     void upload(int texture) {
         for (int first = dirty.nextSetBit(0); first >= 0;) {
             int end = dirty.nextClearBit(first);
@@ -210,7 +219,8 @@ final class BakedCubeFaces implements AutoCloseable {
                 cubeCandidate &= direction != null && baked.size() == 1;
                 for (var quad : baked) {
                     var material = quad.materialInfo();
-                    if (quads == SCENE_TERRAIN_MAX_QUADS || material.layer().translucent()
+                    if (quads == SCENE_TERRAIN_MAX_QUADS
+                            || (material.layer() != ChunkSectionLayer.CUTOUT && material.layer() != ChunkSectionLayer.SOLID)
                             || !material.sprite().atlasLocation().equals(TextureAtlas.LOCATION_BLOCKS)) return null;
 
                     usesAnimatedSprite |= material.sprite().contents().isAnimated();
@@ -232,11 +242,31 @@ final class BakedCubeFaces implements AutoCloseable {
     private static Compiled compile(Captured captured) {
         int[] row = captured.row();
         int header = offset(0, SCENE_TERRAIN_HEADER);
+        int planarFaces = writePlanarFaces(row, captured.quads());
         boolean cube = captured.cubeCandidate() && captured.quads() == DIRECTIONS.length
-            && captured.tintIndex() < 0 && isExactCube(row);
+            && planarFaces == 63 && captured.tintIndex() < 0;
         row[header] = cube ? 0 : captured.quads();
         row[header + 1] = captured.cull();
         row[header + 3] = captured.tintIndex();
+
+        if (!cube) {
+            int lower = offset(0, SCENE_TERRAIN_BOUNDS_MIN);
+            int upper = offset(0, SCENE_TERRAIN_BOUNDS_MAX);
+            for (int axis = 0; axis < 3; axis++) {
+                float min = 1.0f;
+                float max = 0.0f;
+                for (int quad = 0; quad < captured.quads(); quad++) {
+                    int base = offset(0, SCENE_TERRAIN_HEADER + 1 + quad * SCENE_TERRAIN_QUAD_TEXELS);
+                    for (int vertex = 0; vertex < SCENE_CUBE_CORNERS; vertex++) {
+                        float value = Float.intBitsToFloat(row[base + vertex * 2 * COMPONENTS + axis]);
+                        min = Math.min(min, value);
+                        max = Math.max(max, value);
+                    }
+                }
+                row[lower + axis] = Float.floatToRawIntBits(min);
+                row[upper + axis] = Float.floatToRawIntBits(max);
+            }
+        }
         return new Compiled(row, captured.animated());
     }
 
@@ -274,38 +304,83 @@ final class BakedCubeFaces implements AutoCloseable {
         return true;
     }
 
-    private static boolean isExactCube(int[] row) {
-        for (var face : DIRECTIONS) {
-            int quad = offset(0, SCENE_TERRAIN_HEADER + 1 + face.get3DDataValue() * SCENE_TERRAIN_QUAD_TEXELS);
-            int plane = face.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
-            var first = point(row, quad, 0);
-            var normal = point(row, quad, 1).sub(first).cross(point(row, quad, 2).sub(first));
-            if (normal.dot(face.getStepX(), face.getStepY(), face.getStepZ()) <= 0.0f) return false;
+    private static int writePlanarFaces(int[] row, int quads) {
+        int solidFaces = 0, overlayFaces = 0, unsupported = 0;
+        int[] layers = new int[DIRECTIONS.length];
+        for (int index = 0; index < quads; index++) {
+            int quad = offset(0, SCENE_TERRAIN_HEADER + 1 + index * SCENE_TERRAIN_QUAD_TEXELS);
+            int flags = row[quad + 3];
+            int cullFace = flags & 7;
+            boolean overlay = (flags & SCENE_TERRAIN_CUTOUT) != 0;
+            if (cullFace >= DIRECTIONS.length
+                    || !writePlanarFace(row, quad, Direction.from3DDataValue(cullFace), overlay ? 2 : 0)) {
+                if (cullFace < DIRECTIONS.length) unsupported |= 1 << cullFace;
+                for (var face : DIRECTIONS) {
+                    if (isBoundaryPlane(row, quad, face)) unsupported |= 1 << face.get3DDataValue();
+                }
+                continue;
+            }
 
-            int seen = 0;
-            int previous = -1;
-            for (int i = 0; i < SCENE_CUBE_CORNERS; i++) {
-                var point = point(row, quad, i);
-                int x = corner(point.x()), y = corner(point.y()), z = corner(point.z());
-                if ((x | y | z) < 0 || face.getAxis().choose(x, y, z) != plane) return false;
-                int a = face.getAxis() == Direction.Axis.X ? y : x;
-                int b = face.getAxis() == Direction.Axis.Z ? y : z;
-                int corner = a + 2 * b;
-                if ((seen & 1 << corner) != 0 || (previous >= 0 && Integer.bitCount(previous ^ corner) != 1))
-                    return false;
-                seen |= 1 << corner;
-                previous = corner;
-                int offset = offset(0, face.get3DDataValue() * SCENE_CUBE_CORNERS + corner);
-                int uv = quad + i * 2 * COMPONENTS + COMPONENTS;
-                row[offset] = row[uv];
-                row[offset + 1] = row[uv + 1];
+            int bit = 1 << cullFace;
+            if (overlay) {
+                if ((overlayFaces & bit) != 0) unsupported |= bit;
+                overlayFaces |= bit;
+                layers[cullFace] |= SCENE_TERRAIN_PLANAR_OVERLAY;
+                if ((flags & SCENE_TERRAIN_TINTED) != 0) layers[cullFace] |= SCENE_TERRAIN_PLANAR_OVERLAY_TINTED;
+            } else {
+                if ((solidFaces & bit) != 0) unsupported |= bit;
+                solidFaces |= bit;
+                layers[cullFace] |= flags & SCENE_TERRAIN_TINTED;
             }
-            int base = offset(0, face.get3DDataValue() * SCENE_CUBE_CORNERS);
-            for (int channel = 0; channel < 2; channel++) {
-                float difference = uv(row, base, 0, channel) + uv(row, base, 3, channel)
-                    - uv(row, base, 1, channel) - uv(row, base, 2, channel);
-                if (!Float.isFinite(difference) || Math.abs(difference) > 1e-5f) return false;
+        }
+
+        int planar = solidFaces & ~unsupported;
+        for (var face : DIRECTIONS) {
+            int index = face.get3DDataValue();
+            // Affine UV frames use the first three corners, leaving the fourth for flags.
+            if ((planar & (1 << index)) != 0) {
+                row[offset(0, (index + 1) * SCENE_CUBE_CORNERS - 1) + 2] = SCENE_TERRAIN_PLANAR_VALID | layers[index];
             }
+        }
+        return planar;
+    }
+
+    private static boolean writePlanarFace(int[] row, int quad, Direction face, int channels) {
+        var first = point(row, quad, 0);
+        var normal = point(row, quad, 1).sub(first).cross(point(row, quad, 2).sub(first));
+        if (normal.dot(face.getStepX(), face.getStepY(), face.getStepZ()) <= 0.0f) return false;
+
+        int plane = face.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1 : 0;
+        int seen = 0, previous = -1;
+        int base = offset(0, face.get3DDataValue() * SCENE_CUBE_CORNERS) + channels;
+        for (int i = 0; i < SCENE_CUBE_CORNERS; i++) {
+            var point = point(row, quad, i);
+            int x = corner(point.x()), y = corner(point.y()), z = corner(point.z());
+            if ((x | y | z) < 0 || face.getAxis().choose(x, y, z) != plane) return false;
+            int a = face.getAxis() == Direction.Axis.X ? y : x;
+            int b = face.getAxis() == Direction.Axis.Z ? y : z;
+            int corner = a + 2 * b;
+            if ((seen & 1 << corner) != 0 || (previous >= 0 && Integer.bitCount(previous ^ corner) != 1)) return false;
+            seen |= 1 << corner;
+            previous = corner;
+            int offset = base + corner * COMPONENTS;
+            int uv = quad + i * 2 * COMPONENTS + COMPONENTS;
+            row[offset] = row[uv];
+            row[offset + 1] = row[uv + 1];
+        }
+        for (int channel = 0; channel < 2; channel++) {
+            float difference = uv(row, base, 0, channel) + uv(row, base, 3, channel)
+                - uv(row, base, 1, channel) - uv(row, base, 2, channel);
+            if (!Float.isFinite(difference) || Math.abs(difference) > 1e-5f) return false;
+        }
+        return true;
+    }
+
+    private static boolean isBoundaryPlane(int[] row, int quad, Direction face) {
+        int axis = face.getAxis().choose(0, 1, 2);
+        float plane = face.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1.0f : 0.0f;
+        for (int vertex = 0; vertex < SCENE_CUBE_CORNERS; vertex++) {
+            if (Float.intBitsToFloat(row[quad + vertex * 2 * COMPONENTS + axis]) != plane) return false;
         }
         return true;
     }

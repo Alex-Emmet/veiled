@@ -268,11 +268,12 @@ public final class LobbyReleaseStore {
         var requirements = new PublicationContentScanner(content, cancellation, PackageLimits.deployment()).scan(authoring, runtime,
             NavigationMetadata.compilationSemantics(navigationFormat));
         var target = host.mapCompatibility();
+        var movement = PagedNavigationFile.movement(navigationFormat).id();
         var compatibility = new MapCompatibility(target.minecraftVersion(), MapDefinition.CURRENT_SCHEMA, acousticFormat(definition),
-            navigationFormat, target.movementProfile(), target.veiledBuildFingerprint(), target.registryProfileFingerprint(),
+            navigationFormat, movement, target.veiledBuildFingerprint(), target.registryProfileFingerprint(),
             target.requiredStemIds());
         var release = new LobbyRelease(id, publicationId == null ? LobbyRelease.BOUND_PATH_SOURCE_FORMAT : LobbyRelease.FORMAT,
-            NavigationGraph.STANDARD_PLAYER, definition, artifacts,
+            movement, definition, artifacts,
             compatibility, host.adapterContract(), requirements, publicationId, cartography);
         PrimaryLobbyCompatibility.require(host, content, release, runtimeStem(release));
         return release;
@@ -356,6 +357,8 @@ public final class LobbyReleaseStore {
             throw new LobbyArtifactIntegrityException("Lobby acoustic format differs from its published contract");
         if (release.compatibility() != null && release.compatibility().navigationFormat() != navigationFormat)
             throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
+        if (!release.movementProfile().equals(PagedNavigationFile.movement(navigationFormat).id()))
+            throw new LobbyArtifactIntegrityException("Lobby navigation movement differs from its published contract");
         if (release.contentRequirements() != null
                 && !release.contentRequirements().navigationSemantics().equals(NavigationMetadata.compilationSemantics(navigationFormat)))
             throw new LobbyArtifactIntegrityException("Lobby navigation semantics differ from its published contract");
@@ -425,7 +428,8 @@ public final class LobbyReleaseStore {
         }
         try {
             var store = acoustics.navigationArtifacts();
-            var expected = publishedNavigation(worldRoot, store, map, pinned, publicationId, NavigationGraph.STANDARD_PLAYER, cancellation);
+            int format = NavigationArtifactStore.format(store.path(template, revision));
+            var expected = publishedNavigation(worldRoot, store, map, pinned, publicationId, PagedNavigationFile.movement(format).id(), cancellation);
             if (expected != null) return expected.receipt().compatibility().formatVersion();
             var navigation = store.validate(template, revision, NavigationValidationInput.from(map), cancellation::check);
             cancellation.check();

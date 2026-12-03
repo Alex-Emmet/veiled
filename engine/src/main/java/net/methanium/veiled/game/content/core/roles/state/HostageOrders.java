@@ -24,6 +24,9 @@ import java.util.UUID;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.action.*;
 import net.methanium.veiled.game.mechanics.death.model.AttackKind;
+import net.methanium.veiled.game.mechanics.action.night.NightDeferralService.NightDeferred;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.Team;
 
@@ -40,16 +43,26 @@ public final class HostageOrders {
                 .map(candidate -> candidate.id().equals(player.id())).orElse(false);
     }
 
-    public static List<AbilityResolution> endNightHostageOrders(GameSession session) {
-        var orders = session.ledger().timeline().stream().map(fact -> fact.value())
-            .filter(HostageOrder.class::isInstance).map(HostageOrder.class::cast)
-            .filter(order -> order.round() == session.round() || session.nightDeferrals().wasDeferred(order.round())
-                && order.round() + 1 == session.round()).toList();
-        return orders.stream().map(order -> {
-            var ability = new AbilityInstance(session.content().ability("hostage_kill"));
-            var out = new ResolutionAccumulator();
-            out.lethal(new LethalAttempt(order.source(), order.target(), "hostage_kill", AttackKind.ABILITY_KILL, LethalPolicy.NORMAL, order.sourceRole()));
-            return new AbilityResolution(ability, new AbilityIntent(order.source(), order.ability(), new AbilityTarget.NoTarget()), out, true);
-        }).toList();
+    public static ExactWork<List<AbilityResolution>> postInformation(GameSession session) {
+        int round = session.round();
+        var orders = session.ledger().factValues(HostageOrder.class);
+        if (orders.isEmpty()) return ExactWork.completed(List.of());
+
+        var deferrals = session.ledger().factValues(NightDeferred.class).reversed().iterator();
+        var deferred = new boolean[1];
+        var results = new SegmentedList.Builder<AbilityResolution>();
+        return ExactWork.stepped(() -> {
+            if (!deferrals.hasNext()) return true;
+            deferred[0] = deferrals.next().round() == round - 1;
+            return deferred[0];
+        }, () -> deferred[0], "Hostage deferral lookup is incomplete").then(wasDeferred ->
+            ExactWork.forEach(orders, order -> {
+                if (order.round() != round && (!wasDeferred || order.round() + 1 != round)) return;
+                var ability = new AbilityInstance(session.content().ability("hostage_kill"));
+                var out = new ResolutionAccumulator();
+                out.lethal(new LethalAttempt(order.source(), order.target(), "hostage_kill", AttackKind.ABILITY_KILL, LethalPolicy.NORMAL, order.sourceRole()));
+                results.add(new AbilityResolution(ability,
+                    new AbilityIntent(order.source(), order.ability(), new AbilityTarget.NoTarget()), out, true));
+            })).map(ignored -> results.seal());
     }
 }

@@ -129,7 +129,7 @@ public final class MatchRuntimeOwner {
         }
         public boolean inputsAllowed(net.methanium.veiled.game.session.state.GameSession active) {
             return runtime.pending() == null && healthy(active) && active.participantInputsCommitted() && !active.paused()
-                && active.phase() != net.methanium.veiled.game.session.state.MatchPhase.GAME_END;
+                && !active.phasePreparationPending() && active.phase() != net.methanium.veiled.game.session.state.MatchPhase.GAME_END;
         }
         public boolean terminating() { var active = session(); return active != null && terminating.test(active); }
         public boolean activeLevel(net.minecraft.world.level.Level level) {

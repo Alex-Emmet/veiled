@@ -281,7 +281,7 @@ public final class NavigationArtifactStore {
         try {
             checkpoint.run();
             return StagedShardedPhysicalNavigation.prepareAsync(stagingDirectory(), geometry,
-                indexed == null ? null : indexed.anchors, cpu, io, checkpoint, cleanupAdmission, partitions, trace);
+                indexed == null ? null : indexed.anchors, compilationFormat(indexed), cpu, io, checkpoint, cleanupAdmission, partitions, trace);
         } catch (IOException | RuntimeException failure) {
             return CompletableFuture.failedFuture(failure);
         }
@@ -316,13 +316,17 @@ public final class NavigationArtifactStore {
         var staging = stagingDirectory();
         StagedNavigationArtifact sealed = null;
         try (var physical = StagedShardedPhysicalNavigation.prepare(staging, geometry,
-                indexed == null ? null : indexed.anchors, checkpoint)) {
+                indexed == null ? null : indexed.anchors, compilationFormat(indexed), checkpoint)) {
             sealed = seal(staging, indexed, physical, null, checkpoint);
             return sealed;
         } catch (IOException | RuntimeException | Error failure) {
             if (sealed != null) ResourceCleanup.closeAfterFailure(sealed, failure);
             throw failure;
         }
+    }
+
+    private static int compilationFormat(IndexedSource indexed) {
+        return indexed == null || indexed.identity == null ? PagedNavigationFile.SHARDED_ROUTED_FORMAT : PagedNavigationFile.FORMAT_VERSION;
     }
 
     private StagedNavigationArtifact seal(Path staging, IndexedSource indexed, StagedShardedPhysicalNavigation physical,

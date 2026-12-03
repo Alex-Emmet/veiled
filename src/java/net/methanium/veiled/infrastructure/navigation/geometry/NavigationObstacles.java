@@ -19,7 +19,8 @@ public record NavigationObstacles(List<AABB> boxes) {
     public boolean allows(Vec3 from, List<Vec3> passage) {
         Vec3 previous = from;
         for (var point : passage) {
-            if (!NavigationSweep.clear(previous, point, boxes, .6, 1.8)) return false;
+            if (!NavigationSweep.clear(previous, point, boxes, NavigationMovementProfile.BODY_WIDTH,
+                    NavigationMovementProfile.BODY_HEIGHT)) return false;
             previous = point;
         }
         return true;

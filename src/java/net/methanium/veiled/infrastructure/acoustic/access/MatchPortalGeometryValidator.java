@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor;
 import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
+import net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.runtime.DoorGeometry;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PortalKind;
@@ -26,12 +27,13 @@ public final class MatchPortalGeometryValidator {
             AcousticRoomId interior, AcousticRoomId exterior) {}
 
     public record Plan(List<Entrance> entrances, List<PortalDescriptor> protectedDoors, Set<Long> entranceChunks,
-            Map<BlockPos, AcousticTopology.KnownRoom> entranceRooms) {
+            Map<BlockPos, AcousticTopology.KnownRoom> entranceRooms, Map<Address, List<Entrance>> doorPages) {
         public Plan {
             entrances = List.copyOf(entrances);
             protectedDoors = List.copyOf(protectedDoors);
             entranceChunks = Set.copyOf(entranceChunks);
             entranceRooms = Map.copyOf(entranceRooms);
+            doorPages = Map.copyOf(doorPages);
         }
     }
 
@@ -40,7 +42,8 @@ public final class MatchPortalGeometryValidator {
         var protectedDoors = new ArrayList<PortalDescriptor>();
         var entranceChunks = new HashSet<Long>();
         var entranceRooms = new HashMap<BlockPos, AcousticTopology.KnownRoom>();
-        if (houseRooms.isEmpty()) return new Plan(entrances, protectedDoors, entranceChunks, entranceRooms);
+        var doorPages = new HashMap<Address, List<Entrance>>();
+        if (houseRooms.isEmpty()) return new Plan(entrances, protectedDoors, entranceChunks, entranceRooms, doorPages);
         topology.forEachPortal(() -> {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("Portal planning cancelled");
         }, portal -> {
@@ -57,17 +60,22 @@ public final class MatchPortalGeometryValidator {
                     portal.doorHalf() == DoubleBlockHalf.UPPER ? pos.below() : pos);
                 interior = sides.interior();
                 exterior = sides.exterior();
-                if (portal.doorHalf() == DoubleBlockHalf.LOWER) protectedDoors.add(portal);
             } else {
                 interior = topology.roomOnWorker(pos);
                 exterior = topology.roomOnWorker(pos.relative(portal.referenceFace()));
             }
-            entrances.add(new Entrance(portal, connected, interior, exterior));
+            var entrance = new Entrance(portal, connected, interior, exterior);
+            entrances.add(entrance);
+            if (portal.kind() == PortalKind.DOOR && portal.doorHalf() == DoubleBlockHalf.LOWER) {
+                protectedDoors.add(portal);
+                doorPages.computeIfAbsent(Address.containing(pos), ignored -> new ArrayList<>()).add(entrance);
+            }
             var face = portal.referenceFace();
             for (var cell : List.of(pos, pos.relative(face), pos.relative(face.getOpposite())))
                 entranceRooms.computeIfAbsent(cell, key -> new AcousticTopology.KnownRoom(topology.roomOnWorker(key)));
         });
-        return new Plan(entrances, protectedDoors, entranceChunks, entranceRooms);
+        doorPages.replaceAll((address, page) -> List.copyOf(page));
+        return new Plan(entrances, protectedDoors, entranceChunks, entranceRooms, doorPages);
     }
 
     public void validate(ServerLevel level, AcousticTopology topology, Set<AcousticRoomId> houseRooms) {

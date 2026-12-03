@@ -126,6 +126,7 @@ public final class MatchShutdownCoordinator {
     static final class PendingFailedStartCleanup {
         private final PendingRelease release;
         private final RuntimeCreation creation;
+        private final CompletableFuture<Void> preparationFinished;
         private final long queuedAtTick;
         private int failures;
         private long nextAttemptTick;
@@ -133,16 +134,18 @@ public final class MatchShutdownCoordinator {
         private String lastFailure;
 
         private PendingFailedStartCleanup(MatchId matchId, GameSession session, RuntimeMap runtimeMap,
-                long queuedAtTick, ActiveMatch activated, RuntimeCreation creation) {
+                long queuedAtTick, ActiveMatch activated, RuntimeCreation creation, CompletableFuture<Void> preparationFinished) {
             release = new PendingRelease(matchId, session, runtimeMap, activated);
             if (runtimeMap == null) release.stage = MatchShutdownStage.COMPLETE;
             this.creation = creation;
+            this.preparationFinished = preparationFinished;
             this.queuedAtTick = queuedAtTick;
             nextAttemptTick = queuedAtTick + RetryPolicy.FAILED_START_INITIAL_TICKS;
         }
 
         private String runtimeId() {
-            return release.runtimeMap == null ? creation.runtimeId() : release.runtimeMap.runtimeId();
+            if (release.runtimeMap != null) return release.runtimeMap.runtimeId();
+            return creation == null ? "roster preparation" : creation.runtimeId();
         }
     }
     record FailedStartCleanupAttempt(boolean complete, RuntimeException failure) {}
@@ -174,13 +177,13 @@ public final class MatchShutdownCoordinator {
 
     RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick,
             net.methanium.veiled.server.lifecycle.ActiveMatch activated) {
-        return cleanupFailedStart(matchId, session, runtime, tick, activated, null);
+        return cleanupFailedStart(matchId, session, runtime, tick, activated, null, null);
     }
 
     RuntimeException cleanupFailedStart(MatchId matchId, GameSession session, RuntimeMap runtime, long tick,
-            ActiveMatch activated, RuntimeCreation creation) {
-        if (runtime == null && creation == null) return null;
-        PendingFailedStartCleanup pending = new PendingFailedStartCleanup(matchId, session, runtime, tick, activated, creation);
+            ActiveMatch activated, RuntimeCreation creation, CompletableFuture<Void> preparationFinished) {
+        if (runtime == null && creation == null && (preparationFinished == null || preparationFinished.isDone())) return null;
+        var pending = new PendingFailedStartCleanup(matchId, session, runtime, tick, activated, creation, preparationFinished);
         pendingFailedStartCleanup = pending;
         FailedStartCleanupAttempt attempt = attemptFailedStartCleanup(pending);
         if (attempt.complete()) pendingFailedStartCleanup = null;
@@ -324,6 +327,7 @@ public final class MatchShutdownCoordinator {
     private FailedStartCleanupAttempt attemptFailedStartCleanup(PendingFailedStartCleanup pending,
             BooleanSupplier mayStartParticipant, boolean shuttingDown) {
         try {
+            if (pending.preparationFinished != null && !pending.preparationFinished.isDone()) return new FailedStartCleanupAttempt(false, null);
             if (pending.creation != null && pending.release.runtimeMap == null) pending.creation.cancel();
             advanceRelease(pending.release, mayStartParticipant, false, shuttingDown);
             if (pending.creation != null) {
@@ -613,7 +617,9 @@ public final class MatchShutdownCoordinator {
             }
             if (deadline.expired()) return;
             if (before != pending.release.stage) continue;
-            if (before == MatchShutdownStage.COMPLETE && pending.creation != null) {
+            if (pending.preparationFinished != null && !pending.preparationFinished.isDone()) {
+                if (!ports.runtime().await(pending.preparationFinished, deadline)) return;
+            } else if (before == MatchShutdownStage.COMPLETE && pending.creation != null) {
                 if (!ports.runtime().await(pending.creation.settled(), deadline)) return;
             } else if (!awaitReleaseProgress(pending.release, deadline)) return;
         } while (!deadline.expired());

@@ -354,8 +354,8 @@ public final class GameManagerComposition {
         var mapAdmin = new MapAdministrationService(mapEditor,
             () -> context == null && !exportOwner.inProgress() && waitingOwner.waiting());
         var editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
-             new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, mapStorage, server,
-                mapRecovery,
+             new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, mapStorage,
+                ServerThreadExecutor.duringShutdown(server), mapRecovery,
                 net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), editorRuntimes, panoramas, worldHost.preparationLimits().maxEditorWorkspaces());
         var previews = new MapPreviewCoordinator(new MapPreviewCoordinator.Inputs(server, waitingAccess::require, context != null,
             mapAdmin, editorWorlds, maps, worldHost, lobbyReleases, scenes));

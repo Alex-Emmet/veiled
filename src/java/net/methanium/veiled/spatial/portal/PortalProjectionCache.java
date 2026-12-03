@@ -18,7 +18,7 @@ public final class PortalProjectionCache {
     public enum Availability { UNKNOWN, UNPROTECTED, PROTECTED }
     public record Lookup(Availability availability, Row geometry, int policyFlags, boolean ownerOverride) {}
     private record Installed(Map<BlockPos, Row> geometry, Map<BlockPos, Row> policy, Map<BlockPos, Row> overlay) {}
-    private static final int MAX_PAGES = 128;
+    private static final int MAX_PAGES = PortalProjectionHeader.MAX_WINDOW_PAGES;
     private static final int MAX_REQUESTS = 32;
     private UUID connection, loadingRequest, match;
     private SpatialContextId context;
@@ -28,6 +28,7 @@ public final class PortalProjectionCache {
     private PortalProjectionKey latestIdentity;
     private final LinkedHashMap<Address, Installed> pages = new LinkedHashMap<>(16, .75f, true);
     private final Set<Address> requests = new LinkedHashSet<>();
+    private Set<Address> pinned = Set.of();
 
     public void begin(UUID connection, UUID loadingRequest, UUID match, SpatialContextId context, long sequence, Identifier dimension) {
         if (connection.equals(this.connection) && loadingRequest.equals(this.loadingRequest) && match.equals(this.match) && context.equals(this.context)
@@ -52,8 +53,7 @@ public final class PortalProjectionCache {
             var previous = header.key();
             if (key.equals(previous)) {
                 if (next.equals(header)) return true;
-                pages.clear();
-                requests.clear();
+                clearPages();
                 header = null;
                 return false;
             }
@@ -64,6 +64,7 @@ public final class PortalProjectionCache {
             pages.replaceAll((address, page) -> new Installed(geometry ? page.geometry() : null,
                 policy ? page.policy() : null, null));
             if (!geometry) pages.clear();
+            pinned = Set.of();
         }
         header = next;
         latestIdentity = key;
@@ -87,8 +88,14 @@ public final class PortalProjectionCache {
             throw new IOException("Portal policy page does not match its geometry");
         }
         pages.put(page.address(), next);
-        while (pages.size() > MAX_PAGES) pages.pollFirstEntry();
-        if (!complete(next)) return Optional.empty();
+        if (pages.size() > MAX_PAGES) {
+            for (var entries = pages.keySet().iterator(); entries.hasNext();) {
+                if (pinned.contains(entries.next())) continue;
+                entries.remove();
+                break;
+            }
+        }
+        if (!complete(next) || !pages.containsKey(page.address())) return Optional.empty();
         requests.remove(page.address());
         return Optional.of(page.address());
     }
@@ -100,7 +107,10 @@ public final class PortalProjectionCache {
     public Lookup lookup(BlockPos lower) {
         var address = Address.containing(lower);
         if (header == null) return new Lookup(Availability.UNKNOWN, null, 0, false);
-        if (!header.coverage().contains(address)) return new Lookup(Availability.UNPROTECTED, null, 0, false);
+        if (!header.coverage().contains(address)) {
+            var availability = header.format() == PortalProjectionHeader.WINDOW_FORMAT ? Availability.UNKNOWN : Availability.UNPROTECTED;
+            return new Lookup(availability, null, 0, false);
+        }
         var page = pages.get(address);
         if (!complete(page)) {
             demand(address);
@@ -125,7 +135,7 @@ public final class PortalProjectionCache {
     public PortalProjectionHeader currentHeader() { return header; }
 
     public boolean readyFor(PortalProjectionHeader expected, Set<Address> required) {
-        if (header == null || !header.equals(expected)) return false;
+        if (header == null || !header.equals(expected) || required.size() > MAX_PAGES) return false;
         boolean ready = true;
         for (var address : required) {
             if (!header.coverage().contains(address)) return false;
@@ -133,12 +143,12 @@ public final class PortalProjectionCache {
             demand(address);
             ready = false;
         }
+        if (ready) pinned = Set.copyOf(required);
         return ready;
     }
 
     public void clear() {
-        pages.clear();
-        requests.clear();
+        clearPages();
         connection = null;
         loadingRequest = null;
         match = null;
@@ -147,5 +157,11 @@ public final class PortalProjectionCache {
         header = null;
         latestIdentity = null;
         sequence = -1;
+    }
+
+    private void clearPages() {
+        pages.clear();
+        requests.clear();
+        pinned = Set.of();
     }
 }

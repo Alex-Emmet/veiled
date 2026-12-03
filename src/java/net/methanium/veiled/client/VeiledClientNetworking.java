@@ -188,9 +188,8 @@ public final class VeiledClientNetworking {
                 net.methanium.veiled.client.notebook.ClientNotebookSession.receive(context.client(), payload);
             });
         registerRoomReceiver(net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                var current = ClientGameState.view();
-                if (current == null || !current.matchId().equals(payload.matchId())) return;
+            (payload, context) -> {
+                if (!receivesShopOutput(payload.matchId())) return;
                 var room = ClientRoomState.view();
                 if (ClientAudienceState.observing() || room != null && (room.surface() != net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT
                         || !java.util.Objects.equals(room.matchId(), payload.matchId()))) return;
@@ -200,11 +199,10 @@ public final class VeiledClientNetworking {
                 if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.ShopScreen screen) {
                     screen.refresh();
                 }
-            }));
+            });
         registerRoomReceiver(net.methanium.veiled.network.payload.gameplay.shop.ShopOrderResultPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                var current = ClientGameState.view();
-                if (current == null || !current.matchId().equals(payload.matchId())) return;
+            (payload, context) -> {
+                if (!receivesShopOutput(payload.matchId())) return;
                 ClientParticipantRequests.complete(payload.matchId(), payload.requestId(), Family.SHOP_PURCHASE, Family.SHOP_CANCEL);
                 ClientShopState.completeRequest(payload.requestId());
                 if (payload.code() != net.methanium.veiled.network.payload.gameplay.shop.ShopResultCode.ACCEPTED
@@ -214,15 +212,15 @@ public final class VeiledClientNetworking {
                         Component.translatable("screen.veiled.shop.result." + payload.code().name().toLowerCase(java.util.Locale.ROOT)), 80);
                 }
                 if (context.client().gui.screen() instanceof net.methanium.veiled.client.screen.ShopScreen screen) screen.refresh();
-            }));
+            });
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.gameplay.shop.ShopNotificationPayload.TYPE,
-            (payload, context) -> context.client().execute(() -> {
-                var current = ClientGameState.view();
-                if (current == null || !current.matchId().equals(payload.matchId())) return;
+            (payload, context) -> {
+                if (!receivesShopOutput(payload.matchId())) return;
+                if (!ClientShopState.receiveNotification(payload.matchId(), payload.orderId(), payload.event())) return;
                 Component product = Component.translatable("item." + payload.definitionId().replace(':', '.'));
                 net.methanium.veiled.client.hud.ClientUiState.showPopup(Component.translatable(
                     "screen.veiled.shop.event." + payload.event(), product, payload.amount()), 100);
-            }));
+            });
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.gameplay.spatial.LocatorPresentationPayload.TYPE,
             (payload, context) -> context.client().execute(() ->
                 net.methanium.veiled.client.locator.ClientLocatorBarState.receive(payload)));
@@ -409,6 +407,11 @@ public final class VeiledClientNetworking {
     private static Component diagnosticText(String key, java.util.List<String> arguments) {
         return Component.translatableWithFallback(key,
             Component.translatable("error.veiled.operation_failed").getString(), arguments.toArray());
+    }
+
+    private static boolean receivesShopOutput(java.util.UUID matchId) {
+        var current = ClientGameState.view();
+        return current != null && current.matchId().equals(matchId);
     }
 
     private static <T extends net.minecraft.network.protocol.common.custom.CustomPacketPayload> void registerRoomReceiver(

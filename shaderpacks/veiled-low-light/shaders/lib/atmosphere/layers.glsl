@@ -5,9 +5,10 @@
 #ifdef VEILED_FOG_VOLUME_ACTIVE
 #include "/lib/atmosphere/fog_volume.glsl"
 
-JointFog layeredMedium(AtmosphereEndpoint endpoint, float cloudDistance, out bool sampled, out bool ambientKnown) {
+JointFog layeredMedium(AtmosphereEndpoint endpoint, float cloudDistance, out bool sampled, out bool ambientKnown,
+        out uint reason) {
     JointFog fog;
-    sampled = sampleFogVolume(endpoint, cloudDistance, fog, ambientKnown);
+    sampled = sampleFogVolume(endpoint, cloudDistance, fog, ambientKnown, reason);
     return sampled ? fog : integrateMedium(endpoint, cloudDistance);
 }
 #endif
@@ -41,7 +42,8 @@ FogResult integrateLayeredAtmosphere(AtmosphereEndpoint endpoint, CloudResult cl
     float distance = hasCloud ? cloud.distanceAlongRay : 0.0;
 #ifdef VEILED_FOG_VOLUME_ACTIVE
     bool sampled, ambientKnown;
-    JointFog fog = layeredMedium(endpoint, distance, sampled, ambientKnown);
+    uint reason;
+    JointFog fog = layeredMedium(endpoint, distance, sampled, ambientKnown, reason);
 #else
     JointFog fog = integrateMedium(endpoint, distance);
 #endif
@@ -56,7 +58,8 @@ FogResult forwardAtmosphere(vec3 viewPosition, vec2 fragment) {
     return integrateLayeredAtmosphere(endpoint, integrateVisibleCloud(endpoint));
 #elif defined(VEILED_FOG_VOLUME_ACTIVE)
     bool sampled, ambientKnown;
-    return layeredMedium(endpoint, 0.0, sampled, ambientKnown).toEnd;
+    uint reason;
+    return layeredMedium(endpoint, 0.0, sampled, ambientKnown, reason).toEnd;
 #else
     return integrateMedium(endpoint);
 #endif

@@ -304,7 +304,16 @@ public final class ClientUiState {
                 case REROUTING -> "rerouting";
                 case CONTINUING -> "continuing";
                 case UNREACHABLE -> "no_route";
-                case UNAVAILABLE -> "unavailable";
+                case UNAVAILABLE -> {
+                    var failure = ClientNavigationService.assetFailure();
+                    yield failure == null ? "unavailable" : switch (failure) {
+                        case CAPACITY -> "unavailable_capacity";
+                        case TIMEOUT -> "unavailable_timeout";
+                        case INVALID_ARTIFACT -> "unavailable_artifact";
+                        case LOCAL_STORAGE -> "unavailable_storage";
+                        case TRANSPORT -> "unavailable_transport";
+                    };
+                }
                 case ASCEND -> "ascend";
                 case DESCEND -> "descend";
             };

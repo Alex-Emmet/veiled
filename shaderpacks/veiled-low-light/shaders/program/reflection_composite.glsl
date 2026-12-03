@@ -1,4 +1,6 @@
 /* RENDERTARGETS: 0,25 */
+#include "/lib/temporal/jitter.glsl"
+
 layout(location = 0) out vec4 scene;
 layout(location = 1) out vec4 carried;
 
@@ -11,10 +13,13 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     scene = texelFetch(colortex0, pixel, 0);
     carried = vec4(0.0);
-    if (!veiledReflectionTargetsReady) return;
+    if (!veiledReflectionTargetsReady || !taaActiveView()) return;
 
     vec4 raw = texelFetch(colortex25, pixel, 0);
-    vec4 estimate = texelFetch(colortex28, pixel, 0);
-    carried.rgb = raw.a > 0.5 && estimate.a >= 1.0 ? estimate.rgb : raw.rgb;
+    carried.rgb = raw.rgb;
+    if (raw.a > 0.5) {
+        vec4 estimate = texelFetch(colortex28, pixel, 0);
+        if (estimate.a >= 1.0) carried.rgb = estimate.rgb;
+    }
     scene.rgb += carried.rgb;
 }

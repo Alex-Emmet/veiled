@@ -1,12 +1,19 @@
 package net.methanium.veiled.mixin.client.temporal;
 
+import com.google.common.collect.ImmutableList;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.mojang.logging.LogUtils;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.TreeMap;
 import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.features.FeatureFlags;
+import net.irisshaders.iris.helpers.StringPair;
 import net.irisshaders.iris.shaderpack.include.IncludeGraph;
 import net.irisshaders.iris.shaderpack.option.ShaderPackOptions;
+import net.irisshaders.iris.shaderpack.option.values.OptionValues;
+import net.methanium.veiled.client.atmosphere.IrisShaderOptionsAccess;
 import net.methanium.veiled.client.atmosphere.OpenGlResourceLimit;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.RendererOptionPolicy;
@@ -18,24 +25,38 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.ModifyArgs;
 import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.shaderpack.ShaderPack", remap = false)
-abstract class IrisLpvOptionMixin {
+abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
+    @Unique private ShaderPackOptions veiled$requestedOptions;
+    @Unique private Map<String, String> veiled$optionFailures = Map.of();
+
     @ModifyArgs(method = "<init>(Ljava/nio/file/Path;Ljava/util/Map;Lcom/google/common/collect/ImmutableList;Z)V",
         at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/shaderpack/option/ShaderPackOptions;<init>(Lnet/irisshaders/iris/shaderpack/include/IncludeGraph;Ljava/util/Map;)V"))
-    private static void veiled$resolveOptions(Args arguments) {
+    private void veiled$resolveOptions(Args arguments, Path root, Map<String, String> savedOptions,
+            ImmutableList<StringPair> environmentDefines, boolean rewind) {
         IncludeGraph graph = arguments.get(0);
         var identity = VeiledPackIdentity.inspect(graph);
         if (identity == VeiledPackIdentity.OTHER) return;
 
-        Map<String, String> overrides = arguments.get(1);
-        var parsed = new ShaderPackOptions(graph, overrides);
+        var parsed = new ShaderPackOptions(graph, savedOptions);
+        var requestedValues = parsed.getOptionValues();
         Map<String, Boolean> requested = new HashMap<>();
-        parsed.getOptionSet().getBooleanOptions().keySet().forEach(name ->
-            requested.put(name, parsed.getOptionValues().getBooleanValueOrDefault(name)));
+        var stringOptions = new TreeMap<String, String>();
+        for (String name : RendererContract.MENU_OPTIONS) {
+            if (parsed.getOptionSet().getBooleanOptions().containsKey(name)) {
+                requested.put(name, requestedValues.getBooleanValueOrDefault(name));
+            } else if (parsed.getOptionSet().getStringOptions().containsKey(name)) {
+                stringOptions.put(name, requestedValues.getStringValueOrDefault(name));
+            }
+        }
+        if (parsed.getOptionSet().isBooleanOption("VEILED_LPV_REPLACE")) {
+            requested.put("VEILED_LPV_REPLACE", requestedValues.getBooleanValueOrDefault("VEILED_LPV_REPLACE"));
+        }
 
         boolean supportedAdapter = FabricLoader.getInstance().getModContainer("iris")
             .map(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("1.11.7+mc26.3"))
@@ -45,21 +66,31 @@ abstract class IrisLpvOptionMixin {
             case STANDALONE -> "standalone shader build";
             default -> "unsupported Veiled shader ABI";
         };
+        var environment = new HashMap<String, Integer>();
+        for (var define : environmentDefines) {
+            if (define.key().equals("MC_GLSL_VERSION") || define.key().equals("MAX_COLOR_BUFFERS")) {
+                environment.put(define.key(), Integer.parseInt(define.value()));
+            }
+        }
+        for (var feature : new FeatureFlags[]{FeatureFlags.PER_BUFFER_BLENDING, FeatureFlags.COMPUTE_SHADERS,
+                FeatureFlags.CUSTOM_IMAGES}) {
+            if (feature.isUsable()) environment.put("IRIS_FEATURE_" + feature.name(), 1);
+        }
+        if (bridgeFailure == null) environment.put("VEILED_HOST_BUILD", 1);
+        if (bridgeFailure == null && stringOptions.containsKey("REFLECTION_DEPTH")) {
+            environment.put("REFLECTION_DEPTH", Integer.parseInt(stringOptions.get("REFLECTION_DEPTH")));
+        }
+
         String lpvFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"))
             ? veiled$lpvFailure(parsed) : null;
-        boolean blending = bridgeFailure == null
-            && FeatureFlags.PER_BUFFER_BLENDING.isUsable();
         String directFailure = bridgeFailure == null && lpvFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"))
                 && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS"))
             ? veiled$directFailure(parsed) : null;
         boolean actorsRequested = Boolean.TRUE.equals(requested.get("VEILED_ACTOR_SHADOWS"))
             || Boolean.TRUE.equals(requested.get("VEILED_REFLECTIONS"));
         String actorFailure = bridgeFailure == null && actorsRequested ? veiled$actorFailure() : null;
-        String reflectionFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_REFLECTIONS"))
-                && "0".equals(parsed.getOptionValues().getStringValueOrDefault("REFLECTION_DEPTH"))
-            ? "reflection depth is zero" : actorFailure;
         String coloredCelestialFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_COLORED_CELESTIAL_SHADOWS"))
-            ? veiled$coloredCelestialFailure(requested,
+            ? veiled$coloredCelestialFailure(
                 Boolean.TRUE.equals(requested.get("VEILED_LPV")) && lpvFailure == null
                     ? Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS")) && directFailure == null
                         ? RendererResourceRequirements.DIRECT : RendererResourceRequirements.LPV
@@ -82,11 +113,55 @@ abstract class IrisLpvOptionMixin {
                 && Boolean.TRUE.equals(requested.get("VEILED_FOG")))
             : null;
 
-        var decision = RendererOptionPolicy.resolve(requested, bridgeFailure, lpvFailure, blending, directFailure,
-            actorFailure, reflectionFailure, coloredCelestialFailure, denoiseFailure, fogVolumeFailure, waterRefractionFailure);
-        LogUtils.getLogger().info("Veiled shader pack {}: requested {}, effective {}, disabled {}", identity,
-            veiled$enabledOptions(decision.requested()), veiled$enabledOptions(decision.effective()), decision.disabled());
-        if (!decision.disabled().isEmpty()) arguments.set(1, decision.apply(overrides));
+        var failures = new HashMap<String, String>();
+        veiled$addFailure(failures, "VEILED_HOST_BUILD", bridgeFailure);
+        veiled$addFailure(failures, "VEILED_LPV", lpvFailure);
+        veiled$addFailure(failures, "VEILED_DIRECT_BLOCK_LIGHTS", directFailure);
+        veiled$addFailure(failures, "VEILED_ACTOR_SHADOWS", actorFailure);
+        veiled$addFailure(failures, "VEILED_REFLECTIONS", actorFailure);
+        veiled$addFailure(failures, "VEILED_COLORED_CELESTIAL_SHADOWS", coloredCelestialFailure);
+        veiled$addFailure(failures, "VEILED_REFLECTION_DENOISE", denoiseFailure);
+        veiled$addFailure(failures, "VEILED_FOG_VOLUME", fogVolumeFailure);
+        veiled$addFailure(failures, "VEILED_WATER_REFRACTION", waterRefractionFailure);
+        var decision = RendererOptionPolicy.resolve(requested, environment, failures);
+        veiled$optionFailures = decision.disabled();
+        boolean diagnostics = RendererContract.DIAGNOSTIC_OPTIONS.stream()
+            .anyMatch(name -> Boolean.TRUE.equals(requested.get(name)) || !"0".equals(stringOptions.getOrDefault(name, "0")));
+        LogUtils.getLogger().info("Veiled shader pack {} requested {} values {}, compile options {}, unavailable {}, diagnostics {}",
+            identity, veiled$enabledOptions(decision.requested()), stringOptions,
+            veiled$enabledOptions(decision.effective()), veiled$optionFailures, diagnostics);
+        if (!veiled$optionFailures.isEmpty()) {
+            veiled$requestedOptions = parsed;
+            arguments.set(1, decision.apply(savedOptions));
+        }
+    }
+
+    @ModifyExpressionValue(method = "<init>(Ljava/nio/file/Path;Ljava/util/Map;Lcom/google/common/collect/ImmutableList;Z)V",
+        at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/shaderpack/option/ShaderPackOptions;getOptionValues()Lnet/irisshaders/iris/shaderpack/option/values/OptionValues;"))
+    private OptionValues veiled$scanRequestedProfile(OptionValues effective) {
+        return veiled$requestedOptions == null ? effective : veiled$requestedOptions.getOptionValues();
+    }
+
+    @ModifyArg(method = "<init>(Ljava/nio/file/Path;Ljava/util/Map;Lcom/google/common/collect/ImmutableList;Z)V",
+        at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/shaderpack/option/menu/OptionMenuContainer;<init>(Lnet/irisshaders/iris/shaderpack/properties/ShaderProperties;Lnet/irisshaders/iris/shaderpack/option/ShaderPackOptions;Lnet/irisshaders/iris/shaderpack/option/ProfileSet;)V"),
+        index = 1)
+    private ShaderPackOptions veiled$requestedMenuOptions(ShaderPackOptions effective) {
+        return veiled$requestedOptions == null ? effective : veiled$requestedOptions;
+    }
+
+    @Override
+    public ShaderPackOptions veiled$requestedShaderOptions() {
+        return veiled$requestedOptions;
+    }
+
+    @Override
+    public Map<String, String> veiled$shaderOptionFailures() {
+        return veiled$optionFailures;
+    }
+
+    @Unique
+    private static void veiled$addFailure(Map<String, String> failures, String option, String reason) {
+        if (reason != null) failures.put(option, reason);
     }
 
     @Unique
@@ -123,12 +198,7 @@ abstract class IrisLpvOptionMixin {
     }
 
     @Unique
-    private static String veiled$coloredCelestialFailure(Map<String, Boolean> requested,
-            RendererResourceRequirements base) {
-        if (!Boolean.TRUE.equals(requested.get("DIRECTIONAL_LIGHTING"))
-                || !Boolean.TRUE.equals(requested.get("VEILED_CELESTIAL_SHADOWS"))) {
-            return "colored transmission requires celestial shadows";
-        }
+    private static String veiled$coloredCelestialFailure(RendererResourceRequirements base) {
         if (!GL.getCapabilities().OpenGL42 || !FeatureFlags.CUSTOM_IMAGES.isUsable()
                 || GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < RendererContract.CELESTIAL_SHADOW_RESOLUTION) {
             return "insufficient OpenGL image support for colored celestial shadows";

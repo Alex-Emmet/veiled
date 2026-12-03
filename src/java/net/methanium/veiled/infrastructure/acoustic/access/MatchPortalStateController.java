@@ -5,9 +5,12 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.server.observer.*;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.block.MountedDeviceEntity;
+import net.methanium.veiled.debug.performance.PerformanceCounter;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
 import java.util.Map;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
@@ -16,6 +19,7 @@ import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticMedium;
 import net.methanium.veiled.infrastructure.acoustic.runtime.DoorGeometry;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PortalDescriptor;
 import net.methanium.veiled.infrastructure.acoustic.runtime.TrapdoorGeometry;
+import net.methanium.veiled.infrastructure.world.preparation.PreparationLimits;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -36,27 +40,31 @@ import net.minecraft.world.phys.Vec3;
 
 /** Owns only the disposable match world's physical entrance states. */
 public final class MatchPortalStateController {
+    private static final int WEDGE_UNITS_PER_SLICE = 4;
     private static final Map<ServerLevel, MatchPortalStateController> ACTIVE = new java.util.IdentityHashMap<>();
     private final ServerLevel level;
+    private final PreparationLimits limits;
     private final Map<BlockPos, PortalDescriptor> entrances = new HashMap<>();
     private final Set<BlockPos> entrancePositions;
-    private final Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
+    private Map<BlockPos, BlockState> boundaryStates = new HashMap<>();
     private final Map<BlockPos, BlockState> initialStates = new HashMap<>();
     private final Set<BlockPos> maintained = new java.util.HashSet<>();
     public record WedgePickup(BlockPos door, UUID item) {}
 
     private record Wedge(UUID item, BlockState lower, BlockState upper, MountedDeviceEntity display) {}
 
-    private final Map<BlockPos, Wedge> wedges = new HashMap<>();
+    private final LinkedHashMap<BlockPos, Wedge> wedges = new LinkedHashMap<>();
     private long policyRevision;
     private final Set<BlockPos> breachedDoors = new java.util.HashSet<>();
     private final Map<BlockPos, java.util.List<BlockPos>> units = new HashMap<>();
     private final Map<BlockPos, BlockPos> unitByCell = new HashMap<>();
     private final Map<Long, Set<BlockPos>> unitsByChunk = new HashMap<>();
-    private final Set<BlockPos> verifiedUnits = new java.util.HashSet<>();
+    private Set<BlockPos> verifiedUnits = new java.util.HashSet<>();
     private final PortalRepairQueue<BlockPos> repairs;
     private boolean released;
     private boolean preparing;
+    private boolean wedgeFirst;
+    private long preparationSliceTick = Long.MIN_VALUE;
     private java.util.Iterator<Map.Entry<BlockPos, PortalDescriptor>> preparation;
     private Map.Entry<BlockPos, PortalDescriptor> preparationCell;
     private Map<BlockPos, BlockState> authorizedChanges = Map.of();
@@ -76,18 +84,24 @@ public final class MatchPortalStateController {
 
     public MatchPortalStateController(ServerLevel level, RoomOwnership ownership, Set<AcousticRoomId> publishedHouseRooms,
             MatchPortalGeometryValidator.Plan plan) {
-        this(level, ownership, publishedHouseRooms, plan, false);
+        this(level, ownership, publishedHouseRooms, plan, false, PreparationLimits.DEFAULT);
     }
 
     public static MatchPortalStateController prepare(ServerLevel level, RoomOwnership ownership,
             Set<AcousticRoomId> publishedHouseRooms, MatchPortalGeometryValidator.Plan plan) {
-        return new MatchPortalStateController(level, ownership, publishedHouseRooms, plan, true);
+        return prepare(level, ownership, publishedHouseRooms, plan, PreparationLimits.DEFAULT);
+    }
+
+    public static MatchPortalStateController prepare(ServerLevel level, RoomOwnership ownership,
+            Set<AcousticRoomId> publishedHouseRooms, MatchPortalGeometryValidator.Plan plan, PreparationLimits limits) {
+        return new MatchPortalStateController(level, ownership, publishedHouseRooms, plan, true, limits);
     }
 
     private MatchPortalStateController(ServerLevel level, RoomOwnership ownership, Set<AcousticRoomId> publishedHouseRooms,
-            MatchPortalGeometryValidator.Plan plan, boolean preparing) {
+            MatchPortalGeometryValidator.Plan plan, boolean preparing, PreparationLimits limits) {
         this.level = level;
         this.preparing = preparing;
+        this.limits = limits;
         for (var entrance : plan.entrances()) {
             var portal = entrance.portal();
             var connected = entrance.connected();
@@ -127,19 +141,21 @@ public final class MatchPortalStateController {
         net.methanium.veiled.Veiled.LOGGER.info("Registered {} protected portal cells in {}", entrances.size(), level.dimension().identifier());
     }
 
+    public boolean prepareStep() { return prepareStep(limits.portalUnitsPerTick()); }
+
     public boolean prepareStep(int allowance) {
         if (!preparing || released || allowance < 1) throw new IllegalStateException("Portal preparation is unavailable");
-        for (int count = 0; count < allowance; count++) {
-            if (preparationCell == null) {
-                if (!preparation.hasNext()) break;
-                preparationCell = preparation.next();
-            }
+        preparationSliceTick = level.getServer().getTickCount();
+        var slice = new PortalSlice(allowance, limits.portalNanosPerTick());
+        while (preparationCell != null || preparation.hasNext()) {
+            if (!slice.take()) return false;
+            if (preparationCell == null) preparationCell = preparation.next();
             var portal = preparationCell.getValue();
             if (!available(portal.position())) return false;
             capturePublished(portal);
             preparationCell = null;
         }
-        if (locked && preparationCell == null && !preparation.hasNext()) repairs.advance(allowance, 0, this::repairUnit);
+        if (locked) repairs.advance(slice.remaining, 0, slice::take, this::repairUnit);
         return readyForAdoption();
     }
 
@@ -165,26 +181,20 @@ public final class MatchPortalStateController {
 
     public void synchronize(MatchPhase phase) {
         if (released) return;
-        if (this.phase == MatchPhase.FREE_DAY && phase != MatchPhase.FREE_DAY) {
-            wedges.forEach((base, wedge) -> {
-                if (!wedgeHoldsAt(base, phase)) wedge.display().discard();
-            });
-            clearBreaches();
-        }
+        if (this.phase == MatchPhase.FREE_DAY && phase != MatchPhase.FREE_DAY) clearBreaches();
         boolean night = phase == MatchPhase.STARTING || phase == MatchPhase.NIGHT_SELECTION || phase == MatchPhase.NIGHT_RESOLUTION;
         boolean entering = night && !locked;
         boolean leaving = !night && locked;
         if (entering) {
-            boundaryStates.clear();
-            verifiedUnits.clear();
+            boundaryStates = new HashMap<>();
+            verifiedUnits = new java.util.HashSet<>();
             locked = true;
             repairs.changedAll();
-            if (!preparing) repairs.advance(units.size(), 0, this::repairUnit);
         } else {
             locked = night;
             if (leaving) {
-                boundaryStates.clear();
-                verifiedUnits.clear();
+                boundaryStates = new HashMap<>();
+                verifiedUnits = new java.util.HashSet<>();
                 repairs.clear();
             }
         }
@@ -416,7 +426,9 @@ public final class MatchPortalStateController {
 
     public static void administrativeChange(ServerLevel level, BlockPos pos) {
         var controller = ACTIVE.get(level);
-        if (controller != null && controller.entrances.containsKey(pos)) controller.maintained.add(pos.immutable());
+        if (controller == null || !controller.entrances.containsKey(pos)) return;
+        controller.maintained.add(pos.immutable());
+        committedChange(level, pos);
     }
 
     /** Invoke vanilla operation with permission only for its exact expected writes, including the other door half. */
@@ -505,20 +517,63 @@ public final class MatchPortalStateController {
     }
 
     public void reconcilePhysicalStates() {
-        if (released) return;
-        if (locked) repairs.advance(32, 4, this::repairUnit);
+        if (released || preparationSliceTick == level.getServer().getTickCount()) return;
 
-        wedges.replaceAll((base, wedge) -> {
-            if (!wedgeHoldsAt(base, phase) || !available(base) || !available(base.above())) return wedge;
+        var slice = new PortalSlice(limits.portalUnitsPerTick(), limits.portalNanosPerTick());
+        if (locked && !units.isEmpty() && !wedges.isEmpty()) wedgeFirst = !wedgeFirst;
 
-            if (level.getBlockState(base) != wedge.lower() || level.getBlockState(base.above()) != wedge.upper()) {
-                writeStates(Map.of(base, wedge.lower(), base.above(), wedge.upper()));
+        if (wedgeFirst) reconcileWedges(slice);
+        if (locked) repairs.advance(slice.remaining, Math.min(4, slice.remaining), slice::take, this::repairUnit);
+        if (!wedgeFirst) reconcileWedges(slice);
+    }
+
+    private static final class PortalSlice {
+        private final long started = System.nanoTime();
+        private final long nanos;
+        private int remaining;
+        private boolean startedWork;
+
+        PortalSlice(int units, long nanos) {
+            remaining = units;
+            this.nanos = nanos;
+        }
+
+        boolean take() {
+            if (remaining == 0 || startedWork && System.nanoTime() - started >= nanos) return false;
+            startedWork = true;
+            remaining--;
+            return true;
+        }
+    }
+
+    private void reconcileWedges(PortalSlice slice) {
+        int available = locked && !units.isEmpty() ? Math.min(wedges.size(), WEDGE_UNITS_PER_SLICE) : wedges.size();
+        for (int inspected = 0; inspected < available && slice.take(); inspected++) {
+            var entry = wedges.firstEntry();
+            PerformanceRegistry.shared.add(PerformanceCounter.PORTAL_REPAIR_UNITS_EXAMINED, 1);
+            var wedge = reconcileWedge(entry.getKey(), entry.getValue());
+            if (released) {
+                if (!wedge.display().isRemoved()) wedge.display().discard();
+                return;
             }
-            if (!wedge.display().isRemoved()) return wedge;
+            wedges.putLast(entry.getKey(), wedge);
+        }
+    }
 
-            var replacement = spawnWedge(wedge.display().position(), wedge.display().face());
-            return replacement == null ? wedge : new Wedge(wedge.item(), wedge.lower(), wedge.upper(), replacement);
-        });
+    private Wedge reconcileWedge(BlockPos base, Wedge wedge) {
+        if (!wedgeHoldsAt(base, phase)) {
+            if (!wedge.display().isRemoved()) wedge.display().discard();
+            return wedge;
+        }
+        if (!available(base) || !available(base.above())) return wedge;
+
+        if (level.getBlockState(base) != wedge.lower() || level.getBlockState(base.above()) != wedge.upper()) {
+            writeStates(Map.of(base, wedge.lower(), base.above(), wedge.upper()));
+        }
+        if (released || !wedge.display().isRemoved()) return wedge;
+
+        var replacement = spawnWedge(wedge.display().position(), wedge.display().face());
+        return replacement == null ? wedge : new Wedge(wedge.item(), wedge.lower(), wedge.upper(), replacement);
     }
 
     public boolean physicallySettled(BlockPos cell) {
@@ -528,11 +583,12 @@ public final class MatchPortalStateController {
 
     private boolean repairUnit(BlockPos unit) {
         if (released || !locked) return true;
+        PerformanceRegistry.shared.add(PerformanceCounter.PORTAL_REPAIR_UNITS_EXAMINED, 1);
         var cells = units.get(unit);
         if (cells.stream().anyMatch(cell -> !available(cell))) {
             verifiedUnits.remove(unit);
             cells.forEach(boundaryStates::remove);
-            return true;
+            return !preparing;
         }
         var targets = new HashMap<BlockPos, BlockState>();
         for (var cell : cells) {
@@ -552,18 +608,21 @@ public final class MatchPortalStateController {
         var previous = authorizedChanges;
         authorizedChanges = Map.copyOf(targets);
         boolean written = true;
+        boolean changed = false;
         try {
             for (var entry : targets.entrySet()) {
                 var cell = entry.getKey();
                 var target = entry.getValue();
                 if (!level.getBlockState(cell).equals(target)) {
                     initialStates.putIfAbsent(cell, level.getBlockState(cell));
-                    if (!level.setBlock(cell, target, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)) written = false;
+                    if (level.setBlock(cell, target, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE)) changed = true;
+                    else written = false;
                     if (released) return true;
                 }
             }
         } finally {
             authorizedChanges = released ? Map.of() : previous;
+            if (changed) PerformanceRegistry.shared.add(PerformanceCounter.PORTAL_REPAIR_UNITS_CHANGED, 1);
         }
         return written && targets.entrySet().stream()
             .allMatch(entry -> level.getBlockState(entry.getKey()).equals(entry.getValue()));

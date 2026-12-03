@@ -43,7 +43,8 @@ public final class ClientNavigationService {
     private static ClientNavigationObstacleTracker obstacleTracker;
     private static final NavigationSearchCache searchCache = new NavigationSearchCache();
     private record PlannerState(long epoch, Destination destination, DStarLitePlanner planner,
-            NavigationAccessSnapshot access, LoadedNavigationArtifact lease, NavigationAccounting.Charge scratch) {}
+            NavigationAccessSnapshot access, LoadedNavigationArtifact lease, NavigationAccounting.Charge scratch,
+            ClientNavigationObstacleTracker.Update observation) {}
     private static final java.util.concurrent.atomic.AtomicLong plannerEpoch = new java.util.concurrent.atomic.AtomicLong();
     // Read and written only by the navigation worker.
     private static PlannerState plannerState;
@@ -66,14 +67,21 @@ public final class ClientNavigationService {
 
     public static Status status() {
         if (paged != null) return paged.status();
+        var assets = NavigationGraphReceiver.status();
+        if (assets != Status.NONE) return assets;
         if (searchCache.unavailable()) return Status.UNREACHABLE;
         return route.waypoints().isEmpty() && searches.searching() ? Status.FINDING : Status.NONE;
     }
+
+    public static NavigationGraphReceiver.Failure assetFailure() { return NavigationGraphReceiver.failure(); }
     static long nextRouteGeneration() { return ++routeGeneration; }
     static void register() {
+        ClientNavigationObservation.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
     }
+
+    public static void invalidateGeometry() { ClientNavigationObservation.invalidateGeometry(); }
     static int portalCount() { return graph == null ? 0 : graph.graph().portals().size(); }
     static void installPaged(NavigationManifestPayload manifest, ClientNavigationPages pages, NavigationAccounting accounting) {
         if (stopping) return;
@@ -212,7 +220,7 @@ public final class ClientNavigationService {
         // Airborne feet may have no nearby floor node. Keep guidance until landing.
         if (!client.player.onGround() && !climbing) return;
         boolean deviated = false;
-        NavigationObstacles obstacles = null;
+        ClientNavigationObstacleTracker.Update observation = null;
         Map<NavigationEdge, Boolean> obstacleChanges = Map.of();
         if (tick % 10 == 0) {
             if (!points.isEmpty()) {
@@ -221,9 +229,8 @@ public final class ClientNavigationService {
                     distance = Math.min(distance, segmentDistance(position, points.get(i), points.get(i + 1)));
                 deviated = distance > 2.25;
             }
-            var obstacleUpdate = obstacleTracker.update(client.level, client.player.blockPosition(), graph);
-            obstacles = obstacleUpdate.obstacles();
-            obstacleChanges = obstacleUpdate.edgeChanges();
+            observation = obstacleTracker.update(client.level, client.player.blockPosition(), graph);
+            obstacleChanges = observation.edgeChanges();
             if (routePlan != null && obstacleChanges.entrySet().stream()
                     .anyMatch(change -> change.getValue() && routePlan.edges().contains(change.getKey()))) {
                 route = NavigationRoute.EMPTY;
@@ -231,7 +238,8 @@ public final class ClientNavigationService {
                 deviated = true;
                 NavigationPathRenderer.clear();
             }
-            if (!points.isEmpty() && !obstacles.allows(position, points.subList(Math.min(nextWaypoint + 1, points.size()), Math.min(points.size(), nextWaypoint + 4)))) {
+            if (!points.isEmpty() && !observation.obstacles().allows(position,
+                    points.subList(Math.min(nextWaypoint + 1, points.size()), Math.min(points.size(), nextWaypoint + 4)))) {
                 deviated = true;
                 NavigationPathRenderer.clear();
             }
@@ -243,16 +251,12 @@ public final class ClientNavigationService {
         }
         var immutableGraph = graph; var immutableAccess = access;
         var immutablePortalEdges = immutableGraph.portalEdgeIndex();
-        if (obstacles == null) {
-            var obstacleUpdate = obstacleTracker.update(client.level, client.player.blockPosition(), graph);
-            obstacles = obstacleUpdate.obstacles();
-            obstacleChanges = obstacleUpdate.edgeChanges();
-        }
-        var immutableObstacles = obstacles;
-        var immutableObstacleChanges = obstacleChanges;
+        var immutableObservation = observation == null
+            ? obstacleTracker.update(client.level, client.player.blockPosition(), graph) : observation;
+        var immutableObstacles = immutableObservation.obstacles();
         int start = graph.spatialIndex().nearest(graph.graph(), position, immutableObstacles, climbing);
         var key = new NavigationSearchKey(match, contextSequence, target.targetId(), target.targetRevision(),
-            graph.graph().revision(), access.revision(), region, start, immutableObstacles);
+            graph.graph().revision(), access.revision(), region, start, immutableObservation.revision());
         if (start < 0) {
             if (!searchCache.blocks(key, position)) searchCache.remember(key, position, new NavigationSearchResult.NoStartingNode());
             route = NavigationRoute.EMPTY; routePlan = null;
@@ -282,7 +286,7 @@ public final class ClientNavigationService {
                 var scratch = workerLease.retainScratch(0);
                 try {
                     var nextPlanner = new DStarLitePlanner(immutableGraph, region, requestStart, immutableAccess, boundary);
-                    state = new PlannerState(requestEpoch, requestDestination, nextPlanner, immutableAccess, workerLease.retain(), scratch);
+                    state = new PlannerState(requestEpoch, requestDestination, nextPlanner, immutableAccess, workerLease.retain(), scratch, null);
                     plannerState = state;
                 } catch (Throwable failure) {
                     scratch.close();
@@ -295,16 +299,11 @@ public final class ClientNavigationService {
                     state.planner().access(immutableAccess, changedEdges);
                     net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                         net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES, changedEdges.size());
-                    state = new PlannerState(state.epoch(), state.destination(), state.planner(), immutableAccess, state.lease(), state.scratch());
-                    plannerState = state;
                 }
             }
-            for (var change : immutableObstacleChanges.entrySet())
-                state.planner().obstruction(change.getKey(), change.getValue());
-            if (!immutableObstacleChanges.isEmpty())
-                net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
-                    net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES,
-                    immutableObstacleChanges.size());
+            applyObstructions(state.planner(), state.observation(), immutableObservation);
+            plannerState = new PlannerState(state.epoch(), state.destination(), state.planner(), immutableAccess,
+                state.lease(), state.scratch(), immutableObservation);
             try {
                 return state.planner().repairAndExtract(budget, checkpoint);
             } finally {
@@ -316,24 +315,26 @@ public final class ClientNavigationService {
                     || !owner.current() || client.level != requestLevel
                     || !target.equals(net.methanium.veiled.client.session.ClientSpatialState.target())) return;
             if (completed instanceof NavigationSearchResult.Incomplete) { retryAt = tick + 1; return; }
+            var player = client.player;
+            if (player == null) return;
+            var currentObservation = obstacleTracker.update(requestLevel, player.blockPosition(), immutableGraph);
+            if (currentObservation.revision() != immutableObservation.revision()) {
+                clearRoute();
+                return;
+            }
             accessDirty = false;
             nextWaypoint = 0; retryAt = 0;
             if (completed instanceof NavigationSearchResult.Found found) {
-                var player = Minecraft.getInstance().player;
-                if (player == null || player.position().distanceToSqr(position) > 64) return;
+                if (player.position().distanceToSqr(position) > 64) return;
                 var currentPosition = player.position();
                 var plan = found.plan();
                 var candidateProgress = new NavigationRouteProgress();
                 candidateProgress.update(plan.rawRoute(), currentPosition);
                 if (candidateProgress.distanceSquared() > 2.25) {
-                    route = NavigationRoute.EMPTY;
-                    routePlan = null;
-                    NavigationPathRenderer.clear();
+                    clearRoute();
                     return;
                 }
-                var level = Minecraft.getInstance().level;
-                if (level == null) return;
-                var validator = new ClientNavigationShortcutValidator(level,
+                var validator = new ClientNavigationShortcutValidator(requestLevel,
                     immutableGraph.graph(), immutableAccess, boundary);
                 route = new NavigationRouteSmoother().smooth(plan.rawRoute(), validator::canWalk);
                 plan = new NavigationRoutePlan(plan.nodeIds(), plan.edges(), plan.rawRoute(), route);
@@ -349,16 +350,54 @@ public final class ClientNavigationService {
                 searchCache.remember(key, position, new NavigationSearchResult.Found(plan));
             } else {
                 searchCache.remember(key, position, completed);
-                route = NavigationRoute.EMPTY; routePlan = null; NavigationPathRenderer.clear();
+                clearRoute();
             }
         }, failure -> {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_SEARCH_FAILURES, 1);
-            route = NavigationRoute.EMPTY; routePlan = null; retryAt = tick + 40; NavigationPathRenderer.clear();
+            retryAt = tick + 40;
+            clearRoute();
             net.methanium.veiled.Veiled.LOGGER.warn("Navigation search failed", failure);
             ClientDiagnostics.error(DiagnosticFailurePoint.NAVIGATION_SEARCH, failure);
         }, workerLease::close);
     }
+
+    private static void clearRoute() {
+        route = NavigationRoute.EMPTY;
+        routePlan = null;
+        NavigationPathRenderer.clear();
+    }
+
+    static void applyObstructions(DStarLitePlanner planner, ClientNavigationObstacleTracker.Update previous,
+            ClientNavigationObstacleTracker.Update next) {
+        boolean sameSource = previous != null && previous.source() == next.source();
+        if (sameSource && previous.revision() == next.revision()) return;
+        if (sameSource && previous.revision() > next.revision())
+            throw new IllegalStateException("Navigation obstacle observation regressed");
+
+        int changes = 0;
+        if (sameSource && previous.revision() == next.baseRevision()) {
+            for (var change : next.edgeChanges().entrySet()) planner.obstruction(change.getKey(), change.getValue());
+            changes = next.edgeChanges().size();
+        } else {
+            var oldBlocked = previous == null ? Set.<NavigationEdge>of() : previous.blockedEdges();
+            for (var edge : oldBlocked) {
+                if (!next.blockedEdges().contains(edge)) {
+                    planner.obstruction(edge, false);
+                    changes++;
+                }
+            }
+            for (var edge : next.blockedEdges()) {
+                if (!oldBlocked.contains(edge)) {
+                    planner.obstruction(edge, true);
+                    changes++;
+                }
+            }
+        }
+        if (changes != 0) net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
+            net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_EDGE_COST_CHANGES, changes);
+    }
+
     private static double segmentDistance(Vec3 point, Vec3 a, Vec3 b) {
         Vec3 delta = b.subtract(a);
         double fraction = delta.lengthSqr() == 0 ? 0 : Math.clamp(point.subtract(a).dot(delta) / delta.lengthSqr(), 0, 1);

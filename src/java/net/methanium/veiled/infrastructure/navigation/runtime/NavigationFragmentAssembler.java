@@ -14,12 +14,16 @@ public final class NavigationFragmentAssembler implements AutoCloseable {
     private int received;
 
     public NavigationFragmentAssembler(int length, int count, NavigationAccounting accounting) throws IOException {
+        this(length, count, accounting, Long.MAX_VALUE);
+    }
+
+    public NavigationFragmentAssembler(int length, int count, NavigationAccounting accounting, long encodedLimit) throws IOException {
         if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES || count != NavigationFragmentLayout.count(length, FRAGMENT_BYTES))
             throw new IllegalArgumentException("Invalid transfer bounds");
         this.length = length;
         this.count = count;
         fragments = new BitSet(count);
-        buffer = NavigationBytes.allocate(length, accounting);
+        buffer = NavigationBytes.allocate(length, accounting, encodedLimit);
     }
 
     public boolean accept(int index, byte[] bytes) {

@@ -88,13 +88,15 @@ public final class NavigationSeedValidator {
     }
 
     private boolean collectPortals(Vec3 from, Vec3 to, Set<BlockPos> portals) {
-        var envelope = new AABB(from, to).inflate(.3, 0, .3).expandTowards(0, 1.8, 0);
+        double halfWidth = NavigationMovementProfile.BODY_WIDTH / 2;
+        var envelope = new AABB(from, to).inflate(halfWidth, 0, halfWidth)
+            .expandTowards(0, NavigationMovementProfile.BODY_HEIGHT, 0);
         var impacts = new ArrayList<AABB>();
         for (var pos : BlockPos.betweenClosed(BlockPos.containing(envelope.minX, envelope.minY, envelope.minZ),
                 BlockPos.containing(envelope.maxX, envelope.maxY, envelope.maxZ))) {
             if (blocked.contains(pos)) impacts.add(new AABB(pos));
             if (geometry.portalCells().contains(pos)) portals.add(pos.immutable());
         }
-        return NavigationSweep.clear(from, to, impacts, .6, 1.8);
+        return NavigationSweep.clear(from, to, impacts, NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT);
     }
 }

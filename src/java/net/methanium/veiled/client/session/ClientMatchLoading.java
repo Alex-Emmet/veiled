@@ -46,11 +46,19 @@ public final class ClientMatchLoading {
                     || !client.level.hasChunk(request.chunkX(), request.chunkZ())) return;
             if (!net.methanium.veiled.client.boundary.ClientBoundaryState.readyFor(new net.methanium.veiled.spatial.SpatialContextId(
                     request.contextId()), request.contextSequence(), request.boundaryRevision())) return;
-            if (portalPending != null) {
-                ClientPortalPages.prepare(portalPending);
-                if (!ClientPortalPages.prepared(portalPending)) return;
+            MatchClientReadyPayload.PortalUsability usability = null;
+            var portals = portalPending;
+            if (portals != null) {
+                ClientPortalPages.prepare(portals);
+                if (!ClientPortalPages.prepared(portals)) return;
+                usability = new MatchClientReadyPayload.PortalUsability(portals.request(), portals.header().key());
             }
-            ClientPlayNetworking.send(new MatchClientReadyPayload(request.matchId(), request.token()));
+            if (!ClientPlayNetworking.canSend(MatchClientReadyPayload.TYPE)) return;
+            try { ClientPlayNetworking.send(new MatchClientReadyPayload(request.matchId(), request.token(), usability)); }
+            catch (RuntimeException failure) {
+                net.methanium.veiled.Veiled.LOGGER.debug("Could not submit client match readiness", failure);
+                return;
+            }
             pending = null;
             portalPending = null;
         });

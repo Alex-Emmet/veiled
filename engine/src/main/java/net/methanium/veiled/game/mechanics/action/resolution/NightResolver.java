@@ -4,6 +4,7 @@ import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
 
+import net.methanium.veiled.game.content.RoleLifecycleContributions;
 import net.methanium.veiled.game.mechanics.action.intent.LockedNightAction;
 import net.methanium.veiled.game.mechanics.action.night.NightResolutionState;
 
@@ -39,6 +40,7 @@ public final class NightResolver {
 
     private StepCursor pending;
     private Runnable afterSettlement;
+    private int postInformationIndex;
     private final class StepCursor {
         final ResolutionStep step;
         final boolean terminal;
@@ -200,8 +202,7 @@ public final class NightResolver {
         if (afterSettlement != null) { resumePendingEvaluation(currentTick); return; }
         if (!session.resolution().stable()) return;
         if (state == NightResolutionState.DEATH_EFFECTS) {
-            session.resolution().pump();
-            if (!session.resolution().stable()) return;
+            if (stepIndex >= STEPS.size() && enqueuePostInformation()) return;
             state = nextState();
         }
         if (beforeInformationBoundary()) {
@@ -220,14 +221,7 @@ public final class NightResolver {
     }
 
     private void finishStep(ResolutionStep step) {
-        if (step == ResolutionStep.INFORMATION) {
-            var hostageOrders = net.methanium.veiled.game.content.core.roles.state.HostageOrders.endNightHostageOrders(session);
-            if (!hostageOrders.isEmpty()) {
-                session.applyAbilityResolutions(hostageOrders, DeathCause.ABILITY);
-                state = NightResolutionState.DEATH_EFFECTS;
-                return;
-            }
-        }
+        if (step == ResolutionStep.INFORMATION && enqueuePostInformation()) return;
         if (step == ResolutionStep.PROTECTION_AND_LETHAL) {
             session.schedule().settleDeaths(net.methanium.veiled.game.mechanics.schedule.PhaseOccurrence.lethal(session.round()));
             state = NightResolutionState.DEATH_EFFECTS;
@@ -236,6 +230,17 @@ public final class NightResolver {
         if (session.prompts().hasPending()) return;
         complete = stepIndex >= STEPS.size();
         if (complete) state = NightResolutionState.COMPLETE;
+    }
+
+    private boolean enqueuePostInformation() {
+        var contributions = session.content().lifecycle().postInformation();
+        if (postInformationIndex >= contributions.size()) return false;
+        var contribution = contributions.get(postInformationIndex++);
+        state = NightResolutionState.DEATH_EFFECTS;
+        session.resolution().enqueueWork(RoleLifecycleContributions.invoke(session, "post_information",
+            contribution.mechanicId(), contribution.begin()), session::applyAbilityResolutions);
+        session.resolution().pump();
+        return true;
     }
 
     private boolean beforeInformationBoundary() {
@@ -330,6 +335,7 @@ public final class NightResolver {
         mergedNight = false;
         terminalInformationResolved = false;
         stepIndex = 0;
+        postInformationIndex = 0;
     }
 
     public void recordUnexecuted(LockedNightAction action, net.methanium.veiled.game.history.action.ActionResolutionStatus status) {

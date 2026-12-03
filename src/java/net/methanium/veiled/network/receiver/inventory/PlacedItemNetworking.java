@@ -76,6 +76,7 @@ public final class PlacedItemNetworking {
         var kind = VeiledItems.kind(stack.getItem());
         var portals = MatchPortalStateController.in(level);
         if (kind == ItemKind.DOOR_WEDGE) {
+            if (manager.matchPortals().destinationPending(player)) return InteractionResult.FAIL;
             var actual = verifiedHit(player, hit);
             if (!MatchPhysicalAccess.duringFreeDay(manager, session, player) || portals == null
                     || actual == null) return InteractionResult.FAIL;
@@ -140,7 +141,10 @@ public final class PlacedItemNetworking {
         var manager = ServerRuntime.get(player.level().getServer());
         var session = manager.session();
         if (!MatchPhysicalAccess.duringFreeDay(manager, session, player)) return InteractionResult.FAIL;
-        if (entity.isWedge()) return playback ? InteractionResult.FAIL : pickupWedge(player, session, entity, clicked);
+        if (entity.isWedge()) {
+            if (playback || manager.matchPortals().destinationPending(player)) return InteractionResult.FAIL;
+            return pickupWedge(player, session, entity, clicked);
+        }
 
         var devices = manager.audioDevices();
         if (devices == null || !player.getItemInHand(hand).isEmpty()) return InteractionResult.FAIL;

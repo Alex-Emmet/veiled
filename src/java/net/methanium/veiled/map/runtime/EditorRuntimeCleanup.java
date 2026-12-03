@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.debug.performance.PerformanceStage;
@@ -26,6 +27,7 @@ import net.methanium.veiled.mixin.persistence.PlayerListDataAccess;
 
 final class EditorRuntimeCleanup {
     private final MinecraftServer server;
+    private final Executor serverTasks;
     private final MapAdministrationService maps;
     private final EditorWorlds worlds;
     private final EditorRuntimeRegistry runtimes;
@@ -34,8 +36,9 @@ final class EditorRuntimeCleanup {
     private final ArrayDeque<PathPreviewStore> retiredPreviews = new ArrayDeque<>();
     private CompletableFuture<Void> previewCleanup;
 
-    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, EditorWorlds worlds, EditorRuntimeRegistry runtimes) {
+    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, EditorWorlds worlds, EditorRuntimeRegistry runtimes, Executor serverTasks) {
         this.server = server;
+        this.serverTasks = serverTasks;
         this.maps = maps;
         this.worlds = worlds;
         this.runtimes = runtimes;
@@ -63,7 +66,7 @@ final class EditorRuntimeCleanup {
             if (failure != null && FailureCauses.unwrap(failure) instanceof RejectedExecutionException) return;
             retiredPreviews.remove();
             if (failure != null) Veiled.LOGGER.warn("Could not remove retired editor path preview", failure);
-        }, server);
+        }, serverTasks);
     }
 
     boolean drainPathPreviewRetirements(ShutdownDeadline deadline) {

@@ -20,11 +20,13 @@ import net.methanium.veiled.infrastructure.navigation.storage.LoadedNavigationAr
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationCapacityException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceDisposal;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 final class ClientNavigationCache implements AutoCloseable {
     private static final long MAX_RETAINED_BYTES = 64L << 20;
+    static final long LEGACY_ENCODED_BUDGET = MAX_RETAINED_BYTES + NavigationArtifactCodec.MAX_BYTES;
     private static final long MAX_RETAINED_UNITS = 1_000_000;
     private static final long LEGACY_DISK_BUDGET = 4L * NavigationArtifactCodec.MAX_BYTES;
     private final Path directory;
@@ -73,7 +75,7 @@ final class ClientNavigationCache implements AutoCloseable {
 
         var storage = disk(cancellation);
         var graph = readEntry(storage, hash, cancellation, true,
-            entry -> validate(hash, NavigationBytes.read(entry.file, accounting, cancellation::check), cancellation));
+            entry -> validate(hash, NavigationBytes.read(entry.file, accounting, cancellation::check, LEGACY_ENCODED_BUDGET), cancellation));
         if (graph != null) retain(hash, graph);
         return graph;
     }
@@ -118,8 +120,13 @@ final class ClientNavigationCache implements AutoCloseable {
     private ClientNavigationReader readPaged(String hash, byte[] header, long length, IoCancellation cancellation,
             boolean discardInvalid) throws IOException {
         var storage = disk(cancellation);
-        return readEntry(storage, hash, cancellation, discardInvalid,
-            entry -> entry.reader(openVerifiedPaged(entry.file, hash, header, length, cancellation)));
+        try {
+            return readEntry(storage, hash, cancellation, discardInvalid,
+                entry -> entry.reader(openVerifiedPaged(entry.file, hash, header, length, cancellation)));
+        } catch (NavigationCapacityException capacity) {
+            if (capacity.reason() == NavigationCapacityException.Reason.BUSY) return null;
+            throw capacity;
+        }
     }
 
     ClientNavigationDisk.Stage createPagedStaging(long length, IoCancellation cancellation) throws IOException {
@@ -189,7 +196,6 @@ final class ClientNavigationCache implements AutoCloseable {
         cancellation.check();
         var path = storage.path(hash);
         var pin = storage.pin(hash);
-        if (pin == null) return null;
 
         BasicFileAttributes invalid;
         var entry = new PinnedEntry(pin);

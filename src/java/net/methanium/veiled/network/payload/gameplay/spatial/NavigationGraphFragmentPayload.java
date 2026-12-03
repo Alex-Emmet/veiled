@@ -47,7 +47,7 @@ public record NavigationGraphFragmentPayload(UUID matchId, long contextSequence,
     @Override public byte[] bytes() { return bytes.clone(); }
     public long page() { return address.value(); }
 
-    public static final Type<NavigationGraphFragmentPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_fragment_v7"));
+    public static final Type<NavigationGraphFragmentPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_fragment_v8"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationGraphFragmentPayload> CODEC = StreamCodec.of(
         (buf, value) -> {
             NavigationWireSource.writePage(buf, value.matchId(), value.contextSequence(), value.hash(), value.address());

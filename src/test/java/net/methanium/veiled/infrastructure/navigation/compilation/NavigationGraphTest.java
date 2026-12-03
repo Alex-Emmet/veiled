@@ -286,6 +286,59 @@ class NavigationGraphTest {
         assertPagedParity(geometry, graph, root.resolve("navigation.bin"));
     }
 
+    @Test void sparseGapCandidatesReachLowerPlatformsAndExactAnchors() {
+        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        for (int z = 7; z <= 9; z++) {
+            for (int x = 5; x <= 6; x++) palette.set(x, 6, z, Blocks.STONE.defaultBlockState());
+            for (int x = 10; x <= 11; x++) palette.set(x, 4, z, Blocks.STONE.defaultBlockState());
+        }
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "gap", "Gap", "gap", new CircularPlayArea(8, 8, 5),
+            new VerticalPlayBounds(0, 12), null, List.of(), List.of(),
+            net.methanium.veiled.config.model.GameConfigs.standard(), 1, null);
+        var geometry = new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
+        var from = new Vec3(7, 7, 8.5);
+        var lower = new Vec3(10, 5, 8.5);
+        var exact = new Vec3(9.9, 5, 8.5);
+        var evaluator = new WalkabilityEvaluator(new NavigationCollisionSnapshot(geometry), .6, 1.8);
+        assertTrue(evaluator.jump(from, lower).isPresent());
+        assertFalse(hasJump(NavigationGraphCompiler.compile(geometry), from, lower));
+
+        var anchors = new NavigationSamplingAnchors(Set.of(new NavigationSamplingAnchors.Anchor(exact.x, exact.z)));
+        var profile = NavigationMovementProfile.V6;
+        var current = NavigationGraphCompiler.compile(geometry, null, anchors, profile, () -> {}).graph();
+        assertTrue(hasJump(current, from, lower));
+        assertTrue(hasJump(current, from, exact));
+        assertFalse(hasJump(current, lower, from));
+
+        palette.set(8, 9, 8, Blocks.STONE.defaultBlockState());
+        var obstructed = new CapturedMapGeometry(map, Map.of(SectionPos.asLong(0, 0, 0), new AcousticSectionSnapshot(palette)));
+        var blocked = NavigationGraphCompiler.compile(obstructed, null, anchors, profile, () -> {}).graph();
+        assertFalse(hasJump(blocked, from, lower));
+    }
+
+    @Test void wholeGraphAdmissionDistinguishesBusyFromOversize() throws Exception {
+        var accounting = new NavigationAccounting();
+        try (var occupied = new NavigationFragmentAssembler(8, 1, accounting, 12)) {
+            var busy = assertThrows(NavigationCapacityException.class,
+                () -> new NavigationFragmentAssembler(8, 1, accounting, 12));
+            assertEquals(NavigationCapacityException.Reason.BUSY, busy.reason());
+            assertEquals(8, accounting.usage().encodedBytes());
+        }
+        try (var released = new NavigationFragmentAssembler(8, 1, accounting, 12)) {
+            assertEquals(8, accounting.usage().encodedBytes());
+        }
+        var oversize = assertThrows(NavigationCapacityException.class,
+            () -> new NavigationFragmentAssembler(13, 1, accounting, 12));
+        assertEquals(NavigationCapacityException.Reason.EXCEEDS_LIMIT, oversize.reason());
+        assertEquals(0, accounting.usage().encodedBytes());
+    }
+
+    private static boolean hasJump(NavigationGraph graph, Vec3 from, Vec3 to) {
+        var source = graph.nodes().stream().filter(node -> node.position().equals(from)).findFirst().orElseThrow();
+        return graph.adjacency().get(source.id()).stream().anyMatch(edge ->
+            edge.traversal() == TraversalType.JUMP && graph.nodes().get(edge.to()).position().equals(to));
+    }
+
     private static void assertPagedParity(CapturedMapGeometry geometry, NavigationGraph legacy, java.nio.file.Path path) throws Exception {
         record Point(Vec3 position, NavigationNodeKind kind) {}
         record Arc(Point target, TraversalType traversal, double cost, List<Vec3> passage, List<BlockPos> doors) {}

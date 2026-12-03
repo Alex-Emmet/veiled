@@ -1,13 +1,17 @@
 #ifndef VEILED_MOON_GLSL
 #define VEILED_MOON_GLSL
 
-vec4 roundMoon(vec3 viewDirection, vec3 moonDirection) {
+vec2 moonDiscPoint(vec3 viewDirection, vec3 moonDirection) {
     vec3 north = vec3(0.0, 0.0, -1.0);
     vec3 right = normalize(cross(moonDirection, north));
     vec3 up = cross(right, moonDirection);
-    vec2 point = vec2(dot(viewDirection, right), dot(viewDirection, up)) / sin(radians(2.7));
+    return vec2(dot(viewDirection, right), dot(viewDirection, up)) / sin(radians(2.7));
+}
+
+vec4 roundMoon(vec3 viewDirection, vec3 moonDirection, float radiusPixelWidth) {
+    vec2 point = moonDiscPoint(viewDirection, moonDirection);
     float radius = length(point);
-    float pixel = max(fwidth(radius), 0.001);
+    float pixel = max(radiusPixelWidth, 0.001);
     if (dot(viewDirection, moonDirection) <= 0.0 || radius >= 1.0 + pixel) return vec4(0.0);
 
     float phase = moonPhaseAngle();

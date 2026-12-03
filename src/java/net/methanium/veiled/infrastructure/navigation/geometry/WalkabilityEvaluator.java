@@ -14,13 +14,14 @@ import java.util.List;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import static net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.*;
+
 /** Tests a standing player's swept body against block collision shapes. */
 public final class WalkabilityEvaluator {
-    public static final double STANDARD_BODY_WIDTH = .6;
-    public static final double STANDARD_BODY_HEIGHT = 1.8;
-    public static final double WALK_LANDING_WINDOW = .6;
+    public static final double STANDARD_BODY_WIDTH = BODY_WIDTH;
+    public static final double STANDARD_BODY_HEIGHT = BODY_HEIGHT;
+    public static final double WALK_LANDING_WINDOW = NavigationMovementProfile.WALK_LANDING_WINDOW;
     private static final double EPSILON = 0.00001;
-    private static final double SHORT_JUMP_HORIZONTAL_SPEED = 6;
     private static final double[] UPHILL_JUMP_DELAYS = {.35, .5, .6};
     private final WorldCollisionAdapter world;
     private final double halfWidth;
@@ -54,7 +55,7 @@ public final class WalkabilityEvaluator {
     }
 
     public java.util.Optional<List<Vec3>> climb(Vec3 from, Vec3 to) {
-        if (Math.abs(to.y - from.y) > 1.01 || Math.hypot(to.x - from.x, to.z - from.z) > 1.5
+        if (Math.abs(to.y - from.y) > CLIMB_HEIGHT_LIMIT || Math.hypot(to.x - from.x, to.z - from.z) > CLIMB_REACH
                 || !climbing(from) && !climbing(to)) return java.util.Optional.empty();
         // Rise within the ladder before stepping onto a ledge; enter it before descending.
         Vec3 corner = new Vec3(from.x, to.y, from.z);
@@ -81,7 +82,7 @@ public final class WalkabilityEvaluator {
 
     public boolean climbSegment(Vec3 from, Vec3 to) {
         if (!swept(from, to, from, to)) return false;
-        int steps = Math.max(1, (int) Math.ceil(from.distanceTo(to) / .125));
+        int steps = Math.max(1, (int) Math.ceil(from.distanceTo(to) / FOOT_SAMPLE_SPACING));
         for (int i = 0; i <= steps; i++) {
             Vec3 point = from.lerp(to, i / (double) steps);
             if (!world.climbable(point) && !standing(point)) return false;
@@ -102,7 +103,7 @@ public final class WalkabilityEvaluator {
     private boolean swept(Vec3 a, Vec3 b, Vec3 from, Vec3 to) {
         AABB bounds = body(a).minmax(body(b));
         var candidates = world.collisions(bounds, from, to);
-        int steps = Math.max(1, (int) Math.ceil(a.distanceTo(b) / .25));
+        int steps = Math.max(1, (int) Math.ceil(a.distanceTo(b) / SWEEP_SAMPLE_SPACING));
         for (int i = 0; i <= steps; i++) {
             AABB player = body(a.lerp(b, i / (double) steps));
             if (!world.loaded(player) || candidates.stream().anyMatch(shape -> shape.intersects(player))) return false;
@@ -111,8 +112,8 @@ public final class WalkabilityEvaluator {
     }
 
     public java.util.Optional<List<Vec3>> walk(Vec3 from, Vec3 to) {
-        if (!standing(from) || !standing(to) || Math.abs(to.y - from.y) > 1.01) return java.util.Optional.empty();
-        int steps = Math.max(1, (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / .125));
+        if (!standing(from) || !standing(to) || Math.abs(to.y - from.y) > WALK_HEIGHT_LIMIT) return java.util.Optional.empty();
+        int steps = Math.max(1, (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / FOOT_SAMPLE_SPACING));
         var points = new ArrayList<Vec3>();
         points.add(from);
         Vec3 previous = from;
@@ -156,38 +157,35 @@ public final class WalkabilityEvaluator {
     }
 
     public java.util.Optional<List<Vec3>> jump(Vec3 from, Vec3 to) {
-        if (!standing(from) || !standing(to) || to.y - from.y > 1.25 || from.y - to.y > 3.0) return java.util.Optional.empty();
         double horizontal = Math.hypot(to.x - from.x, to.z - from.z);
-        if (horizontal > 4.5) return java.util.Optional.empty();
         double heightDelta = to.y - from.y;
-        double airtime = Math.max(.35, Math.min(1.1, horizontal / 4.3));
-        double gravity = 32.0;
-        double initialY = heightDelta / airtime + gravity * airtime / 2;
-        if (initialY >= 0 && initialY <= 8.5) {
-            var direct = jumpArc(from, to, airtime, gravity, initialY, 0);
+        if (!withinJumpEnvelope(horizontal, heightDelta) || !standing(from) || !standing(to)) return java.util.Optional.empty();
+        double airtime = jumpAirtime(horizontal);
+        double initialY = jumpLaunch(airtime, heightDelta);
+        if (initialY >= 0 && initialY <= JUMP_LAUNCH_LIMIT) {
+            var direct = jumpArc(from, to, airtime, initialY, 0);
             if (direct.isPresent()) return direct;
-            if (heightDelta > WALK_LANDING_WINDOW && horizontal <= 1.5) {
+            if (heightDelta > WALK_LANDING_WINDOW && horizontal <= WALK_REACH) {
                 for (double delay : UPHILL_JUMP_DELAYS) {
                     if (horizontal > SHORT_JUMP_HORIZONTAL_SPEED * airtime * (1 - delay)) break;
-                    var raised = jumpArc(from, to, airtime, gravity, initialY, delay);
+                    var raised = jumpArc(from, to, airtime, initialY, delay);
                     if (raised.isPresent()) return raised;
                 }
             }
         }
-        if (heightDelta >= -1 && heightDelta < -WALK_LANDING_WINDOW && horizontal <= 1.5)
+        if (heightDelta >= -STEP_OFF_DROP && heightDelta < -WALK_LANDING_WINDOW && horizontal <= WALK_REACH)
             return stepOff(from, to, horizontal);
         return java.util.Optional.empty();
     }
 
-    private java.util.Optional<List<Vec3>> jumpArc(Vec3 from, Vec3 to, double airtime, double gravity,
-            double initialY, double delay) {
+    private java.util.Optional<List<Vec3>> jumpArc(Vec3 from, Vec3 to, double airtime, double initialY, double delay) {
         int steps = 4;
         var points = new ArrayList<Vec3>(steps);
         Vec3 previous = from;
         for (int i = 1; i <= steps; i++) {
             double along = delay == 0 ? i / (double) steps : (i - 1.0) / (steps - 1);
             double t = airtime * (delay + (1 - delay) * along);
-            double y = from.y + initialY * t - gravity * t * t / 2;
+            double y = from.y + initialY * t - JUMP_GRAVITY * t * t / 2;
             var point = i == steps ? to : new Vec3(from.x + (to.x - from.x) * along, y, from.z + (to.z - from.z) * along);
             if (!clear(body(point)) || !swept(previous, point, from, to)) return java.util.Optional.empty();
             points.add(point);
@@ -198,7 +196,7 @@ public final class WalkabilityEvaluator {
 
     private java.util.Optional<List<Vec3>> stepOff(Vec3 from, Vec3 to, double horizontal) {
         var edge = new Vec3(to.x, from.y, to.z);
-        int steps = Math.max(1, (int) Math.ceil(horizontal / .125));
+        int steps = Math.max(1, (int) Math.ceil(horizontal / FOOT_SAMPLE_SPACING));
         var previous = from;
         for (int i = 1; i <= steps; i++) {
             var departure = from.lerp(edge, i / (double) steps);

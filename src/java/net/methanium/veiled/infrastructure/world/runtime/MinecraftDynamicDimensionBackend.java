@@ -19,6 +19,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.server.lifecycle.DrainOutcome;
 import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
+import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -36,6 +37,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final TemplateRevisionPublisher publisher;
     private final WorldIoExecutor io;
     private final WorldIoExecutor releaseIo = new WorldIoExecutor("Veiled-Runtime-Release", 64);
+    private final RuntimeTrashDisposal trash;
     private final CompletableFuture<Void> recoveryReady;
     private boolean stopping;
     private int firstStorageWork;
@@ -56,10 +58,13 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     MinecraftDynamicDimensionBackend(MinecraftServer server, ServerLevelLifecycle lifecycle,
             WorldTemplateStore templates, Path runtimeRoot, WorldIoExecutor io) {
         this.server = server;
-        this.runtimes = new RuntimeLevelRegistry(server, lifecycle, runtimeRoot, runtimeRoot.resolveSibling("trash"), releaseIo);
-        Path trashRoot = runtimeRoot.resolveSibling("trash");
+        Path trashRoot = runtimeRoot.resolveSibling("trash").toAbsolutePath().normalize();
+        this.trash = new RuntimeTrashDisposal(runtimeRoot, trashRoot, new WorldIoExecutor("Veiled-Runtime-Trash", 64),
+            System::nanoTime, FileTreeOps::deleteTree);
+        this.runtimes = new RuntimeLevelRegistry(server, lifecycle, runtimeRoot, releaseIo, trash);
         WorldTemplateStore matchTemplates = templates.matchVariants();
-        publisher = new TemplateRevisionPublisher(server, runtimes, templates, matchTemplates, io);
+        var serverTasks = ServerThreadExecutor.duringShutdown(server);
+        publisher = new TemplateRevisionPublisher(server, runtimes, templates, matchTemplates, io, serverTasks);
         this.io = io;
         var primaryRoot = ((MinecraftServerWorldAccess) server).veiled$storageAccess().getDimensionPath(Level.OVERWORLD);
         recoveryReady = RuntimeStorageRelease.workersForRoot(runtimeRoot).thenCompose(ignored -> io.run(() -> {
@@ -72,7 +77,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
             }
             FileTreeOps.deleteTree(trashRoot);
         }));
-        cloner = new RuntimeDimensionCloner(server, runtimes, templates, matchTemplates, io, recoveryReady, runtimeRoot);
+        cloner = new RuntimeDimensionCloner(server, runtimes, templates, matchTemplates, io, recoveryReady, runtimeRoot, serverTasks);
         availability = new RuntimeTemplateAvailability(templates, io, this::hasStem, recoveryReady, server, server::getTickCount);
         recoveryReady.whenComplete((ignored, failure) -> {
             if (failure != null) Veiled.LOGGER.error("Veiled runtime recovery failed; world allocation is blocked", failure);
@@ -190,10 +195,11 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         if (!deadline.await(server, () -> cloner.retryCancelledReleases(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT)))) {
             return DrainOutcome.retained("dimension backend", "Cancelled runtime cleanup remains pending");
         }
-        if (!deadline.await(server, () -> runtimes.retryAbandonedStorage(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT)))) {
-            return DrainOutcome.retained("dimension backend", "Abandoned runtime storage cleanup remains pending");
+        if (!deadline.await(server, () -> runtimes.finishStorageReleases(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT)))) {
+            return DrainOutcome.retained("dimension backend", "Runtime storage close or quarantine remains pending");
         }
-        var drained = CompletableFuture.allOf(io.drain(), releaseIo.drain());
+        var trashHandoff = trash.deferToRecovery();
+        var drained = CompletableFuture.allOf(io.drain(), releaseIo.drain(), trashHandoff);
         if (!deadline.await(server, drained::isDone)) {
             return DrainOutcome.retained("dimension backend", "Backend workers still own storage");
         }
@@ -203,14 +209,15 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     @Override public void tick() { tick(WorldWorkBudget.forPreparation(PreparationLimits.DEFAULT)); }
 
     @Override public void tick(WorldWorkBudget budget) {
-        for (int offset = 0; offset < 3 && budget.withinTime(); offset++) {
-            switch ((firstStorageWork + offset) % 3) {
+        for (int offset = 0; offset < 4 && budget.withinTime(); offset++) {
+            switch ((firstStorageWork + offset) % 4) {
                 case 0 -> runtimes.advanceSourceSnapshots(budget);
                 case 1 -> cloner.retryCancelledReleases(budget);
                 case 2 -> runtimes.retryAbandonedStorage(budget);
+                case 3 -> trash.advance(budget);
             }
         }
-        firstStorageWork = (firstStorageWork + 1) % 3;
+        firstStorageWork = (firstStorageWork + 1) % 4;
         availability.advance();
     }
 

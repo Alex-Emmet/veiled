@@ -522,16 +522,17 @@ public final class HostedAdmissions {
         return STORAGE_DRAINS.get(server).copy();
     }
 
-    public static CompletableFuture<Void> release(MinecraftServer server) {
+    public static CompletableFuture<Void> releaseAfter(MinecraftServer server, HostedServerContext context,
+            CompletableFuture<Void> storage) {
         var drained = beginStorageShutdown(server);
         RelayBindings.release(server);
-        return drained;
+        return HostedServerContexts.releaseAfter(server, context, CompletableFuture.allOf(storage, drained));
     }
 
     public static synchronized boolean finishRelease(MinecraftServer server, HostedServerContext context) {
         var drained = STORAGE_DRAINS.get(server);
         if (drained == null || !drained.isDone() || drained.isCompletedExceptionally()
-                || !HostedServerContexts.releaseIfCurrent(server, context)) return false;
+                || !HostedServerContexts.forgetReleased(server, context)) return false;
 
         SAVES.remove(server);
         STORAGE_DRAINS.remove(server);

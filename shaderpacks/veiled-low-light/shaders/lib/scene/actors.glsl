@@ -8,6 +8,7 @@
 #endif
 
 uniform bool veiledTraceSceneReady;
+uniform bool veiledSceneIncludesActors;
 uniform usampler2D veiledSceneActorMeshTex;
 uniform sampler2D veiledSceneActorAtlasTex;
 
@@ -85,12 +86,14 @@ void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin
     uvec4 aData = veiledActorTexel(column + 1, row);
     uvec4 bData = veiledActorTexel(column + 3, row);
     uvec4 cData = veiledActorTexel(column + 5, row);
-    vec2 uv = vec2(a.w, uintBitsToFloat(aData.x)) * weights.x
-        + vec2(b.w, uintBitsToFloat(bData.x)) * weights.y
-        + vec2(c.w, uintBitsToFloat(cData.x)) * weights.z;
+    vec2 uvA = vec2(a.w, uintBitsToFloat(aData.x));
+    vec2 uvB = vec2(b.w, uintBitsToFloat(bData.x));
+    vec2 uvC = vec2(c.w, uintBitsToFloat(cData.x));
+    vec2 uv = uvA * weights.x + uvB * weights.y + uvC * weights.z;
     if (rigid) uv = uv * instance.textureTransform.xy + instance.textureTransform.zw;
     ivec2 lower = veiledActorPackedPoint(metadata.z), upper = veiledActorPackedPoint(metadata.w);
-    vec2 spriteUv = (uv - vec2(lower)) / vec2(upper - lower + 1);
+    vec2 spriteSize = vec2(upper - lower + 1);
+    vec2 spriteUv = (uv - vec2(lower)) / spriteSize;
     uint surfaceId = metadata.x >> VEILED_SCENE_ACTOR_MATERIAL_SHIFT;
     int controlSlot = -1;
     vec4 sampleColor;
@@ -131,6 +134,29 @@ void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin
     result.sourceKey = instance.identity.x;
     result.appearanceRevision = instance.identity.y;
     result.normal = rigid ? normalize(transpose(instance.toLocal) * normal) : normal;
+    result.tangentFrame = vec4(0.0);
+#ifdef VEILED_REFLECTIONS_ACTIVE
+    if (controlSlot >= 0 && veiledPhysicalMaterial(int(surfaceId)).lookup == veiledMappedMaterialLookup) {
+        vec3 edgeU = b.xyz - a.xyz;
+        vec3 edgeV = c.xyz - a.xyz;
+        vec2 uvScale = 1.0 / spriteSize;
+        bool frameValid = true;
+        if (rigid) {
+            float transformDet = determinant(instance.toLocal);
+            frameValid = transformDet != 0.0 && !isnan(transformDet) && !isinf(transformDet);
+            if (frameValid) {
+                mat3 toWorld = inverse(instance.toLocal);
+                edgeU = toWorld * edgeU;
+                edgeV = toWorld * edgeV;
+                uvScale *= instance.textureTransform.xy;
+            }
+        }
+        if (frameValid) {
+            result.tangentFrame = veiledTangentFrame(result.normal, edgeU, edgeV,
+                (uvB - uvA) * uvScale, (uvC - uvA) * uvScale);
+        }
+    }
+#endif
     result.uv = spriteUv;
     result.tint = color;
     result.lightLevels = rigid ? veiledActorLight(instance.appearance.y) : veiledActorLight(aData.z) * weights.x
@@ -222,6 +248,7 @@ void veiledTraceActorMesh(VeiledActorInstance instance, vec3 origin, vec3 direct
 VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance, float maxDistance,
         float footprint, float spread, inout int workBudget) {
     VeiledSceneHit result = veiledEmptySceneHit(VEILED_TRACE_CLEAR_SEGMENT, maxDistance);
+    if (!veiledSceneIncludesActors) return result;
     uvec3 header = veiledActorTexel(0, 0).xyz;
     if (header.y != 0u || header.x > VEILED_SCENE_ACTOR_BOUNDS || header.z > VEILED_SCENE_ACTOR_PARTS) {
         result.status = VEILED_TRACE_UNKNOWN;

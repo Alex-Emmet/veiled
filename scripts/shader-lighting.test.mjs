@@ -59,11 +59,16 @@ test('optical catalogue preserves generated families and rejects unvalidated top
     }
 });
 
-test('packaged profiles leave direct and secondary passes behind the independent option', () => {
+test('interactive Performance and Balanced presets leave traced lighting disabled', () => {
     const properties = read('shaders.properties');
-    for (const line of properties.split('\n').filter(value => value.startsWith('profile.'))) {
-        assert.doesNotMatch(line, /(?:^|\s)VEILED_DIRECT_BLOCK_LIGHTS(?:\s|$)/);
+    for (const profile of ['PERFORMANCE', 'BALANCED']) {
+        const definition = properties.split('\n').find(line => line.startsWith(`profile.${profile} = `));
+        assert.match(definition, /\s!VEILED_DIRECT_BLOCK_LIGHTS(?:\s|$)/);
     }
+    assert.doesNotMatch(properties, /^profile\.(DETAILED|CAPTURE)\s*=/m);
+});
+
+test('traced lighting defaults to disabled and uses the optical scene sources', () => {
     assert.match(read('lib/pipeline/generated_options.glsl'), /^\s*\/\/#define VEILED_DIRECT_BLOCK_LIGHTS\b/m);
     assert.doesNotMatch(read('lib/geometry.fsh'), /shadeBlockLights|VEILED_LPV_REPLACE/);
     assert.doesNotMatch(read('lib/lpv/propagate.glsl'), /registerLpvLightSource/);
@@ -271,4 +276,126 @@ test('negative world bricks map without collisions across the active grid and fr
     }
     assert.equal(addresses.size, 2 * bricks ** 3);
     assert.notEqual(address(origin, 0), address(origin, 1));
+});
+
+test('wall torches register bounded quadrature without admitting transport or mixed-row emitters', () => {
+    const catalogue = read('lib/lpv/catalogue.glsl');
+    const encoding = catalogue.match(/const uint OPTICAL_EMITTER_GEOMETRY_BAKED_BOUNDS = (\d+u);/)[1];
+    const geometry = catalogue.split('uint materialEmitterGeometry(uint word) {')[1].split('}')[0];
+    for (const [selector, level] of [
+        ['minecraft:wall_torch', 14],
+        ['minecraft:soul_wall_torch', 10],
+        ['minecraft:redstone_wall_torch:lit=true', 7]
+    ]) {
+        const descriptor = select(selector);
+        assert.equal(descriptor.visibilityKind, 'baked');
+        assert.equal(descriptor.transportKind, 'unknown');
+        assert.equal(descriptor.emitterKind, 'quadrature');
+        assert.equal(descriptor.emitterGeometry, 'bakedBounds');
+        assert.equal(unpack(descriptor.word, 'EmissionLevel'), level);
+        assert.match(geometry.split(`case ${descriptor.index}u:`)[1], new RegExp(`^[\\s\\S]*?return ${encoding};`));
+    }
+    for (const selector of [
+        'minecraft:soul_lantern:waterlogged=true', 'minecraft:soul_fire', 'minecraft:redstone_torch:lit=true'
+    ]) assert.equal(select(selector).emitterKind, 'unknown');
+});
+
+test('baked emitter quadrature preserves weight and stays outside the mesh for rotated bounds', () => {
+    function quadrature(lower, upper, axis, sign) {
+        const center = lower.map((value, i) => (value + upper[i]) / 2);
+        center[axis] = sign < 0 ? lower[axis] - 1e-4 : upper[axis] + 1e-4;
+        const u = (axis + 1) % 3, v = (axis + 2) % 3;
+        return Array.from({ length: 4 }, (_, index) => {
+            const point = [...center];
+            point[u] += (index & 1 ? -1 : 1) * (upper[u] - lower[u]) / (2 * Math.sqrt(3));
+            point[v] += (index & 2 ? -1 : 1) * (upper[v] - lower[v]) / (2 * Math.sqrt(3));
+            return point;
+        });
+    }
+    const lower = [0.2, 0.3, 0.4], upper = [0.6, 0.75, 0.65];
+    for (const axis of [0, 1, 2]) {
+        for (const sign of [-1, 1]) {
+            const points = quadrature(lower, upper, axis, sign);
+            assert.equal(points.reduce(weight => weight + 0.25, 0), 1);
+            for (const point of points) {
+                assert.ok(point.every(value => value > 0 && value < 1));
+                assert.ok(sign < 0 ? point[axis] < lower[axis] : point[axis] > upper[axis]);
+            }
+        }
+    }
+    assert.ok(quadrature(lower, [1, ...upper.slice(1)], 0, 1).some(point => point[0] > 1));
+});
+
+test('receiver hemisphere culling preserves every possibly facing sample', () => {
+    const f32 = Math.fround;
+    const add = values => f32(f32(values[0] + values[1]) + values[2]);
+    let culled = 0;
+    for (let i = 0; i < 128; i++) {
+        const origin = [i / 9 - 8, 2 - i / 13, Math.sin(i) * 10].map(f32);
+        const normal = [Math.cos(i), Math.sin(i), Math.sin(i * 5)].map(f32);
+        const lower = origin.map(value => f32(-value));
+        const upper = origin.map(value => f32(1 - value));
+        const projected = normal.map((value, axis) => f32(value * (value < 0 ? lower[axis] : upper[axis])));
+        const magnitude = normal.map((value, axis) => f32(Math.abs(value) * Math.max(Math.abs(lower[axis]), Math.abs(upper[axis]))));
+        if (add(projected) >= -(16 / 2 ** 24) * add(magnitude) - 1e-36) continue;
+
+        culled++;
+        for (let corner = 0; corner < 8; corner++) {
+            const facing = normal.map((value, axis) => f32(value * f32(((corner >> axis) & 1) - origin[axis])));
+            assert.ok(add(facing) <= 0);
+        }
+    }
+    assert.ok(culled > 0);
+});
+
+test('stored exact seed components respond to sky changes even after a dark frame', () => {
+    const f32 = Math.fround;
+    const faces = [
+        { albedo: 0.18, irradiance: 0.02, up: 0, openSky: true },
+        { albedo: 0.8, irradiance: 0.04, up: 1, openSky: true },
+        { albedo: 0.45, irradiance: 0, up: 0, openSky: true },
+        { albedo: 0.55, irradiance: 0.4, up: 0, openSky: false }
+    ];
+    let local = 0, skyWeight = 0;
+    for (const { albedo, irradiance, up, openSky } of faces) {
+        local = f32(local + f32(albedo * irradiance / (Math.PI * 6)));
+        if (openSky) skyWeight = f32(skyWeight + f32(albedo * (0.5 + 0.5 * up) / 6));
+    }
+    for (const sky of [0, 1e-6, 0.01, 0.25, 1, 16]) {
+        const reference = faces.reduce((seed, { albedo, irradiance, up, openSky }) =>
+            seed + albedo * (irradiance + (openSky ? (0.5 + 0.5 * up) * Math.PI * sky : 0)) / (Math.PI * 6), 0);
+        const actual = f32(local + f32(skyWeight * sky));
+        assert.ok(Math.abs(reference - actual) <= reference * 16 / 2 ** 24);
+    }
+    assert.ok(skyWeight > 0);
+});
+
+test('terrain coverage tests the filtered alpha against the strict Iris cutoff', () => {
+    const covered = (a, b, weight) => {
+        const alpha = a * (1 - weight) + b * weight;
+        return alpha > 0.5;
+    };
+    assert.equal(covered(0.1, 0.9, 0.47), false);
+    assert.equal(covered(0.2, 0.8, 0.5), false);
+    assert.equal(covered(0.1, 0.9, 0.53), true);
+    assert.equal(covered(0, 0, 0.5), false);
+});
+
+test('a covered coplanar overlay wins over its solid face in either sight-ray order', () => {
+    const base = { cutout: false, distance: 4.0, alpha: 1.0 };
+    const overlay = { cutout: true, distance: 4.0, alpha: 0.6 };
+    function choose(quads) {
+        let hit;
+        for (const quad of quads) {
+            if (quad.cutout && quad.alpha <= 0.5) continue;
+            const coplanarLayers = hit && hit.cutout !== quad.cutout && hit.distance === quad.distance;
+            if (!hit || (coplanarLayers ? quad.cutout : quad.distance < hit.distance)) hit = quad;
+        }
+        return hit;
+    }
+
+    assert.equal(choose([base, overlay]), overlay);
+    assert.equal(choose([overlay, base]), overlay);
+    assert.equal(choose([base, { ...overlay, alpha: 0.49 }]), base);
+    assert.equal(choose([base, { ...overlay, distance: 5.0 }]), base);
 });

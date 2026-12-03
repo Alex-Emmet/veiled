@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.spatial.portal.PortalInteractionRule;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -42,7 +43,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
 public record PortalInteractionSnapshotPayload(UUID matchId, Identifier dimension, long revision,
-        MatchPhase phase, boolean nightLocked, boolean administratorBypass, List<DoorInteractionRule> doors)
+        MatchPhase phase, boolean nightLocked, boolean administratorBypass, List<PortalInteractionRule> doors)
         implements CustomPacketPayload {
     public static final Type<PortalInteractionSnapshotPayload> TYPE = new Type<>(Veiled.id("portal_interaction_snapshot"));
     private static final int MAX_DOORS = 4096;
@@ -53,7 +54,7 @@ public record PortalInteractionSnapshotPayload(UUID matchId, Identifier dimensio
         if (matchId == null || dimension == null || phase == null || revision < 0 || doors.size() > MAX_DOORS)
             throw new IllegalArgumentException("Invalid portal interaction snapshot");
         doors = List.copyOf(doors);
-        if (doors.stream().map(DoorInteractionRule::lowerPosition).distinct().count() != doors.size())
+        if (doors.stream().map(PortalInteractionRule::lowerPosition).distinct().count() != doors.size())
             throw new IllegalArgumentException("Duplicate door policy entry");
     }
 
@@ -75,12 +76,12 @@ public record PortalInteractionSnapshotPayload(UUID matchId, Identifier dimensio
         if (phaseId < 0 || phaseId >= MatchPhase.values().length) throw new IllegalArgumentException("Invalid match phase");
         boolean locked = buf.readBoolean(), admin = buf.readBoolean(); int size = buf.readVarInt();
         if (size < 0 || size > MAX_DOORS) throw new IllegalArgumentException("Invalid door policy length");
-        List<DoorInteractionRule> doors = new ArrayList<>(size);
+        List<PortalInteractionRule> doors = new ArrayList<>(size);
         for (int i = 0; i < size; i++) {
             BlockPos pos = buf.readBlockPos(); int exterior = buf.readVarInt(), panel = buf.readVarInt();
             if (exterior < 0 || exterior >= Direction.values().length || panel < 0 || panel >= Direction.values().length)
                 throw new IllegalArgumentException("Invalid door policy direction");
-            doors.add(new DoorInteractionRule(pos, Direction.values()[exterior], Direction.values()[panel],
+            doors.add(new PortalInteractionRule(pos, Direction.values()[exterior], Direction.values()[panel],
                 buf.readBoolean(), buf.readBoolean(), buf.readBoolean(), buf.readBoolean()));
         }
         return new PortalInteractionSnapshotPayload(match, dimension, revision, MatchPhase.values()[phaseId], locked, admin, doors);
@@ -88,13 +89,4 @@ public record PortalInteractionSnapshotPayload(UUID matchId, Identifier dimensio
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 
-    public record DoorInteractionRule(BlockPos lowerPosition, Direction exterior, Direction closedPanelFace,
-            boolean ownerOverride, boolean interiorRoomOwned, boolean exteriorRoomOwned, boolean breached) {
-        public DoorInteractionRule {
-            lowerPosition = lowerPosition.immutable();
-            if (exterior == null || closedPanelFace == null || !exterior.getAxis().isHorizontal()
-                    || !closedPanelFace.getAxis().isHorizontal() || exterior.getAxis() != closedPanelFace.getAxis())
-                throw new IllegalArgumentException("Invalid door interaction rule");
-        }
-    }
 }

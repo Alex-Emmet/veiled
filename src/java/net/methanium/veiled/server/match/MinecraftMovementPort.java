@@ -42,6 +42,7 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
         if (player != null) {
             Vec3 before = player.position();
             host.teleport(player, region);
+            host.portalDestinationPlaced(player);
             // Authoritative placement binds the destination runtime before any later movement is accepted.
             var boundaries = boundaries();
             if (boundaries != null) boundaries.refresh(player);
@@ -154,11 +155,13 @@ public final class MinecraftMovementPort implements PlayerMovementPort {
     public void restoreLastValidPosition(UUID id, PositionRegion fallback, CorrectionReason reason) {
         ServerPlayer player = host.player(id);
         if (player == null) return;
+        var beforeLevel = player.level();
         Vec3 before = player.position();
         Vec3 previous = checkpoint(id, player);
         if (previous == null) host.teleport(player, fallback);
         else player.teleportTo(host.runtimeLevel(), previous.x, previous.y, previous.z, java.util.Set.of(),
             player.getYRot(), player.getXRot(), false);
+        if (beforeLevel != player.level() || !before.equals(player.position())) host.portalDestinationPlaced(player);
         player.setDeltaMovement(Vec3.ZERO);
         observe(id, Operation.RESTORE, reason, before.distanceTo(player.position()));
     }

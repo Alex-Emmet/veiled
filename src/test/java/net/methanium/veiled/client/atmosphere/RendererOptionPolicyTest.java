@@ -4,104 +4,121 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class RendererOptionPolicyTest {
+    private static final Map<String, Integer> FULL = Map.of(
+        "VEILED_HOST_BUILD", 1, "MC_GLSL_VERSION", 460, "MAX_COLOR_BUFFERS", 32, "REFLECTION_DEPTH", 1,
+        "IRIS_FEATURE_CUSTOM_IMAGES", 1, "IRIS_FEATURE_COMPUTE_SHADERS", 1, "IRIS_FEATURE_PER_BUFFER_BLENDING", 1);
+
     @Test
-    void directLightingRequiresTheOpticalBridgeAndWorkingLpv() {
-        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true);
-        var incompatible = RendererOptionPolicy.resolve(requested, null, null, true, "no optical upload");
-        assertEquals(Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", false), incompatible.effective());
-        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true, null).effective());
-        assertFalse(RendererOptionPolicy.resolve(requested, null, "no LPV", true, null)
-            .effective().get("VEILED_DIRECT_BLOCK_LIGHTS"));
+    void failedTerrainUploadDisablesDependentFeaturesAndKeepsLpv() {
+        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
+            "VEILED_ACTOR_SHADOWS", true, "VEILED_REFLECTIONS", true);
+        var decision = RendererOptionPolicy.resolve(requested, FULL, Map.of("VEILED_DIRECT_BLOCK_LIGHTS", "no optical upload"));
+        assertEquals(Map.of("VEILED_DIRECT_BLOCK_LIGHTS", "no optical upload", "VEILED_ACTOR_SHADOWS", "no optical upload",
+            "VEILED_REFLECTIONS", "no optical upload"), decision.disabled());
+        assertTrue(decision.effective().get("VEILED_LPV"));
+        assertEquals(requested, decision.requested());
     }
 
     @Test
     void actorShadowsAndReflectionsHaveIndependentCapabilityFailures() {
         var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
             "VEILED_ACTOR_SHADOWS", true, "VEILED_REFLECTIONS", true);
-        var noActorShadows = RendererOptionPolicy.resolve(requested, null, null, true, null,
-            "actor shadow limit", null, null);
-        assertFalse(noActorShadows.effective().get("VEILED_ACTOR_SHADOWS"));
+        var noActorShadows = RendererOptionPolicy.resolve(requested, FULL, Map.of("VEILED_ACTOR_SHADOWS", "actor limit"));
+        assertEquals(Map.of("VEILED_ACTOR_SHADOWS", "actor limit"), noActorShadows.disabled());
         assertTrue(noActorShadows.effective().get("VEILED_REFLECTIONS"));
 
-        var noReflections = RendererOptionPolicy.resolve(requested, null, null, true, null,
-            null, "reflection depth is zero", null);
+        var noDepth = new HashMap<>(FULL);
+        noDepth.put("REFLECTION_DEPTH", 0);
+        var noReflections = RendererOptionPolicy.resolve(requested, noDepth, Map.of());
+        assertEquals(Map.of("VEILED_REFLECTIONS", "reflection depth is zero"), noReflections.disabled());
         assertTrue(noReflections.effective().get("VEILED_ACTOR_SHADOWS"));
-        assertFalse(noReflections.effective().get("VEILED_REFLECTIONS"));
-
-        var noTerrain = RendererOptionPolicy.resolve(requested, null, null, true, "no optical upload");
-        assertEquals(Map.of("VEILED_DIRECT_BLOCK_LIGHTS", "no optical upload",
-            "VEILED_ACTOR_SHADOWS", "no optical upload", "VEILED_REFLECTIONS", "no optical upload"), noTerrain.disabled());
     }
 
     @Test
-    void reconstructionRequiresEffectiveReflectionAndTaaAndKeepsUnfilteredReflectionOnOutputFailure() {
-        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
-            "VEILED_REFLECTIONS", true, "VEILED_TAA", true, "VEILED_REFLECTION_DENOISE", true);
-        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true, null).effective());
+    void reconstructionRequiresNamedColorTargetsAndKeepsUnfilteredReflection() {
+        var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true, "VEILED_REFLECTIONS", true,
+            "VEILED_TAA", true, "VEILED_REFLECTION_DENOISE", true);
+        assertEquals(requested, RendererOptionPolicy.resolve(requested, FULL, Map.of()).effective());
 
-        var noOutputs = RendererOptionPolicy.resolve(requested, null, null, true, null,
-            null, null, null, "insufficient simultaneous outputs", null, null);
+        var fewerTargets = new HashMap<>(FULL);
+        fewerTargets.put("MAX_COLOR_BUFFERS", 25);
+        var noHistory = RendererOptionPolicy.resolve(requested, fewerTargets, Map.of());
+        assertEquals(Map.of("VEILED_REFLECTION_DENOISE", "Iris named color targets: 25 available, 32 required"), noHistory.disabled());
+        assertTrue(noHistory.effective().get("VEILED_REFLECTIONS"));
+        assertTrue(noHistory.effective().get("VEILED_TAA"));
+
+        var noOutputs = RendererOptionPolicy.resolve(requested, FULL,
+            Map.of("VEILED_REFLECTION_DENOISE", "insufficient simultaneous outputs"));
         assertEquals(Map.of("VEILED_REFLECTION_DENOISE", "insufficient simultaneous outputs"), noOutputs.disabled());
-        assertTrue(noOutputs.effective().get("VEILED_REFLECTIONS"));
-        assertTrue(noOutputs.effective().get("VEILED_TAA"));
-
-        var noTaa = RendererOptionPolicy.resolve(requested, null, null, false, null);
-        assertFalse(noTaa.effective().get("VEILED_REFLECTION_DENOISE"));
-        assertTrue(noTaa.effective().get("VEILED_REFLECTIONS"));
-
-        var noReflections = RendererOptionPolicy.resolve(requested, null, null, true, null,
-            null, "reflection depth is zero", null);
-        assertFalse(noReflections.effective().get("VEILED_REFLECTION_DENOISE"));
-        assertTrue(noReflections.effective().get("VEILED_TAA"));
     }
 
     @Test
-    void imageAndBlendingFallbacksKeepTheOtherFeature() {
-        var requested = Map.of("VEILED_LPV", true, "VEILED_TAA", true);
-        var noImages = RendererOptionPolicy.resolve(requested, null, "no images", true);
-        assertEquals(Map.of("VEILED_LPV", false, "VEILED_TAA", true), noImages.effective());
+    void imageComputeAndBlendingFallbacksKeepIndependentFeatures() {
+        var requested = Map.of("VEILED_LPV", true, "VEILED_TAA", true, "VEILED_LAYERED_ATMOSPHERE", true);
+        var environment = new HashMap<>(FULL);
+        environment.remove("IRIS_FEATURE_CUSTOM_IMAGES");
+        var noImages = RendererOptionPolicy.resolve(requested, environment, Map.of());
+        assertEquals(Map.of("VEILED_LPV", "Iris custom images unavailable"), noImages.disabled());
 
-        var noBlending = RendererOptionPolicy.resolve(requested, null, null, false);
-        assertEquals(Map.of("VEILED_LPV", true, "VEILED_TAA", false), noBlending.effective());
+        environment.put("IRIS_FEATURE_CUSTOM_IMAGES", 1);
+        environment.remove("IRIS_FEATURE_COMPUTE_SHADERS");
+        var noCompute = RendererOptionPolicy.resolve(requested, environment, Map.of());
+        assertEquals(Map.of("VEILED_LPV", "Iris compute shaders unavailable"), noCompute.disabled());
+
+        environment.put("IRIS_FEATURE_COMPUTE_SHADERS", 1);
+        environment.remove("IRIS_FEATURE_PER_BUFFER_BLENDING");
+        var noBlending = RendererOptionPolicy.resolve(requested, environment, Map.of());
+        assertEquals(Map.of("VEILED_LPV", true, "VEILED_TAA", false, "VEILED_LAYERED_ATMOSPHERE", false), noBlending.effective());
         assertEquals(requested, noBlending.requested());
-    }
-
-    @Test
-    void layeredAtmosphereCanRunWithoutTaaWhenBlendingIsAvailable() {
-        var requested = Map.of("VEILED_LAYERED_ATMOSPHERE", true, "VEILED_TAA", false);
-        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true).effective());
-        assertFalse(RendererOptionPolicy.resolve(requested, null, null, false)
-            .effective().get("VEILED_LAYERED_ATMOSPHERE"));
     }
 
     @Test
     void primaryWaterRefractionFallsBackWhenEitherProducerIsUnavailable() {
         var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
             "VEILED_REFLECTIONS", true, "VEILED_LAYERED_ATMOSPHERE", true, "VEILED_WATER_REFRACTION", true);
-        assertEquals(requested, RendererOptionPolicy.resolve(requested, null, null, true, null).effective());
+        assertEquals(requested, RendererOptionPolicy.resolve(requested, FULL, Map.of()).effective());
 
-        var noSnapshot = RendererOptionPolicy.resolve(requested, null, null, true, null,
-            null, null, null, null, null, "insufficient fragment samplers");
+        var noSnapshot = RendererOptionPolicy.resolve(requested, FULL,
+            Map.of("VEILED_WATER_REFRACTION", "insufficient fragment samplers"));
         assertEquals(Map.of("VEILED_WATER_REFRACTION", "insufficient fragment samplers"), noSnapshot.disabled());
         assertTrue(noSnapshot.effective().get("VEILED_REFLECTIONS"));
 
-        var noLayeredAtmosphere = RendererOptionPolicy.resolve(requested, null, null, false, null);
+        var noBlending = new HashMap<>(FULL);
+        noBlending.remove("IRIS_FEATURE_PER_BUFFER_BLENDING");
+        var noLayeredAtmosphere = RendererOptionPolicy.resolve(requested, noBlending, Map.of());
         assertFalse(noLayeredAtmosphere.effective().get("VEILED_WATER_REFRACTION"));
         assertTrue(noLayeredAtmosphere.effective().get("VEILED_REFLECTIONS"));
     }
 
     @Test
+    void glareAppearanceAndNamedColorTargetsControlBloomIndependently() {
+        var requested = Map.of("VEILED_FILTERED_BLOOM", true, "LIGHT_GLARE", false);
+        assertEquals(Map.of("VEILED_FILTERED_BLOOM", "light glare is disabled"),
+            RendererOptionPolicy.resolve(requested, FULL, Map.of()).disabled());
+
+        var fewerTargets = new HashMap<>(FULL);
+        fewerTargets.put("MAX_COLOR_BUFFERS", 18);
+        var glare = Map.of("VEILED_FILTERED_BLOOM", true, "LIGHT_GLARE", true);
+        var noBloom = RendererOptionPolicy.resolve(glare, fewerTargets, Map.of());
+        assertEquals(Map.of("VEILED_FILTERED_BLOOM", "Iris named color targets: 18 available, 24 required"), noBloom.disabled());
+        assertTrue(noBloom.effective().get("LIGHT_GLARE"));
+    }
+
+    @Test
     void unsupportedHostOnlyDisablesRequestedHostOptions() {
         var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
-            "VEILED_LAYERED_ATMOSPHERE", true, "VEILED_TAA", false, "VEILED_FILTERED_BLOOM", true);
-        var unsupported = RendererOptionPolicy.resolve(requested, "unsupported ABI", null, true);
+            "VEILED_LAYERED_ATMOSPHERE", true, "VEILED_TAA", false, "VEILED_FILTERED_BLOOM", true, "LIGHT_GLARE", true);
+        var unsupported = RendererOptionPolicy.resolve(requested, Map.of("MAX_COLOR_BUFFERS", 32),
+            Map.of("VEILED_HOST_BUILD", "unsupported Veiled shader ABI"));
+        assertEquals(Map.of("VEILED_LPV", "unsupported Veiled shader ABI", "VEILED_DIRECT_BLOCK_LIGHTS", "unsupported Veiled shader ABI",
+            "VEILED_LAYERED_ATMOSPHERE", "unsupported Veiled shader ABI"), unsupported.disabled());
         assertEquals(Map.of("VEILED_LPV", "false", "VEILED_DIRECT_BLOCK_LIGHTS", "false",
             "VEILED_LAYERED_ATMOSPHERE", "false", "LPV_SIZE", "48"), unsupported.apply(Map.of("LPV_SIZE", "48")));
         assertTrue(unsupported.effective().get("VEILED_FILTERED_BLOOM"));
-        assertFalse(unsupported.effective().get("VEILED_TAA"));
     }
 }

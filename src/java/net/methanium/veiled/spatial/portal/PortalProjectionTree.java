@@ -31,7 +31,7 @@ public final class PortalProjectionTree {
     }
 
     public static PortalProjectionTree build(PortalProjectionSnapshot snapshot, java.util.function.BooleanSupplier cancelled) throws IOException {
-        var grouped = new HashMap<Address, List<PortalInteractionSnapshotPayload.DoorInteractionRule>>();
+        var grouped = new HashMap<Address, List<PortalInteractionRule>>();
         for (var door : snapshot.doors()) {
             check(cancelled);
             grouped.computeIfAbsent(Address.containing(door.lowerPosition()), ignored -> new ArrayList<>()).add(door);
@@ -48,7 +48,8 @@ public final class PortalProjectionTree {
                 minZ = Math.min(minZ, address.z()); maxZ = Math.max(maxZ, address.z());
             }
         }
-        var coverage = new Bounds(new Address(minX, minY, minZ), new Address(maxX, maxY, maxZ));
+        var coverage = snapshot.coverage() == null
+            ? new Bounds(new Address(minX, minY, minZ), new Address(maxX, maxY, maxZ)) : snapshot.coverage();
         var trees = new java.util.EnumMap<Kind, Tree>(Kind.class);
         for (var kind : Kind.values()) {
             var payloads = new HashMap<Long, byte[]>();

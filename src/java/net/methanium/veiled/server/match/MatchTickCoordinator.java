@@ -63,12 +63,20 @@ public final class MatchTickCoordinator {
     }
     public void portals(GameSession active) {
         if (runtime.pending() != null) return;
-        if (runtime.active().portalStates() != null) {
-            runtime.active().portalStates().synchronize(active.phase());
-            runtime.active().portalStates().reconcilePhysicalStates();
+        var target = active.portalPhase();
+        try {
+            if (runtime.active().portalStates() != null) {
+                runtime.active().portalStates().synchronize(target);
+                runtime.active().portalStates().reconcilePhysicalStates();
+            }
+            if (runtime.active().portalAccess() != null)
+                runtime.active().portalAccess().synchronize(runtime.active().portalStates(), target);
+            if (active.host() instanceof MinecraftMatchHost host) host.tickPortalReadiness();
+        } catch (RuntimeException failure) {
+            if (active.phasePreparationPending() && active.host() instanceof MinecraftMatchHost host)
+                host.failPortalPreparation(failure);
+            throw failure;
         }
-        if (runtime.active().portalAccess() != null)
-            runtime.active().portalAccess().synchronize(runtime.active().portalStates(), active.phase());
     }
     public void acoustics(GameSession active) {
         if (runtime.pending() != null) return;

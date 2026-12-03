@@ -17,8 +17,11 @@ import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
+import static net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.*;
+
 public final class NavigationGraphCompiler {
     private static final int[][] DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private static final int[][] JUMP_DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
     private NavigationGraphCompiler() {}
     public static NavigationGraph compile(CapturedMapGeometry geometry) {
         return compileWithStats(geometry).graph();
@@ -27,17 +30,17 @@ public final class NavigationGraphCompiler {
     public static Compilation compileWithStats(CapturedMapGeometry geometry) {
         try (var scope = net.methanium.veiled.debug.performance.PerformanceTimer.start(
                 net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_COMPILE)) {
-            return compile(geometry, null, new NavigationSamplingAnchors(geometry.definition()),
+            return compile(geometry, null, new NavigationSamplingAnchors(geometry.definition()), V5,
                 new net.methanium.veiled.infrastructure.world.storage.IoCancellation()::check);
         }
     }
 
     static Compilation compile(CapturedMapGeometry geometry, NavigationCompileWindow window,
-            NavigationSamplingAnchors anchors, Runnable checkpoint) {
+            NavigationSamplingAnchors anchors, NavigationMovementProfile profile, Runnable checkpoint) {
         var output = new LegacyOutput();
-        var stats = compileWindow(geometry, window, anchors, checkpoint, output);
+        var stats = compileWindow(geometry, window, anchors, profile, checkpoint, output);
         var map = geometry.definition();
-        var graph = new NavigationGraph(map.artifactRevision(), NavigationGraph.STANDARD_PLAYER, output.nodes,
+        var graph = new NavigationGraph(map.artifactRevision(), profile.id(), output.nodes,
             output.adjacency, List.copyOf(output.portals.keySet()), checkpoint);
         if (window == null) {
             var targets = net.methanium.veiled.map.spatial.SpatialDestinations.required(map);
@@ -63,8 +66,8 @@ public final class NavigationGraphCompiler {
     }
 
     static NavigationCompilationStats compileWindow(CapturedMapGeometry geometry, NavigationCompileWindow window,
-            NavigationSamplingAnchors anchors, Runnable checkpoint, WindowOutput output) {
-        var traversal = startWindow(geometry, window, anchors, checkpoint, output);
+            NavigationSamplingAnchors anchors, NavigationMovementProfile profile, Runnable checkpoint, WindowOutput output) {
+        var traversal = startWindow(geometry, window, anchors, profile, checkpoint, output);
         while (!traversal.advance(Integer.MAX_VALUE)) {
             checkpoint.run();
         }
@@ -72,7 +75,7 @@ public final class NavigationGraphCompiler {
     }
 
     static WindowTraversal startWindow(CapturedMapGeometry geometry, NavigationCompileWindow window,
-            NavigationSamplingAnchors anchors, Runnable checkpoint, WindowOutput output) {
+            NavigationSamplingAnchors anchors, NavigationMovementProfile profile, Runnable checkpoint, WindowOutput output) {
         int nodeLimit = output instanceof LegacyOutput ? NavigationGraphValidator.MAX_NODES : Integer.MAX_VALUE;
         var sectionKeys = window == null ? geometry.sections().keySet().stream().sorted().toList() : window.sections(geometry);
         var world = new NavigationCollisionSnapshot(geometry);
@@ -149,18 +152,19 @@ public final class NavigationGraphCompiler {
         }
         output.nodes(nodes);
         return new WindowTraversal(output, output.sourceOrder(nodes).iterator(), checkpoint,
-            from -> candidates(from, columns, special, ladderColumns, anchors).iterator(), evaluator, world, boundary,
+            from -> candidates(from, columns, special, ladderColumns, anchors, profile, checkpoint).iterator(), evaluator, world, boundary,
             sectionKeys.size(), surfaces.size(), candidateLandings, nodes.size());
     }
 
     private static Set<NavigationNode> candidates(NavigationNode from,
             Long2ObjectMap<List<NavigationNode>> columns, Map<Anchor, List<NavigationNode>> special,
-            Long2ObjectMap<List<NavigationNode>> ladderColumns, NavigationSamplingAnchors anchors) {
+            Long2ObjectMap<List<NavigationNode>> ladderColumns, NavigationSamplingAnchors anchors,
+            NavigationMovementProfile profile, Runnable checkpoint) {
         var candidates = new LinkedHashSet<NavigationNode>();
         var point = from.position();
         boolean lattice = point.x * 2 == Math.rint(point.x * 2) && point.z * 2 == Math.rint(point.z * 2);
-        for (int[] direction : DIRECTIONS) for (int distance = 1; distance <= 3; distance++) {
-            double x = point.x + direction[0] * distance / 2.0, z = point.z + direction[1] * distance / 2.0;
+        for (int[] direction : DIRECTIONS) for (int distance = 1; distance <= WALK_COLUMNS; distance++) {
+            double x = point.x + direction[0] * distance * SAMPLE_SPACING, z = point.z + direction[1] * distance * SAMPLE_SPACING;
             candidates.addAll(lattice ? columns.getOrDefault(NavigationSampling.columnKey(x, z), List.of())
                 : special.getOrDefault(new Anchor(x, z), List.of()));
         }
@@ -175,8 +179,51 @@ public final class NavigationGraphCompiler {
             candidates.addAll(ladderColumns.getOrDefault(key, List.of()));
             if (from.kind() == NavigationNodeKind.LADDER) candidates.addAll(columns.getOrDefault(key, List.of()));
         }
-        anchors.addNearby(point, special, candidates);
+        if (!special.isEmpty()) anchors.visitNearby(point, WALK_REACH,
+            anchor -> candidates.addAll(special.getOrDefault(anchor, List.of())));
+        if (profile == V6 && from.kind() != NavigationNodeKind.LADDER) {
+            boolean boundary = false;
+            for (int[] direction : JUMP_DIRECTIONS) {
+                double dx = direction[0] * SAMPLE_SPACING, dz = direction[1] * SAMPLE_SPACING;
+                if (walkingSupport(columns, point.x + dx, point.z + dz, point.y)) continue;
+                boundary = true;
+                checkpoint.run();
+                double stride = Math.hypot(dx, dz);
+                for (int step = (int) (WALK_REACH / stride) + 1; step * stride <= JUMP_REACH; step++) {
+                    var landings = columns.getOrDefault(
+                        NavigationSampling.columnKey(point.x + dx * step, point.z + dz * step), List.of());
+                    for (var landing : landings) {
+                        if (sparseJump(point, landing.position())) candidates.add(landing);
+                    }
+                }
+            }
+            if (boundary && !special.isEmpty()) {
+                anchors.visitNearby(point, JUMP_REACH, anchor -> {
+                    if (anchor.lattice()) return;
+                    double dx = anchor.x() - point.x, dz = anchor.z() - point.z;
+                    double distance = Math.hypot(dx, dz);
+                    if (distance <= WALK_REACH || walkingSupport(columns,
+                            point.x + dx * SAMPLE_SPACING / distance, point.z + dz * SAMPLE_SPACING / distance, point.y)) return;
+                    checkpoint.run();
+                    for (var landing : special.getOrDefault(anchor, List.of())) {
+                        if (sparseJump(point, landing.position())) candidates.add(landing);
+                    }
+                });
+            }
+        }
         return candidates;
+    }
+
+    private static boolean walkingSupport(Long2ObjectMap<List<NavigationNode>> columns, double x, double z, double height) {
+        for (var node : columns.getOrDefault(NavigationSampling.columnKey(x, z), List.of())) {
+            if (Math.abs(node.position().y - height) <= WALK_LANDING_WINDOW) return true;
+        }
+        return false;
+    }
+
+    private static boolean sparseJump(Vec3 from, Vec3 to) {
+        double horizontal = Math.hypot(to.x - from.x, to.z - from.z);
+        return horizontal > WALK_REACH && canLaunchJump(horizontal, to.y - from.y);
     }
 
     static final class WindowTraversal {
@@ -230,8 +277,8 @@ public final class NavigationGraphCompiler {
             var point = from.position();
             if (to.id() == from.id() || !output.includesArc(from, to)) return;
             boolean climb = from.kind() == NavigationNodeKind.LADDER || to.kind() == NavigationNodeKind.LADDER;
-            if (climb && (Math.abs(point.y - to.position().y) > 1.01
-                    || Math.hypot(point.x - to.position().x, point.z - to.position().z) > 1.5)) return;
+            if (climb && (Math.abs(point.y - to.position().y) > CLIMB_HEIGHT_LIMIT
+                    || Math.hypot(point.x - to.position().x, point.z - to.position().z) > CLIMB_REACH)) return;
             candidateEdges++;
             var walk = climb ? Optional.<List<Vec3>>empty() : evaluator.walk(point, to.position());
             var traversal = climb ? TraversalType.CLIMB : walk.isPresent() ? TraversalType.WALK : TraversalType.JUMP;

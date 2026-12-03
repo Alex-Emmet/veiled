@@ -32,18 +32,20 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
     private final MapDefinition definition;
     private final String identity;
     private final NavigationWork metrics;
+    private final int format;
 
     static StagedShardedPhysicalNavigation prepare(Path staging, CapturedMapGeometry geometry, Runnable checkpoint)
             throws IOException {
-        return prepare(staging, geometry, null, checkpoint);
+        return prepare(staging, geometry, null, PagedNavigationFile.SHARDED_ROUTED_FORMAT, checkpoint);
     }
 
     static StagedShardedPhysicalNavigation prepare(Path staging, CapturedMapGeometry geometry, PinnedSamplingAnchors anchors,
-            Runnable checkpoint) throws IOException {
+            int format, Runnable checkpoint) throws IOException {
         var directory = Files.createTempDirectory(staging, "physical-navigation-");
         try {
-            var identity = ShardedPhysicalCompiler.compile(geometry, directory.resolve("physical.bin"), anchors, checkpoint);
-            return validated(directory, geometry.definition(), identity, checkpoint, null);
+            var profile = PagedNavigationFile.movement(format);
+            var identity = ShardedPhysicalCompiler.compile(geometry, directory.resolve("physical.bin"), anchors, profile, checkpoint);
+            return validated(directory, geometry.definition(), identity, format, checkpoint, null);
         } catch (IOException | RuntimeException | Error failure) {
             ResourceCleanup.closeAfterFailure(() -> FileTreeOps.deleteTree(directory), failure);
             throw failure;
@@ -51,14 +53,15 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
     }
 
     static CompletableFuture<StagedShardedPhysicalNavigation> prepareAsync(Path staging, CapturedMapGeometry geometry,
-            PinnedSamplingAnchors anchors, Executor cpu, Executor io, Runnable checkpoint,
+            PinnedSamplingAnchors anchors, int format, Executor cpu, Executor io, Runnable checkpoint,
             Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace) throws IOException {
         var directory = Files.createTempDirectory(staging, "physical-navigation-");
-        return ShardedPhysicalCompiler.compileAsync(geometry, directory.resolve("physical.bin"), anchors, cpu, io,
+        var profile = PagedNavigationFile.movement(format);
+        return ShardedPhysicalCompiler.compileAsync(geometry, directory.resolve("physical.bin"), anchors, profile, cpu, io,
                 checkpoint, cleanupAdmission, partitions, trace)
             .thenApply(identity -> {
                 try {
-                    return validated(directory, geometry.definition(), identity, checkpoint, trace == null ? null : trace.navigation());
+                    return validated(directory, geometry.definition(), identity, format, checkpoint, trace == null ? null : trace.navigation());
                 } catch (IOException failure) {
                     throw new CompletionException(failure);
                 }
@@ -77,18 +80,19 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
     }
 
     private static StagedShardedPhysicalNavigation validated(Path directory, MapDefinition definition,
-            String identity, Runnable checkpoint, NavigationWork metrics) throws IOException {
-        var staged = new StagedShardedPhysicalNavigation(directory, definition, identity, metrics);
+            String identity, int format, Runnable checkpoint, NavigationWork metrics) throws IOException {
+        var staged = new StagedShardedPhysicalNavigation(directory, definition, identity, format, metrics);
         try (var measurement = NavigationWork.measure(metrics, VALIDATE_PHYSICAL); var source = staged.open(checkpoint)) {
             source.validatePageStructure(checkpoint);
         }
         return staged;
     }
 
-    private StagedShardedPhysicalNavigation(Path directory, MapDefinition definition, String identity, NavigationWork metrics) {
+    private StagedShardedPhysicalNavigation(Path directory, MapDefinition definition, String identity, int format, NavigationWork metrics) {
         this.directory = directory;
         this.definition = definition;
         this.identity = identity;
+        this.format = format;
         this.metrics = metrics;
     }
 
@@ -128,7 +132,8 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
         var input = NavigationValidationInput.from(definition);
         var expected = identity == null ? PinnedNavigationIdentity.legacy(input) : identity;
         boolean stableDestinations = identity != null;
-        int format = stableDestinations ? PagedNavigationFile.FORMAT_VERSION : PagedNavigationFile.SHARDED_ROUTED_FORMAT;
+        if (stableDestinations != PagedNavigationFile.stableDestinations(format))
+            throw new IllegalArgumentException("Navigation format and compilation source differ");
         var staged = directory.resolve("physical.bin");
         List<ValidationIssue> issues;
         try (var measurement = NavigationWork.measure(metrics, SEAL_WRITE); var physical = open(checkpoint)) {

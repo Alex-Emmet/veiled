@@ -11,7 +11,7 @@
 
 uniform vec3 skyColor;
 
-vec3 evaluateSkyRadiance(vec3 worldDirection) {
+vec3 evaluateSkyRadiance(vec3 worldDirection, float sunDotPixelWidth, float moonRadiusPixelWidth) {
     if (!hasSkylight) return toLinear(fogColor);
 
     float elevation = worldDirection.y;
@@ -38,7 +38,7 @@ vec3 evaluateSkyRadiance(vec3 worldDirection) {
 #endif
 #ifdef VEILED_ROUND_SUN
     const float sunEdge = cos(radians(3.0));
-    float pixel = max(fwidth(towardSun), 0.00001);
+    float pixel = max(sunDotPixelWidth, 0.00001);
     float disc = smoothstep(sunEdge - pixel, sunEdge + pixel, towardSun);
     float limb = sqrt(clamp((towardSun - sunEdge) / (1.0 - sunEdge), 0.0, 1.0));
     float visible = smoothstep(-0.05, 0.01, sunElevation) * (1.0 - rainStrength);
@@ -46,8 +46,8 @@ vec3 evaluateSkyRadiance(vec3 worldDirection) {
     sky += sunColor * visible * (disc * mix(8.0, 16.0, limb) + 0.11 * pow(towardSun, 96.0));
 #endif
 #ifdef VEILED_ROUND_MOON
-    if (moonPhase != 4) {
-        vec4 moon = roundMoon(worldDirection, worldDirectionFromView(moonPosition));
+    if (currentMoonPhase() != 4) {
+        vec4 moon = roundMoon(worldDirection, worldDirectionFromView(moonPosition), moonRadiusPixelWidth);
         sky = mix(sky, moon.rgb, moon.a);
     }
 #endif

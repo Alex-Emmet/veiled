@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -42,6 +43,7 @@ final class EditorPublicationPreflight {
     private final Map<UUID, Pending> pending = new HashMap<>();
     private final Map<UUID, RuntimeMap> destinationChecks = new HashMap<>();
     private final MinecraftServer server;
+    private final Executor serverTasks;
     private final MapAdministrationService maps;
     private final MapRepository repository;
     private final EditorInspectionWorlds worlds;
@@ -49,8 +51,9 @@ final class EditorPublicationPreflight {
     private boolean closing;
 
     EditorPublicationPreflight(MinecraftServer server, MapAdministrationService maps, MapRepository repository,
-            EditorInspectionWorlds worlds, EditorRuntimeRegistry runtimes) {
+            EditorInspectionWorlds worlds, EditorRuntimeRegistry runtimes, Executor serverTasks) {
         this.server = server;
+        this.serverTasks = serverTasks;
         this.maps = maps;
         this.repository = repository;
         this.worlds = worlds;
@@ -77,11 +80,11 @@ final class EditorPublicationPreflight {
                     return checkpoint.get().thenComposeAsync(ignored -> {
                         requireAttachment(editor, workspace, documentRevision, definition.revision());
                         return publish.apply(true);
-                    }, server);
-                }, server).whenCompleteAsync((ignored, failure) -> {
+                    }, serverTasks);
+                }, serverTasks).whenCompleteAsync((ignored, failure) -> {
                     destinationChecks.remove(workspace.id());
                     if (failure != null) failProgress(workspace, operation, definition, failure);
-                }, server);
+                }, serverTasks);
             if (!check.isDone()) destinationChecks.put(workspace.id(), workspace.runtime());
             return check.copy();
         } catch (RuntimeException | Error failure) {
@@ -126,8 +129,8 @@ final class EditorPublicationPreflight {
                 if (failure != null) throw new java.util.concurrent.CompletionException(failure);
                 maps.requireValidPublication(workspace, definition, report, terrain);
                 return null;
-            }, server);
-        }, server);
+            }, serverTasks);
+        }, serverTasks);
     }
 
     CompletableFuture<Void> begin(ServerPlayer editor, MapDefinition proposed, MapSaveTransaction.SaveKind kind,
@@ -162,7 +165,7 @@ final class EditorPublicationPreflight {
                 boolean reusable = runtimes.contentEvidence(workspace.runtime()) == EditorContentEvidence.TRACKED
                     && !workspace.hasWorldChanges(runtimes.worldRevision(workspace.runtime()));
                 return continuation.apply(reusable ? plan : null);
-            }, server);
+            }, serverTasks);
             admission.thenCompose(Function.identity()).whenCompleteAsync((ignored, failure) -> {
                 try {
                     if (admission.isCompletedExceptionally()) abort.accept(failure);
@@ -171,7 +174,7 @@ final class EditorPublicationPreflight {
                     if (failure == null) result.complete(null);
                     else result.completeExceptionally(failure);
                 }
-            }, server);
+            }, serverTasks);
         } catch (RuntimeException | Error failure) {
             pending.remove(workspace.id(), owner);
             throw failure;

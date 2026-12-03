@@ -5,6 +5,7 @@
 #include "/lib/lpv/direct_status.glsl"
 #include "/lib/lpv/light_sources.glsl"
 #include "/lib/lpv/lantern_sources.glsl"
+#include "/lib/lpv/emitter_bounds.glsl"
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
@@ -29,8 +30,14 @@ void main() {
         if ((data >> VEILED_SCENE_EMISSION_SHIFT) != 0u || materialEmissionLevel(material) != 0u) {
             if (materialEmitterKind(material) == OPTICAL_EMITTER_QUADRATURE) {
                 if (!veiledLanternReplacesProxy(cell, lanternCount)) {
-                    registerLpvLightSource(cell);
-                    countDirectEmitter();
+                    if (materialEmitterGeometry(material) == OPTICAL_EMITTER_GEOMETRY_BAKED_BOUNDS) {
+                        vec3 lower, upper;
+                        flags = boundedEmitterBounds(cell, lower, upper);
+                    }
+                    if (flags == 0u) {
+                        registerLpvLightSource(cell);
+                        countDirectEmitter();
+                    }
                 }
             } else {
                 flags = directUnsupportedEmitter;

@@ -9,6 +9,8 @@
 uniform int frameCounter;
 #endif
 
+const float lpvTintFadeSeconds = 0.1;
+
 #ifndef LPV_COMPUTE
 uniform usampler3D veiledMaterialATex;
 uniform usampler3D veiledMaterialBTex;

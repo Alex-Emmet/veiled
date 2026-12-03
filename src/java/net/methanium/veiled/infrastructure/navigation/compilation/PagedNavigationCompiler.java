@@ -9,6 +9,7 @@ import java.util.TreeMap;
 import java.util.stream.Stream;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
@@ -33,7 +34,7 @@ public final class PagedNavigationCompiler {
             Iterable<NavigationPage> pages = () -> orderedSections(geometry).flatMap(section -> {
                 checkpoint.run();
                 var window = new NavigationCompileWindow(section);
-                var graph = NavigationGraphCompiler.compile(geometry, window, anchors, checkpoint).graph();
+                var graph = NavigationGraphCompiler.compile(geometry, window, anchors, NavigationMovementProfile.V5, checkpoint).graph();
                 return pages(graph, window, checkpoint).stream();
             }).iterator();
             PagedNavigationFile.write(target, geometry.definition().artifactRevision(), pages,

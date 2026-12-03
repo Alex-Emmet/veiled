@@ -164,7 +164,7 @@ public final class CartographyClientGameTest implements FabricClientGameTest {
                     manager.spatialContexts().clear(server.getPlayerList().getPlayer(self));
                     manager.spatialContexts().publish(server);
                     manager.configuration.replaceWaitingConfigForTest(waiting[0]);
-                    for (String id : previewIds) manager.maps().delete(id);
+                    for (String id : previewIds) manager.maps().delete(id, UUID.randomUUID().toString());
                 });
                 context.waitFor(client -> ClientCartographyState.book() == null && !(client.gui.screen() instanceof MapViewerScreen));
                 context.runOnClient(client -> {

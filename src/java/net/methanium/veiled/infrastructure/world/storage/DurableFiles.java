@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
@@ -48,14 +50,19 @@ public final class DurableFiles {
     }
 
     public static void quarantine(Path source, Path destination) throws IOException {
-        if (!Files.exists(source)) {
-            if (Files.exists(destination)) {
+        try {
+            Files.readAttributes(source, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException absent) {
+            if (!Files.notExists(destination, LinkOption.NOFOLLOW_LINKS)) {
+                Files.readAttributes(destination, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 forceDirectory(destination.getParent());
                 forceDirectory(source.getParent());
             }
             return;
         }
-        if (Files.exists(destination)) throw new IOException("Recovery destination already exists: " + destination);
+        if (!Files.notExists(destination, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Recovery destination is present or cannot be checked: " + destination);
+        }
         createDirectories(destination.getParent());
         try {
             Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);

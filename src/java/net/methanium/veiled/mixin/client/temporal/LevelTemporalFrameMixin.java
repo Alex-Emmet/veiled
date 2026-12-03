@@ -10,6 +10,7 @@ import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
 import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
 import net.methanium.veiled.client.atmosphere.ClientLanternFrame;
+import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
 import net.methanium.veiled.client.photography.CapturePurpose;
@@ -33,23 +34,23 @@ abstract class LevelTemporalFrameMixin {
     @WrapMethod(method = "render")
     private void veiled$scopeTemporalView(GraphicsResourceAllocator allocator, boolean outline, CameraRenderState camera,
             GpuBufferSlice fog, Vector4f fogColor, boolean sky, boolean consistentDepth, Operation<Void> original) {
-        var capture = CapturePurpose.of(levelRenderState);
-        boolean alternate = camera.isPanoramicMode || (capture != null && capture.omitsGuidance());
-        ClientTemporalFrame.enter(camera, alternate,
-            !gameRenderer.useImprovedTransparency() && !levelRenderState.renderWireframeTerrain);
-        ClientLanternFrame.enterView(camera, !alternate && camera.initialized);
-        var timing = FabricLoader.getInstance().isModLoaded("iris")
-                && Iris.getPipelineManager().getPipelineNullable() instanceof IrisGpuTimingAccess access
-            ? access.veiled$gpuTimings() : null;
-        boolean timed = timing != null && timing.beginWorld();
-        boolean complete = false;
-        try {
-            original.call(allocator, outline, camera, fog, fogColor, sky, consistentDepth);
-            complete = true;
-        } finally {
-            if (timed) timing.endWorld(complete);
-            ClientLanternFrame.leaveView();
-            ClientTemporalFrame.leave();
+        try (var view = ClientRenderView.enter(camera, CapturePurpose.of(levelRenderState))) {
+            ClientTemporalFrame.enter(camera, !view.primary(),
+                !gameRenderer.useImprovedTransparency() && !levelRenderState.renderWireframeTerrain);
+            ClientLanternFrame.enterView(camera, view.includesLanterns() && camera.initialized, !view.primary());
+            var timing = FabricLoader.getInstance().isModLoaded("iris")
+                    && Iris.getPipelineManager().getPipelineNullable() instanceof IrisGpuTimingAccess access
+                ? access.veiled$gpuTimings() : null;
+            boolean timed = timing != null && timing.beginWorld();
+            boolean complete = false;
+            try {
+                original.call(allocator, outline, camera, fog, fogColor, sky, consistentDepth);
+                complete = true;
+            } finally {
+                if (timed) timing.endWorld(complete);
+                ClientLanternFrame.leaveView();
+                ClientTemporalFrame.leave();
+            }
         }
     }
 
@@ -57,15 +58,15 @@ abstract class LevelTemporalFrameMixin {
         "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;prepareFrame(Lnet/minecraft/client/renderer/SubmitNodeStorage;)Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"))
     private FeatureRenderDispatcher.PreparedFrame veiled$captureActorPoses(FeatureRenderDispatcher dispatcher,
             SubmitNodeStorage storage, Operation<FeatureRenderDispatcher.PreparedFrame> original) {
-        ClientTemporalFrame.recordWaterLayer(storage.getSubmitsPerOrder().values().stream().noneMatch(collection ->
+        boolean classic = !gameRenderer.useImprovedTransparency() && !levelRenderState.renderWireframeTerrain;
+        ClientRenderView.recordWaterLayer(classic && storage.getSubmitsPerOrder().values().stream().noneMatch(collection ->
             !collection.shadows.isEmpty() || !collection.translucentModels.isEmpty() || !collection.nameTags.isEmpty()
                 || !collection.texts.isEmpty() || !collection.translucentCustomGeometry.isEmpty()
                 || !collection.shapeOutlines.isEmpty() || !collection.translucentGizmos.isEmpty()
                 || !collection.translucentBlocksAndItems.isEmpty() || !collection.breakingOverlay.isEmpty()
                 || !collection.waterMask.isEmpty()));
         var camera = ClientTemporalFrame.currentCamera();
-        if (camera == null || !camera.initialized || gameRenderer.useImprovedTransparency()
-                || levelRenderState.renderWireframeTerrain || !FabricLoader.getInstance().isModLoaded("iris")
+        if (camera == null || !camera.initialized || !classic || !FabricLoader.getInstance().isModLoaded("iris")
                 || !(Iris.getPipelineManager().getPipelineNullable() instanceof IrisTemporalTargets targets)) {
             return original.call(dispatcher, storage);
         }

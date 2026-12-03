@@ -42,6 +42,7 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
         result.status = VEILED_TRACE_HIT;
         result.distance = distance;
         result.normal = vec3(0.0, -sign(direction.y), 0.0);
+        result.tangentFrame = vec4(0.0);
         result.kind = VEILED_SCENE_HIT_WATER_INTERFACE;
         result.surfaceId = opticalMaterialId(cell);
         result.lightLevels = veiledSceneLightLevels(data);
@@ -52,19 +53,14 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
 
     bool tinted;
     int terrain = veiledIntersectTerrain(data, origin - vec3(cell), direction, start, end, axes,
-        footprint, spread, work, result.distance, result.normal, result.uv, tinted);
+        footprint, spread, true, work, result.distance, result.normal, result.tangentFrame, result.uv, tinted);
     if (terrain < 0) {
         result.status = terrain == -2 ? VEILED_TRACE_BUDGET : VEILED_TRACE_UNKNOWN;
         result.distance = start;
     } else if (terrain > 0) {
         result.status = VEILED_TRACE_HIT;
         result.surfaceId = opticalMaterialId(cell);
-        if (tinted) {
-            uint color = texelFetch(veiledOpticalBaselineTex, opticalTextureCell(cell), 0).g;
-            result.tint.rgb = vec3((uvec3(color) >> uvec3(16u, 8u, 0u)) & 255u) / 255.0;
-        } else {
-            result.tint.rgb = vec3(1.0);
-        }
+        result.tint.rgb = tinted ? opticalCellTint(cell) : vec3(1.0);
         result.lightLevels = veiledSceneLightLevels(data);
         result.cell = cell;
     }

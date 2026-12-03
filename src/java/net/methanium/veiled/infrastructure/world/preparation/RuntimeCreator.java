@@ -32,10 +32,12 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.minecraft.server.MinecraftServer;
 
 public final class RuntimeCreator {
     private final MinecraftServer server;
+    private final java.util.concurrent.Executor serverTasks;
     private final RuntimeWorldAcquisition acquisition;
     private final DynamicDimensionBackend backend;
     private final WorldIoExecutor artifactIo;
@@ -49,6 +51,7 @@ public final class RuntimeCreator {
             WorldIoExecutor artifactIo, RuntimeArtifactResidency residency, RuntimeRetirements.WorkSettlements work,
             Map<String, ResolvedMatchSource> runtimeSources, Function<RuntimeMap, CompletableFuture<Void>> retire) {
         this.server = server;
+        this.serverTasks = ServerThreadExecutor.duringShutdown(server);
         this.acquisition = acquisition;
         this.backend = backend;
         this.artifactIo = artifactIo;
@@ -112,7 +115,7 @@ public final class RuntimeCreator {
     CompletableFuture<RuntimeMap> deliver(RuntimeCreation creation) {
         var delivered = new CompletableFuture<RuntimeMap>();
         delivered.whenComplete((ignored, failure) -> {
-            if (delivered.isCancelled()) server.execute(creation::cancel);
+            if (delivered.isCancelled()) serverTasks.execute(creation::cancel);
         });
         creation.result().whenCompleteAsync((result, failure) -> {
             if (failure != null) delivered.completeExceptionally(failure);
@@ -125,7 +128,7 @@ public final class RuntimeCreator {
                     delivered.completeExceptionally(rejected);
                 }
             }
-        }, server);
+        }, serverTasks);
         return delivered;
     }
 
@@ -182,7 +185,7 @@ public final class RuntimeCreator {
                     } else {
                         acquire(purpose, owner, map, template, false);
                     }
-                }, server);
+                }, serverTasks);
         }
 
         void materialize(WorldPurpose purpose, UUID owner, MapDefinition map, PublishedMatchSource publication,
@@ -221,7 +224,7 @@ public final class RuntimeCreator {
             }
             var mailbox = new OwnerResultMailbox<>(submitted, this::discardSource);
             materialization = mailbox;
-            mailbox.workerReturned().thenApplyAsync(ignored -> mailbox.takeAfterWorkerReturned(), server)
+            mailbox.workerReturned().thenApplyAsync(ignored -> mailbox.takeAfterWorkerReturned(), serverTasks)
                 .thenCompose(offered -> mailbox.settled().thenApply(ignored -> offered))
                 .whenCompleteAsync((offered, failure) -> {
                     Throwable mailboxFailure = failure;
@@ -242,7 +245,7 @@ public final class RuntimeCreator {
                         cloneSettled.complete(null);
                         finish(null, invalidSource, false, null);
                     }
-                }, server);
+                }, serverTasks);
         }
 
         void acquire(WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource worldSource, boolean keepSource) {
@@ -250,7 +253,7 @@ public final class RuntimeCreator {
                 var clone = acquisition.acquireOwned(id, purpose, owner, map, worldSource, progress);
                 clone.settled().whenComplete((ignored, failure) -> complete(cloneSettled, failure));
                 clone.result().whenComplete((runtime, failure) -> clone.quiesced()
-                    .whenCompleteAsync((ignored, workFailure) -> finish(runtime, failure, keepSource, workFailure), server));
+                    .whenCompleteAsync((ignored, workFailure) -> finish(runtime, failure, keepSource, workFailure), serverTasks));
             } catch (RuntimeException failure) {
                 failBeforeClone(failure);
             }

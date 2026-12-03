@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationCapacityException;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
@@ -291,11 +292,14 @@ final class ClientNavigationDisk implements Closeable {
             Path key = lockPath(hash);
             var prior = entries.get(key);
             if (prior != null) {
-                if (!prior.shared || prior.references == 0) return null;
+                if (!prior.shared || prior.references == 0)
+                    throw new NavigationCapacityException(NavigationCapacityException.Reason.BUSY);
                 prior.references++;
                 return new EntryPin(key, prior);
             }
-            return acquire(key, true);
+            var pin = acquire(key, true);
+            if (pin == null) throw new NavigationCapacityException(NavigationCapacityException.Reason.BUSY);
+            return pin;
         });
     }
 

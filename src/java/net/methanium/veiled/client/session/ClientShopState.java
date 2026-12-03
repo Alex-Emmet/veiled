@@ -10,14 +10,19 @@ import net.methanium.veiled.client.setup.*;
 import net.methanium.veiled.client.*;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload;
 
 public final class ClientShopState {
+    private record Notification(UUID matchId, UUID orderId, String status) {}
+
     private static ShopViewPayload view;
     private static final Map<UUID, PlaceShopOrderPayload> purchases = new HashMap<>();
     private static final Map<UUID, CancelShopOrderPayload> cancellations = new HashMap<>();
+    private static final Set<Notification> notifications = new HashSet<>();
     private static long revision = -1;
     private static UUID recoveryRequest;
     private static int recoveryTicks, recoveryAttempts;
@@ -89,6 +94,11 @@ public final class ClientShopState {
         purchases.remove(requestId);
         cancellations.remove(requestId);
     }
+
+    public static boolean receiveNotification(UUID matchId, UUID orderId, String status) {
+        return notifications.add(new Notification(matchId, orderId, status));
+    }
+
     public static boolean update(ShopViewPayload next) {
         if (view != null && !view.matchId().equals(next.matchId())) clear();
         if (view != null && view.matchId().equals(next.matchId()) && next.revision() < revision) return false;
@@ -101,6 +111,7 @@ public final class ClientShopState {
     }
     public static void clear() {
         view = null; revision = -1; purchases.clear(); cancellations.clear();
+        notifications.clear();
         recoveryRequest = null; recoveryAttempts = 0; recoveryTicks = 0;
     }
 }

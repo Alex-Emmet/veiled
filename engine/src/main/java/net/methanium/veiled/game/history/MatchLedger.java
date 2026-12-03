@@ -120,6 +120,7 @@ public final class MatchLedger implements HistoryView {
     private final List<RoleChangeRecord> roleChanges = new ArrayList<>();
     private final SegmentedList.Builder<PublicActionRecord> publicActions = new SegmentedList.Builder<>();
     private final SegmentedList.Builder<PublicDeclaration> publicDeclarations = new SegmentedList.Builder<>();
+    private final java.util.Map<Integer, java.util.Set<PublicNoticeEffect>> declarationsByRound = new java.util.HashMap<>();
     private final java.util.Map<String, java.util.Set<UUID>> actionMarkerPlayers = new java.util.LinkedHashMap<>();
     private int actionMarkerRound = -1;
     private final List<NightProtectionRecord> protections = new ArrayList<>();
@@ -278,10 +279,7 @@ public final class MatchLedger implements HistoryView {
     }
     public void publicAction(PublicActionRecord record) { publicAction(unspecified(), record); }
     public void publicDeclaration(int round, PublicNoticeEffect notice) {
-        if (publicDeclarations.snapshot().stream().anyMatch(declaration -> declaration.round() == round
-                && declaration.titleTranslationKey().equals(notice.titleTranslationKey())
-                && declaration.subtitleTranslationKey().equals(notice.subtitleTranslationKey())
-                && declaration.argument().equals(notice.argument()))) return;
+        if (!declarationsByRound.computeIfAbsent(round, ignored -> new java.util.HashSet<>()).add(notice)) return;
         publicDeclarations.add(new PublicDeclaration(publicDeclarations.size() + 1L, round,
             notice.titleTranslationKey(), notice.subtitleTranslationKey(), notice.argument()));
     }

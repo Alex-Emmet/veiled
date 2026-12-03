@@ -9,10 +9,11 @@ import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
 
 public record NavigationTransferAddress(long value, ShardedNavigationPage.Key physical, RoadAssetKey road, long preloadPage,
-        List<ShardedNavigationPage.Key> physicalPages) {
+        List<ShardedNavigationPage.Key> physicalPages, long attempt) {
     public static final int MAX_PHYSICAL_PAGES = 8;
 
     public NavigationTransferAddress {
+        if (attempt < 0) throw new IllegalArgumentException("Invalid navigation transfer attempt");
         physicalPages = List.copyOf(physicalPages);
         if (!physicalPages.isEmpty() && (physicalPages.size() > MAX_PHYSICAL_PAGES || physical == null
                 || !physical.equals(physicalPages.getFirst()) || new HashSet<>(physicalPages).size() != physicalPages.size()))
@@ -27,6 +28,15 @@ public record NavigationTransferAddress(long value, ShardedNavigationPage.Key ph
             if (value != physical.coordinate().value()) throw new IllegalArgumentException("Inconsistent sharded navigation address");
         } else if (value >= 0) new NavigationPageId(value);
         else if (value < -1) PathAssetAddress.decode(value);
+    }
+
+    public NavigationTransferAddress withAttempt(long nextAttempt) {
+        return attempt == nextAttempt ? this : new NavigationTransferAddress(value, physical, road, preloadPage, physicalPages, nextAttempt);
+    }
+
+    public NavigationTransferAddress(long value, ShardedNavigationPage.Key physical, RoadAssetKey road, long preloadPage,
+            List<ShardedNavigationPage.Key> physicalPages) {
+        this(value, physical, road, preloadPage, physicalPages, 0);
     }
 
     public NavigationTransferAddress(long value, ShardedNavigationPage.Key physical, RoadAssetKey road, long preloadPage) {

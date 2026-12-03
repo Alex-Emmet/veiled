@@ -34,10 +34,11 @@ void main() {
     vec4 cloud;
     float unusedCloudDistance;
     float support;
+    uint reason;
     bool reconstructed = reconstructAtmosphere(
         colortex12, colortex13,
         endpoint,
-        cloud, unusedCloudDistance, support
+        cloud, unusedCloudDistance, support, reason
     );
 
     if (!reconstructed) {
@@ -50,7 +51,7 @@ void main() {
     reactiveOut = max(reactiveOut, cloudReactive);
 #endif
 #if VEILED_RENDER_DEBUG == 28
-    scene.rgb = vec3(1.0 - support, support, float(!reconstructed));
+    scene.rgb = atmosphereDiagnostic(reason, support);
     return;
 #elif VEILED_RENDER_DEBUG == 10
     scene.rgb = max(scene.rgb, reconstructed ? vec3(0.0) : vec3(1.0, 0.0, 0.0));
