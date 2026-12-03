@@ -55,7 +55,9 @@ public final class MatchMapSourceAccess {
             @Override public Verification verify(PublicationIdentity identity) throws Exception {
                 return maps.verifyPublication(identity);
             }
-            @Override public boolean markVerifying(PublicationIdentity identity) { return maps.markPublicationVerifying(identity); }
+            @Override public boolean setVerificationInProgress(PublicationIdentity identity, boolean inProgress) {
+                return maps.setPublicationVerificationInProgress(identity, inProgress);
+            }
             @Override public boolean settle(PublicationIdentity identity, Verification result) {
                 return maps.settlePublicationVerification(identity, result);
             }

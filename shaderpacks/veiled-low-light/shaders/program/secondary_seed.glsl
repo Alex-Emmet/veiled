@@ -7,6 +7,7 @@
 #include "/lib/lpv/interval.glsl"
 #include "/lib/scene/cube_faces.glsl"
 #include "/lib/color.glsl"
+#include "/lib/lpv/secondary_material.glsl"
 #ifdef DIRECTIONAL_LIGHTING
 #include "/lib/lighting/celestial_direct.glsl"
 #include "/lib/shadow/filter.glsl"
@@ -60,6 +61,36 @@ vec3 patchCelestialIrradiance(vec3 point, vec3 normal) {
 }
 #endif
 
+vec3 sampledPatchReflectance(int materialId, VeiledPhysicalMaterial material, mat3x2 baseFrame, mat3x2 overlayFrame,
+        bool cutoutBase, bool hasOverlay, vec3 baseTint, vec3 overlayTint) {
+    bool mapped = material.lookup == veiledMappedMaterialLookup;
+    vec3 constantRetention = secondaryDiffuseRetention(material);
+    vec3 reflectance = vec3(0.0);
+    for (int sampleIndex = 0; sampleIndex < 4; sampleIndex++) {
+        vec3 point = vec3(1.0, 0.25 + 0.5 * float(sampleIndex & 1), 0.25 + 0.5 * float(sampleIndex >> 1));
+        vec2 uv = baseFrame * point;
+        vec3 tint = baseTint;
+        vec4 sampleColor;
+        bool overlayCovered = false;
+        if (hasOverlay) {
+            vec2 overlayUv = overlayFrame * point;
+            sampleColor = textureLod(veiledBlockAtlas, overlayUv, 0.0);
+            overlayCovered = veiledCoveredByCutout(sampleColor.a, veiledTerrainCutout);
+            if (overlayCovered) {
+                uv = overlayUv;
+                tint = overlayTint;
+            }
+        }
+        if (!overlayCovered) {
+            sampleColor = textureLod(veiledBlockAtlas, uv, 0.0);
+            if (cutoutBase && !veiledCoveredByCutout(sampleColor.a, veiledTerrainCutout)) continue;
+        }
+        vec3 retained = mapped ? secondaryMappedDiffuseRetention(materialId, material, uv) : constantRetention;
+        reflectance += 0.25 * toLinear(sampleColor.rgb * tint) * retained;
+    }
+    return reflectance;
+}
+
 uint diffuseFaceColor(ivec3 solid, int face, out vec3 albedo) {
     uint data = opticalSceneCell(solid);
     int cube = int((data >> VEILED_SCENE_CUBE_SHIFT) & VEILED_SCENE_CUBE_MASK);
@@ -76,10 +107,12 @@ uint diffuseFaceColor(ivec3 solid, int face, out vec3 albedo) {
     if ((layer & VEILED_SCENE_TERRAIN_PLANAR_VALID) == 0u || (enabled & (1u << bakedFace)) == 0u)
         return directUnsupportedTopology;
 
-    // Untinted static faces carry a host-integrated mean of the visible texture in linear space.
+    int materialId = int(opticalMaterialId(solid));
+    VeiledPhysicalMaterial material = veiledPhysicalMaterial(materialId);
+    // Constant material retention factors out of the host-integrated mean.
     uvec4 prepared = texelFetch(veiledSceneCubeFacesTex, ivec2(int(VEILED_SCENE_TERRAIN_ALBEDO) + bakedFace, cube - 1), 0);
-    if (prepared.a == 1u) {
-        albedo = uintBitsToFloat(prepared.rgb);
+    if (prepared.a == 1u && material.lookup != veiledMappedMaterialLookup) {
+        albedo = uintBitsToFloat(prepared.rgb) * secondaryDiffuseRetention(material);
         return all(greaterThanEqual(albedo, vec3(0.0))) && all(lessThanEqual(albedo, vec3(1.0)))
             ? 0u : directInvalidNumeric;
     }
@@ -90,22 +123,12 @@ uint diffuseFaceColor(ivec3 solid, int face, out vec3 albedo) {
     vec3 baseTint = (layer & VEILED_SCENE_TERRAIN_TINTED) != 0u ? tint : vec3(1.0);
     vec3 overlayTint = (layer & VEILED_SCENE_TERRAIN_PLANAR_OVERLAY_TINTED) != 0u ? tint : vec3(1.0);
     mat3x2 uvFrame = veiledSceneUvFrame(bakedFace, cube, false);
-    mat3x2 overlayFrame;
+    mat3x2 overlayFrame = mat3x2(0.0);
     if (hasOverlay) overlayFrame = veiledSceneUvFrame(bakedFace, cube, true);
 
-    albedo = vec3(0.0);
-    for (int sampleIndex = 0; sampleIndex < 4; sampleIndex++) {
-        vec3 point = vec3(1.0, 0.25 + 0.5 * float(sampleIndex & 1), 0.25 + 0.5 * float(sampleIndex >> 1));
-        if (hasOverlay) {
-            vec4 cutout = textureLod(veiledBlockAtlas, overlayFrame * point, 0.0);
-            if (veiledCoveredByCutout(cutout.a, veiledTerrainCutout)) {
-                albedo += 0.25 * toLinear(cutout.rgb * overlayTint);
-                continue;
-            }
-        }
-        albedo += 0.25 * toLinear(textureLod(veiledBlockAtlas, uvFrame * point, 0.0).rgb * baseTint);
-    }
-    return 0u;
+    albedo = sampledPatchReflectance(materialId, material, uvFrame, overlayFrame, false, hasOverlay, baseTint, overlayTint);
+    return all(greaterThanEqual(albedo, vec3(0.0))) && all(lessThanEqual(albedo, vec3(1.0)))
+        ? 0u : directInvalidNumeric;
 }
 
 const int lpvFaceDirections[6] = int[6](5, 4, 1, 0, 3, 2);
@@ -119,7 +142,7 @@ int closedBoundaryFace(uint material) {
 }
 
 // Reads one host-compiled boundary-plane patch: side 0 lies on the closed cell face, side 1 faces the cell interior.
-uint boundaryPatch(ivec3 cell, uint material, int side, out vec3 albedo, out float plane) {
+uint boundaryPatch(ivec3 cell, uint material, int side, bool readReflectance, out vec3 albedo, out float plane) {
     albedo = vec3(0.0);
     plane = 0.0;
     int closed = closedBoundaryFace(material);
@@ -130,7 +153,7 @@ uint boundaryPatch(ivec3 cell, uint material, int side, out vec3 albedo, out flo
     uint generation = (data >> VEILED_SCENE_CUBE_GENERATION_SHIFT) & VEILED_SCENE_CUBE_GENERATION_MASK;
     if (mesh.b != generation) return directGenerationMismatch;
 
-    int texel = int(VEILED_SCENE_TERRAIN_PATCH) + 2 * side;
+    int texel = int(VEILED_SCENE_TERRAIN_PATCH) + 4 * side;
     uvec4 geometry = texelFetch(veiledSceneCubeFacesTex, ivec2(texel, cube - 1), 0);
     uvec4 reflectance = texelFetch(veiledSceneCubeFacesTex, ivec2(texel + 1, cube - 1), 0);
     // The compiled blocking plane must be the face the discrete transport model closes.
@@ -141,15 +164,30 @@ uint boundaryPatch(ivec3 cell, uint material, int side, out vec3 albedo, out flo
     plane = uintBitsToFloat(geometry.r);
     bool valid = all(greaterThanEqual(albedo, vec3(0.0))) && all(lessThanEqual(albedo, vec3(1.0)))
         && plane >= 0.0 && plane <= 1.0;
-    return valid ? 0u : directInvalidNumeric;
+    if (!valid) return directInvalidNumeric;
+    if (!readReflectance) return 0u;
+
+    int materialId = int(opticalMaterialId(cell));
+    VeiledPhysicalMaterial physical = veiledPhysicalMaterial(materialId);
+    if (physical.lookup == veiledMappedMaterialLookup) {
+        vec4 first = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, ivec2(texel + 2, cube - 1), 0));
+        vec2 last = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, ivec2(texel + 3, cube - 1), 0).rg);
+        mat3x2 frame = mat3x2(first.xy, first.zw - first.xy, last - first.xy);
+        albedo = sampledPatchReflectance(materialId, physical, frame, mat3x2(0.0),
+            (geometry.b & VEILED_SCENE_TERRAIN_CUTOUT) != 0u, false, vec3(1.0), vec3(1.0));
+    } else {
+        albedo *= secondaryDiffuseRetention(physical);
+    }
+    return all(greaterThanEqual(albedo, vec3(0.0))) && all(lessThanEqual(albedo, vec3(1.0)))
+        ? 0u : directInvalidNumeric;
 }
 
 bool boundaryPatchesAdmitted(ivec3 cell, uint material) {
     vec3 albedo;
     float plane;
     return materialShape(material) == OPTICAL_BOUNDARY_PLANE
-        && boundaryPatch(cell, material, 0, albedo, plane) == 0u
-        && boundaryPatch(cell, material, 1, albedo, plane) == 0u;
+        && boundaryPatch(cell, material, 0, false, albedo, plane) == 0u
+        && boundaryPatch(cell, material, 1, false, albedo, plane) == 0u;
 }
 
 uint secondaryTopologyFlags(ivec3 cell, uint material) {
@@ -192,7 +230,7 @@ SecondarySeedParts secondarySeedForCell(ivec3 cell, bool local) {
         if (!materialFaceOpen(receiver, face)) {
             if (!boundary) continue;
             float plane;
-            parts.flags = boundaryPatch(cell, receiver, 1, reflectance, plane);
+            parts.flags = boundaryPatch(cell, receiver, 1, true, reflectance, plane);
             offset[face / 2] = plane;
         } else {
             solid += lpvNeighbors[face];
@@ -204,7 +242,7 @@ SecondarySeedParts secondarySeedForCell(ivec3 cell, bool local) {
 
             if (materialShape(material) == OPTICAL_BOUNDARY_PLANE) {
                 float plane;
-                parts.flags = boundaryPatch(solid, material, 0, reflectance, plane);
+                parts.flags = boundaryPatch(solid, material, 0, true, reflectance, plane);
                 offset[face / 2] = plane;
             } else {
                 parts.flags = diffuseFaceColor(solid, face ^ 1, reflectance);

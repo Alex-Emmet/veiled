@@ -172,7 +172,7 @@ public final class MapRevisionCommitter {
             ImmutableMapPublication publication, MapCompilationResult products, MapStorageCoordinator.Reservation reservation,
             PublicationProgress progress, PreparationTrace trace, Function<AcousticTopology, CompletableFuture<Void>> installWorld) {
         var jobs = new java.util.ArrayList<PublicationPreparationBatch.Operation>();
-        if (publication.requiresCompilation()) {
+        if (publication.requiresCompilation() || publication.rebuildsRuntimePreparation()) {
             progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION);
         }
         if (publication.reusesArtifacts()) {
@@ -182,6 +182,13 @@ public final class MapRevisionCommitter {
                     return null;
                 })));
             if (publication.requiresCompilation()) jobs.add(navigationInstallation(publication, products, trace));
+            if (publication.rebuildsRuntimePreparation()) {
+                jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.RUNTIME_PREP,
+                    () -> worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.POSITION_PLAN_BUILD, () -> {
+                        publication.installRuntimePreparation();
+                        return null;
+                    })));
+            }
             return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, reservation, trace));
         }
 

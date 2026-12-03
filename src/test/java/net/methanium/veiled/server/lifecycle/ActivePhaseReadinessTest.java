@@ -63,11 +63,7 @@ class ActivePhaseReadinessTest {
     }
 
     @Test void disconnectDispositionTracksTheCurrentTokenAndConnection() {
-        var automatic = readiness(ActivePhaseClientStallPolicy.DISCONNECT);
-        automatic.serverProgress(2, 2, true, 2, 2, true);
-        automatic.observe(player, first, 1L, false);
-        now.set(100);
-        assertTrue(automatic.beginDisconnect(player, first, 1));
+        var automatic = disconnectRequested();
         automatic.acknowledge(player, first, 1);
         automatic.observe(player, first, 2L, true);
         assertTrue(automatic.disconnecting(player, first));
@@ -80,7 +76,39 @@ class ActivePhaseReadinessTest {
         automatic.disconnectRejected(player, replacement, true);
         assertFalse(automatic.beginDisconnect(player, replacement, 3));
         assertTrue(automatic.diagnostics(null).contains("DISCONNECT_FAILED"));
+        now.set(200);
+        assertTrue(automatic.beginDisconnect(player, replacement, 3));
+        automatic.disconnectRejected(player, replacement, false);
+        assertFalse(automatic.beginDisconnect(player, replacement, 3));
+        now.set(300);
+        assertTrue(automatic.beginDisconnect(player, replacement, 3));
         automatic.offline(player);
         assertEquals(List.of(), automatic.blockedClients());
+    }
+
+    @Test void failedDisconnectKeepsAcceptingCurrentReadinessDuringTheRetryInterval() {
+        var automatic = disconnectRequested();
+        automatic.disconnectRejected(player, first, true);
+
+        assertFalse(automatic.disconnecting(player, first));
+        automatic.observe(player, first, 2L, false);
+        assertTrue(automatic.diagnostics(null).contains("DISCONNECT_FAILED"));
+        assertFalse(automatic.beginDisconnect(player, first, 2));
+        automatic.acknowledge(player, first, 1);
+        automatic.acknowledge(player, replacement, 2);
+        assertEquals(List.of(player), automatic.blockedClients());
+
+        automatic.acknowledge(player, first, 2);
+        assertEquals(List.of(), automatic.blockedClients());
+        assertTrue(automatic.diagnostics(null).contains("status=READY"));
+    }
+
+    private ActivePhaseReadiness disconnectRequested() {
+        var automatic = readiness(ActivePhaseClientStallPolicy.DISCONNECT);
+        automatic.serverProgress(2, 2, true, 2, 2, true);
+        automatic.observe(player, first, 1L, false);
+        now.set(100);
+        assertTrue(automatic.beginDisconnect(player, first, 1));
+        return automatic;
     }
 }

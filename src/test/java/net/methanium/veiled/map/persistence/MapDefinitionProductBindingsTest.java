@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
 import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
@@ -88,7 +89,8 @@ final class MapDefinitionProductBindingsTest {
                     if (entry.getKey() == MAP_DEFINITION) continue;
                     repository.install(intent, entry.getKey(), path -> Files.writeString(path, entry.getKey().name()), path -> {
                         var digest = new Digest(PackageHashes.sha256(path));
-                        return new ValidatedArtifact(new Blob(digest, Files.size(path), "application/test"), entry.getValue(), digest);
+                        String mediaKind = entry.getKey() == RUNTIME_PREP ? "application/vnd.veiled.runtime-preparation" : "application/test";
+                        return new ValidatedArtifact(new Blob(digest, Files.size(path), mediaKind), entry.getValue(), digest);
                     });
                 }
                 MapDefinitionPublication.install(repository, intent, map);
@@ -185,7 +187,21 @@ final class MapDefinitionProductBindingsTest {
     }
 
     @Test
-    void rebuildsNavigationOnAChangedSourceAndExportsItsEncodedRevision() throws Exception {
+    void rebuildsNavigationAndReusesCompatibleRuntimePreparation() throws Exception {
+        publishWithRuntimePreparation(false, false);
+    }
+
+    @Test
+    void rebuildsNavigationAndOutdatedRuntimePreparation() throws Exception {
+        publishWithRuntimePreparation(true, false);
+    }
+
+    @Test
+    void cancellationBeforeCommitRetainsThePreviousRuntimePreparation() throws Exception {
+        publishWithRuntimePreparation(true, true);
+    }
+
+    private void publishWithRuntimePreparation(boolean staleRuntimeContract, boolean cancelBeforeCommit) throws Exception {
         AcousticClassifierTest.loadActualClassificationTags();
         var map = MapFixtures.portableArena("mixed", "Mixed", 4);
         var candidate = net.methanium.veiled.map.authoring.MapDraft.from(map).build(5).withArtifactRevision(4);
@@ -221,24 +237,44 @@ final class MapDefinitionProductBindingsTest {
                 var old = ImmutableMapPublication.begin(repo, original, map, UUID.randomUUID(), UUID.randomUUID(), snapshot,
                     PublishedWorldSnapshot.sealedCompatibility(map.worldTemplateId(), map.artifactRevision(), snapshot),
                     PinnedNavigationIdentity.capture(view, map, cancellation::check));
-                var binding = MapSaveTransaction.acousticBinding(map, old.intent().id(), original.ordinal(),
+                var previous = old.intent();
+                if (staleRuntimeContract) {
+                    old.cancel();
+                    var required = new java.util.EnumMap<>(previous.required());
+                    var runtime = previous.compatibility(RUNTIME_PREP);
+                    required.put(RUNTIME_PREP, new Compatibility(runtime.formatVersion(), runtime.compilerIdentity(),
+                        PublicationReceiptBinding.digest("older runtime input"), runtime.validatorIdentity()));
+                    previous = new Intent(UUID.randomUUID(), previous.actor(), original, snapshot, previous.expectedHead(),
+                        previous.policy(), required, previous.optional());
+                    assertEquals(State.PENDING, repo.begin(previous).state());
+                }
+                var binding = MapSaveTransaction.acousticBinding(map, previous.id(), original.ordinal(),
                     new PublicationRequirements(true, true, true));
                 var input = new NavigationCompileSource(original, () -> paths.pin(original), false, true);
-                repo.install(old.intent(), MATCH_TEMPLATE, world,
+                repo.install(previous, MATCH_TEMPLATE, world,
                     PublishedWorldSnapshot.sealedValidator(map.worldTemplateId(), map.artifactRevision(), snapshot, retainedIdentity, cancellation));
                 Path acoustic = stageAcousticRoom(acoustics, map, binding, cancellation);
-                acoustics.installPublication(repo, old.intent(), acoustic, binding, cancellation);
+                acoustics.installPublication(repo, previous, acoustic, binding, cancellation);
                 try (var paged = new AcousticTopology(PagedAcousticFile.open(acoustic, map.worldTemplateId(),
                         map.artifactRevision(), cancellation::check), acoustic)) {
-                    RuntimePreparationPublication.install(repo, old.intent(), map, paged);
+                    if (staleRuntimeContract) {
+                        var contract = previous.compatibility(RUNTIME_PREP);
+                        repo.install(previous, RUNTIME_PREP, path -> Files.writeString(path, "older runtime plan"), path -> {
+                            var digest = new Digest(PackageHashes.sha256(path));
+                            return new ValidatedArtifact(new Blob(digest, Files.size(path), "application/vnd.veiled.runtime-preparation"),
+                                contract, digest);
+                        });
+                    } else {
+                        RuntimePreparationPublication.install(repo, previous, map, paged);
+                    }
                 } finally {
                     acoustics.discardStaging(binding);
                 }
                 try (var navigation = acoustics.navigationArtifacts().prepare(new CapturedMapGeometry(map, sections), input, cancellation::check)) {
-                    navigation.installPublication(repo, old.intent(), map.artifactRevision());
+                    navigation.installPublication(repo, previous, map.artifactRevision());
                 }
-                MapDefinitionPublication.install(repo, old.intent(), map);
-                assertEquals(State.COMMITTED, assertInstanceOf(Confirmed.class, old.commit()).outcome().state());
+                MapDefinitionPublication.install(repo, previous, map);
+                assertEquals(State.COMMITTED, assertInstanceOf(Confirmed.class, repo.publish(previous)).outcome().state());
             }
 
             var edit = new PathSourceRepository.Put(new PathSourceRepository.Point(new PathPoint(new UUID(0, 2), 8.5, 5, 8.5)));
@@ -249,7 +285,8 @@ final class MapDefinitionProductBindingsTest {
             try (var view = paths.pin(changed)) {
                 var identity = PinnedNavigationIdentity.capture(view, candidate, cancellation::check);
                 var plan = PublicationPlanner.plan(repo, changed, candidate, identity).orElseThrow();
-                assertEquals(java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, RUNTIME_PREP), plan.reused());
+                assertEquals(staleRuntimeContract ? java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC)
+                    : java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, RUNTIME_PREP), plan.reused());
                 assertTrue(plan.rebuildsNavigation());
                 assertTrue(plan.matchesSealedWorld(equalIdentity));
                 assertFalse(plan.matchesSealedWorld(differentIdentity));
@@ -265,11 +302,26 @@ final class MapDefinitionProductBindingsTest {
                         var navigation = acoustics.navigationArtifacts().prepare(geometry, input, cancellation::check)) {
                     var committer = new MapRevisionCommitter(worlds, acoustics, new MapSaveTransactionStore(directory.resolve("transactions")),
                         storage, Runnable::run, (reservation, definition) -> fail("Reconciliation called"), PublicationFaultInjector.NONE);
-                    var owner = new MapRevisionCommitter.MetadataCommit(() -> {}, () -> fail("Legacy persistence called"),
-                        receipt -> assertEquals(candidate, receipt.definition()));
+                    var owner = new MapRevisionCommitter.MetadataCommit(() -> {
+                        if (cancelBeforeCommit) {
+                            var installed = assertDoesNotThrow(() -> repo.installedArtifacts(target.intent()));
+                            assertEquals(target.intent().compatibility(RUNTIME_PREP), installed.get(RUNTIME_PREP).compatibility());
+                            throw new CancellationException("Publication cancelled before expected-head commit");
+                        }
+                    }, () -> fail("Legacy persistence called"), receipt -> {
+                        assertFalse(cancelBeforeCommit);
+                        assertEquals(candidate, receipt.definition());
+                    });
                     var products = new MapCompilationResult(topology, navigation);
                     var outcome = committer.commitImmutableAsync(null, target, products, owner, PublicationProgress.NONE,
                         new PreparationTrace(target.intent().id())).get(30, TimeUnit.SECONDS);
+                    if (cancelBeforeCommit) {
+                        var failure = assertInstanceOf(PublicationOutcome.NotCommitted.class, outcome).failure();
+                        assertInstanceOf(CancellationException.class, net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure));
+                        assertEquals(State.CANCELLED, repo.outcome(target.intent()).orElseThrow().state());
+                        assertEquals(old, repo.head(original.mapId()).orElseThrow().manifest());
+                        return;
+                    }
                     assertInstanceOf(PublicationOutcome.Committed.class, outcome);
                 }
 
@@ -279,6 +331,10 @@ final class MapDefinitionProductBindingsTest {
                     assertNotEquals(old.artifacts().get(kind).bindingDigest(), mixed.artifacts().get(kind).bindingDigest());
                 }
                 assertNotEquals(old.artifacts().get(NAVIGATION).blob(), mixed.artifacts().get(NAVIGATION).blob());
+                if (staleRuntimeContract) {
+                    assertNotEquals(old.artifacts().get(RUNTIME_PREP).blob(), mixed.artifacts().get(RUNTIME_PREP).blob());
+                    assertEquals(target.intent().compatibility(RUNTIME_PREP), mixed.artifacts().get(RUNTIME_PREP).compatibility());
+                }
             }
             exported = MapPackageExporter.export(map.id(), original.mapId(), repo, paths::pin, panoramas, config, "test-game", () -> false);
         }
@@ -296,11 +352,13 @@ final class MapDefinitionProductBindingsTest {
         packages.commit(unpacked, release, release.compatibility());
         try (var resolved = new ResolvedMatchSource(packages.acquire(release.selection(), release.compatibility()));
                 var navigation = resolved.acoustics().navigationArtifacts().loadPublishedSource(map.worldTemplateId(),
-                    resolved.encodedRevision(NAVIGATION), resolved.navigation(), cancellation::check, null)) {
+                    resolved.encodedRevision(NAVIGATION), resolved.navigation(), cancellation::check, null);
+                var topology = resolved.acoustics().load(map.worldTemplateId(), resolved.encodedRevision(ACOUSTIC), cancellation)) {
             assertEquals(candidate, resolved.definition());
             assertEquals(5, resolved.encodedRevision(NAVIGATION));
             assertTrue(resolved.hasMatchTemplate());
             assertNotNull(navigation.pagedFile());
+            assertNotNull(resolved.runtimePreparation(topology, cancellation));
         }
     }
 

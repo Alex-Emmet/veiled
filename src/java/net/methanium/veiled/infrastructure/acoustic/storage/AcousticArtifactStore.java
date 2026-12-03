@@ -14,13 +14,16 @@ import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifact
 import net.methanium.veiled.infrastructure.world.storage.ArtifactPaths;
 import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
+import net.methanium.veiled.map.publication.PublicationProducts.ProductRef;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.map.publication.PublicationRepository.Blob;
 import net.methanium.veiled.map.publication.PublicationRepository.Compatibility;
 import net.methanium.veiled.map.publication.PublicationRepository.Digest;
+import net.methanium.veiled.map.publication.PublicationRepository.Receipt;
 import net.methanium.veiled.map.publication.PublicationRepository.ValidatedArtifact;
 
 import java.io.BufferedInputStream;
@@ -40,6 +43,7 @@ import java.util.UUID;
 
 public final class AcousticArtifactStore {
     private static final long MAX_ENCODED_BYTES = 512L * 1024 * 1024;
+    private static final String MEDIA_KIND = "application/vnd.veiled.acoustic";
     private final Path root;
     private final boolean readOnly;
     private final NavigationArtifactStore navigation;
@@ -83,6 +87,39 @@ public final class AcousticArtifactStore {
         if (format(path) == AcousticTopologyCodec.FORMAT_VERSION) return read(path, cancellation, null);
 
         return openTopology(openValidatedPages(path, templateId, revision, scratchDirectory(), cancellation), null, cancellation::check);
+    }
+
+    public static AcousticTopology loadPublication(PublicationRepository.PublicationLease publication, ProductRef product,
+            IoCancellation cancellation) throws IOException, SQLException {
+        var receipt = product.receipt();
+        if (product.kind() != ArtifactKind.ACOUSTIC
+                || !receipt.equals(publication.checked().manifest().artifacts().get(ArtifactKind.ACOUSTIC))
+                || !supportsPagedPublication(receipt)) {
+            throw new IOException("Acoustic topology does not match the retained publication");
+        }
+        cancellation.check();
+        Path staging = Files.createTempFile(scratchDirectory(), "veiled-publication-acoustics-", ".pages");
+        try {
+            var hash = PackageHashes.sha256Digest();
+            try (var input = new DigestInputStream(publication.open(ArtifactKind.ACOUSTIC), hash);
+                    var output = Files.newOutputStream(staging)) {
+                FileTreeOps.copyBytes(input, output, new byte[64 * 1024], cancellation);
+            }
+            if (Files.size(staging) != receipt.blob().byteLength()
+                    || !HexFormat.of().formatHex(hash.digest()).equals(receipt.blob().digest().hex())) {
+                throw new IOException("Acoustic topology bytes do not match the retained publication");
+            }
+            var source = openValidatedPages(staging, product.encodedTemplateId(), product.encodedRevision(), scratchDirectory(), cancellation);
+            return openTopology(source, staging, cancellation::check);
+        } catch (IOException | SQLException | RuntimeException | Error failure) {
+            try { Files.deleteIfExists(staging); }
+            catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+    }
+
+    public static boolean supportsPagedPublication(Receipt receipt) {
+        return receipt.compatibility().formatVersion() == PagedAcousticFile.FORMAT_VERSION && MEDIA_KIND.equals(receipt.blob().mediaKind());
     }
 
     public static int format(Path path) throws IOException {
@@ -300,7 +337,7 @@ public final class AcousticArtifactStore {
         return persisted -> {
             var validated = validate(persisted, binding, cancellation);
             validated.requireBinding(binding);
-            var blob = new Blob(new Digest(validated.sha256()), validated.encodedBytes(), "application/vnd.veiled.acoustic");
+            var blob = new Blob(new Digest(validated.sha256()), validated.encodedBytes(), MEDIA_KIND);
             var result = PublicationReceiptBinding.digest(Boolean.toString(validated.requiresNavigation()),
                 Boolean.toString(validated.requiresMatchTemplate()));
             return new ValidatedArtifact(blob, publicationCompatibility(validated.format(), binding), result);

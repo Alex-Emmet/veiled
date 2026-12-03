@@ -144,6 +144,22 @@ List integrateVeiledGgx(double alpha, double nv) {
     return [fresnelZero / samples, fresnelOne / samples]
 }
 
+List averageVeiledGgxBasis(List row) {
+    int intervals = row.size() - 1
+    double zero = 0.0, one = 0.0
+    // The shader interpolates in t = cbrt(mu), so 2 * mu * dmu is 6 * t^5 * dt.
+    for (int i = 0; i < intervals; i++) {
+        double low = i / (double) intervals, high = (i + 1) / (double) intervals
+        double mass = Math.pow(high, 6) - Math.pow(low, 6)
+        double moment = (6.0 / 7.0) * (Math.pow(high, 7) - Math.pow(low, 7))
+        double right = (moment - low * mass) / (high - low)
+        double left = mass - right
+        zero += left * row[i][0] + right * row[i + 1][0]
+        one += left * row[i][1] + right * row[i + 1][1]
+    }
+    return [zero, one]
+}
+
 ext.writeVeiledSurfaceLookup = { File shaders, Map surfaces, Map materials ->
     def constants = []
     def sprites = []
@@ -190,6 +206,10 @@ ext.writeVeiledSurfaceLookup = { File shaders, Map surfaces, Map materials ->
         "const vec2 veiledGgxBasis${index}[${intervals + 1}] = vec2[${intervals + 1}](${samples});"
     }
     def basisCases = (0..<basis.size()).collect { index -> "        case ${index}: return veiledGgxBasis${index}[sampleIndex];" }
+    def averageBasis = lookupByAlpha.values().withIndex().collect { entries, index ->
+        "        case ${index}: return vec2(${averageVeiledGgxBasis(entries).collect(scalar).join(', ')});"
+    }
+    def mappedAverages = []
     if (hasMaterialMaps) {
         File binary = new File(shaders.parentFile, 'surface-data/roughness-basis.bin')
         binary.parentFile.mkdirs()
@@ -198,10 +218,12 @@ ext.writeVeiledSurfaceLookup = { File shaders, Map surfaces, Map materials ->
             out.writeInt(mappedIntervals + 1)
             (0..mappedIntervals).each { row ->
                 double alpha = Math.pow(2.0, -12.0 + 12.0 * row / mappedIntervals)
-                (0..intervals).each { sample ->
+                def entries = (0..intervals).collect { sample ->
                     integrateVeiledGgx(alpha, Math.max(1.0 / 65536.0, Math.pow(sample / (double) intervals, 3.0)))
-                        .each { out.writeFloat(it as float) }
+                        .collect { it as float }
                 }
+                entries.each { sample -> sample.each { out.writeFloat(it) } }
+                mappedAverages.add("vec2(${averageVeiledGgxBasis(entries).collect(scalar).join(', ')})")
             }
         }
     }
@@ -245,6 +267,23 @@ ${basis.join('\n')}
 vec2 veiledGgxBasis(int lookup, int sampleIndex) {
     switch (lookup) {
 ${basisCases.join('\n')}
+        default: return vec2(0.0);
+    }
+}
+
+float veiledMappedGgxRow(float alpha) {
+    return clamp((log2(alpha) + 12.0) * (float(veiledMappedGgxIntervals) / 12.0), 0.0, float(veiledMappedGgxIntervals));
+}
+
+vec2 veiledAverageGgxBasis(int lookup, float alpha) {
+${hasMaterialMaps ? """    if (lookup == veiledMappedMaterialLookup) {
+        const vec2 rows[${mappedIntervals + 1}] = vec2[${mappedIntervals + 1}](${mappedAverages.join(', ')});
+        float row = veiledMappedGgxRow(alpha);
+        int index = int(row);
+        return mix(rows[index], rows[min(index + 1, veiledMappedGgxIntervals)], fract(row));
+    }
+""" : ''}    switch (lookup) {
+${averageBasis.join('\n')}
         default: return vec2(0.0);
     }
 }

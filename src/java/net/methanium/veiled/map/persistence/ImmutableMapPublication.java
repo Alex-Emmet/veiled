@@ -14,6 +14,7 @@ import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
 import net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPublication;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace.Stage;
@@ -45,6 +46,10 @@ public final class ImmutableMapPublication {
 
     public boolean requiresCompilation() { return reuse == null || reuse.rebuildsNavigation(); }
 
+    boolean rebuildsRuntimePreparation() {
+        return reuse != null && reuse.products().get(ArtifactKind.RUNTIME_PREP) instanceof PublicationPlanner.ProductDecision.Rebuild;
+    }
+
     public MapDefinition compilationDefinition() {
         return reuse != null && reuse.rebuildsNavigation() ? definition.withArtifactRevision(definition.revision()) : definition;
     }
@@ -52,6 +57,17 @@ public final class ImmutableMapPublication {
     void installReused() throws IOException, SQLException {
         if (reuse == null) throw new IllegalStateException("Publication has no reuse plan");
         repository.reuse(intent, reuse.reused(), reuse.previousPublication());
+    }
+
+    void installRuntimePreparation() throws Exception {
+        if (!(reuse.products().get(ArtifactKind.ACOUSTIC) instanceof PublicationPlanner.ProductDecision.Reuse retained)
+                || retained.product() == null) {
+            throw new IOException("Runtime preparation requires verified retained acoustics");
+        }
+        try (var lease = repository.leasePublication(retained.previousPublication());
+                var topology = AcousticArtifactStore.loadPublication(lease, retained.product(), new IoCancellation())) {
+            RuntimePreparationPublication.install(repository, intent, definition, topology);
+        }
     }
 
     private void installBoundDefinition() throws IOException, SQLException {

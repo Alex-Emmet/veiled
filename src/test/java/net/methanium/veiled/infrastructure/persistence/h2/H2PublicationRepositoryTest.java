@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -134,6 +135,14 @@ final class H2PublicationRepositoryTest {
             assertFalse(db.repository().retire(source));
             assertEquals(source, repo.head(MAP).orElseThrow().manifest().intent().source());
 
+            var artifact = repo.head(MAP).orElseThrow().manifest().artifacts().get(ArtifactKind.ACOUSTIC).blob();
+            for (int root = 20; root < 25; root++) repo.storeRetained(H2PublicationRepository.RootKind.EXPORT, id(root), artifact, encoded);
+            var photograph = repo.photographs().publish(id(30), id(31), ACTOR, 1, 1, new byte[]{1, 2, 3});
+            var unrooted = blob("unused object");
+            repo.storeRetained(H2PublicationRepository.RootKind.EXPORT, id(32), unrooted,
+                Files.writeString(directory.resolve("unused.bin"), "unused object"));
+            repo.release(H2PublicationRepository.RootKind.EXPORT, id(32), unrooted.digest());
+
             try (var pinned = db.repository().pin(source); var lease = repo.leasePublication(historical.id());
                     var stream = lease.open(ArtifactKind.ACOUSTIC)) {
                 var observed = new java.util.ArrayList<SourceRetentionService.Observation>();
@@ -147,8 +156,20 @@ final class H2PublicationRepositoryTest {
                     && row.blockedReasons().contains("active_publication_lease")));
                 assertTrue(observed.stream().anyMatch(row -> row.blockedReasons().contains("active_source_reader")
                     && row.blockedReasons().contains("source_root:PUBLICATION/" + historical.id())));
-                assertTrue(observed.stream().anyMatch(row -> row.blockedReasons().contains("active_blob_pin")
-                    && row.estimatedReclaimableBytes() == null));
+                var retained = observed.stream().filter(row -> row.identity().equals(artifact.digest().hex())).findFirst().orElseThrow();
+                assertTrue(retained.blockedReasons().containsAll(Set.of("active_blob_pin", "durable_blob_reference",
+                    "publication_artifact_owner:" + historical.id() + "/ACOUSTIC",
+                    "publication_artifact_owner:" + historical.id() + "/NAVIGATION",
+                    "blob_root:EXPORT/" + id(20), "additional_blob_roots", "retention_policy_unselected")));
+                assertFalse(retained.blockedReasons().contains("blob_root:EXPORT/" + id(24)));
+                assertNull(retained.estimatedReclaimableBytes());
+                assertTrue(observed.stream().anyMatch(row -> row.identity().equals(photograph.digest().hex())
+                    && row.blockedReasons().contains("photograph_owner:" + id(30) + "/" + id(31))));
+                var candidate = observed.stream().filter(row -> row.identity().equals(unrooted.digest().hex())).findFirst().orElseThrow();
+                assertTrue(candidate.historicalCandidate());
+                assertEquals("unreferenced_live_blob", candidate.candidateReason());
+                assertEquals(unrooted.byteLength(), candidate.estimatedReclaimableBytes());
+                assertTrue(candidate.blockedReasons().contains("retention_policy_unselected"));
                 assertEquals('h', stream.read());
             }
         }

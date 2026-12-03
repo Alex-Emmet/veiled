@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +33,8 @@ class SecondarySurfaceCompilerTest {
         var compiled = SecondarySurfaceCompiler.compile(door(WINDOWED, true));
         assertNotNull(compiled);
         assertArrayEquals(new float[] {0.5f, 0.5f, 0.5f}, compiled.outer().albedo(), 1e-6f);
+        assertArrayEquals(new float[] {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f}, compiled.outer().uv());
+        assertTrue(compiled.outer().cutout());
     }
 
     @Test

@@ -200,6 +200,9 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
     withOverrides('lighting-work-debug/gl460', legacyOptics,
         [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true, VEILED_ACTOR_SHADOWS: true], full,
         [VEILED_RENDER_DEBUG: 32])
+    withOverrides('water-text-fixture/gl460', [:],
+        [VEILED_LPV: true, VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true,
+         VEILED_WATER_REFRACTION: true, VEILED_LAYERED_ATMOSPHERE: true], full, [VEILED_RENDER_DEBUG: 31])
     withOverrides('bloom/gl460', legacyOptics, [:], full, [VEILED_RENDER_DEBUG: 20])
     withOverrides('bloom/gl460/no-glare', legacyOptics, [:], full, [LIGHT_GLARE: null])
     withOverrides('bloom/gl330/18-targets', [:],

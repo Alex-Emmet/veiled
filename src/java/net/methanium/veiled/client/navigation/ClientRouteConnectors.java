@@ -72,6 +72,13 @@ final class ClientRouteConnectors {
         }
     }
 
+    static void updateGuided(ClientGuidedProgress guided, ClientRoutePlayback playback, Vec3 position,
+            ClientGuidedMovement movement) {
+        var passage = guided.displayConnector(movement);
+        NavigationPathRenderer.connector(passage.isEmpty() ? null
+            : new NavigationPathRenderer.Connector(position, passage, playback.progress.fraction()));
+    }
+
     private static NavigationSeedValidator connectorValidator(Minecraft client, Vec3 position, NavigationSeedGeometry seed,
             CompiledMovementPlan movement, Set<BlockPos> blocked) {
         return new NavigationSeedValidator(position, climbing(client), seed, movement, blocked);

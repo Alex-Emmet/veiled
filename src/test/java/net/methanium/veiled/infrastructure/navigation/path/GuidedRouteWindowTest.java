@@ -16,6 +16,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import net.methanium.veiled.infrastructure.navigation.geometry.LinearMotion;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
@@ -29,6 +31,7 @@ import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -36,6 +39,8 @@ import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Direction;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Envelope;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Traversal;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -91,6 +96,20 @@ class GuidedRouteWindowTest {
             assertEquals(AuthoredJourneyCursor.State.WAITING_FOR_WORK, trace(frontier, 2));
             assertEquals(0, frontier.nextGateOrdinal());
             trace(frontier, 512);
+            assertEquals(1, frontier.nextGateOrdinal());
+            assertTrue(second.continues(first));
+            var geometry = second.geometry();
+            var shifted = new ArrayList<>(geometry.route().waypoints());
+            shifted.set(1, shifted.get(1).add(0, 0, 0.125));
+            assertThrows(IllegalArgumentException.class, () -> new GuidedRouteWindow(
+                new RouteWindow(new NavigationRoute(shifted, geometry.route().segments()),
+                    geometry.startSegment(), geometry.startDistance(), geometry.last()), second.artifact(),
+                second.itineraryRevision(), second.spans(), second.nodeGates(), second.terminal(), second.terminalTarget()));
+            var wrongDistance = new GuidedRouteWindow(new RouteWindow(geometry.route(), geometry.startSegment(),
+                geometry.startDistance() + 1, geometry.last()), second.artifact(),
+                second.itineraryRevision(), second.spans(), second.nodeGates(), second.terminal(), second.terminalTarget());
+            assertFalse(wrongDistance.continues(first));
+            assertFalse(frontier.install(wrongDistance));
             assertEquals(1, frontier.nextGateOrdinal());
             assertTrue(frontier.install(second));
             frontier.observe(9, 2, pose(0));
@@ -153,6 +172,41 @@ class GuidedRouteWindowTest {
             assertEquals(AuthoredJourneyCursor.State.TRACKING, trace(frontier, 32));
             assertEquals(2, frontier.sourceSegment());
             assertEquals(0, frontier.fraction());
+            assertEquals(0, frontier.nextGateOrdinal());
+        }
+    }
+
+    @Test
+    void connectsInsideTheCurrentWalkingSpanWithoutAdvancingItsGate() throws IOException {
+        var geometry = new NavigationSeedGeometry(new NavigationObstacles(List.of(new AABB(-16, 0, -16, 16, 1, 16))),
+            Set.of(), Set.of(), Set.of(), Set.of(ChunkPos.pack(-1, -1), ChunkPos.pack(0, -1),
+                ChunkPos.pack(-1, 0), ChunkPos.pack(0, 0)));
+        try (var passages = new JourneyPassages()) {
+            var frontier = singleRoadCursor(passages, 3);
+            var anchor = position(5).lerp(position(6), .5);
+            var feet = anchor.add(0, 0, .125);
+            frontier.observe(9, 1, new AuthoredJourneyCursor.Pose(feet, true));
+            assertEquals(AuthoredJourneyCursor.State.TRACKING, trace(frontier, 32));
+            assertEquals(5, frontier.sourceSegment());
+
+            var passage = frontier.displayConnector(geometry, null, Set.of(), (from, to, traversal, portals, supported, floor) ->
+                AuthoredJourneyCursor.Verification.PERMITTED);
+            assertFalse(passage.isEmpty());
+            assertEquals(anchor, passage.getLast());
+            for (var verification : List.of(AuthoredJourneyCursor.Verification.PENDING, AuthoredJourneyCursor.Verification.BLOCKED)) {
+                assertTrue(frontier.displayConnector(geometry, null, Set.of(),
+                    (from, to, traversal, portals, supported, floor) -> verification).isEmpty());
+            }
+            assertEquals(feet, frontier.tracedFeet());
+            assertEquals(5, frontier.sourceSegment());
+            assertEquals(0, frontier.nextGateOrdinal());
+
+            var gateSpan = position(PIECES - 2).lerp(position(PIECES - 1), .5).add(0, 0, .125);
+            frontier.observe(9, 2, new AuthoredJourneyCursor.Pose(gateSpan, true));
+            assertEquals(AuthoredJourneyCursor.State.TRACKING, trace(frontier, 512));
+            assertEquals(PIECES - 2, frontier.sourceSegment());
+            assertTrue(frontier.displayConnector(geometry, null, Set.of(), (from, to, traversal, portals, supported, floor) ->
+                AuthoredJourneyCursor.Verification.PERMITTED).isEmpty());
             assertEquals(0, frontier.nextGateOrdinal());
         }
     }
@@ -268,7 +322,8 @@ class GuidedRouteWindowTest {
                 boolean last = i == count - 1;
                 double cost = position.distanceTo(to);
                 pieces.add(new CompiledPathPiece(position, TraversalType.WALK, cost, List.of(to), List.of()));
-                var ends = forward && last ? List.of(position.lerp(to, .25), position.lerp(to, .5), to) : List.of(to);
+                var ends = forward && (last || i == 5)
+                    ? List.of(position.lerp(to, .25), position.lerp(to, last ? .5 : .75), to) : List.of(to);
                 var motion = new LinearMotion(PagedNavigationFile.movement(FORMAT), ends);
                 var arc = new NavigationPage.Arc(ref(toIndex), TraversalType.WALK, cost, List.of(to), List.of(), motion);
                 var transition = new RoadIndex.CorridorTransition(CORRIDOR, direction, RoadIndex.CORRIDOR_TRACE_SEMANTICS,

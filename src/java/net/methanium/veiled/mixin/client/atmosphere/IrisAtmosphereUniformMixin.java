@@ -3,6 +3,7 @@ package net.methanium.veiled.mixin.client.atmosphere;
 import com.mojang.logging.LogUtils;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.gl.state.FogMode;
+import net.irisshaders.iris.gl.state.ValueUpdateNotifier;
 import net.irisshaders.iris.gl.uniform.DynamicUniformHolder;
 import net.irisshaders.iris.gl.uniform.UniformHolder;
 import net.irisshaders.iris.gl.uniform.UniformUpdateFrequency;
@@ -51,11 +52,23 @@ abstract class IrisAtmosphereUniformMixin {
 
     @Inject(method = "addDynamicUniforms", at = @At("TAIL"))
     private static void veiled$registerForwardStage(DynamicUniformHolder uniforms, FogMode fog, CallbackInfo callback) {
+        ValueUpdateNotifier draw = listener -> {};
         uniforms.uniform1i("veiledForwardPass", () ->
             Iris.getPipelineManager().getPipelineNullable() instanceof IrisRenderingPipeline pipeline
-                && !pipeline.isBeforeTranslucent ? 1 : 0, listener -> {});
+                && !pipeline.isBeforeTranslucent ? 1 : 0, draw);
         uniforms.uniform1i("veiledReflectionBlockAtlas", ReflectionControlAtlas::boundBlockAtlas,
             ReflectionControlAtlas::onAlbedoChanged);
+        // Feature preparation publishes water coverage after Iris samples its per-frame uniforms.
+        uniforms.uniform1i("veiledWaterLayerClear", () -> ClientRenderView.waterLayerClear() ? 1 : 0, draw);
+        uniforms.uniform1i("veiledWaterTextCount", ClientRenderView::waterTextCount, draw);
+        uniforms.uniform4i("veiledWaterTextDescriptor", ClientRenderView::waterTextDescriptor, draw);
+        uniforms.uniform2f("veiledWaterTextRevision", ClientRenderView::waterTextRevision, draw);
+        uniforms.uniformMatrix("veiledWaterTextProjection", ClientRenderView::waterTextProjection, draw);
+        uniforms.uniformMatrix("veiledWaterTextModelView", ClientRenderView::waterTextModelView, draw);
+        for (int index = 0; index < RendererContract.WATER_TEXT_RECTS; index++) {
+            int slot = index;
+            uniforms.uniform4f("veiledWaterTextBounds[" + slot + "]", () -> ClientRenderView.waterTextBounds(slot), draw);
+        }
     }
 
     @Inject(method = "generalCommonUniforms(Lnet/irisshaders/iris/gl/uniform/UniformHolder;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;)V",
@@ -77,17 +90,6 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTraceSceneReady", IrisOpticalScene::traceable);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledSceneIncludesActors", IrisOpticalScene::includesActors);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorJournalUnavailable", IrisOpticalScene::actorJournalUnavailable);
-        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledWaterLayerClear", ClientRenderView::waterLayerClear);
-        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextCount", ClientRenderView::waterTextCount);
-        uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextDescriptor", ClientRenderView::waterTextDescriptor);
-        uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextRevision", ClientRenderView::waterTextRevision);
-        uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextProjection", ClientRenderView::waterTextProjection);
-        uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextModelView", ClientRenderView::waterTextModelView);
-        for (int index = 0; index < RendererContract.WATER_TEXT_RECTS; index++) {
-            int slot = index;
-            uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextBounds[" + slot + "]",
-                () -> ClientRenderView.waterTextBounds(slot));
-        }
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledReflectionSceneSerial", IrisOpticalScene::reflectionSceneSerial);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMin", IrisOpticalScene::dirtySeedMin);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMax", IrisOpticalScene::dirtySeedMax);

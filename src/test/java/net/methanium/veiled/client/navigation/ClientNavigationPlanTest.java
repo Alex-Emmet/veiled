@@ -1,6 +1,8 @@
 package net.methanium.veiled.client.navigation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.BackendChoice;
@@ -10,6 +12,7 @@ import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class ClientNavigationPlanTest {
@@ -33,6 +36,16 @@ class ClientNavigationPlanTest {
             assertEquals(new BackendChoice.Road(DestinationKey.authored(KEYED_REGION)),
                 ClientNavigationPlan.chooseBackend(strict, preference, true, proof, KEYED_REGION));
         }
+    }
+
+    @Test
+    void aShortMoveRequiresFreshStrictAttachment() {
+        var origin = new Vec3(1.5, 64, 2.5);
+        var sidestep = origin.add(0, 0, .125);
+        assertFalse(ClientNavigationPlan.initialOriginMoved(NavigationRoutingPolicy.AUTHORED_REQUIRED, origin, origin));
+        assertTrue(ClientNavigationPlan.initialOriginMoved(NavigationRoutingPolicy.AUTHORED_REQUIRED, origin, sidestep));
+        assertFalse(ClientNavigationPlan.initialOriginMoved(NavigationRoutingPolicy.LEGACY_PREFERRED, origin, sidestep));
+        assertTrue(ClientNavigationPlan.initialOriginMoved(NavigationRoutingPolicy.LEGACY_PREFERRED, origin, origin.add(0, 0, 5)));
     }
 
     @Test

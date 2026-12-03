@@ -2,7 +2,6 @@ package net.methanium.veiled.client.atmosphere;
 
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.awaitRenderedFrames;
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.configureShader;
-import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.inShaderWorld;
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.requireVeiledShader;
 
 import com.mojang.math.Transformation;
@@ -32,31 +31,36 @@ public final class ShaderWaterTextClientGameTest implements FabricClientGameTest
         test.runOnClient(client -> {
             client.options.improvedTransparency().set(false);
             client.options.entityShadows().set(false);
+            client.gameRenderer.setRenderBlockOutline(false);
         });
         var options = new Properties();
         for (String option : Set.of("VEILED_LPV", "VEILED_DIRECT_BLOCK_LIGHTS", "VEILED_REFLECTIONS",
                 "VEILED_WATER_REFRACTION", "VEILED_LAYERED_ATMOSPHERE")) options.setProperty(option, "true");
         options.setProperty("VEILED_RENDER_DEBUG", "31");
         configureShader(test, options);
-        inShaderWorld(test, player -> {
-            var level = player.level();
-            for (BlockPos pos : BlockPos.betweenClosed(0, 100, 0, 14, 109, 12)) {
-                int x = pos.getX(), y = pos.getY(), z = pos.getZ();
-                boolean room = x == 0 || x == 14 || z == 0 || z == 12 || y == 100 || y == 109
-                    || x <= 2 && y == 103;
-                boolean pool = x >= 3 && x <= 13 && z >= 1 && z <= 11 && y >= 101 && y <= 102;
-                boolean rim = pool && (x == 3 || x == 13 || z == 1 || z == 11);
-                var block = room || rim ? Blocks.STONE : pool ? Blocks.WATER : Blocks.AIR;
-                level.setBlockAndUpdate(pos, block.defaultBlockState());
-            }
-            player.setGameMode(GameType.ADVENTURE);
-            player.teleportTo(level, 2.5, 104, 6.5, Set.of(), -90, 30, false);
-        }, world -> {
+        try (var singleplayer = test.worldBuilder().create()) {
+            test.waitFor(client -> client.player != null && client.gui.screen() == null, 600);
+            var world = singleplayer.getServer();
+            world.runOnServer(server -> {
+                var player = server.getPlayerList().getPlayers().getFirst();
+                var level = player.level();
+                for (BlockPos pos : BlockPos.betweenClosed(0, 100, 0, 14, 109, 12)) {
+                    int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+                    boolean room = x == 0 || x == 14 || z == 0 || z == 12 || y == 100 || y == 109
+                        || x <= 2 && y == 103;
+                    boolean pool = x >= 3 && x <= 13 && z >= 1 && z <= 11 && y >= 101 && y <= 102;
+                    boolean rim = pool && (x == 3 || x == 13 || z == 1 || z == 11);
+                    var block = room || rim ? Blocks.STONE : pool ? Blocks.WATER : Blocks.AIR;
+                    level.setBlockAndUpdate(pos, block.defaultBlockState());
+                }
+                player.setGameMode(GameType.ADVENTURE);
+                player.teleportTo(level, 2.5, 104, 6.5, Set.of(), -90, 30, false);
+            });
             test.waitFor(client -> client.level.getBlockState(new BlockPos(7, 102, 6)).is(Blocks.WATER)
                 && client.levelRenderer.hasRenderedAllSections(), 600);
             requireVeiledShader(test);
             awaitRenderedFrames(test, SETTLE_FRAMES);
-            var clear = waterPixels(test.takeScreenshot("shader-water-clear"));
+            var clear = captureWaterPixels(test, "shader-water-clear");
             var tagId = world.computeOnServer(server -> {
                 var level = server.getPlayerList().getPlayers().getFirst().level();
                 var tag = Objects.requireNonNull(EntityTypes.TEXT_DISPLAY.create(level, EntitySpawnReason.COMMAND));
@@ -72,24 +76,30 @@ public final class ShaderWaterTextClientGameTest implements FabricClientGameTest
             });
             test.waitFor(client -> client.level.getEntity(tagId) != null, 200);
             awaitRenderedFrames(test, SETTLE_FRAMES);
-            var disjoint = waterPixels(test.takeScreenshot("shader-water-text-disjoint"));
+            var disjoint = captureWaterPixels(test, "shader-water-text-disjoint");
             world.runOnServer(server -> {
                 var level = server.getPlayerList().getPlayers().getFirst().level();
                 Objects.requireNonNull(level.getEntity(tagId)).setPos(5.5, 103.4, 6.5);
             });
             test.waitFor(client -> Math.abs(Objects.requireNonNull(client.level.getEntity(tagId)).getZ() - 6.5) < 0.1, 200);
             awaitRenderedFrames(test, SETTLE_FRAMES);
-            var overlap = waterPixels(test.takeScreenshot("shader-water-text-overlap"));
+            var overlap = captureWaterPixels(test, "shader-water-text-overlap");
 
-            if (clear.hit() < 400 || disjoint.hit() < clear.hit() * 0.8
+            if (clear.hit() < 400 || disjoint.hit() < clear.hit() * 0.8 || overlap.hit() < 400
                     || overlap.hit() >= disjoint.hit() || overlap.unknown() <= disjoint.unknown()) {
                 throw new AssertionError("Unexpected water coverage samples: clear=" + clear + ", disjoint=" + disjoint
                     + ", overlap=" + overlap);
             }
-        });
+        }
     }
 
     private record WaterPixels(int hit, int unknown) {}
+
+    private static WaterPixels captureWaterPixels(ClientGameTestContext test, String name) {
+        test.runOnClient(client -> client.particleEngine.clearParticles());
+        awaitRenderedFrames(test, 1);
+        return waterPixels(test.takeScreenshot(name));
+    }
 
     private static WaterPixels waterPixels(Path screenshot) {
         try {

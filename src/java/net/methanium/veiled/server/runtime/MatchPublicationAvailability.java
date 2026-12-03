@@ -3,6 +3,7 @@ package net.methanium.veiled.server.runtime;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
@@ -15,9 +16,10 @@ final class MatchPublicationAvailability {
     private static final long REFRESH_TICKS = 600;
 
     interface Catalogue {
+        // Reuse the immutable snapshot until its entries change.
         Collection<CatalogueEntry> entries();
         Verification verify(PublicationIdentity identity) throws Exception;
-        boolean markVerifying(PublicationIdentity identity);
+        boolean setVerificationInProgress(PublicationIdentity identity, boolean inProgress);
         boolean settle(PublicationIdentity identity, Verification result);
     }
 
@@ -26,6 +28,8 @@ final class MatchPublicationAvailability {
     private final Map<PublicationIdentity, Long> nextProbe = new LinkedHashMap<>();
     private final Catalogue catalogue;
     private final Function<Callable<Verification>, Submission<Verification>> submit;
+    private Collection<CatalogueEntry> scheduledEntries;
+    private long nextDueTick = Long.MIN_VALUE;
     private Probe pending;
     private CompletableFuture<Void> closed;
 
@@ -40,18 +44,35 @@ final class MatchPublicationAvailability {
         boolean changed = settle(tick);
         if (pending != null) return changed;
 
-        var current = catalogue.entries().stream().map(CatalogueEntry::identity).toList();
-        var live = java.util.Set.copyOf(current);
-        nextProbe.keySet().retainAll(live);
-        for (var identity : current) nextProbe.putIfAbsent(identity, Long.MIN_VALUE);
-        var due = nextProbe.entrySet().stream().filter(entry -> entry.getValue() <= tick).map(Map.Entry::getKey).toList();
-        var next = due.stream().filter(identity -> identity.name().equals(selectedMap)).findFirst()
-            .orElse(due.isEmpty() ? null : due.getFirst());
+        var entries = catalogue.entries();
+        if (entries != scheduledEntries) {
+            scheduledEntries = entries;
+            var current = entries.stream().map(CatalogueEntry::identity).toList();
+            nextProbe.keySet().retainAll(Set.copyOf(current));
+            for (var identity : current) nextProbe.putIfAbsent(identity, Long.MIN_VALUE);
+            nextDueTick = Long.MIN_VALUE;
+        }
+        if (tick < nextDueTick) return changed;
+
+        PublicationIdentity next = null;
+        nextDueTick = Long.MAX_VALUE;
+        for (var entry : nextProbe.entrySet()) {
+            nextDueTick = Math.min(nextDueTick, entry.getValue());
+            if (entry.getValue() > tick) continue;
+
+            var identity = entry.getKey();
+            if (identity.name().equals(selectedMap)) {
+                next = identity;
+                break;
+            }
+            if (next == null) next = identity;
+        }
         if (next != null) {
-            var work = submit.apply(() -> catalogue.verify(next));
+            var identity = next;
+            var work = submit.apply(() -> catalogue.verify(identity));
             if (work.admitted()) {
-                pending = new Probe(next, work);
-                changed |= catalogue.markVerifying(next);
+                pending = new Probe(identity, work);
+                changed |= catalogue.setVerificationInProgress(identity, true);
             }
         }
         return changed;
@@ -65,7 +86,7 @@ final class MatchPublicationAvailability {
         nextProbe.remove(identity);
         nextProbe.put(identity, tick + REFRESH_TICKS);
         var result = probe.work().completion();
-        if (result.isCompletedExceptionally()) return false;
+        if (result.isCompletedExceptionally()) return catalogue.setVerificationInProgress(identity, false);
         return catalogue.settle(identity, result.join());
     }
 

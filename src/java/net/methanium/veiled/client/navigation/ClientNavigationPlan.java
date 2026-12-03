@@ -15,6 +15,7 @@ import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeo
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
+import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
@@ -219,12 +220,17 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
     record InitialAdmission(Binding binding) implements Admission {}
     record RebaseAdmission(Binding binding, ClientNavigationPlan source) implements Admission {}
 
+    static boolean initialOriginMoved(NavigationRoutingPolicy policy, Vec3 origin, Vec3 current) {
+        return policy.permitsPhysicalFallback() ? origin.distanceToSqr(current) > 16 : !origin.equals(current);
+    }
+
     sealed interface Terminal permits Negative, Failed, Unavailable {
         Binding binding();
         Vec3 position();
 
         default boolean positionChanged(Vec3 current) {
-            return position().distanceToSqr(current) > 2.25;
+            return binding().routingPolicy().permitsPhysicalFallback()
+                ? position().distanceToSqr(current) > 2.25 : !position().equals(current);
         }
 
         default boolean appliesTo(Minecraft client, boolean continuation) {
@@ -232,12 +238,7 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
         }
     }
     enum NegativeKind { NO_START, UNREACHABLE }
-    record Negative(Binding binding, Vec3 position, long observation, NegativeKind kind) implements Terminal {
-        @Override public boolean positionChanged(Vec3 current) {
-            return binding.routingPolicy().permitsPhysicalFallback()
-                ? Terminal.super.positionChanged(current) : !position.equals(current);
-        }
-    }
+    record Negative(Binding binding, Vec3 position, long observation, NegativeKind kind) implements Terminal {}
     record Failed(Binding binding, Vec3 position, Throwable failure) implements Terminal {}
     record Unavailable(Binding binding, Vec3 position, UnavailableReason reason) implements Terminal {}
 
@@ -278,9 +279,10 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
     record Rebase(NavigationSeedGeometry seed, boolean climbing) {}
 
     record Submission(ClientNavigationPlan plan, SpatialWorkOwner owner, NavigationAccessSnapshot access,
-            RouteWindow previous, PendingNavigationRequest pending) {
+            JourneyWindow previous, PendingNavigationRequest pending) {
         boolean initialPoseAvailable(Minecraft client) {
-            return pending.landing == null && client.player != null && plan.position().distanceToSqr(client.player.position()) <= 16;
+            return pending.landing == null && client.player != null
+                && !initialOriginMoved(plan.binding().routingPolicy(), plan.position(), client.player.position());
         }
 
         boolean current(Minecraft client, NavigationAccessSnapshot appliedAccess, ClientNavigationMotion motion,
@@ -290,7 +292,9 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
                 && client.level == binding.level() && binding.boundaryGeneration() == ClientBoundaryState.generation()
                 && binding.motionEpoch() == motion.epoch() && binding.routingPolicy() == routingPolicy
                 && motion.continuous(client.player, client.level, ClientSpatialState.sequence())
-                && Objects.equals(binding.target(), ClientSpatialState.target());
+                && Objects.equals(binding.target(), ClientSpatialState.target())
+                && (previous != null || routingPolicy.permitsPhysicalFallback() || !client.player.onGround()
+                    || !initialOriginMoved(routingPolicy, plan.position(), client.player.position()));
         }
     }
 

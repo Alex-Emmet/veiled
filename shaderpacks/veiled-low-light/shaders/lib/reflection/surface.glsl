@@ -119,8 +119,7 @@ vec3 veiledGgxReflectance(VeiledPhysicalMaterial material, float nv) {
     vec2 basis;
     if (material.lookup == veiledMappedMaterialLookup) {
         int firstRow = int(texelFetch(veiledSurfaceControls, ivec2(1, 0), 0).g);
-        float alpha = clamp((log2(material.alpha) + 12.0) * (float(veiledMappedGgxIntervals) / 12.0),
-            0.0, float(veiledMappedGgxIntervals));
+        float alpha = veiledMappedGgxRow(material.alpha);
         basis = veiledReflectionBilinear(veiledSurfaceControls, ivec2(0, firstRow),
             ivec2(veiledGgxBasisIntervals + 1, veiledMappedGgxIntervals + 1),
             (vec2(cosine, alpha) + 0.5) / vec2(veiledGgxBasisIntervals + 1, veiledMappedGgxIntervals + 1), 0).rg;

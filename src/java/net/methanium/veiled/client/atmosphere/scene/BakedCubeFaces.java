@@ -43,7 +43,7 @@ import net.minecraft.client.resources.model.SimpleModelWrapper;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
-import net.methanium.veiled.mixin.client.reflection.ReflectionSpriteContents;
+import net.methanium.veiled.client.atmosphere.MaterialSpritePixels;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL45C;
 
@@ -236,8 +236,7 @@ final class BakedCubeFaces implements AutoCloseable {
                     if (!sprite.contents().isAnimated() && !material.isTinted()) {
                         sprites[quads] = pixelCopies.computeIfAbsent(sprite, entry -> new FaceAlbedo.SpritePixels(
                             entry.contents().width(), entry.contents().height(), entry.getU0(), entry.getV0(),
-                            entry.getU1(), entry.getV1(),
-                            ((ReflectionSpriteContents) entry.contents()).veiled$originalPixels().getPixels()));
+                            entry.getU1(), entry.getV1(), MaterialSpritePixels.copy(entry)));
                     }
                     int flags = cullFace;
                     if (material.layer() == ChunkSectionLayer.CUTOUT) flags |= SCENE_TERRAIN_CUTOUT;
@@ -404,12 +403,16 @@ final class BakedCubeFaces implements AutoCloseable {
         for (var patch : new SecondarySurfaceCompiler.Patch[] {compiled.outer(), compiled.inner()}) {
             row[texel] = Float.floatToRawIntBits(patch.plane());
             row[texel + 1] = patch.direction();
+            row[texel + 2] = patch.cutout() ? SCENE_TERRAIN_CUTOUT : 0;
             row[texel + 3] = 1;
             for (int channel = 0; channel < 3; channel++) {
                 row[texel + COMPONENTS + channel] = Float.floatToRawIntBits(patch.albedo()[channel]);
             }
             row[texel + COMPONENTS + 3] = 1;
-            texel += 2 * COMPONENTS;
+            for (int component = 0; component < patch.uv().length; component++) {
+                row[texel + 2 * COMPONENTS + component] = Float.floatToRawIntBits(patch.uv()[component]);
+            }
+            texel += 4 * COMPONENTS;
         }
     }
 

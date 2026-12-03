@@ -13,7 +13,7 @@ import net.methanium.veiled.infrastructure.world.preparation.PreparationTimeouts
 
 final class ActivePhaseReadiness {
     private enum State { WAITING, ACKNOWLEDGED, DISCONNECT_REQUESTED, DISCONNECT_FAILED }
-    private record Client(Object connection, Long token, long waitingSince, State state) {}
+    private record Client(Object connection, Long token, long waitingSince, State state, Long rejectedAt) {}
 
     private final PhasePreparationRequest request;
     private final LongSupplier clock;
@@ -56,16 +56,20 @@ final class ActivePhaseReadiness {
     void observe(UUID player, Object connection, Long token, boolean acknowledged) {
         var previous = clients.get(player);
         if (disconnecting(player, connection)) return;
-        long waitingSince = previous == null || previous.connection() != connection || previous.state() == State.ACKNOWLEDGED
+        boolean sameConnection = previous != null && previous.connection() == connection;
+        long waitingSince = !sameConnection || previous.state() == State.ACKNOWLEDGED
             ? clock.getAsLong() : previous.waitingSince();
-        clients.put(player, new Client(connection, token, waitingSince, acknowledged ? State.ACKNOWLEDGED : State.WAITING));
+        State state = acknowledged ? State.ACKNOWLEDGED
+            : sameConnection && previous.state() == State.DISCONNECT_FAILED ? State.DISCONNECT_FAILED : State.WAITING;
+        Long rejectedAt = sameConnection && !acknowledged ? previous.rejectedAt() : null;
+        clients.put(player, new Client(connection, token, waitingSince, state, rejectedAt));
     }
 
     void acknowledge(UUID player, Object connection, long token) {
         var current = clients.get(player);
-        if (current != null && current.state() == State.WAITING
+        if (current != null && (current.state() == State.WAITING || current.state() == State.DISCONNECT_FAILED)
                 && current.connection() == connection && Objects.equals(current.token(), token)) {
-            clients.put(player, new Client(connection, token, current.waitingSince(), State.ACKNOWLEDGED));
+            clients.put(player, new Client(connection, token, current.waitingSince(), State.ACKNOWLEDGED, null));
         }
     }
 
@@ -75,17 +79,20 @@ final class ActivePhaseReadiness {
 
     boolean disconnecting(UUID player, Object connection) {
         var client = clients.get(player);
-        return client != null && client.connection() == connection
-            && (client.state() == State.DISCONNECT_REQUESTED || client.state() == State.DISCONNECT_FAILED);
+        return client != null && client.connection() == connection && client.state() == State.DISCONNECT_REQUESTED;
     }
 
     boolean beginDisconnect(UUID player, Object connection, long token) {
         var client = clients.get(player);
-        if (!disconnectsStalledClients() || client == null || client.state() != State.WAITING
+        long now = clock.getAsLong();
+        if (!disconnectsStalledClients() || client == null
+                || client.state() == State.ACKNOWLEDGED || client.state() == State.DISCONNECT_REQUESTED
                 || client.connection() != connection || !Objects.equals(client.token(), token)
-                || !stalled(client, clock.getAsLong())) return false;
+                || !stalled(client, now) || client.rejectedAt() != null && now - client.rejectedAt() < clientTimeout) {
+            return false;
+        }
 
-        clients.put(player, new Client(connection, token, client.waitingSince(), State.DISCONNECT_REQUESTED));
+        clients.put(player, new Client(connection, token, client.waitingSince(), State.DISCONNECT_REQUESTED, null));
         return true;
     }
 
@@ -93,7 +100,7 @@ final class ActivePhaseReadiness {
         var client = clients.get(player);
         if (client != null && client.connection() == connection && client.state() == State.DISCONNECT_REQUESTED) {
             clients.put(player, new Client(connection, client.token(), client.waitingSince(),
-                failed ? State.DISCONNECT_FAILED : State.WAITING));
+                failed ? State.DISCONNECT_FAILED : State.WAITING, clock.getAsLong()));
         }
     }
 
@@ -115,7 +122,8 @@ final class ActivePhaseReadiness {
         var blocked = blockedClients();
         long waiting = clients.values().stream().filter(client -> client.state() != State.ACKNOWLEDGED).count();
         var dispositions = clients.entrySet().stream()
-            .filter(entry -> disconnecting(entry.getKey(), entry.getValue().connection()))
+            .filter(entry -> entry.getValue().state() == State.DISCONNECT_REQUESTED
+                || entry.getValue().state() == State.DISCONNECT_FAILED)
             .map(entry -> entry.getKey() + "=" + entry.getValue().state()).sorted().toList();
         String status = failure != null ? "SERVER_FAILED" : !serverReady ? "PREPARING_SERVER"
             : !blocked.isEmpty() ? "CLIENTS_BLOCKED" : waiting > 0 ? "WAITING_FOR_CLIENTS" : "READY";

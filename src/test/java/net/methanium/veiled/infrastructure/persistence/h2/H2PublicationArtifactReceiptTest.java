@@ -234,12 +234,12 @@ final class H2PublicationArtifactReceiptTest {
                 var navigation = net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity.capture(pinned, map, () -> {});
                 var previous = ImmutableMapPublication.begin(repo, source, map, id(10), id(2), PublicationReceiptBinding.digest("world"),
                     PublishedWorldSnapshot.compatibility(map.worldTemplateId(), map.artifactRevision(), PublicationReceiptBinding.digest("world")), navigation);
-                var bytes = Files.writeString(directory.resolve("compiled"), "compiled bytes");
                 for (var kind : ArtifactKind.values()) {
                     if (kind == ArtifactKind.MAP_DEFINITION) continue;
-                    repo.install(previous.intent(), kind, bytes, persisted -> {
+                    repo.install(previous.intent(), kind, path -> Files.writeString(path, kind.name()), persisted -> {
                         var digest = new Digest(net.methanium.veiled.hosting.catalogue.archive.PackageHashes.sha256(persisted));
-                        return new ValidatedArtifact(new Blob(digest, Files.size(persisted), "application/test"),
+                        String mediaKind = kind == ArtifactKind.ACOUSTIC ? "application/vnd.veiled.acoustic" : "application/test";
+                        return new ValidatedArtifact(new Blob(digest, Files.size(persisted), mediaKind),
                             previous.intent().compatibility(kind), digest);
                     });
                 }
@@ -248,6 +248,7 @@ final class H2PublicationArtifactReceiptTest {
                 var plan = PublicationPlanner.plan(repo, source, candidate, navigation).orElseThrow();
                 assertInstanceOf(PublicationPlanner.ProductDecision.Rebuild.class, plan.products().get(ArtifactKind.MAP_DEFINITION));
                 assertInstanceOf(PublicationPlanner.ProductDecision.Reuse.class, plan.products().get(ArtifactKind.NAVIGATION));
+                assertInstanceOf(PublicationPlanner.ProductDecision.Rebuild.class, plan.products().get(ArtifactKind.RUNTIME_PREP));
                 assertFalse(plan.rebuildsNavigation());
                 assertEquals(map.artifactRevision(), plan.definition().artifactRevision());
                 assertEquals(previous.intent().worldSnapshot(), plan.worldSnapshot());

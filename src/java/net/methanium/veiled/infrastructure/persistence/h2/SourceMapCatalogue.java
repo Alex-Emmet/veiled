@@ -38,6 +38,7 @@ final class SourceMapCatalogue {
     private final Map<String, Publication> publications = new ConcurrentHashMap<>();
     private final Map<String, String> templateReferences = new HashMap<>();
     private final List<CompletableFuture<Void>> retiredPublications = new ArrayList<>();
+    private List<CatalogueEntry> verificationEntries;
     private boolean closed;
 
     SourceMapCatalogue(H2PublicationRepository repository, java.util.function.Predicate<String> retired) {
@@ -69,10 +70,17 @@ final class SourceMapCatalogue {
     }
 
     synchronized Collection<CatalogueEntry> verificationEntries() {
-        return catalogueEntries.values().stream().filter(entry -> {
-            String name = entry.identity().name();
-            return !retired.test(name) || !templateReferences.containsKey(name);
-        }).sorted(Comparator.comparing(entry -> entry.identity().name())).toList();
+        if (verificationEntries == null) {
+            verificationEntries = catalogueEntries.values().stream().filter(entry -> {
+                String name = entry.identity().name();
+                return !retired.test(name) || !templateReferences.containsKey(name);
+            }).sorted(Comparator.comparing(entry -> entry.identity().name())).toList();
+        }
+        return verificationEntries;
+    }
+
+    synchronized void invalidateVerificationEntries() {
+        verificationEntries = null;
     }
 
     synchronized TemplateReference templateReference(String templateId, String except) {
@@ -122,12 +130,15 @@ final class SourceMapCatalogue {
         return java.util.Objects.toString(failure.getMessage(), failure.getClass().getSimpleName());
     }
 
-    synchronized boolean markVerifying(PublicationIdentity identity) {
+    synchronized boolean setVerificationInProgress(PublicationIdentity identity, boolean inProgress) {
         var current = catalogueEntry(identity.name()).orElse(null);
-        if (current == null || !current.identity().equals(identity) || current.availability() != Availability.UNVERIFIED) {
+        var expected = inProgress ? Availability.UNVERIFIED : Availability.VERIFYING;
+        if (closed || current == null || !current.identity().equals(identity) || current.availability() != expected) {
             return false;
         }
-        catalogueEntries.put(identity.name(), new CatalogueEntry(identity, Availability.VERIFYING, null));
+        var next = inProgress ? Availability.VERIFYING : Availability.UNVERIFIED;
+        catalogueEntries.put(identity.name(), new CatalogueEntry(identity, next, null));
+        invalidateVerificationEntries();
         return true;
     }
 
@@ -141,12 +152,14 @@ final class SourceMapCatalogue {
         }
         if (!isDurableHead(identity, retiredMap)) {
             templateReferences.remove(name);
+            invalidateVerificationEntries();
             trackRetirement(result.retire());
-            return false;
+            return setVerificationInProgress(identity, false);
         }
 
         if (result.templateId() == null) templateReferences.remove(name);
         else templateReferences.put(name, result.templateId());
+        invalidateVerificationEntries();
         if (retiredMap) {
             trackRetirement(result.retire());
             return false;
@@ -205,6 +218,7 @@ final class SourceMapCatalogue {
             publications.put(definition.id(), new Publication(definition, operationId, source, backing, matchArtifacts(manifest)));
             templateReferences.put(definition.id(), definition.worldTemplateId());
             catalogueEntries.put(definition.id(), new CatalogueEntry(identity, Availability.READY, null));
+            invalidateVerificationEntries();
             retirePublication(current);
         } else if (current.definition().revision() == definition.revision()
                 && (!current.operationId().equals(operationId) || !current.source().equals(source)

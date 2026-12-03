@@ -152,7 +152,10 @@ public final class MapOpticalPaletteValidator {
             case "bounded" -> Evidence.BOUNDED;
             default -> Evidence.UNKNOWN;
         });
-        if (rule.shape().equals("opaqueCube")) paths.put(Path.SECONDARY_SURFACE, Evidence.REQUIRES_CLIENT);
+        if (rule.transport().equals("exact")
+                && (rule.shape().equals("opaqueCube") || rule.shape().equals("boundaryPlane"))) {
+            paths.put(Path.SECONDARY_SURFACE, Evidence.REQUIRES_CLIENT);
+        }
         if (rule.reflectanceKnown()) paths.put(Path.MATERIAL_RESPONSE, Evidence.REQUIRES_CLIENT);
         return paths;
     }

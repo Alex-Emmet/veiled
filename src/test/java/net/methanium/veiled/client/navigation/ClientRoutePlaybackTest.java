@@ -13,6 +13,7 @@ import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedVal
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
+import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
@@ -28,7 +29,7 @@ class ClientRoutePlaybackTest {
     @Test void sidestepReusesTheRouteAtTheSameElevationAndChecksTheDoorAhead() {
         var playback = new ClientRoutePlayback();
         playback.route = route(point(1.5), point(2.5), point(4.5));
-        playback.current = new RouteWindow(playback.route, 0, 0, true);
+        playback.current = new JourneyWindow.Unproven(new RouteWindow(playback.route, 0, 0, true));
         playback.progress.moveTo(1, 0);
         var position = point(2.5).add(0, 0, .85);
 
@@ -42,17 +43,17 @@ class ClientRoutePlaybackTest {
     @Test void skipsAheadIntoTheNextLoadedWindow() {
         var playback = new ClientRoutePlayback();
         playback.route = route(point(1.5), point(2.5), point(3.5));
-        playback.current = new RouteWindow(playback.route, 0, 0, false);
+        playback.current = new JourneyWindow.Unproven(new RouteWindow(playback.route, 0, 0, false));
         var next = new RouteWindow(route(point(2.5), point(3.5), point(5.5), point(7.5)), 1, 1, true);
-        playback.next = next;
+        playback.next = new JourneyWindow.Unproven(next);
         var position = point(5.5).add(0, 0, .85);
 
         var join = playback.directRejoin(position, validator(position, Set.of()));
-        assertSame(next, join.window());
+        assertSame(playback.next, join.window());
         var candidate = playback.splice(join);
         playback.repair(candidate, new NavigationRouteProgress(), join);
         assertEquals(List.of(position, point(5.5), point(7.5)), candidate.waypoints());
-        assertSame(next, playback.current);
+        assertSame(next, playback.current.geometry());
         assertNull(playback.next);
     }
 

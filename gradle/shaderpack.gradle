@@ -153,7 +153,7 @@ opticalCodec.SCENE_TERRAIN_BOUNDS_MIN = terrainQuadEnd
 opticalCodec.SCENE_TERRAIN_BOUNDS_MAX = terrainQuadEnd + 1
 opticalCodec.SCENE_TERRAIN_ALBEDO = terrainQuadEnd + 2
 opticalCodec.SCENE_TERRAIN_PATCH = opticalCodec.SCENE_TERRAIN_ALBEDO + opticalCodec.SCENE_CUBE_FACES
-opticalCodec.SCENE_TERRAIN_WIDTH = opticalCodec.SCENE_TERRAIN_PATCH + 4
+opticalCodec.SCENE_TERRAIN_WIDTH = opticalCodec.SCENE_TERRAIN_PATCH + 8
 opticalCodec.SCENE_ACTOR_TRIANGLE_START = 1 + opticalCodec.SCENE_ACTOR_BOUNDS
 opticalCodec.SCENE_ACTOR_RIGID_COLUMN = opticalCodec.SCENE_ACTOR_ROW_WIDTH
 opticalCodec.SCENE_ACTOR_PART_COLUMN = 2 * opticalCodec.SCENE_ACTOR_ROW_WIDTH
@@ -554,6 +554,7 @@ def generate = tasks.register('generateVeiledShaderEntries') {
         'gradle/shader-contract.gradle', 'src/asset-source/resources.tsv', contract.file)
     inputs.dir('src/asset-source/veiled/surfaces')
     inputs.property('rendererFlavor', contract.flavor)
+    inputs.property('rendererAbi', contract.abi)
     inputs.dir(new File(packSource, 'materials'))
     inputs.file(sourceProperties)
     inputs.file(sourceLang)

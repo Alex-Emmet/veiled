@@ -18,7 +18,7 @@ public final class SourceRetentionService {
         public static final Cursor START = new Cursor(Phase.PUBLICATIONS, null, -1, -1, null, null, 0);
     }
     public record Observation(Phase phase, String identity, boolean historicalCandidate,
-            Set<String> blockedReasons, Long estimatedReclaimableBytes) {
+            String candidateReason, Set<String> blockedReasons, Long estimatedReclaimableBytes) {
         public Observation { blockedReasons = Set.copyOf(blockedReasons); }
     }
     public record Report(Cursor next, List<Observation> observations, boolean sweepCompleted, boolean deferred,
@@ -128,7 +128,8 @@ public final class SourceRetentionService {
         private Observation classify(Connection connection, Cursor cursor) throws SQLException {
             var reasons = new HashSet<String>();
             reasons.add("root_inventory_unverified");
-            boolean candidate = false;
+            reasons.add("retention_policy_unselected");
+            String candidateReason = null;
             Long estimatedBytes = null;
             String identity;
             switch (cursor.phase()) {
@@ -140,7 +141,7 @@ public final class SourceRetentionService {
                     var state = intent == null ? null : intent.state();
                     boolean head = intent != null && exists(connection,
                         "SELECT 1 FROM publication_head WHERE map_id = ? AND publication_id = ?", intent.map(), cursor.publication());
-                    candidate = "COMMITTED".equals(state) && !head;
+                    if ("COMMITTED".equals(state) && !head) candidateReason = "committed_non_head_publication";
                     if (head) reasons.add("publication_head");
                     if ("PENDING".equals(state)) reasons.add("pending_publication");
                     if (database.publications().publicationLeased(cursor.publication())) reasons.add("active_publication_lease");
@@ -186,7 +187,9 @@ public final class SourceRetentionService {
                         """, row -> row.getObject(1, Boolean.class), cursor.map(), cursor.ordinal());
                     if (oldEnough == null) reasons.add("source_revision_age_unavailable");
                     else if (!oldEnough) reasons.add("source_revision_at_most_thirty_days_old");
-                    candidate = outsideRecent && Boolean.TRUE.equals(oldEnough) && !head && !rooted && !pinned && !retired;
+                    if (outsideRecent && Boolean.TRUE.equals(oldEnough) && !head && !rooted && !pinned && !retired) {
+                        candidateReason = "unrooted_revision_outside_observation_window";
+                    }
                     reasons.add("export_editor_release_and_operation_owners_unverified");
                 }
                 case VALUES -> {
@@ -196,22 +199,59 @@ public final class SourceRetentionService {
                 case BLOBS -> {
                     identity = cursor.digest();
                     record BlobStatus(long bytes, boolean reachable, String state) {}
+                    byte[] digest = HexFormat.of().parseHex(identity);
                     var blob = one(connection, "SELECT b.byte_length, " + PublicationBlobReferences.REACHABLE
                         + ", b.collection_state FROM publication_blob b WHERE b.digest = ?",
                         row -> new BlobStatus(row.getLong(1), row.getBoolean(2), row.getString(3)),
-                        HexFormat.of().parseHex(identity));
+                        digest);
                     boolean pinned = database.publications().blobPinned(new Digest(identity));
                     if (pinned) reasons.add("active_blob_pin");
                     if (blob != null) {
-                        if (blob.reachable()) reasons.add("durable_blob_reference");
+                        if (blob.reachable()) {
+                            reasons.add("durable_blob_reference");
+                            addBlobOwners(connection, digest, reasons);
+                        }
                         if (!blob.state().equals("LIVE")) reasons.add("existing_blob_release:" + blob.state());
-                        candidate = !pinned && !blob.reachable() && blob.state().equals("LIVE");
-                        if (candidate) estimatedBytes = blob.bytes();
+                        if (!pinned && !blob.reachable() && blob.state().equals("LIVE")) {
+                            candidateReason = "unreferenced_live_blob";
+                            estimatedBytes = blob.bytes();
+                        }
                     }
                 }
                 default -> throw new IllegalStateException("Unknown retention phase");
             }
-            return new Observation(cursor.phase(), identity, candidate, reasons, estimatedBytes);
+            return new Observation(cursor.phase(), identity, candidateReason != null, candidateReason, reasons, estimatedBytes);
+        }
+
+        private void addBlobOwners(Connection connection, byte[] digest, Set<String> reasons) throws SQLException {
+            addOwners(connection, digest, reasons, "publication_artifact_owner", """
+                SELECT publication_id, artifact_kind FROM publication_artifact WHERE blob_digest = ?
+                ORDER BY publication_id, artifact_kind
+                """);
+            addOwners(connection, digest, reasons, "blob_root", """
+                SELECT root_kind, root_id FROM publication_blob_root WHERE blob_digest = ?
+                ORDER BY root_kind, root_id
+                """);
+            addOwners(connection, digest, reasons, "photograph_owner", """
+                SELECT match_id, photo_id FROM photograph_storage.photograph WHERE blob_digest = ?
+                ORDER BY match_id, photo_id
+                """);
+        }
+
+        private void addOwners(Connection connection, byte[] digest, Set<String> reasons, String kind, String query)
+                throws SQLException {
+            one(connection, query + " FETCH FIRST 5 ROWS ONLY", rows -> {
+                int reported = 0;
+                do {
+                    if (reported == 4) {
+                        reasons.add("additional_" + kind + "s");
+                        break;
+                    }
+                    reasons.add(kind + ":" + rows.getString(1) + "/" + rows.getString(2));
+                    reported++;
+                } while (rows.next());
+                return true;
+            }, digest);
         }
 
         private boolean exists(Connection connection, String sql, Object... arguments) throws SQLException {

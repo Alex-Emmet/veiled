@@ -10,7 +10,7 @@ final class SecondarySurfaceCompiler {
     record Quad(float[] positions, float[] uvs, boolean cutout, boolean tinted, FaceAlbedo.SpritePixels sprite) {}
 
     /** Direction uses the Minecraft 3D data value of the patch's outward geometric normal. */
-    record Patch(int direction, float plane, float[] albedo) {}
+    record Patch(int direction, float plane, float[] albedo, float[] uv, boolean cutout) {}
 
     record Compiled(Patch outer, Patch inner) {}
 
@@ -86,6 +86,6 @@ final class SecondarySurfaceCompiler {
 
         float[] frame = {corners[0][0], corners[0][1], corners[1][0], corners[1][1], corners[2][0], corners[2][1]};
         float[] albedo = FaceAlbedo.average(match.sprite(), frame, match.cutout(), null, null);
-        return albedo == null ? null : new Patch(direction, plane, albedo);
+        return albedo == null ? null : new Patch(direction, plane, albedo, frame, match.cutout());
     }
 }

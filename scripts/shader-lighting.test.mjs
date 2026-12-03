@@ -135,16 +135,78 @@ test('incomplete queries fall back and uncertified secondary leaves direct light
     assert.equal(compose(5, directIrradiance([openRay]), 10, false, 1, 2), 4);
 });
 
-function injection(descriptor, irradiance) {
+function injection(descriptor, irradiance, reflectance) {
     const emitting = unpack(descriptor.word ?? 0, 'EmissionLevel') > 0;
-    return descriptor.reflectance.map(channel => emitting ? 0 : channel * irradiance / (Math.PI * 6));
+    const admitsFace = descriptor.reflectance.some(channel => channel > 0);
+    return reflectance.map(channel => emitting || !admitsFace ? 0 : channel * irradiance / (Math.PI * 6));
 }
 
-test('only illuminated nonemissive reflecting faces seed the secondary field', () => {
-    assert.deepEqual(injection(select('minecraft:glass'), 3), [0, 0, 0]);
-    assert.deepEqual(injection(select('minecraft:glowstone'), 3), [0, 0, 0]);
-    assert.deepEqual(injection(select('minecraft:stone'), directIrradiance([]).irradiance), [0, 0, 0]);
-    assert.ok(injection(select('minecraft:stone'), 3).every(channel => channel > 0));
+function patchReflectance(width, height, uv, base, overlay, tint, materialCoverage) {
+    const linear = encoded => encoded <= 0.04045 ? encoded / 12.92 : ((encoded + 0.055) / 1.055) ** 2.4;
+    const rgb = [0, 0, 0];
+    for (const y of [0.25, 0.75]) {
+        for (const x of [0.25, 0.75]) {
+            const u = uv[0] + x * (uv[2] - uv[0]);
+            const v = uv[1] + y * (uv[3] - uv[1]);
+            const pixel = Math.floor(v * height) * width + Math.floor(u * width);
+            const covered = overlay && overlay[pixel][3] > 0.5;
+            const sample = covered ? overlay[pixel] : base[pixel];
+            const coverage = materialCoverage?.[pixel] ?? 0;
+            for (let channel = 0; channel < 3; channel++) {
+                rgb[channel] += linear(sample[channel] * (covered ? tint[channel] : 1)) * (1 - coverage) / 4;
+            }
+        }
+    }
+    return rgb;
+}
+
+test('only illuminated nonemissive faces inject their effective patch reflectance', () => {
+    const full = [0, 0, 1, 1];
+    const white = [1, 1, 1, 1], black = [0, 0, 0, 1];
+    const checker = [white, black, black, white];
+    const matte = patchReflectance(2, 2, full, checker);
+    assert.deepEqual(matte, [0.5, 0.5, 0.5]);
+    assert.deepEqual(patchReflectance(2, 2, [0, 0, 0.5, 0.5], checker), [1, 1, 1]);
+    assert.deepEqual(patchReflectance(2, 2, full, checker, null, null, [1, 0, 0, 1]), [0, 0, 0]);
+    assert.deepEqual(patchReflectance(2, 2, full, checker, null, null, [0, 1, 1, 0]), matte);
+    const overlay = [[1, 1, 1, 128 / 255], [1, 1, 1, 127 / 255], black, black];
+    const tinted = patchReflectance(2, 2, full, checker, overlay, [0.5, 0.25, 1]);
+    assert.ok(Math.abs(tinted[0] - 0.21404114048223255 / 4) < 1e-12);
+    assert.ok(Math.abs(tinted[1] - 0.05087608817155679 / 4) < 1e-12);
+    assert.equal(tinted[2], 0.25);
+    assert.deepEqual(injection(select('minecraft:glass'), 3, matte), [0, 0, 0]);
+    assert.deepEqual(injection(select('minecraft:glowstone'), 3, matte), [0, 0, 0]);
+    assert.deepEqual(injection(select('minecraft:stone'), directIrradiance([]).irradiance, matte), [0, 0, 0]);
+    assert.ok(injection(select('minecraft:stone'), 3, matte).every(channel => channel > 0));
+});
+
+test('the mapped GGX averages integrate the same interpolated rows as the directional lookup', () => {
+    const catalogue = read('lib/reflection/surface_catalogue.glsl');
+    const rows = catalogue.match(/const vec2 rows\[\d+\] = vec2\[\d+\]\((.+)\);/)[1];
+    const averages = [...rows.matchAll(/vec2\(([\d.]+), ([\d.]+)\)/g)]
+        .map(([, zero, one]) => [Number(zero), Number(one)]);
+    const binary = readFileSync(join(staged, '..', 'surface-data', 'roughness-basis.bin'));
+    const width = binary.readInt32BE(0);
+    const height = binary.readInt32BE(4);
+    assert.equal(averages.length, height);
+    const steps = 32768;
+    for (let row = 0; row < height; row++) {
+        const sum = [0, 0];
+        const value = (column, channel) => binary.readFloatBE(8 + 4 * (2 * (row * width + column) + channel));
+        for (let step = 0; step < steps; step++) {
+            const mu = (step + 0.5) / steps;
+            const index = Math.cbrt(mu) * (width - 1);
+            const lower = Math.floor(index);
+            const fraction = index - lower;
+            for (let channel = 0; channel < 2; channel++) {
+                sum[channel] += 2 * mu * ((1 - fraction) * value(lower, channel)
+                    + fraction * value(lower + 1, channel)) / steps;
+            }
+        }
+        for (let channel = 0; channel < 2; channel++) {
+            assert.ok(Math.abs(sum[channel] - averages[row][channel]) < 1e-6);
+        }
+    }
 });
 
 test('packed source bins keep admitted and uncertain sources disjoint across origin changes', () => {
@@ -367,8 +429,10 @@ test('receiver source lists keep the reference candidates and order for every re
     assert.deepEqual([...order].sort((a, b) => a - b), order);
     assert.ok(slot('secondary_seed') > 101, 'seeding follows the prepare1 cloud-transmission pass');
     const shadow = read('lib/lpv/block_shadow.glsl');
-    assert.match(shadow, /else if \(!nextDirectBinSource\(bins, origin, surface\.geometricNormal, uncertaintyWork, source\)\)/);
-    assert.equal(shadow.match(/accumulateDirectCandidate\(origin, surface, cell, material, source/g)?.length, 1);
+    const evaluator = shadow.slice(shadow.indexOf('DirectLightingResult evaluateDirectLighting'));
+    assert.match(evaluator, /receiverListSource\(listOffset, terrainIndex\+\+\)/);
+    assert.match(evaluator, /nextDirectBinSource\(bins, origin, surface\.geometricNormal, uncertaintyWork, source\)/);
+    assert.equal(evaluator.match(/veiledSampleDirectEmitter\(/g)?.length, 1);
 });
 
 test('dirty seed reuse excludes every cell that can receive an affected baked emitter', () => {

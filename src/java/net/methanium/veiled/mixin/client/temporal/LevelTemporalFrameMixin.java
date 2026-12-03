@@ -8,6 +8,7 @@ import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import java.util.HashSet;
 import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
 import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
 import net.methanium.veiled.client.atmosphere.ClientLanternFrame;
@@ -66,17 +67,18 @@ abstract class LevelTemporalFrameMixin {
             !collection.shadows.isEmpty() || !collection.translucentModels.isEmpty() || !collection.translucentCustomGeometry.isEmpty()
                 || !collection.shapeOutlines.isEmpty() || !collection.translucentGizmos.isEmpty()
                 || !collection.translucentBlocksAndItems.isEmpty() || !collection.breakingOverlay.isEmpty()
-                || !collection.waterMask.isEmpty() || !collection.afterTerrain.isEmpty()
+                || !collection.waterMask.isEmpty()
                 || !collection.alwaysOnTopGizmos.isEmpty() || !collection.outline.isEmpty());
-        var textPhases = new HashSet<FeatureRenderPhase<?>>();
+        var forwardPhases = new HashSet<FeatureRenderPhase<?>>();
         if (eligible) {
             for (var collection : collections) {
-                if (!collection.nameTags.isEmpty()) textPhases.add(collection.nameTags);
-                if (!collection.texts.isEmpty()) textPhases.add(collection.texts);
+                if (!collection.nameTags.isEmpty()) forwardPhases.add(collection.nameTags);
+                if (!collection.texts.isEmpty()) forwardPhases.add(collection.texts);
+                if (!collection.afterTerrain.isEmpty()) forwardPhases.add(collection.afterTerrain);
             }
-            if (!storage.seeThrough().isEmpty()) textPhases.add(storage.seeThrough());
+            if (!storage.seeThrough().isEmpty()) forwardPhases.add(storage.seeThrough());
         }
-        ClientRenderView.recordWaterLayer(eligible && textPhases.isEmpty());
+        ClientRenderView.recordWaterLayer(eligible && forwardPhases.isEmpty());
 
         var camera = ClientTemporalFrame.currentCamera();
         if (camera == null || !camera.initialized || !classic || !FabricLoader.getInstance().isModLoaded("iris")
@@ -85,9 +87,10 @@ abstract class LevelTemporalFrameMixin {
         }
 
         int frameCounter = SystemTimeUniforms.COUNTER.getAsInt();
-        if (!textPhases.isEmpty()) {
+        if (!forwardPhases.isEmpty()) {
             var target = gameRenderer.mainRenderTarget();
-            ClientRenderView.beginWaterText(textPhases, frameCounter, target.width, target.height);
+            ClientRenderView.beginWaterText(forwardPhases, CapturedRenderingState.INSTANCE.getGbufferProjection(),
+                frameCounter, target.width, target.height);
         }
         var actors = targets.veiled$actorMotion();
         if (actors != null) actors.begin(frameCounter, camera.projectionMatrix);

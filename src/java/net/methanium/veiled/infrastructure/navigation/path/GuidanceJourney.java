@@ -16,6 +16,24 @@ import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationA
 import net.methanium.veiled.map.model.position.PositionTarget;
 
 public final class GuidanceJourney {
+    public sealed interface JourneyWindow permits GuidedRouteWindow, JourneyWindow.Unproven {
+        RouteWindow geometry();
+
+        default boolean admits(boolean strict, NavigationArtifactIdentity artifact, JourneyWindow previous) {
+            if (this instanceof GuidedRouteWindow guided) {
+                return strict && guided.artifact().equals(artifact)
+                    && (previous == null || previous instanceof GuidedRouteWindow current && guided.continues(current));
+            }
+            return !strict;
+        }
+
+        record Unproven(RouteWindow geometry) implements JourneyWindow {
+            public Unproven {
+                Objects.requireNonNull(geometry);
+            }
+        }
+    }
+
     private final NavigationRoute entry;
     private final JourneyPassages passages;
     private final RoadDetour.Replacement detour;

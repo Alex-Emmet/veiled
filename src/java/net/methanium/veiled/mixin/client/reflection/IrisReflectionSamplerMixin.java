@@ -6,6 +6,7 @@ import com.mojang.renderpearl.backend.opengl.GlTexture;
 import java.util.function.Supplier;
 import net.irisshaders.iris.gl.image.ImageHolder;
 import net.irisshaders.iris.gl.sampler.SamplerHolder;
+import net.methanium.veiled.client.atmosphere.reflection.IrisControlSamplerAccess;
 import net.methanium.veiled.client.atmosphere.reflection.ReflectionControlAtlas;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.spongepowered.asm.mixin.Mixin;
@@ -18,7 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.pipeline.IrisRenderingPipeline", remap = false)
-abstract class IrisReflectionSamplerMixin {
+abstract class IrisReflectionSamplerMixin implements IrisControlSamplerAccess {
     @Shadow public abstract AbstractTexture getWhitePixel();
     @Unique private boolean veiled$usesControls;
 
@@ -26,6 +27,11 @@ abstract class IrisReflectionSamplerMixin {
     private void veiled$attachControlSampler(SamplerHolder samplers, ImageHolder images,
             Supplier<ImmutableSet<Integer>> flipped, boolean fullscreen, boolean shadow, boolean hasTerrain,
             boolean hasLightmap, CallbackInfo callback) {
+        veiled$attachControlSampler(samplers);
+    }
+
+    @Override
+    public void veiled$attachControlSampler(SamplerHolder samplers) {
         if (!samplers.hasSampler("veiledSurfaceControls")) return;
 
         veiled$usesControls = true;

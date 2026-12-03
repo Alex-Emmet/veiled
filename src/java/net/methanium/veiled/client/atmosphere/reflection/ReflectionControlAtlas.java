@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
-import net.methanium.veiled.mixin.client.reflection.ReflectionSpriteContents;
+import net.methanium.veiled.client.atmosphere.MaterialSpritePixels;
 import net.minecraft.client.renderer.texture.SpriteLoader;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -54,8 +54,8 @@ public final class ReflectionControlAtlas {
                     if (placement.contents().width() != descriptor.width() || placement.contents().height() != descriptor.height()) {
                         throw new IOException("base-frame dimensions differ");
                     }
-                    int[] base = ((ReflectionSpriteContents) placement.contents()).veiled$originalPixels().getPixels();
-                    if (!descriptor.baseSha256().equals(ReflectionControlPixels.identity(base))) {
+                    int[] base = MaterialSpritePixels.copy(placement);
+                    if (!descriptor.baseSha256().equals(MaterialSpritePixels.identity(base))) {
                         throw new IOException("base sprite provenance differs");
                     }
 

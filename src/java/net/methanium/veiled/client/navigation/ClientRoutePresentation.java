@@ -12,10 +12,10 @@ import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
+import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
-import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.methanium.veiled.spatial.GuidanceTarget;
@@ -67,7 +67,7 @@ final class ClientRoutePresentation {
     boolean resumeAccess(AcceptedRoute accepted, Binding binding, NavigationAccessSnapshot access, boolean grounded, Vec3 position) {
         if (accepted.binding.equals(binding) || !accepted.binding.sameDestination(binding) || !grounded
                 || !guided.tracedFeet().equals(position) || accepted.producer == null
-                    && !playback.current.last() && (playback.next == null || !playback.next.last())
+                    && !playback.current.geometry().last() && (playback.next == null || !playback.next.geometry().last())
                 || !accepted.certifiedAccess.blockedPortals().containsAll(access.blockedPortals())
                 || !accepted.certifiedAccess.blockedPositions().containsAll(access.blockedPositions())) return false;
         accepted.binding = binding;
@@ -100,10 +100,18 @@ final class ClientRoutePresentation {
 
     Follow follow(Minecraft client, GuidanceTarget target, Vec3 position, boolean airborne, boolean sample,
             ClientNavigationPages pages, ClientRouteRepair repair, Set<BlockPos> blocked,
-            Supplier<AuthoredJourneyCursor.Movement> movement, Supplier<NavigationSeedGeometry> seed) {
-        var tracking = track(position, airborne, client.player.onGround(), pages, movement);
+            Supplier<ClientGuidedMovement> movement, Supplier<NavigationSeedGeometry> seed) {
+        var verifier = guided.active() ? movement.get() : null;
+        if (guided.active()) NavigationPathRenderer.connector(null);
+        var tracking = track(position, airborne, client.player.onGround(), pages, verifier);
         if (tracking == AuthoredJourneyCursor.State.REATTACH) return Follow.CONTINUITY_LOST;
         if (tracking == AuthoredJourneyCursor.State.COMPLETE) return Follow.ARRIVED;
+        if (tracking == AuthoredJourneyCursor.State.WAITING_FOR_WINDOW && guided.activate(playback)) {
+            sampledBlock = proofBlock = -1;
+            charge();
+            render(target);
+            sample = true;
+        }
         if (sample) sampleObstruction(seed.get());
         if (offRoute()) {
             if (obstructed) renderProgress();
@@ -114,6 +122,8 @@ final class ClientRoutePresentation {
         if (repair.active()) repair.clear();
         advance(position, airborne, target);
         if (!guided.active()) ClientRouteConnectors.update(client, playback, position, manifest.dimension(), blocked, seed);
+        else if (tracking == AuthoredJourneyCursor.State.TRACKING && client.player.onGround())
+            ClientRouteConnectors.updateGuided(guided, playback, position, verifier);
         return Follow.ADVANCED;
     }
 
@@ -141,11 +151,11 @@ final class ClientRoutePresentation {
     }
 
     private AuthoredJourneyCursor.State track(Vec3 position, boolean airborne, boolean grounded, ClientNavigationPages pages,
-            Supplier<AuthoredJourneyCursor.Movement> movement) {
+            AuthoredJourneyCursor.Movement movement) {
         var state = AuthoredJourneyCursor.State.TRACKING;
         if (!guided.active()) playback.progress.update(playback.route, position, airborne);
         else {
-            state = guided.follow(playback, position, grounded, movement.get());
+            state = guided.follow(playback, position, grounded, movement);
             if (state == AuthoredJourneyCursor.State.REATTACH || state == AuthoredJourneyCursor.State.COMPLETE) return state;
             int blocked = state == AuthoredJourneyCursor.State.BLOCKED ? playback.progress.segmentIndex() : -1;
             if (blocked != proofBlock) {
@@ -176,8 +186,8 @@ final class ClientRoutePresentation {
         return obstructed || !guided.active() && playback.progress.distanceSquared() > ClientRouteRepair.REJOIN_DISTANCE_SQUARED;
     }
 
-    void advance(Vec3 position, boolean airborne, GuidanceTarget target) {
-        if (playback.advance(position, airborne)) {
+    private void advance(Vec3 position, boolean airborne, GuidanceTarget target) {
+        if (!guided.active() && playback.advance(position, airborne)) {
             charge();
             render(target);
         } else renderProgress();
@@ -198,7 +208,7 @@ final class ClientRoutePresentation {
     }
 
     void render(GuidanceTarget target) {
-        var window = playback.repaired() ? null : playback.current;
+        var window = playback.repaired() || playback.current == null ? null : playback.current.geometry();
         NavigationPathRenderer.update(new GuidanceRoute(manifest.contextSequence(), manifest.dimension(), target, playback.route,
             generation, window == null ? 0 : window.startSegment(), window == null ? 0 : window.startDistance(), guided.active()));
         renderProgress();
@@ -218,10 +228,10 @@ final class ClientRoutePresentation {
     boolean continuationDue() {
         var current = playback.current;
         return current != null && playback.next == null
-            && current.shouldPrefetch(playback.windowProgress(), playback.progress.fraction());
+            && current.geometry().shouldPrefetch(playback.windowProgress(), playback.progress.fraction());
     }
 
-    void continueWith(RouteWindow candidate) {
+    void continueWith(JourneyWindow candidate) {
         playback.next = candidate;
         charge();
     }

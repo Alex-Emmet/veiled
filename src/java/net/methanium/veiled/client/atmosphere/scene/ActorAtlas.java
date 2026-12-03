@@ -136,7 +136,10 @@ final class ActorAtlas {
 
     private ContentStamp contentStamp(Region region) {
         if (region.sprite() != null) {
-            return region.sprite().contents().isAnimated() ? null : new ContentStamp(region, resourceEpoch, 0);
+            if (!region.sprite().contents().isAnimated()) return new ContentStamp(region, resourceEpoch, 0);
+
+            long revision = AnimatedBlockAtlas.current(region.texture(), region.sprite());
+            return revision == 0 ? null : new ContentStamp(region, resourceEpoch, revision);
         }
         long revision = ActorTextureRevisions.current(region.texture());
         return revision == 0 ? null : new ContentStamp(region, resourceEpoch, revision);

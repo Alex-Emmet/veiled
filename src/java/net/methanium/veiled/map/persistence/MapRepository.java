@@ -105,8 +105,8 @@ public final class MapRepository {
         return requirePathSource().verifyPublication(identity);
     }
 
-    public boolean markPublicationVerifying(PathSourceStorage.PublicationIdentity identity) {
-        return requirePathSource().markVerifying(identity);
+    public boolean setPublicationVerificationInProgress(PathSourceStorage.PublicationIdentity identity, boolean inProgress) {
+        return requirePathSource().setVerificationInProgress(identity, inProgress);
     }
 
     public boolean settlePublicationVerification(PathSourceStorage.PublicationIdentity identity, PathSourceStorage.Verification result) {

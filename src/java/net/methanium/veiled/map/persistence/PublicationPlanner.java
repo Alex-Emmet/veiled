@@ -15,6 +15,7 @@ import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStor
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
 import net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPublication;
 import net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
@@ -119,10 +120,18 @@ public final class PublicationPlanner {
                 if (expected == null) continue;
                 var previousReceipt = kind == ArtifactKind.NAVIGATION && !sameSource
                     ? null : previous.artifacts().get(kind);
+                if (kind == ArtifactKind.RUNTIME_PREP && !RuntimePreparationPublication.matchesReceipt(previousReceipt, expected)) {
+                    previousReceipt = null;
+                }
                 var decision = decide(expected, needed, previous.intent().id(), previousReceipt, products.get(kind));
-                if (decision instanceof ProductDecision.Rebuild && (kind != ArtifactKind.NAVIGATION
-                        || !needed || candidate.kind() != MapKind.MATCH || navigationFormat != navigation.formatVersion())) {
-                    return Optional.empty();
+                if (decision instanceof ProductDecision.Rebuild) {
+                    boolean canRebuild = needed && candidate.kind() == MapKind.MATCH && switch (kind) {
+                        case NAVIGATION -> navigationFormat == navigation.formatVersion();
+                        case RUNTIME_PREP -> products.containsKey(ArtifactKind.ACOUSTIC)
+                            && AcousticArtifactStore.supportsPagedPublication(products.get(ArtifactKind.ACOUSTIC).receipt());
+                        default -> false;
+                    };
+                    if (!canRebuild) return Optional.empty();
                 }
                 decisions.put(kind, decision);
             }

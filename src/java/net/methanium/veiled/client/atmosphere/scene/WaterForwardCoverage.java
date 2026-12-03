@@ -8,40 +8,44 @@ import net.minecraft.client.renderer.feature.phase.FeatureRenderPhase;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector2f;
-import org.joml.Vector3i;
 import org.joml.Vector4f;
+import org.joml.Vector4i;
 
 final class WaterForwardCoverage {
     private final Matrix4f projection;
     private final Matrix4f modelView;
     private final Matrix4f viewProjection;
-    private final Vector3i descriptor;
+    private final Vector4i descriptor;
     private final Vector2f revision;
-    private final Set<FeatureRenderPhase<?>> textPhases;
+    private final Set<FeatureRenderPhase<?>> forwardPhases;
     private final ArrayList<Draw> draws = new ArrayList<>(RendererContract.WATER_TEXT_RECTS);
     private final Vector4f clip = new Vector4f();
     private boolean supported = true;
     private boolean hasVertices;
+    private boolean expectsText;
 
-    WaterForwardCoverage(Matrix4fc projection, Matrix4fc modelView, Vector3i descriptor, Vector2f revision,
-            Set<FeatureRenderPhase<?>> textPhases) {
+    WaterForwardCoverage(Matrix4fc projection, Matrix4fc modelView, Vector4i descriptor, Vector2f revision,
+            Set<FeatureRenderPhase<?>> forwardPhases) {
         this.projection = new Matrix4f(projection);
         this.modelView = new Matrix4f(modelView);
         viewProjection = new Matrix4f(projection).mul(modelView);
         this.descriptor = descriptor;
         this.revision = revision;
-        this.textPhases = textPhases;
+        this.forwardPhases = forwardPhases;
         supported = viewProjection.isFinite() && descriptor.y > 0 && descriptor.z > 0;
     }
 
     boolean complete() { return supported && hasVertices; }
+    boolean clear() { return supported && !expectsText && !hasVertices; }
     int count() { return draws.size(); }
     Vector4f bounds(int index) { return index < draws.size() ? draws.get(index).bounds() : new Vector4f(); }
-    Vector3i descriptor() { return descriptor; }
+    Vector4i descriptor() { return descriptor; }
     Vector2f revision() { return revision; }
     Matrix4f projection() { return projection; }
     Matrix4f modelView() { return modelView; }
-    boolean watches(FeatureRenderPhase<?> phase) { return textPhases.contains(phase); }
+    boolean watches(FeatureRenderPhase<?> phase) { return forwardPhases.contains(phase); }
+
+    void expectText() { expectsText = true; }
 
     void reject() {
         supported = false;

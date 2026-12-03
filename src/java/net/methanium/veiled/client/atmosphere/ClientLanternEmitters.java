@@ -13,7 +13,9 @@ public final class ClientLanternEmitters {
 
     public static void register() {
         ClientPayloadDispatch.register(LanternEmitterPayload.TYPE, (payload, context) -> {
-            if (!matches(context.client(), payload)) return;
+            // The server can publish the spatial grant before the corresponding match view arrives.
+            if (!ClientLanternProxy.currentContext(context.client().level, payload.contextId(),
+                    payload.contextSequence(), payload.dimension())) return;
             if (current != null && current.contextId().equals(payload.contextId())
                     && current.contextSequence() == payload.contextSequence()
                     && current.revision() >= payload.revision()) return;

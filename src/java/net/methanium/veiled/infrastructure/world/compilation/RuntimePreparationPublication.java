@@ -15,6 +15,7 @@ import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.map.publication.PublicationRepository.Blob;
 import net.methanium.veiled.map.publication.PublicationRepository.Compatibility;
 import net.methanium.veiled.map.publication.PublicationRepository.Digest;
+import net.methanium.veiled.map.publication.PublicationRepository.Receipt;
 import net.methanium.veiled.map.publication.PublicationRepository.ValidatedArtifact;
 
 public final class RuntimePreparationPublication {
@@ -50,6 +51,11 @@ public final class RuntimePreparationPublication {
         });
     }
 
+    public static boolean matchesReceipt(Receipt receipt, Compatibility expected) {
+        return receipt != null && expected.equals(receipt.compatibility()) && MEDIA_KIND.equals(receipt.blob().mediaKind())
+            && receipt.validationResult().equals(receipt.blob().digest());
+    }
+
     public static RuntimePreparationCompiler.Plan read(PublicationRepository.PublicationLease publication, MapDefinition map,
             AcousticTopology topology, IoCancellation cancellation) throws IOException {
         var manifest = publication.checked().manifest();
@@ -58,8 +64,7 @@ public final class RuntimePreparationPublication {
 
         var intent = manifest.intent();
         var expected = compatibility(map, intent.worldSnapshot(), intent.compatibility(ArtifactKind.ACOUSTIC));
-        if (!expected.equals(receipt.compatibility()) || !receipt.blob().mediaKind().equals(MEDIA_KIND)
-                || !receipt.validationResult().equals(receipt.blob().digest())) {
+        if (!matchesReceipt(receipt, expected)) {
             throw new IOException("Runtime preparation receipt is incompatible with the admitted publication");
         }
         var digest = PackageHashes.sha256Digest();

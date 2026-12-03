@@ -120,6 +120,8 @@ final class H2PathSourceRepositoryTest {
             assertFalse(revisions.get(0).historicalCandidate());
             assertTrue(revisions.get(0).blockedReasons().contains("source_revision_at_most_thirty_days_old"));
             assertTrue(revisions.get(1).historicalCandidate());
+            assertEquals("unrooted_revision_outside_observation_window", revisions.get(1).candidateReason());
+            assertTrue(revisions.get(1).blockedReasons().contains("retention_policy_unselected"));
             assertFalse(revisions.get(2).historicalCandidate());
             assertTrue(revisions.get(2).blockedReasons().contains("last_ten_source_revisions"));
             try (var retained = repo.pin(seeded)) {

@@ -4,11 +4,12 @@ import java.util.List;
 import java.util.Objects;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.map.model.position.PositionTarget;
 
 public record GuidedRouteWindow(RouteWindow geometry, NavigationArtifactIdentity artifact, long itineraryRevision,
-        List<GuidanceSpan> spans, List<NodeGateOccurrence> nodeGates, PassageOrigin terminal, PositionTarget terminalTarget) {
+        List<GuidanceSpan> spans, List<NodeGateOccurrence> nodeGates, PassageOrigin terminal, PositionTarget terminalTarget) implements JourneyWindow {
     public GuidedRouteWindow {
         Objects.requireNonNull(geometry);
         Objects.requireNonNull(artifact);
@@ -34,7 +35,12 @@ public record GuidedRouteWindow(RouteWindow geometry, NavigationArtifactIdentity
         }
         for (int i = 0; i < spans.size(); i++) {
             var span = spans.get(i);
+            var physical = span.physical();
+            var passage = physical.geometry().passage();
+            var segmentStart = span.segment() == 0 ? physical.source().position() : passage.get(span.segment() - 1);
             if (span.sourceSegment() != from + i || span.traversal() != geometry.route().segments().get(i)
+                    || !segmentStart.equals(geometry.route().waypoints().get(i))
+                    || !passage.get(span.segment()).equals(geometry.route().waypoints().get(i + 1))
                     || (artifact.formatVersion() == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
                         != (span.corridor() != null || span.entry() != null)
                     || i > 0 && !span.follows(spans.get(i - 1)))
@@ -61,6 +67,29 @@ public record GuidedRouteWindow(RouteWindow geometry, NavigationArtifactIdentity
                 throw new IllegalArgumentException("Terminal approach lacks its incoming node gate");
         }
     }
+
+    public boolean continues(GuidedRouteWindow previous) {
+        long offset = geometry.startSegment() - previous.geometry.startSegment();
+        if (previous.geometry.last() || !artifact.equals(previous.artifact) || itineraryRevision != previous.itineraryRevision
+                || offset <= 0 || offset >= previous.spans.size()) return false;
+        int first = Math.toIntExact(offset);
+        int overlap = previous.spans.size() - first;
+        if (overlap > spans.size() || overlap == spans.size() && !geometry.last()
+                || !previous.spans.subList(first, previous.spans.size()).equals(spans.subList(0, overlap))
+                || !previous.geometry.route().waypoints().subList(first, previous.spans.size() + 1)
+                    .equals(geometry.route().waypoints().subList(0, overlap + 1))) return false;
+
+        double startDistance = previous.geometry.startDistance();
+        for (int i = 0; i < first; i++) startDistance += previous.geometry.route().segmentVector(i).length();
+        if (geometry.startDistance() != startDistance) return false;
+
+        long end = Math.addExact(geometry.startSegment(), overlap);
+        var oldGates = previous.nodeGates.stream().filter(gate -> gate.sourceExitSegment() > geometry.startSegment()).toList();
+        var newGates = nodeGates.stream().filter(gate -> gate.sourceExitSegment() <= end).toList();
+        return oldGates.equals(newGates);
+    }
+
+    public long retainedUnits() { return retainedUnits(spans, nodeGates); }
 
     static long retainedUnits(List<GuidanceSpan> spans, List<NodeGateOccurrence> gates) {
         return spans.size() + gates.size() + spans.stream().map(GuidanceSpan::corridor).filter(Objects::nonNull).distinct()

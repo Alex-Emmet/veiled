@@ -9,9 +9,9 @@
 uniform int frameCounter;
 #endif
 
-uniform bool veiledWaterLayerClear;
+uniform int veiledWaterLayerClear;
 uniform int veiledWaterTextCount;
-uniform ivec3 veiledWaterTextDescriptor;
+uniform ivec4 veiledWaterTextDescriptor;
 uniform vec2 veiledWaterTextRevision;
 uniform mat4 veiledWaterTextProjection;
 uniform mat4 veiledWaterTextModelView;
@@ -19,10 +19,10 @@ uniform mat4 gbufferModelView;
 uniform vec4 veiledWaterTextBounds[VEILED_WATER_TEXT_RECTS];
 
 bool waterLayersMatch(ivec2 extent) {
-    if (veiledWaterLayerClear) return true;
+    if (veiledWaterLayerClear != 0) return true;
     return veiledWaterTextCount > 0 && veiledWaterTextCount <= int(VEILED_WATER_TEXT_RECTS)
         && veiledInteractiveView && all(equal(veiledWaterTextRevision, veiledRenderEpoch))
-        && all(equal(veiledWaterTextDescriptor, ivec3(frameCounter, extent)))
+        && all(equal(veiledWaterTextDescriptor.xyz, ivec3(frameCounter, extent)))
         && veiledWaterTextProjection == gbufferProjection && veiledWaterTextModelView == gbufferModelView
         && all(lessThanEqual(abs(taaCurrentJitterUv()) * vec2(extent), vec2(0.5)));
 }
@@ -41,7 +41,7 @@ bool waterTextIntersects(vec2 start, vec2 end, vec4 bounds) {
 }
 
 bool waterForwardClear(vec2 start, vec2 end, ivec2 extent) {
-    if (veiledWaterLayerClear) return true;
+    if (veiledWaterLayerClear != 0) return true;
     // Include the jitter, raster footprint, and the texel center used by the depth/radiance query.
     vec2 padding = 2.0 / vec2(extent) + 1e-5;
     for (int index = 0; index < veiledWaterTextCount; index++) {

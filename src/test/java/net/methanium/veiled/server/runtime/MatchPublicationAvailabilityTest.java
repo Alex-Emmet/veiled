@@ -23,16 +23,11 @@ final class MatchPublicationAvailabilityTest {
         var other = identity("other");
         var selected = identity("selected");
         var catalogue = new TestCatalogue(other, selected);
-        var work = new ArrayList<Submission<Verification>>();
-        var availability = new MatchPublicationAvailability(catalogue, check -> {
-            var probe = new Submission<Verification>(true, new CompletableFuture<>(), new CompletableFuture<>());
-            work.add(probe);
-            return probe;
-        });
+        var availability = new MatchPublicationAvailability(catalogue, check -> catalogue.submit());
 
         assertTrue(availability.advance(1, selected.name()));
         assertEquals(List.of(selected), catalogue.started);
-        var first = work.getFirst();
+        var first = catalogue.work.getFirst();
         first.completion().complete(new Verification(null, "unavailable"));
         assertFalse(availability.advance(2, selected.name()));
         assertTrue(catalogue.settled.isEmpty());
@@ -41,6 +36,27 @@ final class MatchPublicationAvailabilityTest {
         assertTrue(availability.advance(3, selected.name()));
         assertEquals(List.of(selected), catalogue.settled);
         assertEquals(List.of(selected, other), catalogue.started);
+    }
+
+    @Test
+    void failedProbeEndsVerificationOnlyAfterWorkerReturn() {
+        var selected = identity("selected");
+        var catalogue = new TestCatalogue(selected);
+        var availability = new MatchPublicationAvailability(catalogue, check -> catalogue.submit());
+
+        assertTrue(availability.advance(1, selected.name()));
+        var first = catalogue.work.getFirst();
+        first.completion().completeExceptionally(new java.sql.SQLException("Temporary verification failure"));
+        assertFalse(availability.advance(2, selected.name()));
+        assertTrue(catalogue.deferred.isEmpty());
+
+        first.workerFinished().complete(null);
+        assertTrue(availability.advance(3, selected.name()));
+        assertEquals(List.of(selected), catalogue.deferred);
+        assertTrue(catalogue.settled.isEmpty());
+        assertFalse(availability.advance(602, selected.name()));
+        assertTrue(availability.advance(603, selected.name()));
+        assertEquals(List.of(selected, selected), catalogue.started);
     }
 
     @Test
@@ -75,16 +91,26 @@ final class MatchPublicationAvailabilityTest {
 
     private static final class TestCatalogue implements MatchPublicationAvailability.Catalogue {
         private final List<CatalogueEntry> entries;
+        private final List<Submission<Verification>> work = new ArrayList<>();
         private final List<PublicationIdentity> started = new ArrayList<>();
+        private final List<PublicationIdentity> deferred = new ArrayList<>();
         private final List<PublicationIdentity> settled = new ArrayList<>();
 
         private TestCatalogue(PublicationIdentity... publications) {
             entries = java.util.Arrays.stream(publications).map(identity -> new CatalogueEntry(identity, Availability.UNVERIFIED, null)).toList();
         }
 
+        private Submission<Verification> submit() {
+            var probe = new Submission<Verification>(true, new CompletableFuture<>(), new CompletableFuture<>());
+            work.add(probe);
+            return probe;
+        }
+
         @Override public Collection<CatalogueEntry> entries() { return entries; }
         @Override public Verification verify(PublicationIdentity identity) { throw new AssertionError("Future controlled by test"); }
-        @Override public boolean markVerifying(PublicationIdentity identity) { return started.add(identity); }
+        @Override public boolean setVerificationInProgress(PublicationIdentity identity, boolean inProgress) {
+            return (inProgress ? started : deferred).add(identity);
+        }
         @Override public boolean settle(PublicationIdentity identity, Verification result) { return settled.add(identity); }
     }
 }

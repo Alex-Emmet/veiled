@@ -219,7 +219,7 @@ public final class PathSourceStorage {
 
     public synchronized void adoptRetirement(Retirement receipt) {
         if (!receipt.equals(retirement(receipt.name()))) throw new RepositoryFailure("Map retirement heads differ: " + receipt.name());
-        retired.add(receipt.name());
+        if (retired.add(receipt.name())) publications.invalidateVerificationEntries();
         drafts.retire(receipt.name());
     }
 
@@ -502,7 +502,9 @@ public final class PathSourceStorage {
         return publications.verifyPublication(identity);
     }
 
-    public boolean markVerifying(PublicationIdentity identity) { return publications.markVerifying(identity); }
+    public boolean setVerificationInProgress(PublicationIdentity identity, boolean inProgress) {
+        return publications.setVerificationInProgress(identity, inProgress);
+    }
 
     public boolean settleVerification(PublicationIdentity identity, Verification result) {
         return publications.settleVerification(identity, result);

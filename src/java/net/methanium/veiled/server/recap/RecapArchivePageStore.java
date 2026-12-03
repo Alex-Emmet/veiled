@@ -81,12 +81,19 @@ final class RecapArchivePageStore {
                 boolean staged = name.startsWith(STAGING_PREFIX);
                 String identity = staged ? name.substring(STAGING_PREFIX.length()) : name;
                 if (!identity.matches("[0-9a-f-]{73}")) continue;
+                if (staged && Files.notExists(path.resolve(RecapArchiveFacts.FILE), LinkOption.NOFOLLOW_LINKS)) {
+                    Veiled.LOGGER.debug("Skipping staged recap archive {} without sealed facts", name);
+                    continue;
+                }
+
                 try {
                     var archive = staged ? resume(path) : readPublished(path, false);
                     if (!identity.equals(directoryName(archive.manifest().key()))) {
                         throw new IOException("Recap archive directory identity mismatch");
                     }
                     recovered.put(archive.manifest().key(), archive);
+                } catch (RecapArchiveManifest.LegacyFormatException legacy) {
+                    Veiled.LOGGER.info("Skipping recap archive {}: {}", name, legacy.getMessage());
                 } catch (IOException | RuntimeException failure) {
                     Veiled.LOGGER.warn("Could not recover recap archive {}", name, failure);
                 }
@@ -110,7 +117,11 @@ final class RecapArchivePageStore {
             if (publicProjection) throw new IOException("Nested observer projection");
             Path publicDirectory = directory.resolve(OBSERVER);
             manifest.observer().verify(publicDirectory.resolve(RecapArchiveManifest.FILE));
-            observer = readPublished(publicDirectory, true);
+            try {
+                observer = readPublished(publicDirectory, true);
+            } catch (RecapArchiveManifest.LegacyFormatException legacy) {
+                throw new IOException("Invalid observer projection manifest", legacy);
+            }
             var publicManifest = observer.manifest();
             if (!publicManifest.key().equals(manifest.key()) || publicManifest.revision() != manifest.revision()
                     || publicManifest.sequence() != manifest.sequence() || publicManifest.generation() != manifest.generation()

@@ -65,6 +65,24 @@ class MapOpticalPaletteValidatorTest extends MinecraftTestBootstrap {
     }
 
     @Test
+    void boundarySurfaceSupportDependsOnTheExactStateAndClientGeometry() {
+        var palette = new MapOpticalPaletteValidator(new RectangleArea(0, 0, 15, 15), 0, 0);
+        var trapdoor = Blocks.OAK_TRAPDOOR.defaultBlockState();
+        palette.beginSection(0, 0, 0);
+        palette.accept(0, 0, 0, trapdoor);
+        palette.accept(1, 0, 0, trapdoor.setValue(BlockStateProperties.WATERLOGGED, true));
+
+        var report = palette.report();
+        assertNotNull(report);
+        assertEquals(2, report.inventory().size());
+        for (var entry : report.inventory()) {
+            boolean dry = entry.stateKey().contains(":waterlogged=false");
+            assertEquals(dry ? MapOpticalPaletteValidator.Evidence.REQUIRES_CLIENT : MapOpticalPaletteValidator.Evidence.UNKNOWN,
+                entry.paths().get(MapOpticalPaletteValidator.Path.SECONDARY_SURFACE));
+        }
+    }
+
+    @Test
     void retainsInventoryBeyondTheWarningDisplayLimit() {
         var palette = new MapOpticalPaletteValidator(new RectangleArea(0, 0, 15, 15), 0, 0);
         var states = Blocks.OAK_STAIRS.getStateDefinition().getPossibleStates();

@@ -11,8 +11,8 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector2f;
-import org.joml.Vector3i;
 import org.joml.Vector4f;
+import org.joml.Vector4i;
 
 public final class ClientRenderView implements AutoCloseable {
     private static final ArrayDeque<ClientRenderView> VIEWS = new ArrayDeque<>();
@@ -72,11 +72,12 @@ public final class ClientRenderView implements AutoCloseable {
         if (view != null) view.waterLayerClear = clear;
     }
 
-    public static void beginWaterText(Set<FeatureRenderPhase<?>> textPhases, int frame, int width, int height) {
+    public static void beginWaterText(Set<FeatureRenderPhase<?>> forwardPhases, Matrix4fc projection,
+            int frame, int width, int height) {
         var view = current();
         if (view == null || !view.primary() || !view.camera.initialized) return;
-        view.waterCapture = new WaterForwardCoverage(view.camera.projectionMatrix, RenderSystem.getModelViewMatrixCopy(),
-            new Vector3i(frame, width, height), new Vector2f(ClientShaderHistory.uniform()), textPhases);
+        view.waterCapture = new WaterForwardCoverage(projection, RenderSystem.getModelViewMatrixCopy(),
+            new Vector4i(frame, width, height, 0), new Vector2f(ClientShaderHistory.uniform()), forwardPhases);
     }
 
     public static boolean watchesWaterPhase(FeatureRenderPhase<?> phase) {
@@ -89,6 +90,11 @@ public final class ClientRenderView implements AutoCloseable {
         if (view != null && view.waterCapture != null) view.waterCapture.reject();
     }
 
+    public static void expectWaterText() {
+        var view = current();
+        if (view != null && view.waterCapture != null) view.waterCapture.expectText();
+    }
+
     public static VertexConsumer captureWaterText(Matrix4fc pose, VertexConsumer target) {
         var view = current();
         return view == null || view.waterCapture == null ? target : view.waterCapture.capture(pose, target);
@@ -99,7 +105,10 @@ public final class ClientRenderView implements AutoCloseable {
         if (view == null || view.waterCapture == null) return;
         var capture = view.waterCapture;
         view.waterCapture = null;
-        if (prepared && capture.complete()) view.waterCoverage = capture;
+        if (prepared) {
+            if (capture.clear()) view.waterLayerClear = true;
+            else if (capture.complete()) view.waterCoverage = capture;
+        }
     }
 
     private static WaterForwardCoverage publishedWaterCoverage() {
@@ -117,9 +126,9 @@ public final class ClientRenderView implements AutoCloseable {
         return coverage == null ? new Vector4f() : coverage.bounds(index);
     }
 
-    public static Vector3i waterTextDescriptor() {
+    public static Vector4i waterTextDescriptor() {
         var coverage = publishedWaterCoverage();
-        return coverage == null ? new Vector3i() : coverage.descriptor();
+        return coverage == null ? new Vector4i() : coverage.descriptor();
     }
 
     public static Vector2f waterTextRevision() {

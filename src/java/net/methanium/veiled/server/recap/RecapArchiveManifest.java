@@ -25,6 +25,12 @@ record RecapArchiveManifest(RecapKey key, long revision, long sequence, long gen
     private static final int FORMAT = 3;
     static final String FILE = "manifest.bin";
 
+    static final class LegacyFormatException extends IOException {
+        LegacyFormatException() {
+            super("Recap archive manifest format 1 is no longer supported");
+        }
+    }
+
     record FileReceipt(long bytes, String hash) {
         FileReceipt {
             if (bytes < 0 || hash == null || !hash.matches("[0-9a-f]{64}")) {
@@ -94,6 +100,7 @@ record RecapArchiveManifest(RecapKey key, long revision, long sequence, long gen
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(directory.resolve(FILE))))) {
             if (in.readInt() != MAGIC) throw new IOException("Unsupported recap archive manifest");
             int format = in.readInt();
+            if (format == 1) throw new LegacyFormatException();
             if (format != 2 && format != FORMAT) throw new IOException("Unsupported recap archive manifest");
             var key = new RecapKey(uuid(in), uuid(in));
             long revision = in.readLong(), sequence = in.readLong(), generation = in.readLong();

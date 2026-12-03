@@ -7,17 +7,18 @@ import net.methanium.veiled.client.navigation.ClientNavigationService.Status;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
+import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
-import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.minecraft.world.phys.Vec3;
 
 final class ClientRoutePlayback {
-    record Join(NavigationRoute connector, RouteWindow window, int waypoint, boolean direct) {}
+    record Join(NavigationRoute connector, JourneyWindow window, int waypoint, boolean direct) {}
 
     NavigationRoute route = NavigationRoute.EMPTY;
     NavigationRouteProgress progress = new NavigationRouteProgress();
-    RouteWindow current, next;
+    JourneyWindow current, next;
     private int repairedPrefix, windowOffset;
 
     List<Vec3> rejoinGoals(Vec3 position, NavigationObstacles obstacles) {
@@ -39,12 +40,14 @@ final class ClientRoutePlayback {
         var join = directRejoin(position, validator, current, route, firstRejoinWaypoint(), rejoinLimit());
         if (join != null || next == null) return join;
 
-        long first = Math.max(0, current.startSegment() + windowOffset + rejoinLimit() - next.startSegment());
-        return first >= next.route().waypoints().size() ? null : directRejoin(position, validator, next,
-            next.route(), (int) first, next.route().waypoints().size() - (next.last() ? 0 : 1));
+        var upcoming = next.geometry();
+        long first = Math.max(0, current.geometry().startSegment() + windowOffset + rejoinLimit() - upcoming.startSegment());
+        int points = upcoming.route().waypoints().size();
+        return first >= points ? null : directRejoin(position, validator, next,
+            upcoming.route(), (int) first, points - (upcoming.last() ? 0 : 1));
     }
 
-    private static Join directRejoin(Vec3 position, NavigationSeedValidator validator, RouteWindow window,
+    private static Join directRejoin(Vec3 position, NavigationSeedValidator validator, JourneyWindow window,
             NavigationRoute route, int first, int limit) {
         var points = route.waypoints();
         NavigationSeedValidator.Seed best = null;
@@ -82,11 +85,11 @@ final class ClientRoutePlayback {
     }
 
     private int rejoinLimit() {
-        return route.waypoints().size() - (current != null && !current.last() ? 1 : 0);
+        return route.waypoints().size() - (current != null && !current.geometry().last() ? 1 : 0);
     }
 
     NavigationRoute splice(Join join) {
-        var suffix = join.window() == current ? route : join.window().route();
+        var suffix = join.window() == current ? route : join.window().geometry().route();
         var connector = join.connector();
         var points = new ArrayList<>(connector.waypoints());
         points.addAll(suffix.waypoints().subList(join.waypoint() + 1, suffix.waypoints().size()));
@@ -147,33 +150,40 @@ final class ClientRoutePlayback {
 
     boolean advance(Vec3 position, boolean airborne) {
         if (next == null || progress.segmentIndex() < repairedPrefix) return false;
-        long global = Math.addExact(current.startSegment(), windowProgress());
-        long local = Math.subtractExact(global, next.startSegment());
-        if (next.route().segments().isEmpty()) {
-            if (!next.last() || local != 0) return false;
+        long global = Math.addExact(current.geometry().startSegment(), windowProgress());
+        var upcoming = next.geometry();
+        long local = Math.subtractExact(global, upcoming.startSegment());
+        if (upcoming.route().segments().isEmpty()) {
+            if (!upcoming.last() || local != 0) return false;
             progress.moveTo(0, 0);
         } else {
-            if (local < 0 || local >= next.route().segments().size()) return false;
+            if (local < 0 || local >= upcoming.route().segments().size()) return false;
             progress.moveTo(Math.toIntExact(local), progress.fraction());
         }
-        route = next.route();
-        repairedPrefix = windowOffset = 0;
-        current = next;
-        next = null;
+        activateNext();
         progress.update(route, position, airborne);
         return true;
     }
 
+    void activateNext() {
+        route = next.geometry().route();
+        repairedPrefix = windowOffset = 0;
+        current = next;
+        next = null;
+    }
+
     boolean continuationPending() {
-        return current != null && !current.last() && next == null
+        return current != null && !current.geometry().last() && next == null
             && (route.segments().isEmpty() || progress.segmentIndex() == route.segments().size() - 1 && progress.fraction() >= .98);
     }
 
     long retainedUnits() {
         long units = route.waypoints().size() + (long) route.segments().size();
-        if (current != null && route != current.route())
-            units += current.route().waypoints().size() + current.route().segments().size();
-        if (next != null) units += next.route().waypoints().size() + next.route().segments().size();
+        if (current != null && route != current.geometry().route())
+            units += current.geometry().route().waypoints().size() + current.geometry().route().segments().size();
+        if (next != null) units += next.geometry().route().waypoints().size() + next.geometry().route().segments().size();
+        if (current instanceof GuidedRouteWindow guided) units += guided.retainedUnits();
+        if (next instanceof GuidedRouteWindow guided) units += guided.retainedUnits();
         return units;
     }
 

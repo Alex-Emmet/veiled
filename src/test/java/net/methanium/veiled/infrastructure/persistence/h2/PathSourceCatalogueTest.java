@@ -50,13 +50,23 @@ final class PathSourceCatalogueTest {
             assertTrue(maps.hasKnownId("damaged"));
             var selected = maps.sourceCatalogueEntry("healthy").orElseThrow().identity();
             assertEquals(first, selected.operationId());
+
+            assertTrue(maps.setPublicationVerificationInProgress(selected, true));
+            var other = new PathSourceStorage.PublicationIdentity(selected.name(), UUID.randomUUID(), selected.source());
+            assertFalse(maps.setPublicationVerificationInProgress(other, false));
+            assertEquals(PathSourceStorage.Availability.VERIFYING, maps.sourceCatalogueEntry("healthy").orElseThrow().availability());
+            assertTrue(maps.setPublicationVerificationInProgress(selected, false));
+            assertEquals(PathSourceStorage.Availability.UNVERIFIED, maps.sourceCatalogueEntry("healthy").orElseThrow().availability());
+
             var goodResult = reopened.verifyPublication(selected);
             assertTrue(maps.settlePublicationVerification(selected, goodResult));
+            assertFalse(maps.setPublicationVerificationInProgress(selected, false));
             assertEquals(List.of(healthy), maps.all());
 
             var broken = maps.sourceCatalogueEntry("damaged").orElseThrow().identity();
             assertEquals(bad, broken.operationId());
             assertTrue(maps.settlePublicationVerification(broken, reopened.verifyPublication(broken)));
+            assertFalse(maps.setPublicationVerificationInProgress(broken, false));
             assertEquals(PathSourceStorage.Availability.UNAVAILABLE, maps.sourceCatalogueEntry("damaged").orElseThrow().availability());
             assertFalse(maps.sourceCatalogueEntry("damaged").orElseThrow().diagnostic().isBlank());
             assertNull(maps.get("damaged"));
@@ -71,6 +81,7 @@ final class PathSourceCatalogueTest {
             assertThrows(IllegalStateException.class, stale.publication().cartography()::retain);
             var current = reopened.publications().committedManifest(next).orElseThrow().intent();
             maps.installPersisted(new MapRepository.PersistedDefinition(replacement, false, next, current.source()));
+            assertFalse(maps.setPublicationVerificationInProgress(selected, false));
             assertEquals(next, maps.sourceCatalogueEntry("healthy").orElseThrow().identity().operationId());
 
             var latest = maps.sourceCatalogueEntry("healthy").orElseThrow().identity();

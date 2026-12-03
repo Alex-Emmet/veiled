@@ -358,8 +358,16 @@ vec3 softenedBoxEmitterPoint(vec3 center, vec3 halfExtent, vec3 start, vec3 rece
     return start + segment * (exit + offset / distance);
 }
 
-void accumulateFiniteEmitter(vec3 origin, DirectLightReceiver surface, ivec3 cell, uint receiver,
-        ivec3 source, uint emitter, bool hasCutouts, inout int work, inout DirectLightingResult result) {
+struct FiniteEmitter {
+    vec3 center;
+    vec3 halfExtent;
+    vec3 spread;
+    float faceOffset;
+    bool box;
+    bool lantern;
+};
+
+uint finiteEmitterGeometry(vec3 origin, ivec3 source, uint emitter, out FiniteEmitter geometry) {
     bool bounded = materialEmitterGeometry(emitter) == OPTICAL_EMITTER_GEOMETRY_BAKED_BOUNDS;
     bool lantern = lanternApproximation(emitter);
     bool cube = materialFullCube(emitter);
@@ -369,8 +377,8 @@ void accumulateFiniteEmitter(vec3 origin, DirectLightReceiver surface, ivec3 cel
     float faceOffset = 0.0;
     if (bounded) {
         vec3 lower, upper;
-        result.flags |= boundedEmitterBounds(source, lower, upper);
-        if (result.flags != 0u) return;
+        uint flags = boundedEmitterBounds(source, lower, upper);
+        if (flags != 0u) return flags;
 
         center = vec3(source) + 0.5 * (lower + upper);
         halfExtent = 0.5 * (upper - lower);
@@ -384,29 +392,9 @@ void accumulateFiniteEmitter(vec3 origin, DirectLightReceiver surface, ivec3 cel
         halfExtent = vec3(0.49);
         spread = vec3(0.24);
     }
-    if (box && all(lessThanEqual(abs(origin - center), halfExtent))) {
-        result.flags |= directUnsupportedEmitter;
-        return;
-    }
-
-    for (int index = 0; index < 4; index++) {
-        vec3 point = softenedEmitterPoint(center, spread, index);
-        if (box) point = softenedBoxEmitterPoint(center, halfExtent, point, origin, faceOffset);
-        // The standing lantern touches its cell floor, so keep its lower endpoints addressable in the source cell.
-        if (lantern) point.y = max(point.y, float(source.y));
-        if (any(lessThan(point, vec3(source))) || any(greaterThanEqual(point, vec3(source) + 1.0))) {
-            result.flags |= directUnsupportedEmitter;
-            return;
-        }
-        if (dot(surface.geometricNormal, point - origin) <= 0.0) continue;
-        DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, receiver, source, emitter,
-            veiledTerrainEmitterKey(source, emitter),
-            0.25 * materialEmission(emitter), hasCutouts, work);
-        result.flags |= lightSample.flags;
-        if (result.flags != 0u) return;
-        veiledAccumulateDirectSample(lightSample, surface, result);
-        if (result.flags != 0u) return;
-    }
+    if (box && all(lessThanEqual(abs(origin - center), halfExtent))) return directUnsupportedEmitter;
+    geometry = FiniteEmitter(center, halfExtent, spread, faceOffset, box, lantern);
+    return 0u;
 }
 
 const int directSourceBudget = 128;
@@ -459,26 +447,6 @@ bool nextDirectBinSource(inout DirectSourceBins bins, vec3 origin, vec3 normal, 
     return true;
 }
 
-bool accumulateDirectCandidate(vec3 origin, DirectLightReceiver surface, ivec3 cell, uint material, ivec3 source,
-        bool hasCutouts, inout int candidates, inout int geometryWork, inout DirectLightingResult direct) {
-    vec3 nearest = clamp(origin, vec3(source), vec3(source) + 1.0) - origin;
-    if (dot(nearest, nearest) >= directRadius * directRadius) return true;
-    if (directSourceBehindReceiver(vec3(source), vec3(source) + 1.0, origin, surface.geometricNormal, 1.0)) return true;
-    if (++candidates > directSourceBudget) {
-        recordDirectWorkLimit(directLimitSources);
-        direct = veiledIncompleteDirectLight(directWorkExhausted);
-        return false;
-    }
-    if (!opticalCellKnown(source)) {
-        direct = veiledIncompleteDirectLight(directGenerationMismatch);
-        return false;
-    }
-
-    uint emitter = opticalMaterial(source);
-    accumulateFiniteEmitter(origin, surface, cell, material, source, emitter, hasCutouts, geometryWork, direct);
-    return direct.flags == 0u;
-}
-
 DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver surface) {
     if (!opticalBaselineDescriptorMatches()) return veiledIncompleteDirectLight(directGenerationMismatch);
     if (directCoverageMargin(receiver) < 0.0 || dot(surface.geometricNormal, surface.geometricNormal) <= 1e-8) {
@@ -507,44 +475,92 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
     bool listed = receiverSourceList(origin, listOffset, listCount);
     DirectSourceBins bins = DirectSourceBins(first, last, first - ivec3(1, 0, 0), 0,
         lpvLightSourceOccupancyWords, 0, 0u, 0u, 0u);
-    for (uint index = 0u; ; ++index) {
+    uint terrainIndex = 0u;
+    int lanternIndex = 0;
+    int lanternCount = -1;
+    bool terrain = true;
+    while (true) {
         ivec3 source;
-        if (listed) {
-            if (index >= listCount) break;
-            source = receiverListSource(listOffset, index);
-        } else if (!nextDirectBinSource(bins, origin, surface.geometricNormal, uncertaintyWork, source)) {
-            if (bins.flags != 0u) return veiledIncompleteDirectLight(bins.flags);
-            break;
+        vec3 point;
+        vec3 emitted;
+        if (terrain) {
+            bool found;
+            if (listed) {
+                found = terrainIndex < listCount;
+                if (found) source = receiverListSource(listOffset, terrainIndex++);
+            } else {
+                found = nextDirectBinSource(bins, origin, surface.geometricNormal, uncertaintyWork, source);
+            }
+            if (!found) {
+                if (bins.flags != 0u) return veiledIncompleteDirectLight(bins.flags);
+                terrain = false;
+                lanternCount = veiledLanternCount();
+                if (lanternCount < 0) return veiledIncompleteDirectLight(directGenerationMismatch);
+                continue;
+            }
+            vec3 nearest = clamp(origin, vec3(source), vec3(source) + 1.0) - origin;
+            if (dot(nearest, nearest) >= directRadius * directRadius) continue;
+            if (directSourceBehindReceiver(vec3(source), vec3(source) + 1.0, origin, surface.geometricNormal, 1.0))
+                continue;
+        } else {
+            if (lanternIndex >= lanternCount) break;
+            ivec4 group = veiledLanternGroup(lanternIndex++);
+            if (!veiledLanternAdmitted(group, lanternCount)) continue;
+            vec4 lantern = veiledLanternSource(lanternIndex - 1);
+            point = lpvPosition(lantern.xyz);
+            vec3 offset = point - origin;
+            if (dot(offset, offset) >= directRadius * directRadius || dot(surface.geometricNormal, offset) <= 0.0)
+                continue;
+            source = ivec3(floor(point));
+            // Share one proxy's energy between all its verified owners.
+            emitted = vec3(3.6 * lantern.w);
+            if (veiledLanternHasProxy(group.xyz)) {
+                emitted = lantern.w * materialEmission(opticalMaterial(group.xyz - cameraPositionInt + lpvSize / 2));
+            }
         }
-        if (!accumulateDirectCandidate(origin, surface, cell, material, source, hasCutouts, candidates, geometryWork, direct))
-            return direct;
-    }
-    int lanternCount = veiledLanternCount();
-    if (lanternCount < 0) return veiledIncompleteDirectLight(directGenerationMismatch);
-    for (int index = 0; index < lanternCount; ++index) {
-        ivec4 group = veiledLanternGroup(index);
-        if (!veiledLanternAdmitted(group, lanternCount)) continue;
-        vec4 lantern = veiledLanternSource(index);
-        vec3 point = lpvPosition(lantern.xyz);
-        vec3 offset = point - origin;
-        if (dot(offset, offset) >= directRadius * directRadius || dot(surface.geometricNormal, offset) <= 0.0) continue;
         if (++candidates > directSourceBudget) {
             recordDirectWorkLimit(directLimitSources);
             return veiledIncompleteDirectLight(directWorkExhausted);
         }
+        if (terrain && !opticalCellKnown(source)) return veiledIncompleteDirectLight(directGenerationMismatch);
 
-        ivec3 source = ivec3(floor(point));
-        uint materialAtSource = opticalMaterial(source);
-        ivec3 proxy = group.xyz;
-        // Share one proxy's energy between all its verified owners.
-        vec3 emitted = vec3(3.6 * lantern.w);
-        if (veiledLanternHasProxy(proxy)) {
-            emitted = lantern.w * materialEmission(opticalMaterial(proxy - cameraPositionInt + lpvSize / 2));
+        uint emitter = opticalMaterial(source);
+        uvec4 key;
+        FiniteEmitter geometry;
+        if (terrain) {
+            direct.flags = finiteEmitterGeometry(origin, source, emitter, geometry);
+            if (direct.flags != 0u) return direct;
+            emitted = 0.25 * materialEmission(emitter);
+            key = veiledTerrainEmitterKey(source, emitter);
+        } else {
+            key = veiledLanternEmitterKey(lanternIndex - 1);
         }
-        DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, material, source,
-            materialAtSource, veiledLanternEmitterKey(index), emitted, hasCutouts, geometryWork);
-        if (lightSample.flags != 0u) return veiledIncompleteDirectLight(lightSample.flags);
-        veiledAccumulateDirectSample(lightSample, surface, direct);
+
+        int samples = terrain ? 4 : 1;
+        for (int sampleIndex = 0; sampleIndex < samples; sampleIndex++) {
+            if (terrain) {
+                point = softenedEmitterPoint(geometry.center, geometry.spread, sampleIndex);
+                if (geometry.box) {
+                    point = softenedBoxEmitterPoint(geometry.center, geometry.halfExtent, point, origin, geometry.faceOffset);
+                }
+                // Standing lantern endpoints on the floor still belong to the emitter cell.
+                if (geometry.lantern) point.y = max(point.y, float(source.y));
+                if (any(lessThan(point, vec3(source))) || any(greaterThanEqual(point, vec3(source) + 1.0))) {
+                    direct.flags |= directUnsupportedEmitter;
+                    return direct;
+                }
+                if (dot(surface.geometricNormal, point - origin) <= 0.0) continue;
+            }
+            DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, material, source,
+                emitter, key, emitted, hasCutouts, geometryWork);
+            if (lightSample.flags != 0u) {
+                if (!terrain) return veiledIncompleteDirectLight(lightSample.flags);
+                direct.flags |= lightSample.flags;
+                return direct;
+            }
+            veiledAccumulateDirectSample(lightSample, surface, direct);
+            if (terrain && direct.flags != 0u) return direct;
+        }
     }
     if (any(isnan(direct.irradiance)) || any(isinf(direct.irradiance))
             || any(isnan(direct.specularRadiance)) || any(isinf(direct.specularRadiance))) {
