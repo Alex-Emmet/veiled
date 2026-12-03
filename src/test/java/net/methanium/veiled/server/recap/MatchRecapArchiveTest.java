@@ -104,6 +104,10 @@ class MatchRecapArchiveTest {
                 () -> archive.capture(newKey, recap(newKey.matchId(), fixture.actor, 1), Set.of(fixture.actor)));
             settled.get(5, TimeUnit.SECONDS);
         }
+        try (var successor = new MatchRecapArchive(directory)) {
+            advanceUntil(successor, () -> successor.latest(fixture.actor) != null);
+            assertEquals(key, successor.latest(fixture.actor).key());
+        }
     }
 
     @Test void durablePlayerPagesCrossLegacyRosterCapacity() throws Exception {

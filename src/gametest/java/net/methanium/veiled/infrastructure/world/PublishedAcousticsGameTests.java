@@ -8,7 +8,6 @@ import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.persistence.ImmutableMapPublication;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
@@ -46,7 +45,6 @@ import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.methanium.veiled.game.session.state.MatchId;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 
 public final class PublishedAcousticsGameTests {
@@ -69,30 +67,8 @@ public final class PublishedAcousticsGameTests {
 
         host.createNewEditorWorldAsync(id, UUID.randomUUID(), 5).thenCompose(editor -> host.prepareEditorWorld(editor)
             .thenCompose(ignored -> {
-                var spawn = host.finishNewEditorWorld(editor);
-                var houseBlock = BlockPos.containing(spawn.x(), spawn.y(), spawn.z());
-                for (var block : BlockPos.betweenClosed(houseBlock.offset(-5, -1, -5), houseBlock.offset(5, -1, 5))) {
-                    editor.level().setBlockAndUpdate(block, Blocks.STONE.defaultBlockState());
-                }
-                for (var block : BlockPos.betweenClosed(houseBlock.offset(-2, 0, -2), houseBlock.offset(2, 2, 2))) {
-                    if (block.getY() == houseBlock.getY() + 2 || Math.abs(block.getX() - houseBlock.getX()) == 2
-                            || Math.abs(block.getZ() - houseBlock.getZ()) == 2) {
-                        editor.level().setBlockAndUpdate(block, Blocks.STONE.defaultBlockState());
-                    }
-                }
-                var entrance = houseBlock.offset(2, 0, 0);
-                var border = net.methanium.veiled.block.VeiledBlocks.ROOM_BORDER.defaultBlockState();
-                editor.level().setBlockAndUpdate(entrance, border);
-                editor.level().setBlockAndUpdate(entrance.above(), border);
-                editor.level().setBlockAndUpdate(houseBlock.below(), Blocks.GOLD_BLOCK.defaultBlockState());
-                var house = new PositionRegion(spawn.x(), spawn.y(), spawn.z(), 0, 0, .25);
-                var seat = new PositionRegion(spawn.x() + 3, spawn.y(), spawn.z(), 0, 0, .25);
-                var execution = new PositionRegion(seat.x(), seat.y(), seat.z() + 1, 0, 0, .25);
-                var meeting = new PositionRegion(seat.x(), seat.y(), seat.z() + .5, 0, 0, 1.5);
-                var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
-                    new CircularPlayArea(spawn.x(), spawn.z(), 5), new VerticalPlayBounds(houseBlock.getY() - 3, houseBlock.getY() + 4),
-                    seat, List.of(new PlayerSlot(house, seat)), List.of(execution),
-                    net.methanium.veiled.config.model.GameConfigs.standard(), 1, meeting);
+                var arena = PublishedArenaFixture.build(editor.level(), host.finishNewEditorWorld(editor), id, id);
+                var map = arena.definition();
                 var operation = UUID.randomUUID();
                 var capture = PublicationReceiptBinding.digest("game-test", id);
                 return host.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_COPY, () -> {
@@ -115,22 +91,26 @@ public final class PublishedAcousticsGameTests {
                     .thenCompose(nothing -> host.submitArtifact(
                     net.methanium.veiled.debug.performance.PerformanceStage.TEMPLATE_COPY, () -> {
                         FileTreeOps.deleteTree(root.resolve("publication-staging"));
-                        return PathSourceStorage.open(selected, 2, 4);
+                        return PathSourceStorage.openCatalogue(selected, 2, 4);
                     })).thenComposeAsync(reopened -> {
                         var maps = new MapRepository(new MapStore(legacy), new MapValidationService(), reopened);
                         var sources = new MatchMapSourceAccess(maps, false, () -> null, () -> null, () -> host, () -> null, () -> null);
-                        var published = sources.publishedMatchSource(sources.requireMatchMap(id));
-                        helper.assertTrue(published != null && sources.publishedMatchState(map).orElseThrow() == WorldState.PENDING,
-                            "A selected publication must await file verification");
+                        var availability = maps.sourceCatalogueEntry(id).orElseThrow();
+                        helper.assertTrue(sources.matchMap(id) == null,
+                            "Catalogue opening exposed an unverified map definition: " + availability);
+                        var initialState = sources.publishedMatchState(map).orElseThrow();
+                        helper.assertTrue(initialState == WorldState.PENDING,
+                            "Expected pending file verification for " + availability + ", got " + initialState);
                         helper.assertTrue(host.templateState(map) != WorldState.AVAILABLE && !host.hasCompiledAcoustics(map),
                             "The legacy store must have no published match files");
-                        return awaitPublicationState(helper, sources, map, 0, WorldState.AVAILABLE)
-                            .thenCompose(nothing -> host.createMatchWorldAsync(published, MatchId.create()))
+                        var verified = awaitPublicationState(helper, sources, map, 0, WorldState.AVAILABLE)
+                            .thenApply(nothing -> sources.publishedMatchSource(sources.requireMatchMap(id)));
+                        return verified.thenCompose(published -> host.createMatchWorldAsync(published, MatchId.create())
                             .thenCompose(host::prepareMatchWorld)
                             .thenCompose(prepared -> {
-                                helper.assertTrue(prepared.world().level().getBlockState(houseBlock.below()).is(Blocks.GOLD_BLOCK),
+                                helper.assertTrue(prepared.world().level().getBlockState(arena.marker()).is(Blocks.GOLD_BLOCK),
                                     "The clone did not restore the published world");
-                                helper.assertTrue(prepared.world().level().getBlockState(entrance).isAir(),
+                                helper.assertTrue(prepared.world().level().getBlockState(arena.entrance()).isAir(),
                                     "The clone did not use the marker-free match template");
                                 helper.assertTrue(prepared.acoustics().topology().paged() && prepared.positions().houseRooms().containsKey(0),
                                     "Preparation did not use the published acoustic pages");
@@ -158,7 +138,7 @@ public final class PublishedAcousticsGameTests {
                                             return null;
                                         })).thenComposeAsync(nothing ->
                                         awaitPublicationState(helper, sources, map, 600, WorldState.UNAVAILABLE), server)
-                                    .thenCompose(nothing -> rejectsPublishedClone(helper, host, published, "unavailable")), server)
+                                    .thenCompose(nothing -> rejectsPublishedClone(helper, host, published, "unavailable")), server))
                             .handle((nothing, failure) -> reopened.close().thenRun(() -> {
                                 if (failure != null) throw new java.util.concurrent.CompletionException(failure);
                             })).thenCompose(closed -> closed);

@@ -9,6 +9,8 @@ import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.util.ArrayList;
+import net.methanium.veiled.infrastructure.navigation.geometry.LinearMotion;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
@@ -33,7 +35,7 @@ final class NavigationPageCodec {
                 writer.writeShort(node.outgoing().size());
                 for (var arc : node.outgoing()) {
                     writeHistoricalRef(writer, arc.target());
-                    writeArcGeometry(writer, arc);
+                    writeArcGeometry(writer, arc, false);
                 }
                 writer.writeInt(node.incoming().size());
                 for (var predecessor : node.incoming()) writeHistoricalRef(writer, predecessor);
@@ -65,7 +67,7 @@ final class NavigationPageCodec {
 
                 var arcs = new ArrayList<NavigationPage.Arc>(edges);
                 for (int j = 0; j < edges; j++) {
-                    arcs.add(readArcGeometry(reader, readRef(reader)));
+                    arcs.add(readArcGeometry(reader, readRef(reader), false));
                 }
 
                 int incoming = reader.readInt();
@@ -87,10 +89,11 @@ final class NavigationPageCodec {
         }
     }
 
-    static void writeArcGeometry(DataOutput writer, NavigationPage.Arc arc) throws IOException {
+    static void writeArcGeometry(DataOutput writer, NavigationPage.Arc arc, boolean stagedMotion) throws IOException {
+        var motion = stagedMotion ? arc.motion() : null;
         writer.writeByte(arc.traversal().id());
         writer.writeDouble(arc.cost());
-        writer.writeByte(arc.passage().size());
+        writer.writeByte(arc.passage().size() | (motion == null ? 0 : 0x80));
         for (var point : arc.passage()) writePoint(writer, point);
         writer.writeByte(arc.portals().size());
         for (var portal : arc.portals()) {
@@ -98,12 +101,21 @@ final class NavigationPageCodec {
             writer.writeInt(portal.getY());
             writer.writeInt(portal.getZ());
         }
+        if (motion != null) {
+            writer.writeByte(switch (motion.profile()) {
+                case V5 -> 5;
+                case V6 -> 6;
+            });
+            writer.writeByte(motion.ends().size());
+            for (var point : motion.ends()) writePoint(writer, point);
+        }
     }
 
-    static NavigationPage.Arc readArcGeometry(DataInput reader, NavigationNodeRef target) throws IOException {
+    static NavigationPage.Arc readArcGeometry(DataInput reader, NavigationNodeRef target, boolean stagedMotion) throws IOException {
         var traversal = TraversalType.fromId(reader.readUnsignedByte());
         double cost = reader.readDouble();
-        int points = reader.readUnsignedByte();
+        int header = reader.readUnsignedByte();
+        int points = stagedMotion ? header & 0x7f : header;
         if (points == 0 || points > 4) throw new InvalidNavigationArtifactException("Invalid navigation page passage length");
 
         var passage = new ArrayList<Vec3>(points);
@@ -114,7 +126,22 @@ final class NavigationPageCodec {
         var portals = new ArrayList<BlockPos>(portalCount);
         for (int index = 0; index < portalCount; index++)
             portals.add(new BlockPos(reader.readInt(), reader.readInt(), reader.readInt()));
-        return new NavigationPage.Arc(target, traversal, cost, passage, portals);
+        LinearMotion motion = null;
+        if ((header & 0x80) != 0) {
+            var profile = switch (reader.readUnsignedByte()) {
+                case 5 -> NavigationMovementProfile.V5;
+                case 6 -> NavigationMovementProfile.V6;
+                default -> throw new InvalidNavigationArtifactException("Unknown linear movement profile");
+            };
+            int count = reader.readUnsignedByte();
+            if (count < 1 || count > LinearMotion.MAX_ENDS)
+                throw new InvalidNavigationArtifactException("Invalid linear movement certificate length");
+
+            var ends = new ArrayList<Vec3>(count);
+            for (int index = 0; index < count; index++) ends.add(readPoint(reader));
+            motion = new LinearMotion(profile, ends);
+        }
+        return new NavigationPage.Arc(target, traversal, cost, passage, portals, motion);
     }
 
     static void writePoint(DataOutput writer, Vec3 point) throws IOException {

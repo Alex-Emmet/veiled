@@ -17,6 +17,10 @@ public final class PathLinkCell {
     private static boolean clip(double[] range, long cell, double from, double to) {
         double min = (double) cell * Cell.SIZE;
         double max = ((double) cell + 1) * Cell.SIZE;
+        return clip(range, from, to, min, max);
+    }
+
+    public static boolean clip(double[] range, double from, double to, double min, double max) {
         if (from == to) return min <= from && from <= max;
 
         double start = (min - from) / (to - from);

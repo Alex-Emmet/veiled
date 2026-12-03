@@ -1,22 +1,31 @@
 #include "/lib/reflection/reconstruction.glsl"
 
+/* RENDERTARGETS: 28,30,31 */
 layout(location = 0) out vec4 radianceOut;
+layout(location = 1) out vec4 guideOut;
+layout(location = 2) out vec4 pathOut;
 
 void main() {
-    radianceOut = vec4(0.0);
+    radianceOut = guideOut = pathOut = vec4(0.0);
     if (!veiledReflectionTargetsReady) return;
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     ivec2 extent = textureSize(colortex25, 0);
     vec4 center = texelFetch(colortex28, pixel, 0);
     radianceOut = center;
-    vec4 guide = texelFetch(colortex26, pixel, 0);
-    if (center.a < 1.0 || guide.w != roughReflection) return;
+    vec4 guide = texelFetch(colortex30, pixel, 0);
+    guideOut = guide;
+    pathOut = texelFetch(colortex31, pixel, 0);
+    if (!veiledReflectionHistoryEligible(texelFetch(colortex25, pixel, 0).a)
+            || !finiteVector(center) || center.a < 1.0
+            || veiledReflectionGuideMode(guide) != VEILED_REFLECTION_GUIDE_ROUGH) return;
 
     vec3 point = reflectionViewPoint(pixel, extent);
     vec4 receiver = texelFetch(colortex9, pixel, 0);
     if (!finiteVector(receiver) || receiver.w != staticSurfacePolicy) return;
     vec3 normal = decodeOctNormal(receiver.xy);
-    vec2 moments = texelFetch(colortex29, pixel, 0).xy;
+    vec4 moments = texelFetch(colortex29, pixel, 0);
+    ReflectionActorJournal journal = veiledReflectionActorJournal();
+    ReflectionDependencies dependencies = veiledDecodeDependencies(guide, pathOut, journal);
     float variance = max(moments.y - moments.x * moments.x, 0.0);
     float centerLuminance = luminance(center.rgb);
     float sigma = max(3.0 * sqrt(variance), 0.005 + 0.25 * centerLuminance);
@@ -34,9 +43,18 @@ void main() {
             float tent = (x == 0 || y == 0) ? 0.5 : 0.25;
             float delta = abs(luminance(value.rgb) - centerLuminance);
             float weight = tent * exp(-distance / 0.02 - (1.0 - agreement) / 0.05 - delta / sigma);
+            if (weight <= 0.0) continue;
             color += weight * value.rgb;
             weights += weight;
+            if (dependencies.complete) {
+                vec2 stamp = texelFetch(colortex29, tap, 0).zw;
+                ReflectionDependencies donor = veiledDecodeDependencies(texelFetch(colortex30, tap, 0),
+                    texelFetch(colortex31, tap, 0), journal);
+                donor.complete = donor.complete && all(equal(stamp, moments.zw));
+                dependencies = veiledUnionDependencies(dependencies, donor);
+            }
         }
     }
     radianceOut = vec4(color / weights, center.a);
+    veiledEncodeDependencies(dependencies, journal, guideOut, pathOut);
 }

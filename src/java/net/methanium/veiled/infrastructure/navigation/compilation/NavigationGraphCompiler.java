@@ -61,8 +61,10 @@ public final class NavigationGraphCompiler {
 
         default boolean includesArc(NavigationNode from, NavigationNode to) { return true; }
 
+        default boolean certifyLinearMotion() { return false; }
+
         void arc(NavigationNode from, NavigationNode to, TraversalType traversal, double cost,
-            List<Vec3> passage, List<BlockPos> doors);
+            List<Vec3> passage, List<BlockPos> doors, LinearMotion motion);
     }
 
     static NavigationCompilationStats compileWindow(CapturedMapGeometry geometry, NavigationCompileWindow window,
@@ -153,7 +155,7 @@ public final class NavigationGraphCompiler {
         output.nodes(nodes);
         return new WindowTraversal(output, output.sourceOrder(nodes).iterator(), checkpoint,
             from -> candidates(from, columns, special, ladderColumns, anchors, profile, checkpoint).iterator(), evaluator, world, boundary,
-            sectionKeys.size(), surfaces.size(), candidateLandings, nodes.size());
+            profile, sectionKeys.size(), surfaces.size(), candidateLandings, nodes.size());
     }
 
     private static Set<NavigationNode> candidates(NavigationNode from,
@@ -234,6 +236,7 @@ public final class NavigationGraphCompiler {
         private final WalkabilityEvaluator evaluator;
         private final NavigationCollisionSnapshot world;
         private final CompiledMovementPlan boundary;
+        private final NavigationMovementProfile profile;
         private final int sections, columns, nodes;
         private final long landings;
         private NavigationNode from;
@@ -243,7 +246,7 @@ public final class NavigationGraphCompiler {
         WindowTraversal(WindowOutput output, Iterator<NavigationNode> sources, Runnable checkpoint,
                 Function<NavigationNode, Iterator<NavigationNode>> candidates,
                 WalkabilityEvaluator evaluator, NavigationCollisionSnapshot world,
-                CompiledMovementPlan boundary,
+                CompiledMovementPlan boundary, NavigationMovementProfile profile,
                 int sections, int columns, long landings, int nodes) {
             this.output = output;
             this.sources = sources;
@@ -252,6 +255,7 @@ public final class NavigationGraphCompiler {
             this.evaluator = evaluator;
             this.world = world;
             this.boundary = boundary;
+            this.profile = profile;
             this.sections = sections;
             this.columns = columns;
             this.landings = landings;
@@ -280,13 +284,17 @@ public final class NavigationGraphCompiler {
             if (climb && (Math.abs(point.y - to.position().y) > CLIMB_HEIGHT_LIMIT
                     || Math.hypot(point.x - to.position().x, point.z - to.position().z) > CLIMB_REACH)) return;
             candidateEdges++;
-            var walk = climb ? Optional.<List<Vec3>>empty() : evaluator.walk(point, to.position());
+            var verifiedEnds = !climb && output.certifyLinearMotion() ? new ArrayList<Vec3>() : null;
+            var walk = climb ? Optional.<List<Vec3>>empty() : evaluator.walk(point, to.position(), verifiedEnds);
             var traversal = climb ? TraversalType.CLIMB : walk.isPresent() ? TraversalType.WALK : TraversalType.JUMP;
             var passage = climb ? evaluator.climb(point, to.position()) : walk.or(() -> evaluator.jump(point, to.position()));
             if (passage.isEmpty() || !NavigationBoundaryClearance.allows(boundary, point, passage.get())) return;
             if (point.equals(to.position()) && !climb) return;
             double cost = traversal.passageCost(point, passage.get());
-            output.arc(from, to, traversal, cost, passage.get(), world.doors(point, passage.get()));
+            List<Vec3> ends = climb && output.certifyLinearMotion() ? passage.get() : verifiedEnds;
+            var motion = traversal != TraversalType.JUMP && ends != null && !ends.isEmpty()
+                    && ends.size() <= LinearMotion.MAX_ENDS ? new LinearMotion(profile, ends) : null;
+            output.arc(from, to, traversal, cost, passage.get(), world.doors(point, passage.get()), motion);
             edgeCount++;
         }
 
@@ -308,7 +316,7 @@ public final class NavigationGraphCompiler {
         }
 
         @Override public void arc(NavigationNode from, NavigationNode to, TraversalType traversal, double cost,
-                List<Vec3> passage, List<BlockPos> doors) {
+                List<Vec3> passage, List<BlockPos> doors, LinearMotion motion) {
             var outgoing = adjacency.get(from.id());
             if (outgoing.size() == 256) throw limitFailure("edge_limit", 256);
             if (edges++ == NavigationGraphValidator.MAX_EDGES) throw limitFailure("edge_limit", NavigationGraphValidator.MAX_EDGES);

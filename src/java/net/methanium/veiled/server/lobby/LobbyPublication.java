@@ -77,7 +77,7 @@ final class LobbyPublication {
             throw new LobbyArtifactIntegrityException("Selected H2 source storage is missing for lobby publication " + id);
         }
         LobbyReleaseStore.Assets assets = null;
-        try (var source = new SourceReader(PathSourceStorage.open(sourceDirectory, 2, 1))) {
+        try (var source = new SourceReader(PathSourceStorage.openCatalogue(sourceDirectory, 2, 1))) {
             assets = materialize(source.storage().publications(), source.storage()::pin, map, id, format, cancellation);
         } catch (SQLException failure) {
             throw new IOException("Could not open the selected H2 lobby source", failure);

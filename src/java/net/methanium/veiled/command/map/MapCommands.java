@@ -45,8 +45,15 @@ public final class MapCommands {
                         CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.selected", id);
                     }))))
             .then(Commands.literal("list").executes(context -> {
-                var maps = CommandManagers.require(context.getSource()).maps();
+                var manager = CommandManagers.require(context.getSource());
+                var maps = manager.maps();
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.list", maps.all().stream().map(MapDefinition::id).sorted().toList());
+                for (var entry : maps.sourceCatalogueEntries()) {
+                    String name = entry.identity().name();
+                    manager.matchMapSources().unavailablePublicationIssue(name).ifPresent(issue ->
+                        context.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(name + " ")
+                            .append(net.minecraft.network.chat.Component.translatable("validation.veiled." + issue.code(), issue.arguments().toArray())), false));
+                }
                 CommandOutput.sendTranslated(context.getSource(), "command.veiled.maps.drafts", maps.editableMaps().stream()
                     .filter(map -> maps.getDraft(map.id()) != null).map(MapDefinition::id).sorted().toList());
                 if (!maps.legacyMaps().isEmpty()) {
@@ -103,8 +110,11 @@ public final class MapCommands {
             .then(Commands.literal("delete").requires(CommandAccess::canDeleteMap)
                 .then(Commands.argument("id", StringArgumentType.word()).suggests((context, builder) -> {
                     var manager = CommandManagers.require(context.getSource());
-                    return CommandSuggestions.suggest(builder, manager.maps().editableMaps().stream()
-                        .map(MapDefinition::id).filter(manager.mapOperations()::canDeleteMap));
+                    var maps = manager.maps();
+                    return CommandSuggestions.suggest(builder, java.util.stream.Stream.concat(
+                        maps.editableMaps().stream().map(MapDefinition::id),
+                        maps.sourceCatalogueEntries().stream().map(entry -> entry.identity().name()))
+                        .distinct().filter(manager.mapOperations()::canDeleteMap));
                 })
                     .then(Commands.literal("confirm").executes(context -> CommandRunner.run(context, "Delete map", () -> {
                         var source = context.getSource();

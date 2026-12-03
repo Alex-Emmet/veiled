@@ -34,7 +34,7 @@ const int directCutoutDependency = 17;
 const int directSkyRed = 18;
 const int directSkyGreen = 19;
 const int directSkyBlue = 20;
-const int directEmitterCount = 21;
+const int directPossibleEmitterCount = 21;
 const int directIntervalPublished = 22;
 const int directPreviousCertificate = 23;
 
@@ -122,8 +122,8 @@ void flagDirectSourceStatus(uint flags) {
     imageAtomicOr(veiledDirectStatus, ivec2(directSourceFlags, 0), flags);
 }
 
-void countDirectEmitter() {
-    imageAtomicAdd(veiledDirectStatus, ivec2(directEmitterCount, 0), 1u);
+void countDirectPossibleEmitter() {
+    imageAtomicAdd(veiledDirectStatus, ivec2(directPossibleEmitterCount, 0), 1u);
 }
 
 void flagDirectCutoutDependency() {

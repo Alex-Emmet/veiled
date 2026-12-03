@@ -16,11 +16,12 @@ void main() {
     if (all(equal(cell, ivec3(0)))) {
         if (lanternCount < 0) flagDirectSourceStatus(directGenerationMismatch);
         for (int index = 0; index < lanternCount; ++index) {
-            if (veiledLanternAdmitted(veiledLanternGroup(index), lanternCount)) countDirectEmitter();
+            if (veiledLanternAdmitted(veiledLanternGroup(index), lanternCount)) countDirectPossibleEmitter();
         }
     }
 
     uint flags = 0u;
+    bool boundedUncertainty = false;
     if (!opticalCellKnown(cell)) {
         flags = directMissingBaseline;
     } else {
@@ -32,11 +33,13 @@ void main() {
                 if (!veiledLanternReplacesProxy(cell, lanternCount)) {
                     if (materialEmitterGeometry(material) == OPTICAL_EMITTER_GEOMETRY_BAKED_BOUNDS) {
                         vec3 lower, upper;
-                        flags = boundedEmitterBounds(cell, lower, upper);
+                        flags = bakedEmitterSupport(cell, lower, upper);
+                        boundedUncertainty = flags == 0u && !bakedEmitterHasVolume(lower, upper);
+                        if (boundedUncertainty) flags = directUnsupportedEmitter;
                     }
                     if (flags == 0u) {
-                        registerLpvLightSource(cell);
-                        countDirectEmitter();
+                        registerLpvLightSource(cell, false);
+                        countDirectPossibleEmitter();
                     }
                 }
             } else {
@@ -45,7 +48,10 @@ void main() {
         }
     }
 
-    if (flags != 0u) {
+    if (boundedUncertainty) {
+        registerLpvLightSource(cell, true);
+        countDirectPossibleEmitter();
+    } else if (flags != 0u) {
         flagLpvLightBin(lpvLightBin(cell), flags);
         flagDirectSourceStatus(flags);
     }

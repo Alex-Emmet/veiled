@@ -11,9 +11,11 @@ import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Allowance;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Configuration;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Destination;
+import net.methanium.veiled.map.persistence.PathSourceRepository.Kind;
 import net.methanium.veiled.map.persistence.PathSourceRepository.View;
 import net.methanium.veiled.map.persistence.PathSourceScan;
 import net.methanium.veiled.network.codec.cartography.PathSourceRows;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Page;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Request;
@@ -29,6 +31,11 @@ final class PathSourceWindow {
 
     static Page read(View source, Request request) throws IOException {
         if (source.revision().ordinal() != request.revision()) return Page.failed(request, Status.STALE);
+
+        if ((request.kind() == PathSourceWindowProtocol.Kind.CELL_LINKS || request.kind() == PathSourceWindowProtocol.Kind.INCIDENT)
+                && !source.routingPolicy().permitsPhysicalFallback()) {
+            return new Page(request, Status.READY, request.after(), true, PathSourceRows.encode(List.of()));
+        }
 
         var rows = new ArrayList<PathSourceRows.Change>();
         long after = request.after();
@@ -111,6 +118,24 @@ final class PathSourceWindow {
             }
         }
         return new Page(request, Status.READY, through, exhausted, PathSourceRows.encode(rows));
+    }
+
+    static AuthoredPathWindowProtocol.Page read(View source, AuthoredPathWindowProtocol.Request request) throws IOException {
+        if (source.revision().ordinal() != request.revision()) return AuthoredPathWindowProtocol.Page.failed(request, Status.STALE);
+        int limit = AuthoredPathWindowProtocol.ROWS;
+        long after = request.after();
+        var rows = new Allowance(limit, limit * 512L, limit * 2);
+        var cells = new Allowance(limit, limit * 2048L, limit * 16);
+        var page = switch (request.query()) {
+            case SECTIONS -> source.sections(request.cell(), after, cells);
+            case ENTRIES -> source.entries(request.cell(), after, cells);
+            case CORRIDORS -> source.authored(Kind.CORRIDOR, request.owner(), after, rows);
+            case CONTROLS -> source.authored(Kind.CONTROL, request.owner(), after, rows);
+            case GATES -> source.authored(Kind.GATE, request.owner(), after, rows);
+            case BINDINGS -> source.authored(Kind.ENTRY_BINDING, request.owner(), after, rows);
+        };
+        var checked = PathSourceScan.checkedPage(source.revision(), after, request.cell() == null ? rows : cells, page);
+        return new AuthoredPathWindowProtocol.Page(request, Status.READY, checked.scannedThrough(), checked.exhausted(), checked.values());
     }
 
     private static Destination appendExplicitPolicy(View source, UUID destination, List<PathSourceRows.Change> rows) {

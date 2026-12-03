@@ -1,8 +1,9 @@
 #ifndef VEILED_LPV_CUTOUT_DATA_GLSL
 #define VEILED_LPV_CUTOUT_DATA_GLSL
 
+#include "/lib/lpv/generated_support.glsl"
+
 const float cutoutHalfWidth = 0.45;
-const float cutoutOverhang = 0.201;
 
 uint packCutoutPair(vec2 value) {
     uvec2 encoded = uvec2(round(clamp(value, 0.0, 1.0) * 65535.0));

@@ -8,6 +8,7 @@ import net.methanium.veiled.map.navigation.PathLink;
 final class PathEditorState {
     private boolean enabled;
     private PathEditorTool.Mode mode = PathEditorTool.Mode.LINK;
+    private PathLink.Direction direction = PathLink.Direction.BOTH;
     private PathEditorHit.Endpoint source;
     private UUID splitLink;
     private PathEditorHit hit;
@@ -33,6 +34,13 @@ final class PathEditorState {
         clearGesture();
         invalidateHover();
     }
+
+    void setDirection(PathLink.Direction next) {
+        setMode(PathEditorTool.Mode.LINK);
+        direction = next;
+    }
+
+    boolean oneWay() { return direction == PathLink.Direction.FORWARD; }
 
     private void clearGesture() {
         source = null;
@@ -61,7 +69,7 @@ final class PathEditorState {
             if (source == null) source = endpoint;
             else if (source.equals(endpoint)) clearGesture();
             else if (source instanceof PathEditorHit.Point point && endpoint instanceof PathEditorHit.Point other) {
-                return new MapEditorAction.ConnectPathPoints(UUID.randomUUID(), point.id(), other.id(), PathLink.Direction.BOTH);
+                return new MapEditorAction.ConnectPathPoints(UUID.randomUUID(), point.id(), other.id(), direction);
             } else if (source instanceof PathEditorHit.Point point && endpoint instanceof PathEditorHit.Destination destination) {
                 return addApproach(destination, point);
             } else if (source instanceof PathEditorHit.Destination destination && endpoint instanceof PathEditorHit.Point point) {

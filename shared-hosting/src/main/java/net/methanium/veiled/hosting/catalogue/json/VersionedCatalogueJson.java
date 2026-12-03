@@ -43,7 +43,7 @@ public final class VersionedCatalogueJson {
         if (formatIs(json, PackageManifest.FORMAT_V3)) {
             var v = StrictJson.decode(json, PackageManifestV3.class);
             return new PackageManifest(v.format(), v.mapId(), v.metadataRevision(), v.artifactRevision(), v.worldTemplateId(),
-                v.definitionPath(), v.readinessProfile(), v.compatibility(), java.util.List.of(), v.preview(), v.panorama(), v.inventory());
+                v.definitionPath(), v.readinessProfile(), v.compatibility(), java.util.List.of(), v.preview(), v.panorama(), v.inventory(), v.navigationRevision());
         }
         requireFormat(json, PackageManifest.FORMAT_V2);
         var v = StrictJson.decode(json, PackageManifestV2.class);
@@ -66,7 +66,7 @@ public final class VersionedCatalogueJson {
         Object wire = switch (v.format()) {
             case PackageManifest.FORMAT -> new PackageManifestV1(v.format(), v.mapId(), v.metadataRevision(), v.artifactRevision(), v.worldTemplateId(), v.definitionPath(), v.readinessProfile(), v.compatibility(), v.files(), v.preview());
             case PackageManifest.FORMAT_V2 -> new PackageManifestV2(v.format(), v.mapId(), v.metadataRevision(), v.artifactRevision(), v.worldTemplateId(), v.definitionPath(), v.readinessProfile(), v.compatibility(), v.files(), v.preview(), v.panorama());
-            case PackageManifest.FORMAT_V3 -> new PackageManifestV3(v.format(), v.mapId(), v.metadataRevision(), v.artifactRevision(), v.worldTemplateId(), v.definitionPath(), v.readinessProfile(), v.compatibility(), v.inventory(), v.preview(), v.panorama());
+            case PackageManifest.FORMAT_V3 -> new PackageManifestV3(v.format(), v.mapId(), v.metadataRevision(), v.artifactRevision(), v.worldTemplateId(), v.definitionPath(), v.readinessProfile(), v.compatibility(), v.inventory(), v.preview(), v.panorama(), v.navigationRevision());
             default -> throw new IllegalArgumentException("Unsupported package version");
         };
         return StrictJson.GSON.toJsonTree(wire).getAsJsonObject();

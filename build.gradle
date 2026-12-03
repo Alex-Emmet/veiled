@@ -118,21 +118,33 @@ processResources {
 	}
 }
 
+def shaderFixtures = providers.gradleProperty('shaderFixtures').map { it.toBoolean() }.orElse(false)
+def shaderFixtureClasses = [
+    'net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest',
+    'net.methanium.veiled.client.atmosphere.ShaderWaterTextClientGameTest'
+] as Set
+
 processGametestResources {
     def focusedClientTests = providers.gradleProperty("clientGameTestClasses").orElse("")
     inputs.property "clientGameTestClasses", focusedClientTests
+    inputs.property 'shaderFixtures', shaderFixtures
+    inputs.property 'shaderFixtureClasses', shaderFixtureClasses.toList().sort()
 	from("docs") {
 		include "command-examples.json"
 		into "veiled-docs"
 	}
     doLast {
-        if (focusedClientTests.get().isBlank()) return
         def metadata = new File(destinationDir, "fabric.mod.json")
         def json = new groovy.json.JsonSlurper().parse(metadata)
-        def requested = focusedClientTests.get().split(",").toList()
+        def requested = focusedClientTests.get().split(',').collect { it.trim() }.findAll { !it.isEmpty() } as Set
         def available = json.entrypoints["fabric-client-gametest"]
         if (!available.containsAll(requested)) throw new GradleException("Unknown client GameTest class")
-        json.entrypoints["fabric-client-gametest"] = available.findAll { requested.contains(it) }
+        if (!shaderFixtures.get() && requested.any { shaderFixtureClasses.contains(it) }) {
+            throw new GradleException('Shader GameTests require -PshaderFixtures=true')
+        }
+        json.entrypoints["fabric-client-gametest"] = available.findAll {
+            (requested.isEmpty() || requested.contains(it)) && (shaderFixtures.get() || !shaderFixtureClasses.contains(it))
+        }
         metadata.text = groovy.json.JsonOutput.toJson(json)
     }
 }
@@ -435,10 +447,22 @@ tasks.withType(JavaExec).configureEach {
 tasks.named("runClientGameTest", JavaExec) {
 	// Hosted tests need the integrated voice listener, but no physical audio device.
 	environment "ALSOFT_DRIVERS", "null"
+	inputs.property 'shaderFixtures', shaderFixtures
+	if (shaderFixtures.get()) dependsOn tasks.named('veiledShaderpack')
 	doFirst {
 		def directory = file(loom.runs.named("clientGameTest").get().runDir)
 		delete directory
 		directory.mkdirs()
+		if (shaderFixtures.get()) {
+			def pack = tasks.named('veiledShaderpack').get().archiveFile.get().asFile
+			project.copy {
+				from pack
+				into new File(directory, 'shaderpacks')
+			}
+			def iris = new File(directory, 'config/iris.properties')
+			iris.parentFile.mkdirs()
+			iris.text = "enableShaders=true\nshaderPack=${pack.name}\n"
+		}
 		new File(directory, "eula.txt").text = "eula=true\n"
 		def serverConfig = new File(directory, "config/voicechat/voicechat-server.properties")
 		serverConfig.parentFile.mkdirs()

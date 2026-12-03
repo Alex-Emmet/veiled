@@ -5,7 +5,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import net.methanium.veiled.map.authoring.MapEditorAction.PathEdit;
+import net.methanium.veiled.map.authoring.PathCorridorEdit;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.spatial.NamedLocation;
@@ -57,7 +59,17 @@ public interface PathSourceRepository {
         }
     }
 
-    enum Kind { POINT, LINK, DESTINATION, APPROACH, POLICY }
+    enum Kind {
+        POINT, LINK, DESTINATION, APPROACH, POLICY,
+        ROUTING, CORRIDOR, CONTROL, GATE, ENTRY_REGION, ENTRY_BINDING, ORIGIN_DOMAIN, ORIGIN_MEMBER, REQUIRED_ROUTE;
+
+        public boolean authoredNavigation() {
+            return switch (this) {
+                case POINT, LINK, DESTINATION, APPROACH, POLICY -> false;
+                default -> true;
+            };
+        }
+    }
     enum DestinationKind { LOCATION, MEETING, HOME, SPAWN, EXECUTION }
     record LocationPresentation(String id, String labelKey) {
         public LocationPresentation {
@@ -68,7 +80,7 @@ public interface PathSourceRepository {
 
     enum Configuration { UNCONFIGURED, EXPLICIT }
 
-    sealed interface Value permits Point, Link, Destination, Approach, Policy {
+    sealed interface Value permits Point, Link, Destination, Approach, Policy, AuthoredNavigation.Row {
         UUID id();
         Kind kind();
     }
@@ -149,26 +161,38 @@ public interface PathSourceRepository {
         }
     }
 
-    sealed interface Operation permits Edit, PathCommand {
+    sealed interface Operation permits Edit, PathCommand, CorridorCommand {
         Revision expected();
         UUID operationId();
         UUID actorId();
+
+        private static void validateIdentity(Revision expected, UUID operationId, UUID actorId) {
+            Objects.requireNonNull(expected);
+            Objects.requireNonNull(operationId);
+            Objects.requireNonNull(actorId);
+        }
+
+        private static void validateCommand(Revision expected, UUID operationId, UUID actorId, Object action) {
+            validateIdentity(expected, operationId, actorId);
+            Objects.requireNonNull(action);
+        }
     }
 
     record PathCommand(Revision expected, UUID operationId, UUID actorId, PathEdit action) implements Operation {
         public PathCommand {
-            Objects.requireNonNull(expected);
-            Objects.requireNonNull(operationId);
-            Objects.requireNonNull(actorId);
-            Objects.requireNonNull(action);
+            Operation.validateCommand(expected, operationId, actorId, action);
+        }
+    }
+
+    record CorridorCommand(Revision expected, UUID operationId, UUID actorId, PathCorridorEdit action) implements Operation {
+        public CorridorCommand {
+            Operation.validateCommand(expected, operationId, actorId, action);
         }
     }
 
     record Edit(Revision expected, UUID operationId, UUID actorId, List<Change> changes) implements Operation {
         public Edit {
-            Objects.requireNonNull(expected);
-            Objects.requireNonNull(operationId);
-            Objects.requireNonNull(actorId);
+            Operation.validateIdentity(expected, operationId, actorId);
             changes = List.copyOf(changes);
             if (changes.isEmpty()) throw new IllegalArgumentException("Empty source edit");
         }
@@ -181,6 +205,21 @@ public interface PathSourceRepository {
     sealed interface Attempt permits Confirmed, Uncertain {}
     record Confirmed(Outcome outcome, Optional<Exception> cleanupFailure) implements Attempt {}
     record Uncertain(UUID operationId, Exception failure) implements Attempt {}
+
+    record ControlCursor(Revision revision, UUID corridorId, long sequence, long identityOrder) {
+        public ControlCursor {
+            Objects.requireNonNull(revision);
+            Objects.requireNonNull(corridorId);
+            if (sequence < -1 || identityOrder < -1) throw new IllegalArgumentException("Invalid control sequence cursor");
+        }
+        public static ControlCursor start(Revision revision, UUID corridorId) {
+            return new ControlCursor(revision, corridorId, -1, -1);
+        }
+    }
+
+    record ControlPage(ControlCursor cursor, List<AuthoredNavigation.Control> values, boolean exhausted) {
+        public ControlPage { values = List.copyOf(values); }
+    }
 
     interface View extends AutoCloseable {
         Revision revision();
@@ -196,6 +235,41 @@ public interface PathSourceRepository {
         Page<Tombstone> tombstones(long afterOrder, Allowance allowance);
         Page<PathLink> incidentLinks(UUID pointId, long afterOrder, Allowance allowance);
         Page<Approach> approaches(UUID destinationId, long afterOrder, Allowance allowance);
+        default Optional<AuthoredNavigation.Row> authored(Kind kind, UUID id) { return Optional.empty(); }
+
+        default Optional<AuthoredNavigation.RoutingSettings> routingSettings() {
+            return authored(Kind.ROUTING, revision().mapId()).map(AuthoredNavigation.RoutingSettings.class::cast);
+        }
+
+        default NavigationRoutingPolicy routingPolicy() {
+            return routingSettings().map(AuthoredNavigation.RoutingSettings::policy).orElse(NavigationRoutingPolicy.LEGACY_PREFERRED);
+        }
+
+        default Page<AuthoredNavigation.Row> authored(Kind kind, long after, Allowance allowance) {
+            return new Page<>(revision(), List.of(), after, true);
+        }
+
+        default Page<AuthoredNavigation.Row> authored(Kind kind, UUID owner, long after, Allowance allowance) {
+            return new Page<>(revision(), List.of(), after, true);
+        }
+
+        default Page<AuthoredNavigation.Row> entryBindings(UUID corridor, long after, Allowance allowance) {
+            return new Page<>(revision(), List.of(), after, true);
+        }
+
+        default ControlPage orderedControls(ControlCursor after, Allowance allowance) {
+            if (!revision().equals(after.revision())) throw new IllegalArgumentException("Control cursor revision differs");
+            return new ControlPage(after, List.of(), true);
+        }
+
+        default Page<AuthoredNavigation.Section> sections(Cell cell, long after, Allowance allowance) {
+            return new Page<>(revision(), List.of(), after, true);
+        }
+
+        default Page<AuthoredNavigation.EntryRegion> entries(Cell cell, long after, Allowance allowance) {
+            return new Page<>(revision(), List.of(), after, true);
+        }
+
         @Override void close();
     }
 
@@ -224,6 +298,11 @@ public interface PathSourceRepository {
     }
 
     Revision createMap(UUID mapId);
+
+    default Revision createAuthoredMap(UUID mapId, UUID operationId, UUID actorId) {
+        throw new UnsupportedOperationException("Authored routing requires a native source repository");
+    }
+
     Revision draftHead(UUID mapId);
     View current(Revision expected);
     View pin(Revision revision);

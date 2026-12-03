@@ -395,10 +395,8 @@ public final class GameSession {
     public CollectiveNightActionService collectiveNightActions() { return collectiveNightActions; }
     public MatchViews views() { return views; }
 
-    boolean terminalPublicationsSettled() {
-        views.retryPendingPublications();
-        return !views.publicationsPending();
-    }
+    void retireTerminalViews() { views.retireTerminal(); }
+
     public MatchHost host() { return host; }
     public net.methanium.veiled.game.items.item.MatchItemSystems itemSystems() { return itemSystems; }
     public net.methanium.veiled.game.items.item.transaction.ItemService items() { return itemSystems.items(); }

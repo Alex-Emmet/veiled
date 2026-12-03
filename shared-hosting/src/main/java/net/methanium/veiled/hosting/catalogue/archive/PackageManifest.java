@@ -13,13 +13,16 @@ import java.util.Objects;
 
 public record PackageManifest(String format, String mapId, long metadataRevision, long artifactRevision,
         String worldTemplateId, String definitionPath, String readinessProfile, MapCompatibility compatibility,
-        List<PackageFile> files, PackagePreview preview, PanoramaDescriptor panorama, Inventory inventory) {
+        List<PackageFile> files, PackagePreview preview, PanoramaDescriptor panorama, Inventory inventory, Long navigationRevision) {
     public static final String FORMAT = "veiled-map-package-v1";
     public static final String FORMAT_V2 = "veiled-map-package-v2";
     public static final String FORMAT_V3 = "veiled-map-package-v3";
     public static final String INVENTORY_PATH = "package.inventory";
     public static final String READINESS = "veiled-precompiled-match-v1";
     public static final String PINNED_READINESS = "veiled-precompiled-match-pinned-v1";
+    public static final String PREPARATION_READINESS = "veiled-precompiled-match-preparation-v1";
+    public static final String PINNED_PREPARATION_READINESS = "veiled-precompiled-match-pinned-preparation-v1";
+    public static final String RUNTIME_PREPARATION_PATH = "payload/preparation/runtime.bin";
     public static final String PINNED_SOURCE_PATH = "payload/navigation/source.jsonl";
     public static final String NAVIGATION_RECEIPT_PATH = "payload/navigation/receipt.json";
 
@@ -33,6 +36,13 @@ public record PackageManifest(String format, String mapId, long metadataRevision
             PackagePreview preview, PanoramaDescriptor panorama) {
         this(format, mapId, metadataRevision, artifactRevision, worldTemplateId, definitionPath, readinessProfile,
             compatibility, files, preview, panorama, null);
+    }
+
+    public PackageManifest(String format, String mapId, long metadataRevision, long artifactRevision, String worldTemplateId,
+            String definitionPath, String readinessProfile, MapCompatibility compatibility, List<PackageFile> files,
+            PackagePreview preview, PanoramaDescriptor panorama, Inventory inventory) {
+        this(format, mapId, metadataRevision, artifactRevision, worldTemplateId, definitionPath, readinessProfile,
+            compatibility, files, preview, panorama, inventory, null);
     }
 
     public record Inventory(long records, long bytes, String sha256, long payloadBytes) {
@@ -49,12 +59,20 @@ public record PackageManifest(String format, String mapId, long metadataRevision
         Objects.requireNonNull(compatibility);
         boolean streamed = FORMAT_V3.equals(format);
         int navigation = compatibility.navigationFormat();
-        boolean requiresPinnedNavigation = navigation >= 9 && navigation <= MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT;
-        boolean supportedReadiness = READINESS.equals(readinessProfile) && !requiresPinnedNavigation
-            || streamed && PINNED_READINESS.equals(readinessProfile) && (navigation == 8 || requiresPinnedNavigation);
+        boolean requiresPinnedNavigation = navigation >= 9 && navigation <= MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT;
+        boolean preparation = PREPARATION_READINESS.equals(readinessProfile) || PINNED_PREPARATION_READINESS.equals(readinessProfile);
+        boolean pinned = PINNED_READINESS.equals(readinessProfile) || PINNED_PREPARATION_READINESS.equals(readinessProfile);
+        boolean supportedReadiness = (READINESS.equals(readinessProfile) || PREPARATION_READINESS.equals(readinessProfile)) && !requiresPinnedNavigation
+            || streamed && pinned && (navigation == 8 || requiresPinnedNavigation);
         if ((!streamed && !FORMAT.equals(format) && !FORMAT_V2.equals(format)) || FORMAT.equals(format) && panorama != null
                 || streamed != (inventory != null)
                 || !supportedReadiness
+                || (navigationRevision != null) != (compatibility.productRevisionFormat() != null)
+                || navigationRevision != null && (!streamed || !pinned || navigationRevision < 1
+                    || navigationRevision == artifactRevision || navigationRevision > metadataRevision
+                    || compatibility.productRevisionFormat() != MapCompatibility.PRODUCT_REVISION_FORMAT)
+                || preparation && !streamed
+                || preparation != (compatibility.runtimePreparationFormat() != null)
                 || preview != null && preview.paged() && (!streamed || compatibility.mapSchema() != CartographyArchiveRef.MAP_SCHEMA)
                 || metadataRevision <= 0
                 || artifactRevision <= 0 || artifactRevision > metadataRevision
@@ -68,8 +86,14 @@ public record PackageManifest(String format, String mapId, long metadataRevision
     }
 
     public boolean hasPinnedNavigation() {
-        return PINNED_READINESS.equals(readinessProfile);
+        return PINNED_READINESS.equals(readinessProfile) || PINNED_PREPARATION_READINESS.equals(readinessProfile);
     }
+
+    public long encodedNavigationRevision() {
+        return navigationRevision == null ? artifactRevision : navigationRevision;
+    }
+
+    public boolean hasRuntimePreparation() { return compatibility.runtimePreparationFormat() != null; }
 
     private static void validateLegacy(List<PackageFile> files, String definitionPath, String revision,
             PackagePreview preview, PanoramaDescriptor panorama, int mapSchema) {
@@ -110,17 +134,26 @@ public record PackageManifest(String format, String mapId, long metadataRevision
     }
 
     static List<String> requiredPaths(String definition, String revision) {
+        return requiredPaths(definition, revision, revision);
+    }
+
+    static List<String> requiredPaths(String definition, String revision, String navigation) {
         return List.of(definition, "payload/worlds/acoustics/" + revision + ".bin",
-            "payload/worlds/navigation/" + revision + ".bin", "payload/worlds/templates/" + revision + "/stem",
+            "payload/worlds/navigation/" + navigation + ".bin", "payload/worlds/templates/" + revision + "/stem",
             "payload/worlds/templates/" + revision + "/manifest.json", "payload/worlds/match-templates/" + revision + "/stem",
             "payload/worlds/match-templates/" + revision + "/manifest.json");
     }
 
     static boolean allowed(String path, String definition, String revision, PackagePreview preview, PanoramaDescriptor panorama) {
+        return allowed(path, definition, revision, revision, preview, panorama);
+    }
+
+    static boolean allowed(String path, String definition, String revision, String navigation, PackagePreview preview,
+            PanoramaDescriptor panorama) {
         if (panorama != null && (path.equals(panorama.manifest().path()) || PanoramaManifest.FACE_ORDER.stream()
                 .anyMatch(face -> path.equals(panorama.root() + "faces/" + face.toLowerCase(Locale.ROOT) + ".png")))) return true;
         if (path.equals(definition) || path.equals("payload/worlds/acoustics/" + revision + ".bin")
-                || path.equals("payload/worlds/navigation/" + revision + ".bin")
+                || path.equals("payload/worlds/navigation/" + navigation + ".bin")
                 || preview != null && (path.equals(preview.path())
                     || preview.paged() && path.equals(CartographyPreviewPages.TREE_PATH))
                 || path.equals("preview/thumbnail.png")) return true;

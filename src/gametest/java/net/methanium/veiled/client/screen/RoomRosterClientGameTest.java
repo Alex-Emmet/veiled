@@ -47,8 +47,7 @@ public final class RoomRosterClientGameTest implements FabricClientGameTest {
                 });
                 context.waitFor(client -> client.gui.screen() instanceof SetupDashboardScreen && ClientSetupSnapshotState.available() != null);
                 context.runOnClient(client -> {
-                    client.options.guiScale().set(1);
-                    client.resizeGui();
+                    MatchSetupClientGameTest.setGuiScale(client, 1);
                     ((SetupDashboardScreen) client.gui.screen()).showParticipants();
                 });
                 context.waitFor(client -> hasPlayer(client.gui.screen(), FIRST));
@@ -67,8 +66,7 @@ public final class RoomRosterClientGameTest implements FabricClientGameTest {
                     awaitReservations(context, reset);
                 } finally {
                     context.runOnClient(client -> {
-                        client.options.guiScale().set(originalScale);
-                        client.resizeGui();
+                        MatchSetupClientGameTest.setGuiScale(client, originalScale);
                     });
                     world.getServer().runOnServer(operator::restore);
                 }

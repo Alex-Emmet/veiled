@@ -1,4 +1,4 @@
-package net.methanium.veiled.infrastructure.persistence.h2;
+package net.methanium.veiled.infrastructure.persistence.cartography;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;

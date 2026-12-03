@@ -7,6 +7,7 @@ import java.util.Set;
 final class PackageMembership {
     private final PackageManifest manifest;
     private final String revision;
+    private final String navigation;
     private final Set<String> missing;
     private final String editorRegion;
     private final String matchRegion;
@@ -17,11 +18,13 @@ final class PackageMembership {
     PackageMembership(PackageManifest manifest) {
         this.manifest = manifest;
         revision = PackageManifest.revisionPath(manifest.worldTemplateId(), manifest.artifactRevision());
-        missing = new HashSet<>(PackageManifest.requiredPaths(manifest.definitionPath(), revision));
+        navigation = PackageManifest.revisionPath(manifest.worldTemplateId(), manifest.encodedNavigationRevision());
+        missing = new HashSet<>(PackageManifest.requiredPaths(manifest.definitionPath(), revision, navigation));
         if (manifest.hasPinnedNavigation()) {
             missing.add(PackageManifest.PINNED_SOURCE_PATH);
             missing.add(PackageManifest.NAVIGATION_RECEIPT_PATH);
         }
+        if (manifest.hasRuntimePreparation()) missing.add(PackageManifest.RUNTIME_PREPARATION_PATH);
         if (manifest.preview() != null) {
             missing.add(manifest.preview().path());
             if (manifest.preview().paged()) missing.add(CartographyPreviewPages.TREE_PATH);
@@ -36,8 +39,10 @@ final class PackageMembership {
         boolean pinnedNavigation = manifest.hasPinnedNavigation()
             && (path.equals(PackageManifest.PINNED_SOURCE_PATH) || path.equals(PackageManifest.NAVIGATION_RECEIPT_PATH));
         boolean cartography = hasCartographyArchive() && CartographyArchiveRef.archivePath(path, manifest.definitionPath());
+        boolean preparation = manifest.hasRuntimePreparation() && path.equals(PackageManifest.RUNTIME_PREPARATION_PATH);
         if (cartography && cartographyPresent) throw new IOException("Duplicate cartography archive");
-        if (!cartography && !pinnedNavigation && !PackageManifest.allowed(path, manifest.definitionPath(), revision, manifest.preview(), manifest.panorama()))
+        if (!cartography && !pinnedNavigation && !preparation
+                && !PackageManifest.allowed(path, manifest.definitionPath(), revision, navigation, manifest.preview(), manifest.panorama()))
             throw new IOException("Invalid package membership: " + path);
         cartographyPresent |= cartography;
         if (manifest.panorama() != null && path.equals(manifest.panorama().manifest().path()) && !entry.equals(manifest.panorama().manifest()))

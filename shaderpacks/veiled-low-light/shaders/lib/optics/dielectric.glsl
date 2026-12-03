@@ -17,6 +17,7 @@ struct VeiledDielectricInterface {
     vec3 reflectedDirection;
     vec3 transmittedDirection;
     float reflectance;
+    float eta;
     bool totalInternalReflection;
 };
 
@@ -26,7 +27,7 @@ VeiledDielectricInterface veiledInterface(vec3 incident, vec3 normal, float inci
     bool tir = incidentIor != transmittedIor && eta * eta * max(1.0 - cosine * cosine, 0.0) >= 1.0;
     return VeiledDielectricInterface(reflect(incident, normal),
         tir ? vec3(0.0) : refract(incident, normal, eta),
-        veiledDielectricFresnel(cosine, incidentIor, transmittedIor), tir);
+        veiledDielectricFresnel(cosine, incidentIor, transmittedIor), eta, tir);
 }
 
 #endif

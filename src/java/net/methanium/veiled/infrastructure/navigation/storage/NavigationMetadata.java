@@ -12,6 +12,9 @@ public record NavigationMetadata(long artifactRevision, int formatVersion, Strin
     public static final String SHARDED_ROUTED_SEMANTICS = "navigation-authored-paths-v3";
 
     public static final String STABLE_DESTINATION_SEMANTICS = "navigation-authored-paths-v4";
+    public static final String CORRIDOR_PROOF_SEMANTICS = "navigation-authored-corridor-proof-v1";
+    public static final String NODE_GATE_PROOF_SEMANTICS = "navigation-authored-corridor-proof-v2";
+    public static final String CORRIDOR_ENVELOPE_SEMANTICS = "navigation-authored-corridor-proof-v5";
 
     public String compilationSemantics() {
         return compilationSemantics(formatVersion);
@@ -26,6 +29,9 @@ public record NavigationMetadata(long artifactRevision, int formatVersion, Strin
                 PagedNavigationFile.ROUTING_HIERARCHY_FORMAT, PagedNavigationFile.CROSSING_HIERARCHY_FORMAT,
                 PagedNavigationFile.FORMAT_VERSION -> STABLE_DESTINATION_SEMANTICS;
             case NavigationArtifactCodec.FORMAT_VERSION, PagedNavigationFile.HISTORICAL_FORMAT -> NavigationArtifactCodec.SEMANTICS;
+            case PagedNavigationFile.CORRIDOR_PROOF_FORMAT -> CORRIDOR_PROOF_SEMANTICS;
+            case PagedNavigationFile.NODE_GATE_PROOF_FORMAT -> NODE_GATE_PROOF_SEMANTICS;
+            case PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT -> CORRIDOR_ENVELOPE_SEMANTICS;
             default -> throw new IllegalArgumentException("Unsupported navigation format " + format);
         };
     }

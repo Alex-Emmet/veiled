@@ -32,6 +32,8 @@ public final class RouteWindowBuilder {
     public boolean full() { return types.size() == WINDOW_SEGMENTS; }
     public Vec3 end() { return points.getLast(); }
     public long retainedUnits() { return points.size() + types.size(); }
+    public long startSegment() { return startSegment; }
+    public long nextSegment() { return Math.addExact(startSegment, types.size()); }
 
     public void append(Vec3 point, TraversalType traversal) {
         if (full()) throw new IllegalStateException("Route window is full");

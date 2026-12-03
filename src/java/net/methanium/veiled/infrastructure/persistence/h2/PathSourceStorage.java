@@ -3,14 +3,13 @@ package net.methanium.veiled.infrastructure.persistence.h2;
 import static net.methanium.veiled.map.persistence.PathSourceRepository.*;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Collection;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -28,14 +27,27 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.model.MapIds;
-import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.persistence.MapSaveTransaction.NativeCheckpoint;
 import net.methanium.veiled.map.publication.PublicationRepository;
 
 public final class PathSourceStorage {
     static final int MAX_SELECTION_BYTES = 32 * 1024 * 1024;
     record Selection(int version, String generation, String verificationSha256) {}
-    public record Publication(MapDefinition definition, UUID operationId, Revision source, CartographyReadLease cartography) {}
+    public record Publication(MapDefinition definition, UUID operationId, Revision source, CartographyReadLease cartography,
+            boolean matchArtifacts) {}
+    public record PublicationIdentity(String name, UUID operationId, Revision source) {}
+    public enum Availability { UNVERIFIED, VERIFYING, READY, UNAVAILABLE }
+    public enum TemplateReference { SHARED, UNVERIFIED, NONE }
+    public record CatalogueEntry(PublicationIdentity identity, Availability availability, String diagnostic) {}
+    public record Verification(Publication publication, String diagnostic, String templateId) {
+        public Verification(Publication publication, String diagnostic) {
+            this(publication, diagnostic, publication == null ? null : publication.definition().worldTemplateId());
+        }
+
+        public CompletableFuture<Void> retire() {
+            return publication == null ? CompletableFuture.completedFuture(null) : publication.cartography().retire();
+        }
+    }
     public record Retirement(String name, Revision draft, UUID publication, long metadataRevision) {}
 
     private final H2SourceDatabase database;
@@ -47,38 +59,41 @@ public final class PathSourceStorage {
     private final Set<String> importedMaps;
     private final Set<String> retired = ConcurrentHashMap.newKeySet();
     private final boolean activated;
-    private final Map<String, Publication> publications = new ConcurrentHashMap<>();
-    private final java.util.List<CompletableFuture<Void>> retiredPublications = new java.util.ArrayList<>();
+    private final SourceMapCatalogue publications;
     private final NamedDraftCatalogue drafts = new NamedDraftCatalogue();
     private final WorldIoExecutor writes;
     private CompletableFuture<Void> shutdown;
 
     private PathSourceStorage(H2SourceDatabase database, FileChannel ownerLock, Map<String, Revision> heads, Path operationRoot,
-            boolean activated, int queuedWrites) throws IOException, SQLException {
+            Path legacyRoot, boolean verifyPayloads, int queuedWrites) throws IOException, SQLException {
         this.database = database;
         this.operationRoot = operationRoot;
         checkpointStaging = new DraftCheckpointStaging(operationRoot.resolveSibling("draft-checkpoints"));
         this.ownerLock = ownerLock;
-        this.heads = new ConcurrentHashMap<>(heads);
         importedMaps = Set.copyOf(heads.keySet());
-        this.activated = activated;
+        this.activated = legacyRoot != null;
+        publications = new SourceMapCatalogue(database.publications(), retired::contains);
         var loadedDrafts = NamedMapDrafts.entries(database);
         try {
+            var named = loadedDrafts.stream().collect(java.util.stream.Collectors.toMap(
+                NamedMapDrafts.Entry::name, NamedMapDrafts.Entry::head));
+            this.heads = new ConcurrentHashMap<>(SourceMapCatalogue.mergeHeads(heads, named));
             for (var entry : loadedDrafts) {
-                if (!MapIds.valid(entry.name())) throw new IOException("Invalid named source map");
-                var previous = this.heads.putIfAbsent(entry.name(), entry.head());
-                if (previous != null && !previous.equals(entry.head())) throw new IOException("Conflicting named source map");
                 if (entry.openedDraft() != null) drafts.put(entry.openedDraft());
             }
             selectedMaps = ConcurrentHashMap.newKeySet();
-            for (var head : this.heads.values()) {
-                if (!selectedMaps.add(head.mapId())) throw new IOException("Source map has more than one name");
+            this.heads.values().forEach(head -> selectedMaps.add(head.mapId()));
+            var retained = SourceMapCatalogue.loadPublicationMetadata(database.publications(), this.heads);
+            if (legacyRoot != null) {
+                SourceGenerationActivation.requirePublications(legacyRoot, database, heads, retained, verifyPayloads);
             }
-            publications.putAll(loadPublications(database.publications(), this.heads));
+            var ready = verifyPayloads ? SourceMapCatalogue.loadPublications(database.publications(), this.heads)
+                : Map.<String, Publication>of();
+            publications.install(retained, ready);
             for (var retirement : MapRetirements.entries(database)) adoptRetirement(retirement);
             writes = new WorldIoExecutor("Veiled-Source-Edits", queuedWrites);
         } catch (IOException | SQLException | RuntimeException | Error failure) {
-            releasePublications(publications);
+            publications.retireAll();
             for (var entry : loadedDrafts) {
                 if (entry.openedDraft() != null) entry.openedDraft().close();
             }
@@ -87,12 +102,21 @@ public final class PathSourceStorage {
     }
 
     public static PathSourceStorage open(Path directory, int connections, int queuedWrites) throws IOException, SQLException {
+        return open(directory, connections, queuedWrites, true);
+    }
+
+    public static PathSourceStorage openCatalogue(Path directory, int connections, int queuedWrites) throws IOException, SQLException {
+        return open(directory, connections, queuedWrites, false);
+    }
+
+    private static PathSourceStorage open(Path directory, int connections, int queuedWrites, boolean verifyPayloads)
+            throws IOException, SQLException {
         if (queuedWrites < 1) throw new IllegalArgumentException("Source write queue must admit at least one edit");
         DurableFiles.createDirectories(directory);
         Path root = directory.toRealPath();
         var ownerLock = SourceGenerationActivation.lock(root.resolve(".owner-lock"));
         try {
-            return openLocked(root, ownerLock, connections, queuedWrites);
+            return openLocked(root, ownerLock, connections, queuedWrites, verifyPayloads);
         } catch (IOException | SQLException | RuntimeException failure) {
             try { ownerLock.close(); }
             catch (IOException cleanup) { failure.addSuppressed(cleanup); }
@@ -100,7 +124,7 @@ public final class PathSourceStorage {
         }
     }
 
-    private static PathSourceStorage openLocked(Path root, FileChannel ownerLock, int connections, int queuedWrites)
+    private static PathSourceStorage openLocked(Path root, FileChannel ownerLock, int connections, int queuedWrites, boolean verifyPayloads)
             throws IOException, SQLException {
         NativeMigrationPreparation.requireSettled(root);
         Path selection = root.resolve("selected.json");
@@ -118,7 +142,7 @@ public final class PathSourceStorage {
                 owner = H2SourceDatabase.openSelected(defaultDatabase, connections, null);
             }
             try {
-                return new PathSourceStorage(owner, ownerLock, Map.of(), root.resolve("fork-operations"), false, queuedWrites);
+                return new PathSourceStorage(owner, ownerLock, Map.of(), root.resolve("fork-operations"), null, verifyPayloads, queuedWrites);
             } catch (IOException | SQLException | RuntimeException failure) {
                 closeAfterFailure(owner, failure);
                 throw failure;
@@ -128,40 +152,13 @@ public final class PathSourceStorage {
         if (!Files.isRegularFile(selection, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid path source selection");
         var selected = StrictJson.decode(StrictJson.read(selection, MAX_SELECTION_BYTES), Selection.class);
         Path staged = SourceGenerationActivation.generation(root, selected.generation());
-        NativeGenerationMigration.Committed migration = null;
-        Selection legacy = null;
-        switch (selected.version()) {
-            case 2 -> legacy = selected;
-            case NativeGenerationMigration.SELECTOR_VERSION -> {
-                migration = NativeGenerationMigration.committed(root, selected);
-                legacy = NativeGenerationMigration.legacyPredecessor(migration);
-            }
-            default -> throw new IOException("Unsupported path source selection. Activate a verified generation offline.");
-        }
-        Path legacyRoot = null;
-        SourceGenerationActivation.CapturedGeneration captured;
-        if (legacy != null) {
-            legacyRoot = SourceGenerationActivation.generation(root, legacy.generation());
-            SourceGenerationActivation.requireCommitted(root, legacyRoot, legacy);
-            captured = SourceGenerationActivation.verifiedGeneration(legacyRoot, legacy);
-        } else {
-            captured = new SourceGenerationActivation.CapturedGeneration(migration.receipt().engine(), Map.of());
-        }
-        if (migration != null && !migration.intent().predecessor().importedMaps().equals(captured.heads().keySet()))
-            throw new IOException("Selected database provenance differs");
-
+        var provenance = SourceGenerationActivation.selectedProvenance(root, selected);
         if (!Files.isDirectory(staged.resolve("database"), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing selected database");
-        var nativeIdentity = migration == null ? null : new NativeGenerationSchema.Identity(
-            migration.receipt().operation(), migration.receipt().intentSha256());
-        var owner = H2SourceDatabase.openSelected(staged.resolve("database"), connections, nativeIdentity);
+        var owner = H2SourceDatabase.openSelected(staged.resolve("database"), connections, provenance.nativeIdentity());
         try {
-            if (!captured.engine().equals(StagedPathSourceImport.databaseIdentity(owner))) {
-                throw new IOException("Selected database does not match the verified engine and schema");
-            }
-            var current = SourceGenerationActivation.currentImportedHeads(owner, captured);
-            var storage = new PathSourceStorage(owner, ownerLock, current, root.resolve("fork-operations"), legacy != null, queuedWrites);
-            if (legacyRoot != null) SourceGenerationActivation.requirePublications(legacyRoot, owner, current, storage.publications);
-            return storage;
+            var current = provenance.verify(owner);
+            return new PathSourceStorage(owner, ownerLock, current, root.resolve("fork-operations"),
+                provenance.legacyRoot(), verifyPayloads, queuedWrites);
         } catch (IOException | SQLException | RuntimeException failure) {
             closeAfterFailure(owner, failure);
             throw failure;
@@ -175,12 +172,9 @@ public final class PathSourceStorage {
         var captured = SourceGenerationActivation.verifiedGeneration(generation, legacy);
         if (!imported.equals(captured.heads().keySet())) throw new IOException("Native predecessor import inventory differs");
         var heads = SourceGenerationActivation.currentImportedHeads(target, captured);
-        var temporary = loadPublications(target.publications(), heads);
-        try {
-            SourceGenerationActivation.requirePublications(generation, target, heads, temporary);
-        } finally {
-            releasePublications(temporary);
-        }
+        var retained = SourceMapCatalogue.loadPublicationMetadata(target.publications(), heads);
+        SourceGenerationActivation.requirePublications(generation, target, heads, retained, true);
+        SourceMapCatalogue.releasePublications(SourceMapCatalogue.loadPublications(target.publications(), heads));
     }
 
     public Optional<Revision> head(String mapId) {
@@ -191,23 +185,23 @@ public final class PathSourceStorage {
 
     public boolean retired(String mapId) { return mapId != null && retired.contains(mapId); }
 
-    public boolean retiredTemplate(String templateId, String except) {
+    public TemplateReference templateReference(String templateId, String except) {
         for (var name : retired) {
             if (name.equals(except)) continue;
             var draft = drafts.get(name);
-            var published = publications.get(name);
-            if (draft != null && java.util.Objects.equals(templateId, draft.worldTemplateId())
-                    || published != null && java.util.Objects.equals(templateId, published.definition().worldTemplateId())) return true;
+            if (draft != null && java.util.Objects.equals(templateId, draft.worldTemplateId())) {
+                return TemplateReference.SHARED;
+            }
         }
-        return false;
+        return publications.templateReference(templateId, except);
     }
 
     public Retirement retirement(String name) {
         var draft = heads.get(name);
         if (draft == null) throw new RepositoryFailure("Unknown source map " + name);
-        var published = publications.get(name);
+        var published = publications.retainedEntry(name);
         var metadata = drafts.get(name);
-        return new Retirement(name, draft, published == null ? null : published.operationId(),
+        return new Retirement(name, draft, published == null ? null : published.identity().operationId(),
             metadata == null ? 0 : metadata.revision());
     }
 
@@ -496,69 +490,33 @@ public final class PathSourceStorage {
 
     public Optional<MapDefinition> publication(String mapId) { return published(mapId).map(Publication::definition); }
 
-    public Optional<MapDefinition> persistedPublication(String mapId) {
-        return Optional.ofNullable(publications.get(mapId)).map(Publication::definition);
+    public Optional<MapDefinition> persistedPublication(String mapId) { return publications.persistedPublication(mapId); }
+
+    public Optional<CatalogueEntry> catalogueEntry(String name) { return publications.catalogueEntry(name); }
+
+    public Collection<CatalogueEntry> catalogueEntries() { return publications.catalogueEntries(); }
+
+    public Collection<CatalogueEntry> verificationEntries() { return publications.verificationEntries(); }
+
+    public Verification verifyPublication(PublicationIdentity identity) throws SQLException, InterruptedIOException {
+        return publications.verifyPublication(identity);
     }
 
-    public Optional<Publication> published(String mapId) {
-        return retired(mapId) ? Optional.empty() : Optional.ofNullable(publications.get(mapId));
+    public boolean markVerifying(PublicationIdentity identity) { return publications.markVerifying(identity); }
+
+    public boolean settleVerification(PublicationIdentity identity, Verification result) {
+        return publications.settleVerification(identity, result);
     }
 
-    public Collection<MapDefinition> catalogue() {
-        return publications.values().stream().map(Publication::definition).filter(map -> !retired(map.id()))
-            .sorted(Comparator.comparing(MapDefinition::id)).toList();
-    }
+    public Optional<Publication> published(String mapId) { return publications.published(mapId); }
+
+    public Collection<MapDefinition> catalogue() { return publications.catalogue(); }
 
     public synchronized void adoptPublication(MapDefinition definition, UUID operationId, Revision source) {
         if (head(definition.id()).filter(current -> current.mapId().equals(source.mapId())).isEmpty()) {
             throw new RepositoryFailure("Publication belongs to an unselected map");
         }
-        var current = publications.get(definition.id());
-        if (current == null || current.definition().revision() < definition.revision()) {
-            var backing = CartographyReadLease.retainDocument(definition.cartography());
-            publications.put(definition.id(), new Publication(definition, operationId, source, backing));
-            if (current != null) {
-                retiredPublications.removeIf(receipt -> receipt.isDone() && !receipt.isCompletedExceptionally());
-                retiredPublications.add(current.cartography().retire());
-            }
-        } else if (current.definition().revision() == definition.revision()
-                && (!current.operationId().equals(operationId) || !current.source().equals(source)
-                    || !current.definition().equals(definition))) {
-            throw new RepositoryFailure("Conflicting publication adoption for " + definition.id());
-        }
-    }
-
-    static Map<String, Publication> loadPublications(H2PublicationRepository repository, Map<String, Revision> sources)
-            throws IOException, SQLException {
-        var result = new HashMap<String, Publication>();
-        try {
-            // Activated generations must still verify the retained publication after retirement.
-            for (var entry : sources.entrySet()) {
-                String mapId = entry.getKey();
-                var head = repository.retainedHead(entry.getValue().mapId());
-                if (head.isPresent()) {
-                    var checked = head.orElseThrow();
-                    var intent = checked.manifest().intent();
-                    var opened = MapDefinitionPublication.open(repository, checked, mapId);
-                    result.put(mapId, new Publication(opened.definition(), intent.id(), intent.source(), opened.cartography()));
-                }
-            }
-            return result;
-        } catch (IOException | SQLException | RuntimeException | Error failure) {
-            releasePublications(result);
-            throw failure;
-        }
-    }
-
-    static CompletableFuture<Void> releasePublications(Map<String, Publication> owned) {
-        return CompletableFuture.allOf(owned.values().stream().map(publication -> publication.cartography().retire())
-            .toArray(CompletableFuture[]::new));
-    }
-
-    private synchronized CompletableFuture<Void> retirePublications() {
-        retiredPublications.add(releasePublications(publications));
-        publications.clear();
-        return CompletableFuture.allOf(retiredPublications.toArray(CompletableFuture[]::new));
+        publications.adoptPublication(definition, operationId, source);
     }
 
     public View pin(Revision revision) {
@@ -626,7 +584,7 @@ public final class PathSourceStorage {
     public synchronized CompletableFuture<Void> close() {
         if (shutdown == null) {
             database.retention().stopAdmission();
-            var readers = writes.drain().thenCompose(ignored -> CompletableFuture.allOf(drafts.retireAll(), retirePublications()));
+            var readers = writes.drain().thenCompose(ignored -> CompletableFuture.allOf(drafts.retireAll(), publications.retireAll()));
             shutdown = DetachedStorageDrain.releaseAfterRetrying("source repository", readers, () -> {
                 database.close();
                 ownerLock.close();

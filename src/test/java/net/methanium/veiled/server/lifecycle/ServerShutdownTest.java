@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
@@ -19,10 +21,49 @@ import net.methanium.veiled.server.connection.DetachedPlayerTag;
 import net.methanium.veiled.server.connection.MinecraftPlayerDataFiles;
 import net.methanium.veiled.server.connection.PlayerPersistenceCoordinator.SavePurpose;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.DirectoryLock;
+import net.minecraft.world.level.storage.LevelStorageSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ServerShutdownTest {
+    @Test
+    void mappedPrimaryStorageReleasesTheCanonicalLock(@TempDir Path root) throws Exception {
+        var directory = Files.createDirectories(root.resolve("save"));
+        Files.createSymbolicLink(root.resolve("alias"), directory);
+        var storage = LevelStorageSource.createDefault(root);
+        try (var access = storage.createAccess("alias")) {
+            var path = ServerStopOperation.primarySavePath(access);
+            assertEquals(directory.toRealPath(), path);
+            var tasks = new ArrayDeque<Runnable>();
+            var release = new PrimarySaveRelease(path, MinecraftPrimarySaveRelease.forStorage(access),
+                (attempt, delay, unit) -> tasks.add(attempt));
+            var dependency = new CompletableFuture<Void>();
+            release.start(dependency);
+            assertTrue(tasks.isEmpty());
+            assertFalse(release.settled().isDone());
+
+            dependency.complete(null);
+            tasks.remove().run();
+            release.settled().get(2, TimeUnit.SECONDS);
+            assertFalse(DirectoryLock.isLocked(directory));
+            try (var reopened = storage.createAccess("save")) {
+                assertEquals(path, ServerStopOperation.primarySavePath(reopened));
+            }
+        }
+    }
+
+    @Test
+    void detachedStorageCanRemainOwnedAfterOwnerThreadSettlement() {
+        var owner = DrainOutcome.settled("live worlds");
+        var save = DrainOutcome.retained("save", "Waiting for writer return");
+        var report = new ServerShutdown.Report(java.util.List.of(owner), java.util.List.of(save));
+
+        assertEquals(java.util.List.of(owner), report.ownerThread());
+        assertEquals(java.util.List.of(save), report.detachedStorage());
+        assertFalse(report.isSettled());
+    }
+
     @Test
     void progressesRetainedActionsWithoutRepeatingSettledActions() {
         var shutdown = new ServerShutdown();

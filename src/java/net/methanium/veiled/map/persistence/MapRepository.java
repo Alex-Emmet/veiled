@@ -88,6 +88,33 @@ public final class MapRepository {
         return pathSource == null || mapId == null ? Optional.empty() : pathSource.published(mapId);
     }
 
+    public Optional<PathSourceStorage.CatalogueEntry> sourceCatalogueEntry(String mapId) {
+        return pathSource == null || mapId == null ? Optional.empty() : pathSource.catalogueEntry(mapId);
+    }
+
+    public Collection<PathSourceStorage.CatalogueEntry> sourceCatalogueEntries() {
+        return pathSource == null ? List.of() : pathSource.catalogueEntries();
+    }
+
+    public Collection<PathSourceStorage.CatalogueEntry> sourceVerificationEntries() {
+        return pathSource == null ? List.of() : pathSource.verificationEntries();
+    }
+
+    public PathSourceStorage.Verification verifyPublication(PathSourceStorage.PublicationIdentity identity)
+            throws java.sql.SQLException, java.io.InterruptedIOException {
+        return requirePathSource().verifyPublication(identity);
+    }
+
+    public boolean markPublicationVerifying(PathSourceStorage.PublicationIdentity identity) {
+        return requirePathSource().markVerifying(identity);
+    }
+
+    public boolean settlePublicationVerification(PathSourceStorage.PublicationIdentity identity, PathSourceStorage.Verification result) {
+        boolean changed = requirePathSource().settleVerification(identity, result);
+        if (changed) publishedSnapshot = null;
+        return changed;
+    }
+
     public boolean usesWritableSource(String mapId) {
         return authoring && pathSource != null && !isRetired(mapId)
             && (pathSourceHead(mapId).isPresent() || !store.metadataDirectoryExists(mapId));
@@ -164,7 +191,8 @@ public final class MapRepository {
 
     public MapDefinition getDraft(String id) {
         if (usesSourceDraft(id)) {
-            return pathSource.draft(id).filter(draft -> get(id) == null || get(id).revision() < draft.revision()).orElse(null);
+            var ready = pathSource.published(id).orElse(null);
+            return pathSource.draft(id).filter(draft -> ready == null || ready.definition().revision() < draft.revision()).orElse(null);
         }
         return drafts.get(id);
     }
@@ -245,7 +273,8 @@ public final class MapRepository {
     }
 
     public boolean hasKnownId(String id) {
-        return deletionState.blocked(id) || isRetired(id) || getEditable(id) != null || maps.containsKey(id) || drafts.containsKey(id) || legacyMaps.containsKey(id)
+        return deletionState.blocked(id) || isRetired(id) || pathSourceHead(id).isPresent()
+            || getEditable(id) != null || maps.containsKey(id) || drafts.containsKey(id) || legacyMaps.containsKey(id)
             || loadProblems.stream().anyMatch(problem -> problem.id().equals(id));
     }
 
@@ -320,13 +349,26 @@ public final class MapRepository {
     }
 
     public boolean templateUsedByOtherMap(String templateId, String mapId) {
-        return pathSource != null && pathSource.retiredTemplate(templateId, mapId) || knownDefinitions()
-            .anyMatch(map -> !map.id().equals(mapId) && java.util.Objects.equals(map.worldTemplateId(), templateId));
+        return templateReference(templateId, mapId) == PathSourceStorage.TemplateReference.SHARED;
+    }
+
+    public DeletionRecoveryReport.Blocker templateDeletionBlocker(String templateId, String mapId) {
+        return switch (templateReference(templateId, mapId)) {
+            case SHARED -> DeletionRecoveryReport.Blocker.TEMPLATE_REFERENCE;
+            case UNVERIFIED -> DeletionRecoveryReport.Blocker.MAP_METADATA;
+            case NONE -> null;
+        };
+    }
+
+    private PathSourceStorage.TemplateReference templateReference(String templateId, String mapId) {
+        if (knownDefinitions().anyMatch(map -> !map.id().equals(mapId) && java.util.Objects.equals(map.worldTemplateId(), templateId))) {
+            return PathSourceStorage.TemplateReference.SHARED;
+        }
+        return pathSource == null ? PathSourceStorage.TemplateReference.NONE : pathSource.templateReference(templateId, mapId);
     }
 
     public boolean referencesTemplate(String templateId) {
-        return pathSource != null && pathSource.retiredTemplate(templateId, null)
-            || knownDefinitions().anyMatch(map -> java.util.Objects.equals(map.worldTemplateId(), templateId));
+        return templateDeletionBlocker(templateId, null) != null;
     }
 
     private java.util.stream.Stream<MapDefinition> knownDefinitions() {
@@ -529,13 +571,13 @@ public final class MapRepository {
     }
 
     public void delete(String id, String quarantineId) {
-        requireEditable(id);
         if (pathSourceHead(id).isPresent()) {
             var expected = prepareRetirement(id);
             persistRetirement(expected);
             installRetirement(expected);
             return;
         }
+        requireEditable(id);
         persistDelete(id, quarantineId);
         installDeleted(id);
     }

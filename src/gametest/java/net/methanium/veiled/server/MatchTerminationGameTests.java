@@ -27,6 +27,7 @@ public final class MatchTerminationGameTests {
                     if (attempts.merge(stage, 1, Integer::sum) == 1) throw new IllegalStateException("Injected " + stage);
                 };
                 try {
+                    match.session.beginGameEnd();
                     helper.assertTrue(manager.shutdownCoordinator().stopGame(), "Manual stop must accept termination despite a cleanup failure");
                     helper.assertTrue(manager.session() == match.session, "A failed stage must retain runtime ownership");
                     helper.assertTrue(manager.shutdown.terminationRequested(match.session), "Termination intent must survive failure");
@@ -52,7 +53,9 @@ public final class MatchTerminationGameTests {
 
     private static void verifyTermination(GameTestHelper helper, GameManager manager, ObserverTestMatch match,
             EnumMap<MatchShutdownStage, Integer> attempts) {
-        helper.assertTrue(manager.session() == null, "Retry ticks must complete termination without another stop command");
+        helper.assertTrue(manager.session() == null, "Retry ticks must complete termination without another stop command TMPDIAG "
+            + manager.worldHost.diagnostics().retirements() + " " + manager.worldHost.diagnostics().backend().runtimes()
+            + " " + manager.shutdownCoordinator().terminationStatus());
         manager.shutdown.faultInjector = stage -> {};
         for (var stage : MatchShutdownStage.values()) {
             if (stage == MatchShutdownStage.COMPLETE) continue;
@@ -62,6 +65,10 @@ public final class MatchTerminationGameTests {
         }
         helper.assertTrue(manager.server.getLevel(match.world.level().dimension()) == null, "Runtime must be detached");
         helper.assertTrue(manager.shutdownCoordinator().terminationStatus().isEmpty(), "Completed termination must relinquish its state");
+        var presentation = (MinecraftPresentation) match.session.presentation();
+        var recap = presentation.recapAcceptance();
+        helper.assertTrue(recap != null && recap.key().matchId().equals(match.session.matchId().value()),
+            "Final projection must have an archive owner when the match retires");
         helper.assertTrue(match.session.matchId().value().equals(manager.lifecycle().matchId()),
             "Waiting publication must identify the released match even before its first lifecycle broadcast");
     }

@@ -28,7 +28,7 @@ public final class ShardedArcSpool implements AutoCloseable {
         long offset = file.getFilePointer();
         file.writeLong(previous);
         ShardedNavigationPageCodec.writeRef(file, arc.target());
-        NavigationPageCodec.writeArcGeometry(file, arc);
+        NavigationPageCodec.writeArcGeometry(file, arc, true);
         return offset;
     }
 
@@ -40,7 +40,8 @@ public final class ShardedArcSpool implements AutoCloseable {
     }
 
     public Slice<NavigationPage.Arc> arcs(long offset, int count, Runnable checkpoint) throws IOException {
-        return read(offset, count, checkpoint, () -> NavigationPageCodec.readArcGeometry(file, ShardedNavigationPageCodec.readRef(file)));
+        return read(offset, count, checkpoint,
+            () -> NavigationPageCodec.readArcGeometry(file, ShardedNavigationPageCodec.readRef(file), true));
     }
 
     public Slice<NavigationNodeRef> predecessors(long offset, int count, Runnable checkpoint) throws IOException {

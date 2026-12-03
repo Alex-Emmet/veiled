@@ -141,9 +141,9 @@ class PathSourceStorageTest {
 
         Path selector = SourceGenerationActivation.activate(legacy, storage, "initial", worlds, transactions);
         Files.delete(selector);
-        assertThrows(IOException.class, () -> PathSourceStorage.open(storage, 1, 4));
+        assertThrows(IOException.class, () -> PathSourceStorage.openCatalogue(storage, 1, 4));
         Files.delete(storage.resolve("activation.json"));
-        assertThrows(IOException.class, () -> PathSourceStorage.open(storage, 1, 4));
+        assertThrows(IOException.class, () -> PathSourceStorage.openCatalogue(storage, 1, 4));
         assertEquals(selector, SourceGenerationActivation.activate(legacy, storage, "initial", worlds, transactions));
         Revision committed;
         Edit originalEdit;
@@ -182,6 +182,41 @@ class PathSourceStorageTest {
             } finally {
                 source.close().join();
             }
+        }
+        var database = staged.resolve("database");
+        PublicationRepository.Digest digest;
+        try (var db = H2SourceDatabase.open(database, 1)) {
+            digest = db.publications().committedManifest(publication).orElseThrow()
+                .artifacts().get(PublicationRepository.ArtifactKind.MAP_DEFINITION).blob().digest();
+        }
+        Path blob = new PublicationFiles(database.resolve("publication-blobs")).path(digest);
+        byte[] intact = Files.readAllBytes(blob);
+        Files.writeString(blob, "damaged definition");
+        assertThrows(IOException.class, () -> PathSourceStorage.open(storage, 1, 4));
+        source = PathSourceStorage.openCatalogue(storage, 1, 4);
+        try {
+            var maps = new MapRepository(new MapStore(legacy), new MapValidationService(), source);
+            var entry = maps.sourceCatalogueEntry("village").orElseThrow();
+            assertEquals(publication, entry.identity().operationId());
+            assertEquals(PathSourceStorage.Availability.UNVERIFIED, entry.availability());
+            assertNull(maps.get("village"));
+            var result = source.verifyPublication(entry.identity());
+            assertTrue(source.settleVerification(entry.identity(), result));
+            assertEquals(PathSourceStorage.Availability.UNAVAILABLE, source.catalogueEntry("village").orElseThrow().availability());
+            assertNotNull(result.diagnostic());
+            assertEquals(draftDefinition, maps.getEditable("village"));
+            assertEquals(publication, maps.prepareRetirement("village").publication());
+        } finally {
+            source.close().join();
+        }
+        Files.write(blob, intact);
+        try (var db = H2SourceDatabase.open(database, 1)) {
+            db.read(connection -> Jdbc.update(connection, "DELETE FROM publication_head WHERE publication_id = ?", publication));
+        }
+        var missing = assertThrows(IOException.class, () -> PathSourceStorage.openCatalogue(storage, 1, 4));
+        assertEquals("Missing publication head for village", missing.getMessage());
+        try (var db = H2SourceDatabase.open(database, 1)) {
+            db.read(connection -> Jdbc.update(connection, "INSERT INTO publication_head VALUES (?, ?)", committed.mapId(), publication));
         }
         UUID migration = UUID.randomUUID();
         var preparedMigration = NativeMigrationPreparation.prepare(storage, migration, "native");

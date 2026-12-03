@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.navigation.geometry.LinearMotion;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
@@ -40,6 +41,16 @@ public final class ShardedPhysicalCompiler {
 
     public static String compile(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
             NavigationMovementProfile profile, Runnable checkpoint) throws IOException {
+        return compile(geometry, target, pinned, profile, checkpoint, false);
+    }
+
+    public static String compileCertified(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
+            NavigationMovementProfile profile, Runnable checkpoint) throws IOException {
+        return compile(geometry, target, pinned, profile, checkpoint, true);
+    }
+
+    private static String compile(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
+            NavigationMovementProfile profile, Runnable checkpoint, boolean certifyLinearMotion) throws IOException {
         try (var scope = PerformanceTimer.start(PerformanceStage.NAVIGATION_COMPILE)) {
             var legacy = pinned == null ? new NavigationSamplingAnchors(geometry.definition()) : null;
             return ShardedNavigationFile.write(target, sink -> {
@@ -48,7 +59,7 @@ public final class ShardedPhysicalCompiler {
                     checkpoint.run();
                     var window = new NavigationCompileWindow(sections.next());
                     try (var arcs = new ShardedArcSpool(target.getParent())) {
-                        var output = new WindowOutput(window, arcs, checkpoint);
+                        var output = new WindowOutput(window, arcs, checkpoint, certifyLinearMotion);
                         var anchors = pinned == null ? legacy : pinned.window(window);
                         var traversal = NavigationGraphCompiler.startWindow(geometry, window, anchors, profile, checkpoint, output);
                         boolean complete;
@@ -93,8 +104,15 @@ public final class ShardedPhysicalCompiler {
     public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
             PinnedSamplingAnchors anchors, NavigationMovementProfile profile, Executor cpu, Executor io, Runnable checkpoint,
             java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace) {
+        return compileAsync(geometry, target, anchors, profile, cpu, io, checkpoint, cleanupAdmission, partitions, trace, false);
+    }
+
+    public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
+            PinnedSamplingAnchors anchors, NavigationMovementProfile profile, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace,
+            boolean certifyLinearMotion) {
         return new PhysicalNavigationCompilation(geometry, target, anchors, profile, cpu, io, checkpoint,
-            cleanupAdmission, partitions, trace).start();
+            cleanupAdmission, partitions, trace, certifyLinearMotion).start();
     }
 
     private static final class OwnedNode {
@@ -116,15 +134,18 @@ public final class ShardedPhysicalCompiler {
         private final NavigationCompileWindow window;
         private final ShardedArcSpool arcs;
         private final Runnable checkpoint;
+        private final boolean certifyLinearMotion;
         private final TreeMap<NavigationPageId, List<NavigationNode>> coordinates = new TreeMap<>();
         private final List<Arc> pending = new ArrayList<>(TRAVERSAL_BATCH);
         private NavigationNodeRef[] refs;
         private OwnedNode[] owned;
 
-        WindowOutput(NavigationCompileWindow window, ShardedArcSpool arcs, Runnable checkpoint) {
+        WindowOutput(NavigationCompileWindow window, ShardedArcSpool arcs, Runnable checkpoint,
+                boolean certifyLinearMotion) {
             this.window = window;
             this.arcs = arcs;
             this.checkpoint = checkpoint;
+            this.certifyLinearMotion = certifyLinearMotion;
         }
 
         @Override public void nodes(List<NavigationNode> nodes) {
@@ -158,11 +179,13 @@ public final class ShardedPhysicalCompiler {
             return owned[from.id()] != null || owned[to.id()] != null;
         }
 
+        @Override public boolean certifyLinearMotion() { return certifyLinearMotion; }
+
         @Override public void arc(NavigationNode from, NavigationNode to, TraversalType traversal, double cost,
-                List<Vec3> passage, List<BlockPos> doors) {
+                List<Vec3> passage, List<BlockPos> doors, LinearMotion motion) {
             var source = owned[from.id()];
             var target = owned[to.id()];
-            var outgoing = source == null ? null : new NavigationPage.Arc(refs[to.id()], traversal, cost, passage, doors);
+            var outgoing = source == null ? null : new NavigationPage.Arc(refs[to.id()], traversal, cost, passage, doors, motion);
             pending.add(new Arc(source, target, refs[from.id()], outgoing));
         }
 

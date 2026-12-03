@@ -10,6 +10,9 @@ import java.util.concurrent.Future;
 import java.util.function.LongSupplier;
 import java.util.function.Consumer;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.infrastructure.lifecycle.ReleaseState;
+import net.methanium.veiled.infrastructure.lifecycle.ReleaseStatus;
+import net.methanium.veiled.server.runtime.RetryPolicy;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
 import net.methanium.veiled.infrastructure.world.RetirementStatus;
@@ -26,27 +29,47 @@ import net.minecraft.server.MinecraftServer;
 
 final class RuntimeRetirements {
     private static final int ADVANCES_PER_TICK = 8;
+    static final class Admission {
+        private final String runtimeId;
+        private final CompletableFuture<Void> settled = new CompletableFuture<>();
+        private volatile CompletableFuture<Void> attempt = new CompletableFuture<>();
+        private volatile ReleaseStatus status;
+
+        Admission(String runtimeId) { this.runtimeId = runtimeId; }
+
+        String runtimeId() { return runtimeId; }
+        CompletableFuture<Void> settled() { return settled.copy(); }
+        CompletableFuture<Void> attempt() { return attempt.copy(); }
+        ReleaseStatus status() { return status; }
+    }
+
     private static final class Retirement {
         final RuntimeMap runtime;
-        final CompletableFuture<Void> settled = new CompletableFuture<>();
+        final Admission admission;
+        int attempts = 1;
         Stage stage = Stage.EVACUATING;
         Blocker blocker = Blocker.NONE;
         long firstBlockedTick = -1;
         long lastProgressTick;
         long retryAt;
-        Throwable firstFailure;
         Throwable lastFailure;
         boolean preparationReleased;
         CompletableFuture<Void> sourceCleanup;
 
         Retirement(RuntimeMap runtime, long tick) {
             this.runtime = runtime;
+            admission = new Admission(runtime.runtimeId());
             lastProgressTick = tick;
+            update(ReleaseState.READY, null);
+        }
+
+        void update(ReleaseState state, String blocker) {
+            admission.status = new ReleaseStatus(admission.runtimeId(), stage.name(), state, attempts, System.nanoTime(), blocker);
         }
 
         RetirementStatus status() {
             return new RetirementStatus(runtime.runtimeId(), stage, blocker, firstBlockedTick, lastProgressTick,
-                lastFailure == null ? null : lastFailure.getClass().getSimpleName());
+                lastFailure == null ? null : lastFailure.getClass().getSimpleName(), admission.status());
         }
     }
 
@@ -87,13 +110,24 @@ final class RuntimeRetirements {
         this.retryDelay = retryDelay;
     }
 
-    CompletableFuture<Void> request(RuntimeMap runtime) {
+    Admission admit(RuntimeMap runtime) {
+        var retirement = install(runtime);
+        queued.add(retirement.admission.runtimeId());
+        return retirement.admission;
+    }
+
+    private Retirement install(RuntimeMap runtime) {
         if (!server.isSameThread()) throw new IllegalStateException("Runtime retirement requires the server thread");
         var lease = leases.require(runtime, runtime.purpose());
+        var previous = retirements.get(lease.id());
+        if (previous != null) {
+            requireIdentity(previous, runtime);
+            return previous;
+        }
+        var retirement = new Retirement(runtime, server.getTickCount());
         work.beginRetirement(lease.id());
-        var retirement = retirements.computeIfAbsent(lease.id(), ignored -> new Retirement(runtime, server.getTickCount()));
-        queued.add(lease.id());
-        return retirement.settled.copy();
+        retirements.put(lease.id(), retirement);
+        return retirement;
     }
 
     boolean queueSettled() { return retirements.isEmpty(); }
@@ -143,8 +177,11 @@ final class RuntimeRetirements {
         if (retirement != null) {
             retirements.remove(id, retirement);
             cleanup.whenComplete((ignored, failure) -> {
-                if (failure == null) retirement.settled.complete(null);
-                else retirement.settled.completeExceptionally(failure);
+                if (failure == null) release(retirement);
+                else {
+                    retirement.update(ReleaseState.BLOCKED, failure.toString());
+                    retirement.admission.attempt.completeExceptionally(failure);
+                }
             });
         }
         return new RuntimePreparationCoordinator.DetachedPrimaryPreparation(cleanup, preparation.otherWorkers());
@@ -164,14 +201,16 @@ final class RuntimeRetirements {
 
     boolean advance(RuntimeMap runtime, WorldWorkBudget budget) {
         var id = runtime.runtimeId();
-        var retirement = retirements.computeIfAbsent(id, ignored -> {
-            leases.require(runtime, runtime.purpose());
-            return new Retirement(runtime, server.getTickCount());
-        });
-        if (retirement.runtime.level() != runtime.level() || retirement.runtime.purpose() != runtime.purpose()) {
-            throw new IllegalStateException("Retirement runtime identity changed: " + id);
+        var retirement = retirements.get(id);
+        if (retirement == null) retirement = install(runtime);
+        requireIdentity(retirement, runtime);
+        if (retirement.admission.status.state() == ReleaseState.BLOCKED) return false;
+        if (retirement.admission.status.state() == ReleaseState.RETRYABLE_FAILURE) {
+            if (clock.getAsLong() - retirement.retryAt < 0) return false;
+            retirement.attempts++;
+            retirement.admission.attempt = new CompletableFuture<>();
+            retirement.update(ReleaseState.READY, null);
         }
-        if (retirement.lastFailure != null && clock.getAsLong() - retirement.retryAt < 0) return false;
 
         try {
             var lease = leases.require(runtime, runtime.purpose());
@@ -193,8 +232,20 @@ final class RuntimeRetirements {
         work.forget(id);
         retirements.remove(id, retirement);
         queued.remove(id);
-        retirement.settled.complete(null);
+        release(retirement);
         return true;
+    }
+
+    private static void requireIdentity(Retirement retirement, RuntimeMap runtime) {
+        if (retirement.runtime.level() != runtime.level() || retirement.runtime.purpose() != runtime.purpose()) {
+            throw new IllegalStateException("Retirement runtime identity changed: " + runtime.runtimeId());
+        }
+    }
+
+    private static void release(Retirement retirement) {
+        retirement.update(ReleaseState.RELEASED, null);
+        retirement.admission.attempt.complete(null);
+        retirement.admission.settled.complete(null);
     }
 
     private boolean advance(Retirement retirement, net.methanium.veiled.infrastructure.world.WorldLease lease,
@@ -204,10 +255,13 @@ final class RuntimeRetirements {
         boolean disposable = lease.ownership() == WorldLifecycleOwnership.DISPOSABLE_RUNTIME;
         if (disposable && !lease.level().players().isEmpty()) return waitFor(retirement, Stage.EVACUATING, Blocker.OCCUPANTS);
 
+        if (retirement.admission.status.state() == ReleaseState.READY) retirement.update(ReleaseState.RUNNING, null);
         if (!retirement.preparationReleased) {
             progressStage(retirement, Stage.RELEASING_PREPARATION);
             cancelPreparation.accept(runtime);
-            preparations.retireSpatialPreparation(runtime, !disposable);
+            if (!preparations.retireSpatialPreparation(runtime, !disposable)) {
+                return waitFor(retirement, Stage.RELEASING_PREPARATION, Blocker.WORK_PENDING);
+            }
             preparations.releaseSpatialAcoustics(id);
             artifacts.releaseRuntime(id);
             if (disposable) AcousticRuntime.release(runtime.level());
@@ -243,7 +297,6 @@ final class RuntimeRetirements {
                 return waitFor(retirement, Stage.WAITING_FOR_WORK, Blocker.SOURCE_SNAPSHOT);
             progressStage(retirement, backendStage(stage));
             if (!backend.advanceDeleteWorld(id, budget)) {
-                retirement.lastFailure = null;
                 var remaining = backendStage(backend.retirementStage(id));
                 return waitFor(retirement, remaining,
                     remaining == Stage.RELEASING_STORAGE ? Blocker.STORAGE_RELEASE : Blocker.NONE);
@@ -272,6 +325,11 @@ final class RuntimeRetirements {
             retirement.blocker = blocker;
             retirement.firstBlockedTick = blocker == Blocker.NONE ? -1 : server.getTickCount();
         }
+        var state = blocker == Blocker.NONE ? ReleaseState.RUNNING : ReleaseState.WAITING_FOR_DEPENDENCIES;
+        var reason = blocker == Blocker.NONE ? null : blocker.name();
+        if (retirement.admission.status.state() != state || !java.util.Objects.equals(reason, retirement.admission.status.blocker())) {
+            retirement.update(state, reason);
+        }
         return false;
     }
 
@@ -279,18 +337,20 @@ final class RuntimeRetirements {
         if (stage == retirement.stage) return;
         retirement.stage = stage;
         retirement.lastProgressTick = server.getTickCount();
+        retirement.update(ReleaseState.RUNNING, null);
     }
 
     private boolean fail(Retirement retirement, Blocker blocker, Throwable failure) {
-        if (retirement.firstFailure == null) retirement.firstFailure = failure;
-        var previous = retirement.lastFailure;
-        if (previous == null || previous.getClass() != failure.getClass()
-                || !java.util.Objects.equals(previous.getMessage(), failure.getMessage())) {
-            Veiled.LOGGER.warn("Runtime {} retirement blocked by {}", retirement.runtime.runtimeId(), blocker, failure);
-        }
+        waitFor(retirement, retirement.stage, blocker);
+        boolean retryable = failure instanceof DynamicDimensionBackend.RetryableRetirementFailure;
         retirement.lastFailure = failure;
-        retirement.retryAt = clock.getAsLong() + retryDelay;
-        return waitFor(retirement, retirement.stage, blocker);
+        retirement.update(retryable ? ReleaseState.RETRYABLE_FAILURE : ReleaseState.BLOCKED, failure.toString());
+        retirement.admission.attempt.completeExceptionally(failure);
+        if (!retryable || RetryPolicy.shouldLog(retirement.attempts, 0, 0)) {
+            Veiled.LOGGER.warn("Runtime {} retirement stalled at {}", retirement.runtime.runtimeId(), blocker, failure);
+        }
+        retirement.retryAt = clock.getAsLong() + retryDelay * RetryPolicy.ancillaryDelay(retirement.attempts - 1);
+        return false;
     }
 
     private static Throwable receiptFailure(CompletableFuture<Void> receipt) {

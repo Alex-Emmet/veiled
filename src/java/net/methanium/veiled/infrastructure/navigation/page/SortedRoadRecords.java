@@ -41,12 +41,12 @@ final class SortedRoadRecords implements AutoCloseable {
     @FunctionalInterface
     interface Consumer { void accept(byte[] record) throws IOException; }
 
-    void visitUnique(Consumer consumer) throws IOException {
+    void visitUnique(Comparator<byte[]> distinct, Consumer consumer) throws IOException {
         visit(new Consumer() {
             private byte[] previous;
 
             @Override public void accept(byte[] record) throws IOException {
-                if (previous == null || order.compare(previous, record) != 0) {
+                if (previous == null || distinct.compare(previous, record) != 0) {
                     consumer.accept(record);
                     previous = record;
                 }

@@ -36,7 +36,7 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
     private final RuntimeLevelRegistry runtimes;
     private final TemplateRevisionPublisher publisher;
     private final WorldIoExecutor io;
-    private final WorldIoExecutor releaseIo = new WorldIoExecutor("Veiled-Runtime-Release", 64);
+    private final WorldIoExecutor releaseIo;
     private final RuntimeTrashDisposal trash;
     private final CompletableFuture<Void> recoveryReady;
     private boolean stopping;
@@ -57,7 +57,13 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
 
     MinecraftDynamicDimensionBackend(MinecraftServer server, ServerLevelLifecycle lifecycle,
             WorldTemplateStore templates, Path runtimeRoot, WorldIoExecutor io) {
+        this(server, lifecycle, templates, runtimeRoot, io, new WorldIoExecutor("Veiled-Runtime-Release", 64));
+    }
+
+    MinecraftDynamicDimensionBackend(MinecraftServer server, ServerLevelLifecycle lifecycle,
+            WorldTemplateStore templates, Path runtimeRoot, WorldIoExecutor io, WorldIoExecutor releaseIo) {
         this.server = server;
+        this.releaseIo = releaseIo;
         Path trashRoot = runtimeRoot.resolveSibling("trash").toAbsolutePath().normalize();
         this.trash = new RuntimeTrashDisposal(runtimeRoot, trashRoot, new WorldIoExecutor("Veiled-Runtime-Trash", 64),
             System::nanoTime, FileTreeOps::deleteTree);
@@ -248,8 +254,9 @@ public final class MinecraftDynamicDimensionBackend implements DynamicDimensionB
         return publisher.publishTemplateRevisionAsync(id, revision, source, progress, () -> availability.invalidate(id));
     }
     @Override public CompletableFuture<Void> stageTemplateRevisionAsync(String id, long revision, String source,
-            WorldTemplateStore staging, net.methanium.veiled.map.publication.PublicationProgress progress) {
-        return publisher.publishTemplateRevisionAsync(id, revision, source, staging, progress, () -> {});
+            WorldTemplateStore staging, net.methanium.veiled.map.publication.PublicationProgress progress,
+            net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation) {
+        return publisher.publishTemplateRevisionAsync(id, revision, source, staging, progress, () -> {}, cancellation);
     }
     @Override public java.util.Set<Long> templateRevisions(String id) { return publisher.templateRevisions(id); }
 

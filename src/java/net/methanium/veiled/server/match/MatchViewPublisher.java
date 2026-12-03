@@ -94,7 +94,16 @@ public final class MatchViewPublisher implements MatchViews, net.methanium.veile
 
     public void publishAll() {
         rebuildPublic();
-        for (GamePlayer player : session.players()) publish(player.id());
+        RuntimeException failure = null;
+        for (GamePlayer player : session.players()) {
+            try {
+                publish(player.id());
+            } catch (RuntimeException recipientFailure) {
+                if (failure == null) failure = recipientFailure;
+                else if (failure != recipientFailure) failure.addSuppressed(recipientFailure);
+            }
+        }
+        if (failure != null) throw failure;
     }
 
     void publishLanterns(LanternLightManager.LanternFrame frame) {

@@ -1,11 +1,15 @@
 package net.methanium.veiled.client.navigation;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationEdge;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
@@ -14,10 +18,22 @@ import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSn
 import net.methanium.veiled.infrastructure.navigation.search.DStarLitePlanner;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class ClientNavigationObstructionTest {
+    @Test void observedMovementChecksCollisionsBetweenLegacySweepSamples() {
+        var from = new Vec3(0, 1, 0);
+        var to = new Vec3(1, 1, 1);
+        var obstacles = new NavigationObstacles(List.of(new AABB(.75, 1, .1, .8, 2, .17)));
+        var geometry = new NavigationSeedGeometry(obstacles, Set.of(), Set.of(), Set.of(), Set.of());
+        var validator = new NavigationSeedValidator(from, false, geometry, null, Set.of());
+
+        assertTrue(validator.allowsPassage(from, List.of(to)));
+        assertFalse(validator.allowsObservedMovement(from, to));
+    }
+
     @Test void newAndLaggingPlannersReceiveTheFullObstructionSnapshot() {
         var goal = new Vec3(1, 0, 0);
         var edge = new NavigationEdge(0, 1, 1, List.of(goal), List.of());

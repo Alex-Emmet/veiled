@@ -2,13 +2,15 @@ package net.methanium.veiled.map.persistence;
 
 import java.util.EnumMap;
 import java.util.Map;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPublication;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.publication.PublicationRepository.Digest;
 import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.map.publication.PublicationRepository.Compatibility;
 
 record MapPublicationArtifacts(Map<ArtifactKind, Compatibility> required, Map<ArtifactKind, Compatibility> optional) {
     static MapPublicationArtifacts forMap(MapDefinition definition, Compatibility world, Compatibility acoustic,
-            boolean navigationRequired, Compatibility navigation) {
+            boolean navigationRequired, Compatibility navigation, Digest preparationSnapshot) {
         var required = new EnumMap<ArtifactKind, Compatibility>(ArtifactKind.class);
         var optional = new EnumMap<ArtifactKind, Compatibility>(ArtifactKind.class);
         required.put(ArtifactKind.MAP_DEFINITION, MapDefinitionPublication.compatibility(definition));
@@ -16,6 +18,10 @@ record MapPublicationArtifacts(Map<ArtifactKind, Compatibility> required, Map<Ar
         required.put(ArtifactKind.ACOUSTIC, acoustic);
         if (navigationRequired) required.put(ArtifactKind.NAVIGATION, navigation);
         else if (navigation != null) optional.put(ArtifactKind.NAVIGATION, navigation);
+        if (preparationSnapshot != null) {
+            required.put(ArtifactKind.RUNTIME_PREP,
+                RuntimePreparationPublication.compatibility(definition, preparationSnapshot, acoustic));
+        }
         return new MapPublicationArtifacts(required, optional);
     }
 }

@@ -5,11 +5,16 @@ import java.util.List;
 import net.minecraft.world.phys.Vec3;
 
 record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost, long pieces, long chunks,
-        boolean paged, long firstPiece) {
+        boolean paged, long firstPiece, PassageOrigin origin) {
     record Id(boolean terminal, long index, long firstPiece) {
         Id(boolean terminal, long index) { this(terminal, index, 0); }
     }
     enum Availability { ALLOWED, BLOCKED, MISSING, INCOMPLETE }
+
+    PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost, long pieces, long chunks,
+            boolean paged, long firstPiece) {
+        this(terminal, index, from, to, cost, pieces, chunks, paged, firstPiece, null);
+    }
 
     PathPassage(boolean terminal, int index, Vec3 from, Vec3 to, double cost, int pieces, int chunks) {
         this(terminal, index, from, to, cost, pieces, chunks, false, 0);
@@ -17,16 +22,16 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
 
     static PathPassage paged(RoadIndex.Descriptor road) {
         return new PathPassage(road.destination() != null, road.id(), road.from(), road.to(), road.cost(), road.pieces(),
-            road.chunks(), true, 0);
+            road.chunks(), true, 0, new PassageOrigin(road));
     }
 
     static PathPassage suffix(RoadIndex.Descriptor road, RoadIndex.Entry entry) {
         return new PathPassage(false, road.id(), entry.position(), road.to(), 0, road.pieces(), road.chunks(),
-            true, entry.firstPiece());
+            true, entry.firstPiece(), new PassageOrigin(road));
     }
 
     PathPassage withCost(double traversalCost) {
-        return new PathPassage(terminal, index, from, to, traversalCost, pieces, chunks, paged, firstPiece);
+        return new PathPassage(terminal, index, from, to, traversalCost, pieces, chunks, paged, firstPiece, origin);
     }
 
     long firstChunk() { return firstPiece / RoadIndex.PIECES_PER_PAGE; }
@@ -53,14 +58,10 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
 
     PathGraphAccess.Asset.Available<List<CompiledPathPiece>> acquire(PathGraphAccess assets, long chunk, Runnable checkpoint) throws IOException {
         var key = key(chunk);
-        if (key instanceof RoadAssetKey roadKey) {
-            var lease = RoadPages.acquire(assets, roadKey, checkpoint);
+        if (key instanceof RoadAssetKey) {
+            var lease = acquireRoadPage(assets, chunk, checkpoint);
             if (lease == null) return null;
-            if (lease.value() instanceof RoadIndex.Geometry(var geometry)
-                    && geometry.size() == Math.min(RoadIndex.PIECES_PER_PAGE, pieces - chunk * RoadIndex.PIECES_PER_PAGE))
-                return new PathGraphAccess.Asset.Available<>(geometry, lease::close);
-            lease.close();
-            throw new IOException("Invalid road geometry: " + key);
+            return new PathGraphAccess.Asset.Available<>(((RoadIndex.Geometry) lease.value()).pieces(), lease::close);
         }
         return switch (assets.chunk(key, checkpoint)) {
             case PathGraphAccess.Asset.Available<List<CompiledPathPiece>> lease -> {
@@ -71,6 +72,24 @@ record PathPassage(boolean terminal, long index, Vec3 from, Vec3 to, double cost
             case PathGraphAccess.Asset.Missing ignored -> null;
             case PathGraphAccess.Asset.Failed(var failure) -> throw new IOException("Path passage chunk failed: " + key, failure);
         };
+    }
+
+    PathGraphAccess.Asset.Available<RoadIndex.Geometry> acquireRoad(PathGraphAccess assets, long chunk, Runnable checkpoint)
+            throws IOException {
+        var lease = acquireRoadPage(assets, chunk, checkpoint);
+        return lease == null ? null : new PathGraphAccess.Asset.Available<>((RoadIndex.Geometry) lease.value(), lease::close);
+    }
+
+    private PathGraphAccess.Asset.Available<RoadIndex.Page> acquireRoadPage(PathGraphAccess assets, long chunk, Runnable checkpoint)
+            throws IOException {
+        var key = new RoadAssetKey.Geometry(index, chunk);
+        var lease = RoadPages.acquire(assets, key, checkpoint);
+        if (lease == null) return null;
+        if (lease.value() instanceof RoadIndex.Geometry geometry
+                && geometry.pieces().size() == Math.min(RoadIndex.PIECES_PER_PAGE, pieces - chunk * RoadIndex.PIECES_PER_PAGE))
+            return lease;
+        lease.close();
+        throw new IOException("Invalid road geometry: " + key);
     }
 
     static final class Gate {

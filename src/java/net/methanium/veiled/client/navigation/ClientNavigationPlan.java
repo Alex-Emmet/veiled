@@ -4,11 +4,17 @@ import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.client.boundary.ClientBoundaryState;
+import net.methanium.veiled.client.session.ClientSpatialState;
+import net.methanium.veiled.client.session.SpatialWorkOwner;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyPlanner;
+import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
@@ -18,8 +24,13 @@ import net.methanium.veiled.infrastructure.navigation.search.PagedNavigationPlan
 import net.methanium.veiled.infrastructure.navigation.search.PagedRouteResult;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.DestinationKey;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
+import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.methanium.veiled.spatial.GuidanceTarget;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.Vec3;
 
@@ -27,12 +38,89 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
     private static final long CONTINUATION_NANOS = 4_000_000;
     private static final int MAX_SLICES_PER_SUBMISSION = 4;
 
-    sealed interface Backend permits Physical, Authored {
+    sealed interface Backend permits Physical, Authored, Certified {
         NavigationPlanWork planner();
     }
 
     record Physical(PagedNavigationPlanner planner) implements Backend {}
     record Authored(PathJourneyPlanner planner) implements Backend {}
+
+    static final class Certified implements Backend {
+        private final AuthoredJourneyPlanner planner;
+        private GuidedRouteWindow emitted;
+
+        Certified(AuthoredJourneyPlanner planner) { this.planner = planner; }
+
+        @Override public AuthoredJourneyPlanner planner() { return planner; }
+
+        private AuthoredJourneyPlanner.Result advance(int budget, RouteWindow previous, NavigationDeadline deadline) throws IOException {
+            if (previous != null && (emitted == null || emitted.geometry() != previous))
+                throw new IllegalStateException("Certified continuation differs from its proven window");
+            var proven = previous == null ? null : emitted;
+            AuthoredJourneyPlanner.Result result;
+            int slice = 0;
+            do result = planner.advance(budget, proven, deadline);
+            while (result instanceof AuthoredJourneyPlanner.Result.Incomplete && ++slice < MAX_SLICES_PER_SUBMISSION && deadline.canStartStep());
+            if (result instanceof AuthoredJourneyPlanner.Result.Ready(var window)) emitted = window;
+            return result;
+        }
+    }
+
+    enum BackendPreference { AUTHORED, PHYSICAL_COMPATIBILITY }
+    enum UnavailableReason { INCOMPATIBLE_ARTIFACT, MISSING_NETWORK, MISSING_DESTINATION_IDENTITY, RESOURCE_UNAVAILABLE }
+    sealed interface BackendChoice {
+        record Road(DestinationKey key) implements BackendChoice {}
+        record Ordinary() implements BackendChoice {}
+        record Unavailable(UnavailableReason reason) implements BackendChoice {}
+    }
+
+    static BackendChoice chooseBackend(NavigationRoutingPolicy policy, BackendPreference preference, boolean catalogue,
+            int format, PositionRegion region) {
+        if (!policy.permitsPhysicalFallback()) {
+            if (format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+                return new BackendChoice.Unavailable(UnavailableReason.INCOMPATIBLE_ARTIFACT);
+            if (!catalogue) return new BackendChoice.Unavailable(UnavailableReason.MISSING_NETWORK);
+            if (region.objectId() == null)
+                return new BackendChoice.Unavailable(UnavailableReason.MISSING_DESTINATION_IDENTITY);
+            return new BackendChoice.Road(DestinationKey.authored(region));
+        }
+        if (preference == BackendPreference.PHYSICAL_COMPATIBILITY || !catalogue) return new BackendChoice.Ordinary();
+        if (!PagedNavigationFile.stableDestinations(format)) return new BackendChoice.Road(DestinationKey.of(region));
+        return region.objectId() == null ? new BackendChoice.Ordinary() : new BackendChoice.Road(DestinationKey.authored(region));
+    }
+
+    static ClientNavigationPlan create(long id, Binding binding, Vec3 position, ClientNavigationObservation observation,
+            ClientNavigationPages pages, PositionRegion region, DestinationKey authored, boolean climbing,
+            CompiledMovementPlan movement, NavigationAccessSnapshot access, long itineraryRevision,
+            ClientNavigationRetirement.Ticket retirement, ClientNavigationRetirement.Receipts retirements,
+            NavigationAccounting accounting) {
+        var backend = createBackend(binding, pages, region, authored, position, climbing, observation.seed(),
+            movement, access, itineraryRevision, retirement);
+        try {
+            return new ClientNavigationPlan(id, binding, position, observation, new Owner(backend, retirement, accounting));
+        } catch (RuntimeException | Error failure) {
+            retirements.track(retirement.retire(id, backend.planner()::retire, () -> {}));
+            throw failure;
+        }
+    }
+
+    private static Backend createBackend(Binding binding, ClientNavigationPages pages, PositionRegion region, DestinationKey authored,
+            Vec3 position, boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan movement,
+            NavigationAccessSnapshot access, long itineraryRevision, ClientNavigationRetirement.Ticket retirement) {
+        try {
+            if (!binding.routingPolicy().permitsPhysicalFallback()) {
+                if (authored == null) throw new IllegalStateException("Authored-required guidance attempted to create a physical plan");
+                return new Certified(new AuthoredJourneyPlanner(pages.pathAccess(), pages, region, position, climbing, seed,
+                    movement, access.blockedPositions(), itineraryRevision));
+            }
+            if (authored != null) return new Authored(new PathJourneyPlanner(pages.pathAccess(), pages, authored, region.target(),
+                position, climbing, seed, movement, access.blockedPositions()));
+            return new Physical(new PagedNavigationPlanner(pages, region, position, climbing, seed, movement, access.blockedPositions()));
+        } catch (RuntimeException | Error failure) {
+            retirement.releaseUnused();
+            throw failure;
+        }
+    }
 
     static final class Owner {
         private final Backend backend;
@@ -53,6 +141,11 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
     }
 
     boolean physical() { return owner.backend instanceof Physical; }
+    static ClientNavigationPlan activePhysical(PendingNavigationRequest pending, ClientRoutePresentation.AcceptedRoute accepted) {
+        var active = pending != null ? pending.plan : accepted == null ? null : accepted.producer;
+        return active != null && active.physical() ? active : null;
+    }
+
     Runnable retainWork() { return owner.backend.planner().retainWork(); }
     void resize(long units) { owner.charge.resize(units); }
     CompletableFuture<Void> retire() { return owner.retire(id); }
@@ -62,6 +155,8 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
         PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
         var deadline = new NavigationDeadline(System::nanoTime, CONTINUATION_NANOS, checkpoint);
         try (var ignored = PerformanceTimer.start(stage)) {
+            if (owner.backend instanceof Certified certified)
+                return certified(certified.advance(budget, previous, deadline), certified.planner.retainedUnits());
             if (owner.backend instanceof Authored(var roads)) {
                 var result = roads.advance(budget, previous, deadline);
                 for (int slice = 1; result instanceof PathJourneyPlanner.Result.Incomplete && slice < MAX_SLICES_PER_SUBMISSION && deadline.canStartStep(); slice++) {
@@ -94,36 +189,117 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
         }
     }
 
+    private Outcome certified(AuthoredJourneyPlanner.Result result, long units) {
+        return switch (result) {
+            case AuthoredJourneyPlanner.Result.Ready(var window) -> new Outcome.Proven(window, units);
+            case AuthoredJourneyPlanner.Result.AwaitingPaths(var keys) -> new Outcome.Road(new PathJourneyPlanner.Result.AwaitingPaths(keys), units, null);
+            case AuthoredJourneyPlanner.Result.AwaitingPhysical(var keys) -> new Outcome.Road(new PathJourneyPlanner.Result.AwaitingPhysical(keys), units, null);
+            case AuthoredJourneyPlanner.Result.Incomplete ignored -> new Outcome.Road(new PathJourneyPlanner.Result.Incomplete(), units, null);
+            default -> new Outcome.Problem(problem(result), units);
+        };
+    }
+
+    Terminal problem(AuthoredJourneyPlanner.Result result) {
+        return switch (result) {
+            case AuthoredJourneyPlanner.Result.NoLegalJoin ignored -> new Negative(binding, position, observation.revision(), NegativeKind.NO_START);
+            case AuthoredJourneyPlanner.Result.NoAllowedRoute ignored -> new Negative(binding, position, observation.revision(), NegativeKind.UNREACHABLE);
+            case AuthoredJourneyPlanner.Result.ResourceUnavailable ignored -> new Unavailable(binding, position, UnavailableReason.RESOURCE_UNAVAILABLE);
+            default -> throw new IllegalArgumentException("Certified planner result is not terminal");
+        };
+    }
+
     void trace(NavigationManifestPayload manifest, long routeGeneration, String stage, Object outcome) {
-        Veiled.LOGGER.debug("Navigation request={} context={}/{} target={}/{} artifact={}/{} access={} generation={} stage={} outcome={}",
+        Veiled.LOGGER.debug("Navigation request={} context={}/{} target={}/{} artifact={}/{} access={} policy={} motion={} generation={} stage={} outcome={}",
             id, manifest.contextSequence(), manifest.dimension(), binding.target().targetId(),
-            binding.target().targetRevision(), manifest.revision(), manifest.hash(), binding.accessRevision(), routeGeneration, stage, outcome);
+            binding.target().targetRevision(), manifest.revision(), manifest.hash(), binding.accessRevision(), binding.routingPolicy(), binding.motionEpoch(),
+            routeGeneration, stage, outcome);
     }
 
     sealed interface Admission permits InitialAdmission, RebaseAdmission { Binding binding(); }
     record InitialAdmission(Binding binding) implements Admission {}
     record RebaseAdmission(Binding binding, ClientNavigationPlan source) implements Admission {}
 
-    sealed interface Terminal permits Negative, Failed {
+    sealed interface Terminal permits Negative, Failed, Unavailable {
         Binding binding();
         Vec3 position();
+
+        default boolean positionChanged(Vec3 current) {
+            return position().distanceToSqr(current) > 2.25;
+        }
+
+        default boolean appliesTo(Minecraft client, boolean continuation) {
+            return continuation || client.player.onGround() && !positionChanged(client.player.position());
+        }
     }
     enum NegativeKind { NO_START, UNREACHABLE }
-    record Negative(Binding binding, Vec3 position, long observation, NegativeKind kind) implements Terminal {}
+    record Negative(Binding binding, Vec3 position, long observation, NegativeKind kind) implements Terminal {
+        @Override public boolean positionChanged(Vec3 current) {
+            return binding.routingPolicy().permitsPhysicalFallback()
+                ? Terminal.super.positionChanged(current) : !position.equals(current);
+        }
+    }
     record Failed(Binding binding, Vec3 position, Throwable failure) implements Terminal {}
+    record Unavailable(Binding binding, Vec3 position, UnavailableReason reason) implements Terminal {}
 
-    record Binding(GuidanceTarget target, long boundaryGeneration, long accessRevision, ClientLevel level) {
+    record Binding(GuidanceTarget target, long boundaryGeneration, long accessRevision, ClientLevel level,
+            NavigationRoutingPolicy routingPolicy, long motionEpoch) {
+        static Binding capture(Minecraft client, NavigationManifestPayload manifest, NavigationRoutingPolicy policy,
+                long accessRevision, long motionEpoch, boolean followingProof) {
+            var context = ClientSpatialState.context();
+            var target = ClientSpatialState.target();
+            var level = client.level;
+            if (client.player == null || level == null || context == null || target == null || target.localOnly()
+                    || !context.id().value().equals(manifest.matchId()) || ClientSpatialState.sequence() != manifest.contextSequence()
+                    || !context.dimension().equals(manifest.dimension())
+                    || !level.dimension().identifier().toString().equals(manifest.dimension())) return null;
+
+            var position = client.player.position();
+            if (!followingProof && target.destination().contains(position.x, position.y, position.z))
+                return null;
+            return new Binding(target, ClientBoundaryState.generation(), accessRevision, level, policy, motionEpoch);
+        }
+
+        Binding {
+            Objects.requireNonNull(target);
+            Objects.requireNonNull(level);
+            Objects.requireNonNull(routingPolicy);
+        }
+
         boolean sameDestination(Binding next) {
-            return level == next.level && boundaryGeneration == next.boundaryGeneration && Objects.equals(target, next.target);
+            return level == next.level && boundaryGeneration == next.boundaryGeneration && motionEpoch == next.motionEpoch
+                && routingPolicy == next.routingPolicy && target.equals(next.target);
+        }
+
+        boolean supportsAttachment(boolean grounded, boolean climbing) {
+            return grounded || climbing && routingPolicy.permitsPhysicalFallback();
         }
     }
     record RouteAttempt(Binding binding, long started) {}
     record Rebase(NavigationSeedGeometry seed, boolean climbing) {}
+
+    record Submission(ClientNavigationPlan plan, SpatialWorkOwner owner, NavigationAccessSnapshot access,
+            RouteWindow previous, PendingNavigationRequest pending) {
+        boolean initialPoseAvailable(Minecraft client) {
+            return pending.landing == null && client.player != null && plan.position().distanceToSqr(client.player.position()) <= 16;
+        }
+
+        boolean current(Minecraft client, NavigationAccessSnapshot appliedAccess, ClientNavigationMotion motion,
+                NavigationRoutingPolicy routingPolicy) {
+            var binding = plan.binding();
+            return access == appliedAccess && binding.accessRevision() == access.revision() && owner.current()
+                && client.level == binding.level() && binding.boundaryGeneration() == ClientBoundaryState.generation()
+                && binding.motionEpoch() == motion.epoch() && binding.routingPolicy() == routingPolicy
+                && motion.continuous(client.player, client.level, ClientSpatialState.sequence())
+                && Objects.equals(binding.target(), ClientSpatialState.target());
+        }
+    }
 
     sealed interface Outcome {
         long units();
         record Road(PathJourneyPlanner.Result result, long units, PathJourneyPlanner.Progress diagnostic) implements Outcome {}
         record Ordinary(PagedRouteResult result, long units) implements Outcome {}
         record Warm(boolean finished, long units) implements Outcome {}
+        record Proven(GuidedRouteWindow window, long units) implements Outcome {}
+        record Problem(Terminal terminal, long units) implements Outcome {}
     }
 }

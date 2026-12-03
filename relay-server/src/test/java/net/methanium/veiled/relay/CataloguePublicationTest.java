@@ -236,11 +236,13 @@ class CataloguePublicationTest {
         var releases = new java.util.ArrayList<MapRelease>();
         var versions = new java.util.ArrayList<IndexedMapRelease>();
         var key = new MapFamilyKey(UUID.randomUUID(), "operator", "map");
+        var profile = new MapCompatibility("26.3", 1, 1, 12, MapCompatibility.LEGACY_MOVEMENT_PROFILE,
+            "build", "registry", List.of("minecraft:overworld"));
         for (int i = 1; i <= 35; i++) {
             String id = "release-" + i;
             var release = new MapRelease(id, "Map", "", 4,
                 new InstalledMapSelection("%064x".formatted(i), "map", 1, "world", 1), 100,
-                release(id, "", 1).compatibility(), null);
+                i == 35 ? profile.withNavigationFormat(7) : profile, null);
             releases.add(release);
             versions.add(new IndexedMapRelease(release, "Release " + i, i, i == 4, 100));
         }
@@ -258,6 +260,15 @@ class CataloguePublicationTest {
             String filter = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible), StandardCharsets.UTF_8);
             var summary = decodeFamilies(get(client, server.localAddress().getPort(), "/v6/map-families?compatibility=" + filter, null));
             assertEquals(List.of(versions.get(3)), summary.getFirst().releases());
+            String capable = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible.withRuntimePreparationFormat(1)),
+                StandardCharsets.UTF_8);
+            var legacyRecommendation = decodeFamilies(get(client, server.localAddress().getPort(),
+                "/v6/map-families?compatibility=" + capable, null));
+            assertEquals(summary, legacyRecommendation);
+            String strict = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible
+                .withNavigationFormat(MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT)), StandardCharsets.UTF_8);
+            assertEquals(summary, decodeFamilies(get(client, server.localAddress().getPort(),
+                "/v6/map-families?compatibility=" + strict, null)));
             filter = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible.withNavigationFormat(100)), StandardCharsets.UTF_8);
             var fallback = decodeFamilies(get(client, server.localAddress().getPort(), "/v6/map-families?compatibility=" + filter, null));
             assertEquals(List.of(versions.getLast()), fallback.getFirst().releases());

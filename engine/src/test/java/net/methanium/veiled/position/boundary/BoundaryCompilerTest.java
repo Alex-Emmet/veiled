@@ -1,5 +1,9 @@
 package net.methanium.veiled.position.boundary;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import net.methanium.veiled.map.cartography.model.MapPoint;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.PlayArea;
@@ -161,6 +165,40 @@ class BoundaryCompilerTest {
         var touching = new BoundaryBox(0, 0, 2, 2);
         assertTrue(plan.contains(touching));
         assertThrows(IllegalArgumentException.class, () -> plan.requirePlacement(touching));
+    }
+
+    @Test
+    void preparedPolygonPreservesTheIndexOrderAndCollisionQueries() throws Exception {
+        var polygon = new PolygonArea(List.of(
+            new MapPoint(0, 0), new MapPoint(20, 0), new MapPoint(20, 10), new MapPoint(16, 10),
+            new MapPoint(16, 6), new MapPoint(14, 6), new MapPoint(14, 10), new MapPoint(12, 10),
+            new MapPoint(12, 3), new MapPoint(8, 3), new MapPoint(8, 10), new MapPoint(5, 10),
+            new MapPoint(5, 5), new MapPoint(3, 5), new MapPoint(3, 10), new MapPoint(0, 10)));
+        var source = volume("notches", polygon.translated(-100, 200));
+        var contract = BoundaryGeometryContract.V2;
+        var compiled = BoundaryCompiler.forContract(contract).compile(source);
+        var bytes = new ByteArrayOutputStream();
+        PreparedBoundaryPolygon.write(new DataOutputStream(bytes), compiled);
+        var restored = PreparedBoundaryPolygon.read(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())),
+            source, contract, () -> {});
+        assertTrue(PreparedBoundaryPolygon.equivalent(compiled, restored));
+        assertEquals(compiled.estimatedBytes(), restored.estimatedBytes());
+        var originalIndex = ((BoundaryIndexedPolygon) compiled.shape()).outside();
+        var restoredIndex = ((BoundaryIndexedPolygon) restored.shape()).outside();
+        assertEquals(3, originalIndex.orderedLeaves().size());
+        assertEquals(originalIndex.querySweep(0, 0, 20, 10), restoredIndex.querySweep(0, 0, 20, 10));
+
+        for (int x = -100; x < -80; x++) {
+            for (int z = 200; z < 210; z++) {
+                var body = new BoundaryBox(x, z, x + 0.75, z + 0.75);
+                assertEquals(compiled.contains(body), restored.contains(body));
+                assertEquals(compiled.hasPlacementClearance(body), restored.hasPlacementClearance(body));
+                if (compiled.contains(body)) {
+                    var delta = new BoundaryVector(8, 4);
+                    assertEquals(compiled.firstHit(body, delta), restored.firstHit(body, delta));
+                }
+            }
+        }
     }
 
     static PolygonArea notch(double left) {

@@ -23,6 +23,7 @@ import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -108,6 +109,7 @@ class ClientNavigationCacheTest {
             byte[] header, int length, ShardedNavigationPage.Key key, ShardedNavigationPage page) throws Exception {
         var manifest = new NavigationManifestPayload(UUID.randomUUID(), 1, "minecraft:overworld", 13,
             hash, length, 0, HexFormat.of().formatHex(header));
+        assertEquals(NavigationRoutingPolicy.LEGACY_PREFERRED, manifest.routingPolicy());
         try (var worker = new WorldIoExecutor(); var cache = new ClientNavigationCache(storage, accounting)) {
             var preload = new ClientPagedPreload(manifest, cache, accounting, worker, header);
             try {

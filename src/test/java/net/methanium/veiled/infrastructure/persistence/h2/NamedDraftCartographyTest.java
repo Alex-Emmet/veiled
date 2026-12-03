@@ -13,7 +13,8 @@ import java.util.List;
 import java.util.stream.IntStream;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
-import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.infrastructure.persistence.cartography.DraftCartographyHashes;
+import net.methanium.veiled.infrastructure.persistence.cartography.NamedDraftCartography;
 import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.authoring.MapEditorDocument;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
@@ -181,8 +182,8 @@ class NamedDraftCartographyTest {
             assertEquals(0, reads.get());
         }
 
-        String stripe = PackageHashes.sha256(DraftCartographyCodec.RASTER.encode(List.of(raster.tile(16, 0))));
-        String retained = PackageHashes.sha256(DraftCartographyCodec.ELEMENTS.encode(List.of(label("retained"))));
+        String stripe = DraftCartographyHashes.raster(raster.tile(16, 0));
+        String retained = DraftCartographyHashes.element(label("retained"));
         try (var database = H2SourceDatabase.open(storage.resolve("database"), 1)) {
             var hashes = database.read(connection -> Jdbc.rows(connection,
                 """

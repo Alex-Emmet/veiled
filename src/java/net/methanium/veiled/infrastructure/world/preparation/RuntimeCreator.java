@@ -6,15 +6,20 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import net.methanium.veiled.Veiled;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.infrastructure.lifecycle.ReleaseState;
+import net.methanium.veiled.infrastructure.lifecycle.ReleaseStatus;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
@@ -26,11 +31,11 @@ import net.methanium.veiled.infrastructure.world.hosting.RuntimeWorldAcquisition
 import net.methanium.veiled.infrastructure.world.runtime.DynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.storage.IoProgress;
-import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.OwnerResultMailbox;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.server.runtime.RetryPolicy;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.minecraft.server.MinecraftServer;
@@ -44,12 +49,12 @@ public final class RuntimeCreator {
     private final RuntimeArtifactResidency residency;
     private final RuntimeRetirements.WorkSettlements work;
     private final Map<String, ResolvedMatchSource> runtimeSources;
-    private final Function<RuntimeMap, CompletableFuture<Void>> retire;
+    private final Function<RuntimeMap, RuntimeRetirements.Admission> retire;
     private final Set<Creation> active = new HashSet<>();
 
     RuntimeCreator(MinecraftServer server, RuntimeWorldAcquisition acquisition, DynamicDimensionBackend backend,
             WorldIoExecutor artifactIo, RuntimeArtifactResidency residency, RuntimeRetirements.WorkSettlements work,
-            Map<String, ResolvedMatchSource> runtimeSources, Function<RuntimeMap, CompletableFuture<Void>> retire) {
+            Map<String, ResolvedMatchSource> runtimeSources, Function<RuntimeMap, RuntimeRetirements.Admission> retire) {
         this.server = server;
         this.serverTasks = ServerThreadExecutor.duringShutdown(server);
         this.acquisition = acquisition;
@@ -71,10 +76,10 @@ public final class RuntimeCreator {
     }
 
     RuntimeCreation open(String id, WorldPurpose purpose, UUID owner, MapDefinition map,
-            PublishedMatchSource publication, Path staging, Function<WorldTemplateStore, WorldSource> source,
+            PublishedMatchSource publication, Path staging, boolean matchVariant,
             boolean keepSource, Runnable rejected) {
         var creation = new Creation(id, rejected, ignored -> {});
-        creation.materialize(purpose, owner, map, publication, staging, resolved -> source.apply(resolved.templates()), keepSource, false);
+        creation.materialize(purpose, owner, map, publication, staging, resolved -> resolved.worldSource(matchVariant), keepSource, false);
         return creation;
     }
 
@@ -95,8 +100,7 @@ public final class RuntimeCreator {
 
         creation.source = source;
         try {
-            creation.acquire(WorldPurpose.MATCH, null, map, new WorldSource.Template(map.worldTemplateId(),
-                map.artifactRevision(), false, source.hasMatchTemplate(), source.templates()), true);
+            creation.acquire(WorldPurpose.MATCH, null, map, source.worldSource(source.hasMatchTemplate()), true);
         } catch (RuntimeException failure) {
             creation.failBeforeClone(failure);
         }
@@ -107,8 +111,7 @@ public final class RuntimeCreator {
             Consumer<IoProgress> progress) {
         var creation = new Creation(id, () -> {}, progress);
         creation.materialize(WorldPurpose.MATCH, null, map, source, staging,
-            resolved -> new WorldSource.Template(map.worldTemplateId(), map.artifactRevision(), false,
-                resolved.hasMatchTemplate(), resolved.templates()), true, true);
+            resolved -> resolved.worldSource(resolved.hasMatchTemplate()), true, true);
         return creation;
     }
 
@@ -122,8 +125,7 @@ public final class RuntimeCreator {
             else if (delivered.isCancelled()) creation.cancel();
             else {
                 try {
-                    var claimed = creation.take();
-                    if (!delivered.complete(claimed)) retire.apply(claimed);
+                    ((Creation) creation).deliverTo(delivered);
                 } catch (RuntimeException rejected) {
                     delivered.completeExceptionally(rejected);
                 }
@@ -138,6 +140,7 @@ public final class RuntimeCreator {
 
     boolean settled() {
         active.removeIf(creation -> {
+            creation.retryRetirementAdmission();
             if (creation.settled.state() != java.util.concurrent.Future.State.SUCCESS) return false;
             if (!creation.attached) work.forget(creation.id);
             return true;
@@ -154,11 +157,17 @@ public final class RuntimeCreator {
         private final CompletableFuture<Void> quiesced = new CompletableFuture<>();
         private final CompletableFuture<Void> cloneSettled = new CompletableFuture<>();
         private final CompletableFuture<Void> ownerFinished = new CompletableFuture<>();
-        private final CompletableFuture<Void> settled = CompletableFuture.allOf(quiesced, cloneSettled, ownerFinished);
+        private final CompletableFuture<Void> settled = new CompletableFuture<>();
         private final List<CompletableFuture<Void>> cleanup = Collections.synchronizedList(new ArrayList<>());
         private OwnerResultMailbox<ResolvedMatchSource> materialization;
         private ResolvedMatchSource source;
         private RuntimeMap runtime;
+        private volatile RuntimeRetirements.Admission retirement;
+        private volatile ReleaseStatus admissionStatus;
+        private volatile ReleaseStatus cleanupFailure;
+        private long retryAdmissionAt;
+        private int admissionFailures;
+        private boolean retiring;
         private boolean attached;
         private boolean taken;
         private boolean cancelled;
@@ -169,6 +178,17 @@ public final class RuntimeCreator {
             this.progress = progress;
             work.retain(id, this, quiesced);
             active.add(this);
+            observeCleanup("creation work", quiesced);
+            observeCleanup("clone ownership", cloneSettled);
+            CompletableFuture.allOf(quiesced, cloneSettled, ownerFinished).thenRun(() -> settled.complete(null));
+        }
+
+        private void observeCleanup(String stage, CompletableFuture<Void> receipt) {
+            receipt.whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    cleanupFailure = new ReleaseStatus(id, stage, ReleaseState.BLOCKED, 1, System.nanoTime(), failure.toString());
+                }
+            });
         }
 
         void verifyTemplate(WorldPurpose purpose, UUID owner, MapDefinition map, WorldSource.Template template) {
@@ -225,12 +245,16 @@ public final class RuntimeCreator {
             var mailbox = new OwnerResultMailbox<>(submitted, this::discardSource);
             materialization = mailbox;
             mailbox.workerReturned().thenApplyAsync(ignored -> mailbox.takeAfterWorkerReturned(), serverTasks)
-                .thenCompose(offered -> mailbox.settled().thenApply(ignored -> offered))
-                .whenCompleteAsync((offered, failure) -> {
-                    Throwable mailboxFailure = failure;
-                    if (failure == null && offered != null) {
-                        failure = offered.failure();
+                .thenCompose(offered -> mailbox.settled().handle((ignored, failure) -> {
+                    return new OwnerResultMailbox.Result<>(offered, failure);
+                }))
+                .whenCompleteAsync((outcome, failure) -> {
+                    var offered = outcome == null ? null : outcome.value();
+                    Throwable mailboxFailure = outcome == null ? failure : outcome.failure();
+                    failure = mailboxFailure;
+                    if (offered != null) {
                         source = offered.value();
+                        if (failure == null) failure = offered.failure();
                     }
                     materialization = null;
                     if (failure != null || cancelled || offered == null) {
@@ -269,7 +293,7 @@ public final class RuntimeCreator {
         }
 
         private void finish(RuntimeMap completed, Throwable failure, boolean keepSource, Throwable workFailure) {
-            complete(workersFinished, workFailure);
+            workersFinished.complete(null);
             attached = completed != null;
             runtime = completed;
             if (failure == null) failure = workFailure;
@@ -289,7 +313,7 @@ public final class RuntimeCreator {
                 if (failure == null) failure = cleanupFailure;
                 else failure.addSuppressed(cleanupFailure);
             }
-            cleanup.add(workersFinished);
+            if (workFailure != null) cleanup.add(CompletableFuture.failedFuture(workFailure));
             CompletableFuture.allOf(cleanup.toArray(CompletableFuture[]::new))
                 .whenComplete((ignored, cleanupFailure) -> complete(quiesced, cleanupFailure));
 
@@ -307,13 +331,34 @@ public final class RuntimeCreator {
         @Override public CompletableFuture<Void> settled() { return settled.copy(); }
         @Override public java.util.concurrent.Future.State settlementState() { return settled.state(); }
 
+        @Override public Optional<ReleaseStatus> releaseStatus() {
+            if (cleanupFailure != null) return Optional.of(cleanupFailure);
+            var admitted = retirement;
+            return Optional.ofNullable(admitted == null ? admissionStatus : admitted.status());
+        }
+
         @Override public RuntimeMap take() {
-            if (!server.isSameThread()) throw new IllegalStateException("Runtime creation requires the server thread");
-            if (cancelled || taken || !result.isDone()) throw new IllegalStateException("Runtime cannot be taken: " + id);
-            var claimed = result.join();
-            taken = true;
+            var claimed = claim();
             runtime = null;
             ownerFinished.complete(null);
+            return claimed;
+        }
+
+        private void deliverTo(CompletableFuture<RuntimeMap> delivered) {
+            var claimed = claim();
+            if (delivered.complete(claimed)) {
+                runtime = null;
+                ownerFinished.complete(null);
+            } else {
+                retireUnclaimed();
+            }
+        }
+
+        private RuntimeMap claim() {
+            if (!server.isSameThread()) throw new IllegalStateException("Runtime creation requires the server thread");
+            if (cancelled || taken || retiring || !result.isDone()) throw new IllegalStateException("Runtime cannot be taken: " + id);
+            var claimed = result.join();
+            taken = true;
             return claimed;
         }
 
@@ -328,13 +373,27 @@ public final class RuntimeCreator {
         }
 
         private void retireUnclaimed() {
+            retiring = true;
+            retryRetirementAdmission();
+        }
+
+        private void retryRetirementAdmission() {
+            if (!retiring || runtime == null || System.nanoTime() - retryAdmissionAt < 0 && admissionFailures != 0) return;
             try {
-                var receipt = retire.apply(runtime);
-                runtime = null;
-                receipt.whenComplete((ignored, failure) -> complete(ownerFinished, failure));
+                retirement = retire.apply(runtime);
             } catch (RuntimeException failure) {
-                ownerFinished.completeExceptionally(failure);
+                admissionFailures++;
+                retryAdmissionAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(50 * RetryPolicy.ancillaryDelay(admissionFailures - 1));
+                admissionStatus = new ReleaseStatus(id, "admit retirement", ReleaseState.RETRYABLE_FAILURE,
+                    admissionFailures, System.nanoTime(), failure.toString());
+                if (RetryPolicy.shouldLog(admissionFailures, 0, 0)) {
+                    Veiled.LOGGER.warn("Could not admit retirement for unclaimed runtime {}", id, failure);
+                }
+                return;
             }
+
+            runtime = null;
+            retirement.settled().thenRun(() -> ownerFinished.complete(null));
         }
     }
 

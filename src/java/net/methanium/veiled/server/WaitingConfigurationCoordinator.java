@@ -379,7 +379,7 @@ public final class WaitingConfigurationCoordinator {
             var effective = resolveGameConfig(this.content.sources().requireMatchMap(candidate.mapId()), candidate.gameOverrides());
             return publicRules(net.methanium.veiled.game.session.state.MatchParameters.resolveRoleRules(
                 effective, candidate.roster().configuration()));
-        } catch (IllegalArgumentException | IllegalStateException invalidConfiguration) {
+        } catch (IllegalArgumentException | IllegalStateException | VeiledOperationException invalidConfiguration) {
             return List.of(unresolvedPublicRoleRule("configuration_invalid"));
         }
     }
@@ -411,7 +411,9 @@ public final class WaitingConfigurationCoordinator {
         PublicRosterPreparation.Ready prepared = null;
         if (active == null) {
             try { settings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(scope, effectiveGameConfig()); }
-            catch (IllegalArgumentException | IllegalStateException unresolved) { issues = List.of("letter.veiled.rules.unresolved"); }
+            catch (IllegalArgumentException | IllegalStateException | VeiledOperationException unresolved) {
+                issues = List.of("letter.veiled.rules.unresolved");
+            }
             var analysis = waitingPublicRoster();
             prepared = analysis.ready();
             if (prepared == null) {
@@ -580,7 +582,10 @@ public final class WaitingConfigurationCoordinator {
         if (candidate.mapId() != null) {
             MapDefinition map = this.content.sources().matchMap(candidate.mapId());
             if (map != null) resolveGameConfig(map, candidate.gameOverrides());
-            else if (!this.room.hosted()) this.content.sources().requireMatchMap(candidate.mapId());
+            else if (!this.room.hosted() && (!java.util.Objects.equals(candidate.mapId(), waitingConfig().mapId())
+                    || this.content.maps().sourceCatalogueEntry(candidate.mapId()).isEmpty())) {
+                this.content.sources().requireMatchMap(candidate.mapId());
+            }
         }
         for (String roleId : candidate.roster().configuration().possibleRoleIds()) this.content.catalog().role(roleId);
     }

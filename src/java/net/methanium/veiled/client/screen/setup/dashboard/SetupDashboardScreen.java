@@ -327,7 +327,9 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
                 if (snapshot.matchSetup().overrideCount() > 0) minecraft.gui.setScreen(new MapOverrideChoiceScreen(this, map));
                 else ClientSetupOperations.send(new SelectMatchMapPayload(map.id(), false));
             });
-            button.active = !model.busy();
+            var publicationIssue = map.publicationIssue();
+            button.active = !model.busy() && publicationIssue.isEmpty();
+            publicationIssue.ifPresent(issue -> label(MatchSetupIssueText.message(issue), 0xFFAAAAAA));
         }
     }
     private void presets(SetupSnapshotPayload snapshot) {

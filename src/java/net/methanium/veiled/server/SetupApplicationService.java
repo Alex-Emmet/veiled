@@ -178,9 +178,9 @@ public final class SetupApplicationService {
                 var effective = this.configuration.coordinator().resolveGameConfig(this.configuration.maps().requireMatchMap(candidate.mapId()), candidate.gameOverrides());
                 publicSettings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(
                     net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, effective);
-                if (this.configuration.coordinator().waitingConfig().mapId() != null) {
-                    var before = this.configuration.coordinator().gameSettingsView(
-                        this.configuration.coordinator().waitingConfig(), count).settings().stream().collect(
+                var previous = this.configuration.coordinator().waitingConfig();
+                if (previous.mapId() != null && this.configuration.maps().matchMap(previous.mapId()) != null) {
+                    var before = this.configuration.coordinator().gameSettingsView(previous, count).settings().stream().collect(
                         java.util.stream.Collectors.toMap(net.methanium.veiled.network.view.setup.settings.GameSettingEntryView::id, java.util.function.Function.identity()));
                     for (var after : settings.settings()) {
                         var original = before.get(after.id());

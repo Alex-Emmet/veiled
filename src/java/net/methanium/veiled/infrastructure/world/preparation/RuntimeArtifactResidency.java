@@ -24,11 +24,13 @@ import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStor
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLease;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationCompiler;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 import net.methanium.veiled.server.lobby.inventory.LobbyArtifactIntegrityException;
@@ -45,16 +47,17 @@ final class RuntimeArtifactResidency {
     record LoadedArtifacts(AcousticTopology topology, NavigationSourceLease source,
             NavigationTransferData navigation, boolean matchTemplate, Runnable acousticPin,
             Supplier<AutoCloseable> retain, LobbyChunkPlan lobbyPlan, CartographyArchive.Opened cartography,
-            BundleDisposalProgress disposal) implements AutoCloseable {
+            RuntimePreparationCompiler.Plan runtimePreparation, BundleDisposalProgress disposal) implements AutoCloseable {
         LoadedArtifacts(AcousticTopology topology, NavigationSourceLease source, NavigationTransferData navigation,
                 boolean matchTemplate, Runnable acousticPin, Supplier<AutoCloseable> retain, LobbyChunkPlan lobbyPlan,
-                CartographyArchive.Opened cartography) {
-            this(topology, source, navigation, matchTemplate, acousticPin, retain, lobbyPlan, cartography,
+                CartographyArchive.Opened cartography, RuntimePreparationCompiler.Plan runtimePreparation) {
+            this(topology, source, navigation, matchTemplate, acousticPin, retain, lobbyPlan, cartography, runtimePreparation,
                 new BundleDisposalProgress(topology, source, cartography, acousticPin));
         }
 
         LoadedArtifacts attach(Supplier<AutoCloseable> retain) {
-            return new LoadedArtifacts(topology, source, navigation, matchTemplate, acousticPin, retain, lobbyPlan, cartography, disposal);
+            return new LoadedArtifacts(topology, source, navigation, matchTemplate, acousticPin, retain, lobbyPlan, cartography,
+                runtimePreparation, disposal);
         }
 
         @Override public void close() {
@@ -169,7 +172,7 @@ final class RuntimeArtifactResidency {
     CompletableFuture<Void> retireSourceTracked(ResolvedMatchSource source) {
         var definition = source.definition();
         var key = new Key(source.namespace(), definition.worldTemplateId(), definition.artifactRevision(), "", "", "");
-        return discardOwnedTracked(key, new LoadedArtifacts(null, null, null, false, source::close, null, null, null));
+        return discardOwnedTracked(key, new LoadedArtifacts(null, null, null, false, source::close, null, null, null, null));
     }
 
     void retireCleanup(AutoCloseable resource) {
@@ -183,7 +186,7 @@ final class RuntimeArtifactResidency {
             } catch (Exception failure) {
                 throw new IllegalStateException("Artifact resource cleanup incomplete", failure);
             }
-        }, null, null, null));
+        }, null, null, null, null));
     }
 
     Callable<LoadedArtifacts> lobbyRead(RuntimeMap runtime, LobbyRelease release,
@@ -253,9 +256,9 @@ final class RuntimeArtifactResidency {
                 }
                 return new LoadedArtifacts(topology, source, new NavigationTransferData(source, navigationWorker,
                     navigationAccounting, this::retireNavigationAfter),
-                    true, releasePin, null, lobbyPlan, cartography);
+                    true, releasePin, null, lobbyPlan, cartography, null);
             } catch (java.io.IOException | RuntimeException | Error failure) {
-                retire.accept(new LoadedArtifacts(topology, source, null, true, releasePin, null, null, cartography));
+                retire.accept(new LoadedArtifacts(topology, source, null, true, releasePin, null, null, cartography, null));
                 throw failure;
             }
         };
@@ -331,27 +334,30 @@ final class RuntimeArtifactResidency {
         AcousticTopology topology = null;
         NavigationSourceLease navigationSource = null;
         try {
-            topology = store.load(key.templateId(), key.revision(), cancellation);
+            long acousticRevision = source == null ? key.revision() : source.encodedRevision(ArtifactKind.ACOUSTIC);
+            topology = store.load(key.templateId(), acousticRevision, cancellation);
             var navigation = store.navigationArtifacts();
             boolean matchTemplate = source == null ? hasMatchTemplate.test(key.templateId(), key.revision())
                 : source.hasMatchTemplate();
             if (topology.requiresMatchTemplate() && !matchTemplate)
                 throw new IllegalStateException("Published revision is missing its required match template");
             boolean legacyAuthored = (source == null || source.publicationId() == null) && entry.input.hasPaths();
-            if (topology.requiresNavigation() || legacyAuthored || navigation.exists(key.templateId(), key.revision())) {
+            long navigationRevision = source == null ? key.revision() : source.encodedRevision(ArtifactKind.NAVIGATION);
+            if (topology.requiresNavigation() || legacyAuthored || navigation.exists(key.templateId(), navigationRevision)) {
                 var expected = source == null ? null : source.navigation();
                 var navigationPin = pin == null ? null : pin.retain();
                 navigationSource = expected == null
-                    ? navigation.loadSource(key.templateId(), key.revision(), entry.input, navigationAccounting,
+                    ? navigation.loadSource(key.templateId(), navigationRevision, entry.input, navigationAccounting,
                         cancellation::check, navigationPin, this::retireCleanup)
-                    : navigation.loadPublishedSource(key.templateId(), key.revision(), expected,
+                    : navigation.loadPublishedSource(key.templateId(), navigationRevision, expected,
                         cancellation::check, navigationPin, this::retireCleanup);
             }
             var transfer = navigationSource == null ? null : new NavigationTransferData(navigationSource, navigationWorker,
                 navigationAccounting, this::retireNavigationAfter);
-            return new LoadedArtifacts(topology, navigationSource, transfer, matchTemplate, releasePin, null, null, null);
+            var plan = acousticPin == null ? null : acousticPin.runtimePreparation(topology, cancellation);
+            return new LoadedArtifacts(topology, navigationSource, transfer, matchTemplate, releasePin, null, null, null, plan);
         } catch (java.io.IOException | RuntimeException | Error failure) {
-            discardOwned(key, new LoadedArtifacts(topology, navigationSource, null, false, releasePin, null, null, null));
+            discardOwned(key, new LoadedArtifacts(topology, navigationSource, null, false, releasePin, null, null, null, null));
             throw failure;
         }
     }
@@ -479,6 +485,12 @@ final class RuntimeArtifactResidency {
     private static ArtifactResidency.Weight weight(LoadedArtifacts loaded) {
         var topology = loaded.topology();
         long decoded = topology == null ? 0 : topology.estimatedMetadataBytes() + topology.residentAllowance();
+        var plan = loaded.runtimePreparation();
+        if (plan != null) {
+            decoded += 64L * plan.positions().houseRooms().size() + 1024L * plan.portals().entrances().size()
+                + 128L * plan.portals().entranceRooms().size();
+            if (plan.boundary() != null) decoded += plan.boundary().estimatedBytes();
+        }
         var navigation = loaded.navigation();
         long metadataBytes = navigation == null ? 0 : 160L + 32L * navigation.metadata().portals().size();
         return new ArtifactResidency.Weight(0, decoded + metadataBytes);

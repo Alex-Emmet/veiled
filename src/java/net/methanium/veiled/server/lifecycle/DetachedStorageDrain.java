@@ -51,6 +51,8 @@ public final class DetachedStorageDrain {
         return releaseAfterRetrying(resource, dependencies, owned, CLEANUP::schedule);
     }
 
+    static RetrySchedule cleanupSchedule() { return CLEANUP::schedule; }
+
     @FunctionalInterface
     interface RetrySchedule {
         void schedule(Runnable attempt, long delay, TimeUnit unit);

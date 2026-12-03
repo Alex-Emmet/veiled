@@ -26,6 +26,8 @@ import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.storage.IoProgress;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.persistence.AuthoredNavigation;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.*;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.MapSaveTransaction.NativeCheckpoint;
 import net.methanium.veiled.map.persistence.PathSourceScan;
@@ -37,7 +39,7 @@ final class SourceEdits {
         }
     }
     record Head(long ordinal, long nextIdentityOrder) {}
-    private record Key(Kind kind, UUID id) {}
+    record Key(Kind kind, UUID id) {}
     private record Identity(Kind kind, long order) {}
     private record Pair(Kind kind, UUID first, UUID second) {}
 
@@ -46,16 +48,27 @@ final class SourceEdits {
     static Command prepare(Operation edit, int maxChanges) {
         if (maxChanges < 1) throw new IllegalArgumentException("Invalid edit allowance");
         if (edit instanceof Edit rows && rows.changes().size() > maxChanges) throw new EditAllowanceExceeded();
-        var changes = edit instanceof Edit rows ? rows.changes().stream()
-            .sorted(Comparator.comparing(Change::kind).thenComparing(Change::id)).toList() : List.<Change>of();
+        var changes = switch (edit) {
+            case Edit rows -> rows.changes().stream().sorted(Comparator.comparing(Change::kind).thenComparing(Change::id)).toList();
+            case CorridorCommand corridor -> CorridorCommands.prepare(corridor.action(), maxChanges);
+            case PathCommand ignored -> List.<Change>of();
+        };
         var digest = PackageHashes.sha256Digest();
         try (var bytes = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
-            bytes.writeUTF(edit instanceof PathCommand ? "veiled:path-authoring:v1" : "veiled:path-source-edit:v1");
+            boolean authored = changes.stream().anyMatch(change -> change.kind().authoredNavigation());
+            bytes.writeUTF(switch (edit) {
+                case PathCommand ignored -> "veiled:path-authoring:v1";
+                case CorridorCommand ignored -> "veiled:path-corridor-authoring:v1";
+                case Edit ignored -> authored ? "veiled:path-source-edit:v2" : "veiled:path-source-edit:v1";
+            });
             uuid(bytes, edit.expected().mapId());
             bytes.writeLong(edit.expected().ordinal());
             uuid(bytes, edit.actorId());
-            if (edit instanceof PathCommand path) PathCommands.fingerprint(bytes, path.action());
-            else bytes.writeInt(changes.size());
+            switch (edit) {
+                case PathCommand path -> PathCommands.fingerprint(bytes, path.action());
+                case CorridorCommand corridor -> CorridorCommands.fingerprint(bytes, corridor.action(), changes);
+                case Edit ignored -> bytes.writeInt(changes.size());
+            }
             for (var change : changes) {
                 fingerprintChange(bytes, change);
             }
@@ -98,6 +111,11 @@ final class SourceEdits {
     }
 
     static Outcome write(Connection connection, Command command, int allowance) throws SQLException {
+        int version = Jdbc.one(connection, "SELECT schema_version FROM veiled_schema", row -> row.getInt(1));
+        return write(connection, command, allowance, version >= 2);
+    }
+
+    static Outcome write(Connection connection, Command command, int allowance, boolean authoredSchema) throws SQLException {
         var edit = command.edit();
         UUID map = edit.expected().mapId();
         var head = lock(connection, map);
@@ -110,11 +128,19 @@ final class SourceEdits {
 
         var changes = new LinkedHashMap<Key, Value>();
         var plan = new Plan(connection, map, changes);
+        AuthoredSourceChanges authored = null;
         try {
-            var requested = edit instanceof PathCommand path
-                ? PathCommands.resolve(connection, map, path.action(), allowance) : command.changes();
+            var requested = switch (edit) {
+                case PathCommand path -> PathCommands.resolve(connection, map, path.action(), allowance, authoredSchema);
+                case CorridorCommand corridor -> {
+                    if (!authoredSchema) throw new InvalidEdit();
+                    yield CorridorCommands.resolve(connection, map, corridor.action(), command.changes(), allowance);
+                }
+                case Edit ignored -> command.changes();
+            };
             if (requested.size() > allowance) throw new EditAllowanceExceeded();
             for (var change : requested) {
+                if (!authoredSchema && change.kind().authoredNavigation()) throw new InvalidEdit();
                 var key = new Key(change.kind(), change.id());
                 if (changes.containsKey(key)) throw new InvalidEdit();
                 Value old = plan.current(key);
@@ -126,7 +152,11 @@ final class SourceEdits {
                 }
                 plan.checkIdentity(key);
             }
-            plan.validate(allowance);
+            if (authoredSchema && (requested.stream().anyMatch(change -> change.kind().authoredNavigation())
+                    || plan.current(new Key(Kind.ROUTING, map)) != null)) {
+                authored = new AuthoredSourceChanges(plan, allowance);
+            }
+            plan.validate(allowance, authored);
         } catch (InvalidEdit | IllegalArgumentException failure) {
             return Receipts.record(connection, receiptKey, OutcomeKind.INVALID_EDIT, head.ordinal(), null);
         }
@@ -144,8 +174,10 @@ final class SourceEdits {
                 nextOrder = Math.incrementExact(nextOrder);
             }
         }
-        Jdbc.update(connection, "INSERT INTO source_revision VALUES (?, ?, ?, ?, ?, TRUE)",
-            map, ordinal, head.ordinal(), nextOrder - 1, command.fingerprint());
+        Jdbc.update(connection, """
+            INSERT INTO source_revision (map_id, ordinal, parent_ordinal, identity_high_water, mutation_digest, retained)
+            VALUES (?, ?, ?, ?, ?, TRUE)
+            """, map, ordinal, head.ordinal(), nextOrder - 1, command.fingerprint());
         for (UUID id : plan.created) {
             var identity = plan.identities.get(id);
             Jdbc.update(connection, "INSERT INTO source_identity VALUES (?, ?, ?, ?, ?)",
@@ -169,6 +201,7 @@ final class SourceEdits {
             SourceLinkCells.replace(connection, map, key.id(), plan.identity(key.id()).order());
         }
 
+        if (authored != null) authored.index(ordinal);
         Jdbc.update(connection, "UPDATE map_catalog SET draft_ordinal = ?, next_identity_order = ? WHERE map_id = ?",
             ordinal, nextOrder, map);
         return Receipts.record(connection, receiptKey, OutcomeKind.APPLIED, head.ordinal(), ordinal);
@@ -189,33 +222,55 @@ final class SourceEdits {
             }
             case Approach(var id, var destination, var point) ->
                 Jdbc.update(connection, "MERGE INTO source_approach_destination_history VALUES (?, ?, ?, ?)", map, destination, order, id);
+            case AuthoredNavigation.Row row -> {
+                visitAuthoredOwners(row, (table, column, owner) ->
+                    Jdbc.update(connection, "MERGE INTO source_authored_owner_history VALUES (?, ?, ?, ?, ?, ?)",
+                        map, row.kind().name(), column, owner, order, row.id()));
+                if (row instanceof Control control) {
+                    Jdbc.update(connection, "MERGE INTO source_control_sequence_history VALUES (?, ?, ?, ?, ?)",
+                        map, control.corridorId(), control.sequence(), order, control.id());
+                }
+            }
             default -> {}
         }
     }
 
-    private static final class Plan {
-        private final Connection connection;
-        private final UUID map;
-        private final Map<Key, Value> changes;
+    interface AuthoredOwnerConsumer<E extends Exception> {
+        void accept(SourceTable table, String column, UUID owner) throws E;
+    }
+
+    static <E extends Exception> void visitAuthoredOwners(Row row, AuthoredOwnerConsumer<E> visitor) throws E {
+        var table = SourceTable.of(row.kind());
+        var columns = table.owners();
+        var owners = table.ownerIds(row);
+        for (int i = 0; i < columns.size(); i++) {
+            visitor.accept(table, columns.get(i), owners.get(i));
+        }
+    }
+
+    static final class Plan {
+        final Connection connection;
+        final UUID map;
+        final Map<Key, Value> changes;
         private final Map<Key, Value> originals = new HashMap<>();
         private final Map<UUID, Identity> identities = new HashMap<>();
-        private final HashSet<Key> coverage = new HashSet<>();
+        final HashSet<Key> coverage = new HashSet<>();
         private final List<UUID> created = new java.util.ArrayList<>();
 
-        private Plan(Connection connection, UUID map, Map<Key, Value> changes) {
+        Plan(Connection connection, UUID map, Map<Key, Value> changes) {
             this.connection = connection;
             this.map = map;
             this.changes = changes;
         }
 
-        private Value current(Key key) throws SQLException {
+        Value current(Key key) throws SQLException {
             if (!originals.containsKey(key)) {
                 originals.put(key, SourceView.value(connection, SourceTable.of(key.kind()), map, key.id(), null));
             }
             return originals.get(key);
         }
 
-        private Value effective(Key key) throws SQLException {
+        Value effective(Key key) throws SQLException {
             return changes.containsKey(key) ? changes.get(key) : current(key);
         }
 
@@ -239,7 +294,7 @@ final class SourceEdits {
             if (known == null ? changes.get(new Key(kind, id)) == null : known.kind() != kind) throw new InvalidEdit();
         }
 
-        private void validate(int allowance) throws SQLException, InvalidEdit {
+        private void validate(int allowance, AuthoredSourceChanges authored) throws SQLException, InvalidEdit {
             var newKinds = new HashMap<UUID, Kind>();
             for (var key : changes.keySet()) {
                 if (key.kind() == Kind.POLICY) continue;
@@ -247,6 +302,7 @@ final class SourceEdits {
             }
 
             expandPointChanges(allowance);
+            if (authored != null) authored.validate();
 
             var pairs = new HashSet<Pair>();
             for (var value : changes.values()) {
@@ -506,17 +562,22 @@ final class SourceEdits {
             UUID map = key.expected().mapId();
             long ordinal = Math.incrementExact(head.ordinal());
             var next = new long[]{head.nextIdentityOrder()};
+            var schema = Jdbc.one(tx, "SELECT schema_version FROM veiled_schema", row -> row.getInt(1));
+            boolean authored = schema >= 2 && SourceView.value(tx, SourceTable.ROUTING, map, map, null) != null;
             visit(index, row -> {
                 var identity = identity(tx, map, row.id());
                 if (identity != null && identity.kind() != Kind.DESTINATION
                         || row.destination() == null && (identity == null || SourceView.value(tx, DESTINATION, map, row.id(), null) == null)) {
                     throw new InvalidDestination();
                 }
+                if (authored) validateAuthoredDestination(tx, map, row);
                 if (identity == null) next[0] = Math.incrementExact(next[0]);
             }, cancellation);
             long highWater = next[0] - 1;
-            Jdbc.update(tx, "INSERT INTO source_revision VALUES (?, ?, ?, ?, ?, TRUE)",
-                map, ordinal, head.ordinal(), highWater, key.digest());
+            Jdbc.update(tx, """
+                INSERT INTO source_revision (map_id, ordinal, parent_ordinal, identity_high_water, mutation_digest, retained)
+                VALUES (?, ?, ?, ?, ?, TRUE)
+                """, map, ordinal, head.ordinal(), highWater, key.digest());
 
             next[0] = head.nextIdentityOrder();
             visit(index, row -> {
@@ -531,6 +592,20 @@ final class SourceEdits {
             Jdbc.update(tx, "UPDATE map_catalog SET draft_ordinal = ?, next_identity_order = ? WHERE map_id = ?",
                 ordinal, next[0], map);
             return ordinal;
+        }
+
+        private static void validateAuthoredDestination(Connection tx, UUID map, Row row)
+                throws SQLException, InvalidDestination {
+            var key = new SourceEdits.Key(Kind.DESTINATION, row.id());
+            var changes = new LinkedHashMap<SourceEdits.Key, Value>();
+            changes.put(key, row.destination());
+            var plan = new Plan(tx, map, changes);
+            try {
+                new AuthoredSourceChanges(plan, Integer.MAX_VALUE).validate();
+                if (changes.size() != 1) throw new InvalidDestination();
+            } catch (InvalidEdit | IllegalArgumentException rejected) {
+                throw new InvalidDestination();
+            }
         }
 
         private static Identity identity(Connection tx, UUID map, UUID id) throws SQLException {

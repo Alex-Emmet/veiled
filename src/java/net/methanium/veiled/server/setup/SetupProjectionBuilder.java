@@ -330,15 +330,20 @@ public final class SetupProjectionBuilder {
         var summary = new MatchSetupRosterView(waitingConfig().roster().sourcePresetId(), playerCount,
             counts.villagers(), counts.burdeners(), counts.accomplices(), counts.instigators(), counts.neutrals(),
             roster.possibleRoleIds().size(), analyzed != null && analyzed.validation().valid());
-        var maps = source.matchMaps().stream()
+        var ready = source.matchMaps().stream()
             .filter(map -> map.kind() == net.methanium.veiled.map.model.MapKind.MATCH)
-            .sorted(java.util.Comparator.comparing(MapDefinition::displayName, String.CASE_INSENSITIVE_ORDER))
             .map(map -> {
                 var issues = matchMapIssues(map, playerCount);
                 return new MatchSetupMapView(map.id(), map.displayName(), map.playerSlots().size(),
                     map.executionPositions().size(), issues.stream().noneMatch(issue -> issue.severity() == IssueSeverity.ERROR),
                     issues.stream().map(SetupProjectionBuilder::projectIssue).toList());
-            }).toList();
+            });
+        var unavailable = source.installedSources() ? java.util.stream.Stream.<MatchSetupMapView>empty()
+            : source.maps().sourceCatalogueEntries().stream().flatMap(entry ->
+                net.methanium.veiled.server.runtime.MatchMapSourceAccess.publicationIssue(entry).stream().map(issue ->
+                    new MatchSetupMapView(entry.identity().name(), entry.identity().name(), 0, 0, false, List.of(projectIssue(issue)))));
+        var maps = java.util.stream.Stream.concat(ready, unavailable)
+            .sorted(java.util.Comparator.comparing(MatchSetupMapView::displayName, String.CASE_INSENSITIVE_ORDER)).toList();
         int total = 0, timing = 0, rules = 0, advanced = 0, role = 0;
         for (var key : net.methanium.veiled.config.settings.GameSettingCatalog.all()) {
             if (key.overrideValue(waitingConfig().gameOverrides()) == null) continue;

@@ -5,6 +5,7 @@ import java.util.HexFormat;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.map.navigation.DestinationKey;
+import net.minecraft.world.phys.Vec3;
 
 public final class RoadAssetKeyCodec {
     public static final int BYTES = 49;
@@ -22,6 +23,11 @@ public final class RoadAssetKeyCodec {
             case RoadAssetKey.Dependencies(var passage, var ordinal) -> out.put((byte) 5).putLong(passage).putLong(ordinal);
             case RoadAssetKey.Geometry(var passage, var ordinal) -> out.put((byte) 6).putLong(passage).putLong(ordinal);
             case RoadAssetKey.Interior(var coordinate, var ordinal) -> out.put((byte) 7).putLong(coordinate.value()).putLong(ordinal);
+            case RoadAssetKey.Policy(var destination, var page) -> putDestination(out.put((byte) 8), destination).putLong(page);
+            case RoadAssetKey.Suffix(var passage, var ordinal) -> out.put((byte) 9).putLong(passage).putLong(ordinal);
+            case RoadAssetKey.EntryJoin(var binding) -> putId(out.put((byte) 10), binding);
+            case RoadAssetKey.EntryOrigin(var origin, var ordinal) ->
+                out.put((byte) 11).putDouble(origin.x).putDouble(origin.y).putDouble(origin.z).putLong(ordinal);
         }
         return out.array();
     }
@@ -38,6 +44,10 @@ public final class RoadAssetKeyCodec {
             case 5 -> new RoadAssetKey.Dependencies(in.getLong(), in.getLong());
             case 6 -> new RoadAssetKey.Geometry(in.getLong(), in.getLong());
             case 7 -> new RoadAssetKey.Interior(new NavigationPageId(in.getLong()), in.getLong());
+            case 8 -> new RoadAssetKey.Policy(destination(in), in.getLong());
+            case 9 -> new RoadAssetKey.Suffix(in.getLong(), in.getLong());
+            case 10 -> new RoadAssetKey.EntryJoin(id(in));
+            case 11 -> new RoadAssetKey.EntryOrigin(new Vec3(in.getDouble(), in.getDouble(), in.getDouble()), in.getLong());
             default -> throw new IllegalArgumentException("Unknown road index type");
         };
         while (in.hasRemaining()) {

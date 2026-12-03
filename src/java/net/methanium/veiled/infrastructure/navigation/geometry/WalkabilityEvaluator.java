@@ -50,6 +50,10 @@ public final class WalkabilityEvaluator {
             Math.abs(shape.maxY - feet.y) < 0.02 && shape.intersects(support));
     }
 
+    public boolean standingOn(Vec3 feet, double floor) {
+        return Math.abs(feet.y - floor) < 0.02 && standing(feet);
+    }
+
     public boolean climbing(Vec3 feet) {
         return world.climbable(feet) && clear(body(feet));
     }
@@ -112,6 +116,10 @@ public final class WalkabilityEvaluator {
     }
 
     public java.util.Optional<List<Vec3>> walk(Vec3 from, Vec3 to) {
+        return walk(from, to, null);
+    }
+
+    public java.util.Optional<List<Vec3>> walk(Vec3 from, Vec3 to, List<Vec3> verifiedEnds) {
         if (!standing(from) || !standing(to) || Math.abs(to.y - from.y) > WALK_HEIGHT_LIMIT) return java.util.Optional.empty();
         int steps = Math.max(1, (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / FOOT_SAMPLE_SPACING));
         var points = new ArrayList<Vec3>();
@@ -132,6 +140,11 @@ public final class WalkabilityEvaluator {
             if (!previous.equals(raised) && !swept(previous, raised, from, to)
                     || !swept(raised, across, from, to)
                     || !across.equals(point) && !swept(across, point, from, to)) return java.util.Optional.empty();
+            if (verifiedEnds != null) {
+                if (!previous.equals(raised)) verifiedEnds.add(raised);
+                if (!raised.equals(across)) verifiedEnds.add(across);
+                if (!across.equals(point)) verifiedEnds.add(point);
+            }
             appendWalkPoint(points, raised);
             appendWalkPoint(points, across);
             appendWalkPoint(points, point);

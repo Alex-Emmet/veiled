@@ -5,11 +5,17 @@ import net.methanium.veiled.server.*;
 import net.methanium.veiled.server.runtime.*;
 
 import java.util.Collection;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.CatalogueEntry;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.PublicationIdentity;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.Verification;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
 import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.WorldHost;
@@ -21,6 +27,8 @@ import net.methanium.veiled.map.persistence.MapDefinitionMigration;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapSaveRecovery;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
+import net.methanium.veiled.map.validation.IssueSeverity;
+import net.methanium.veiled.map.validation.ValidationIssue;
 
 public final class MatchMapSourceAccess {
     private final MapRepository maps;
@@ -42,9 +50,16 @@ public final class MatchMapSourceAccess {
         this.worldHost = worldHost;
         this.templates = templates;
         this.recovery = recovery;
-        this.publicationAvailability = new MatchPublicationAvailability(
-            id -> maps.sourcePublication(id).map(publication -> publication.operationId()).orElse(null),
-            check -> worldHost.get().submitArtifactJob(PerformanceStage.ACOUSTIC_ARTIFACT_READ, check));
+        this.publicationAvailability = new MatchPublicationAvailability(new MatchPublicationAvailability.Catalogue() {
+            @Override public Collection<CatalogueEntry> entries() { return maps.sourceVerificationEntries(); }
+            @Override public Verification verify(PublicationIdentity identity) throws Exception {
+                return maps.verifyPublication(identity);
+            }
+            @Override public boolean markVerifying(PublicationIdentity identity) { return maps.markPublicationVerifying(identity); }
+            @Override public boolean settle(PublicationIdentity identity, Verification result) {
+                return maps.settlePublicationVerification(identity, result);
+            }
+        }, check -> worldHost.get().submitArtifactJob(PerformanceStage.ACOUSTIC_ARTIFACT_READ, check));
     }
 
     public ResolvedMatchSource retainMatchSource() {
@@ -65,16 +80,32 @@ public final class MatchMapSourceAccess {
 
     public Optional<WorldState> publishedMatchState(MapDefinition map) {
         if (!usesPublishedMatchSource(map)) return Optional.empty();
-        if (maps.sourcePublication(map.id()).filter(value -> map.equals(value.definition())).isEmpty()) {
-            return Optional.of(WorldState.UNAVAILABLE);
-        }
-        var source = publishedMatchSource(map);
-        return Optional.of(publicationAvailability.state(map.id(), source.publicationId(),
-            () -> source.hasMatchArtifacts() ? WorldState.AVAILABLE : WorldState.UNAVAILABLE));
+        var availability = maps.sourceCatalogueEntry(map.id()).map(CatalogueEntry::availability).orElse(null);
+        if (availability == PathSourceStorage.Availability.UNVERIFIED || availability == PathSourceStorage.Availability.VERIFYING)
+            return Optional.of(WorldState.PENDING);
+        return Optional.of(maps.sourcePublication(map.id()).filter(value -> map.equals(value.definition()) && value.matchArtifacts())
+            .isPresent() ? WorldState.AVAILABLE : WorldState.UNAVAILABLE);
+    }
+
+    public Optional<ValidationIssue> unavailablePublicationIssue(String id) {
+        return installedSources ? Optional.empty() : maps.sourceCatalogueEntry(id).flatMap(MatchMapSourceAccess::publicationIssue);
+    }
+
+    public static Optional<ValidationIssue> publicationIssue(CatalogueEntry entry) {
+        return switch (entry.availability()) {
+            case READY -> Optional.empty();
+            case UNVERIFIED, VERIFYING -> Optional.of(new ValidationIssue(IssueSeverity.ERROR, "map.publication.verifying", "mapId"));
+            case UNAVAILABLE -> Optional.of(new ValidationIssue(IssueSeverity.ERROR, "map.publication.unavailable", "mapId",
+                List.of(Objects.toString(entry.diagnostic(), ""))));
+        };
     }
 
     public boolean advancePublicationAvailability(long tick, String selectedMap) {
-        return publicationAvailability.advance(tick, selectedMap);
+        return !installedSources && publicationAvailability.advance(tick, selectedMap);
+    }
+
+    public CompletableFuture<Void> closePublicationAvailability() {
+        return publicationAvailability.close();
     }
 
     public String hostedMapId() {
@@ -90,7 +121,14 @@ public final class MatchMapSourceAccess {
 
     public MapDefinition requireMatchMap(String id) {
         var map = matchMap(id);
-        if (map == null) throw VeiledOperationException.translated("error.veiled.map.unknown_id", id);
+        if (map == null) {
+            var issue = unavailablePublicationIssue(id);
+            if (issue.isPresent()) {
+                var unavailable = issue.orElseThrow();
+                throw VeiledOperationException.translated("validation.veiled." + unavailable.code(), unavailable.arguments().toArray());
+            }
+            throw VeiledOperationException.translated("error.veiled.map.unknown_id", id);
+        }
         return map;
     }
 

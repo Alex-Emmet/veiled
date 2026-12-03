@@ -100,8 +100,15 @@ public final class MinecraftMatchHost implements MatchHost {
         if (portals != null) portals.finishPhase(request, committed);
     }
 
+    public java.util.Optional<String> activePhaseDiagnostics() {
+        return portals == null ? java.util.Optional.empty() : portals.activePhaseDiagnostics();
+    }
+
     void tickPortalReadiness() {
-        if (portals != null) portals.tick(server, ServerRuntime.get(server).boundaries());
+        if (portals == null) return;
+
+        var manager = ServerRuntime.get(server);
+        portals.tick(server, manager.boundaries(), manager.participantNetwork());
     }
 
     void failPortalPreparation(RuntimeException failure) {
@@ -299,8 +306,11 @@ public final class MinecraftMatchHost implements MatchHost {
 
     public net.methanium.veiled.spatial.SpatialContextView spatialContext() {
         var map = runtimeDefinition();
+        var assets = runtime.navigation();
+        long navigationRevision = assets == null ? map.artifactRevision() : assets.metadata().artifactRevision();
         return new net.methanium.veiled.spatial.SpatialContextView(acoustics().contextId(),
-            net.methanium.veiled.spatial.SpatialContextKind.MATCH, runtimeWorldId(), map.id(), map.revision(), map.artifactRevision());
+            net.methanium.veiled.spatial.SpatialContextKind.MATCH, runtimeWorldId(), map.id(), map.revision(),
+            map.artifactRevision(), navigationRevision);
     }
 
     public void teleport(ServerPlayer player, PositionRegion region) {

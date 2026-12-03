@@ -67,6 +67,13 @@ public final class NavigationSeedValidator {
         return allowedPortals(from, passage) != null;
     }
 
+    public boolean allowsObservedMovement(Vec3 from, Vec3 to) {
+        return NavigationBoundaryClearance.allows(boundary, from, List.of(to))
+            && NavigationSweep.clearContinuous(from, to, geometry.obstacles().boxes(),
+                NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT)
+            && collectPortals(from, to, new LinkedHashSet<>(), true);
+    }
+
     private Seed validate(List<Vec3> passage, TraversalType traversal) {
         if (passage == null) return null;
         var portals = allowedPortals(origin, passage);
@@ -79,15 +86,15 @@ public final class NavigationSeedValidator {
         if (!geometry.obstacles().allows(from, passage) || !NavigationBoundaryClearance.allows(boundary, from, passage))
             return null;
         var portals = new LinkedHashSet<BlockPos>();
-        if (passage.isEmpty() && !collectPortals(from, from, portals)) return null;
+        if (passage.isEmpty() && !collectPortals(from, from, portals, false)) return null;
         for (var next : passage) {
-            if (!collectPortals(from, next, portals)) return null;
+            if (!collectPortals(from, next, portals, false)) return null;
             from = next;
         }
         return portals;
     }
 
-    private boolean collectPortals(Vec3 from, Vec3 to, Set<BlockPos> portals) {
+    private boolean collectPortals(Vec3 from, Vec3 to, Set<BlockPos> portals, boolean continuous) {
         double halfWidth = NavigationMovementProfile.BODY_WIDTH / 2;
         var envelope = new AABB(from, to).inflate(halfWidth, 0, halfWidth)
             .expandTowards(0, NavigationMovementProfile.BODY_HEIGHT, 0);
@@ -97,6 +104,8 @@ public final class NavigationSeedValidator {
             if (blocked.contains(pos)) impacts.add(new AABB(pos));
             if (geometry.portalCells().contains(pos)) portals.add(pos.immutable());
         }
-        return NavigationSweep.clear(from, to, impacts, NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT);
+        return continuous ? NavigationSweep.clearContinuous(from, to, impacts,
+            NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT)
+            : NavigationSweep.clear(from, to, impacts, NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT);
     }
 }

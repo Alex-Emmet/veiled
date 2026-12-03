@@ -76,8 +76,18 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledOpticalWorldHeight", IrisOpticalScene::worldHeightRange);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTraceSceneReady", IrisOpticalScene::traceable);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledSceneIncludesActors", IrisOpticalScene::includesActors);
-        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorHistoryBlocked", IrisOpticalScene::actorHistoryBlocked);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorJournalUnavailable", IrisOpticalScene::actorJournalUnavailable);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledWaterLayerClear", ClientRenderView::waterLayerClear);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextCount", ClientRenderView::waterTextCount);
+        uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextDescriptor", ClientRenderView::waterTextDescriptor);
+        uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextRevision", ClientRenderView::waterTextRevision);
+        uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextProjection", ClientRenderView::waterTextProjection);
+        uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextModelView", ClientRenderView::waterTextModelView);
+        for (int index = 0; index < RendererContract.WATER_TEXT_RECTS; index++) {
+            int slot = index;
+            uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledWaterTextBounds[" + slot + "]",
+                () -> ClientRenderView.waterTextBounds(slot));
+        }
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledReflectionSceneSerial", IrisOpticalScene::reflectionSceneSerial);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMin", IrisOpticalScene::dirtySeedMin);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMax", IrisOpticalScene::dirtySeedMax);

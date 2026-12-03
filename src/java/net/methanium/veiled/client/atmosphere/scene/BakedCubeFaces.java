@@ -3,16 +3,18 @@ package net.methanium.veiled.client.atmosphere.scene;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_CAPACITY;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_CORNERS;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_CUBE_GENERATION_MASK;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_ALBEDO;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_BOUNDS_MAX;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_BOUNDS_MIN;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_CUTOUT;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_HEADER;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_MAX_QUADS;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PATCH;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_OVERLAY;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_OVERLAY_TINTED;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_VALID;
-import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_TINTED;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_QUAD_TEXELS;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_TINTED;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_WIDTH;
 
 import com.google.common.hash.Hasher;
@@ -36,10 +38,12 @@ import net.minecraft.client.renderer.block.dispatch.WeightedVariants;
 import net.minecraft.client.renderer.block.dispatch.multipart.MultiPartModel;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.SimpleModelWrapper;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
+import net.methanium.veiled.mixin.client.reflection.ReflectionSpriteContents;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL45C;
 
@@ -197,7 +201,8 @@ final class BakedCubeFaces implements AutoCloseable {
         compiler.shutdownNow();
     }
 
-    private record Captured(int[] row, int quads, int cull, int tintIndex, boolean cubeCandidate, boolean animated) {}
+    private record Captured(int[] row, int quads, int cull, int tintIndex, boolean cubeCandidate, boolean animated,
+            FaceAlbedo.SpritePixels[] sprites) {}
     private record Compiled(int[] row, boolean animated) {}
 
     private Captured capture() {
@@ -208,6 +213,8 @@ final class BakedCubeFaces implements AutoCloseable {
         int tintIndex = -1;
         boolean cubeCandidate = parts.size() == 1;
         boolean usesAnimatedSprite = false;
+        var sprites = new FaceAlbedo.SpritePixels[SCENE_TERRAIN_MAX_QUADS];
+        var pixelCopies = new IdentityHashMap<TextureAtlasSprite, FaceAlbedo.SpritePixels>();
         for (var part : parts) {
             if (part.getClass() != SimpleModelWrapper.class) return null;
             for (int face = 0; face <= DIRECTIONS.length; face++) {
@@ -223,7 +230,15 @@ final class BakedCubeFaces implements AutoCloseable {
                             || (material.layer() != ChunkSectionLayer.CUTOUT && material.layer() != ChunkSectionLayer.SOLID)
                             || !material.sprite().atlasLocation().equals(TextureAtlas.LOCATION_BLOCKS)) return null;
 
-                    usesAnimatedSprite |= material.sprite().contents().isAnimated();
+                    var sprite = material.sprite();
+                    usesAnimatedSprite |= sprite.contents().isAnimated();
+                    // Copy pixels once per sprite while the atlas is valid on the owner thread.
+                    if (!sprite.contents().isAnimated() && !material.isTinted()) {
+                        sprites[quads] = pixelCopies.computeIfAbsent(sprite, entry -> new FaceAlbedo.SpritePixels(
+                            entry.contents().width(), entry.contents().height(), entry.getU0(), entry.getV0(),
+                            entry.getU1(), entry.getV1(),
+                            ((ReflectionSpriteContents) entry.contents()).veiled$originalPixels().getPixels()));
+                    }
                     int flags = cullFace;
                     if (material.layer() == ChunkSectionLayer.CUTOUT) flags |= SCENE_TERRAIN_CUTOUT;
                     if (material.isTinted()) {
@@ -236,13 +251,15 @@ final class BakedCubeFaces implements AutoCloseable {
                 }
             }
         }
-        return quads == 0 ? null : new Captured(row, quads, cull, tintIndex, cubeCandidate, usesAnimatedSprite);
+        return quads == 0 ? null : new Captured(row, quads, cull, tintIndex, cubeCandidate, usesAnimatedSprite, sprites);
     }
 
     private static Compiled compile(Captured captured) {
         int[] row = captured.row();
         int header = offset(0, SCENE_TERRAIN_HEADER);
-        int planarFaces = writePlanarFaces(row, captured.quads());
+        int[] baseQuads = new int[DIRECTIONS.length], overlayQuads = new int[DIRECTIONS.length];
+        int planarFaces = writePlanarFaces(row, captured.quads(), baseQuads, overlayQuads);
+        writeFaceAlbedo(row, planarFaces, captured.sprites(), baseQuads, overlayQuads);
         boolean cube = captured.cubeCandidate() && captured.quads() == DIRECTIONS.length
             && planarFaces == 63 && captured.tintIndex() < 0;
         row[header] = cube ? 0 : captured.quads();
@@ -250,6 +267,7 @@ final class BakedCubeFaces implements AutoCloseable {
         row[header + 3] = captured.tintIndex();
 
         if (!cube) {
+            writeSecondaryPatches(row, captured.quads(), captured.sprites());
             int lower = offset(0, SCENE_TERRAIN_BOUNDS_MIN);
             int upper = offset(0, SCENE_TERRAIN_BOUNDS_MAX);
             for (int axis = 0; axis < 3; axis++) {
@@ -304,7 +322,7 @@ final class BakedCubeFaces implements AutoCloseable {
         return true;
     }
 
-    private static int writePlanarFaces(int[] row, int quads) {
+    private static int writePlanarFaces(int[] row, int quads, int[] baseQuads, int[] overlayQuads) {
         int solidFaces = 0, overlayFaces = 0, unsupported = 0;
         int[] layers = new int[DIRECTIONS.length];
         for (int index = 0; index < quads; index++) {
@@ -325,11 +343,13 @@ final class BakedCubeFaces implements AutoCloseable {
             if (overlay) {
                 if ((overlayFaces & bit) != 0) unsupported |= bit;
                 overlayFaces |= bit;
+                overlayQuads[cullFace] = index;
                 layers[cullFace] |= SCENE_TERRAIN_PLANAR_OVERLAY;
                 if ((flags & SCENE_TERRAIN_TINTED) != 0) layers[cullFace] |= SCENE_TERRAIN_PLANAR_OVERLAY_TINTED;
             } else {
                 if ((solidFaces & bit) != 0) unsupported |= bit;
                 solidFaces |= bit;
+                baseQuads[cullFace] = index;
                 layers[cullFace] |= flags & SCENE_TERRAIN_TINTED;
             }
         }
@@ -343,6 +363,64 @@ final class BakedCubeFaces implements AutoCloseable {
             }
         }
         return planar;
+    }
+
+    private static void writeFaceAlbedo(int[] row, int planarFaces, FaceAlbedo.SpritePixels[] sprites,
+            int[] baseQuads, int[] overlayQuads) {
+        for (var direction : DIRECTIONS) {
+            int face = direction.get3DDataValue();
+            int layers = row[offset(0, (face + 1) * SCENE_CUBE_CORNERS - 1) + 2];
+            boolean overlay = (layers & SCENE_TERRAIN_PLANAR_OVERLAY) != 0;
+            // Tinted faces keep shader sampling because tint is applied before linearization per cell.
+            if ((planarFaces & (1 << face)) == 0 || (layers & (SCENE_TERRAIN_TINTED | SCENE_TERRAIN_PLANAR_OVERLAY_TINTED)) != 0
+                    || sprites[baseQuads[face]] == null || (overlay && sprites[overlayQuads[face]] == null)) continue;
+            float[] albedo = FaceAlbedo.average(sprites[baseQuads[face]], faceUv(row, face, 0),
+                overlay ? sprites[overlayQuads[face]] : null, overlay ? faceUv(row, face, 2) : null);
+            if (albedo == null) continue;
+            int texel = offset(0, SCENE_TERRAIN_ALBEDO + face);
+            for (int channel = 0; channel < 3; channel++) row[texel + channel] = Float.floatToRawIntBits(albedo[channel]);
+            row[texel + 3] = 1;
+        }
+    }
+
+    private static void writeSecondaryPatches(int[] row, int quads, FaceAlbedo.SpritePixels[] sprites) {
+        var surfaces = new ArrayList<SecondarySurfaceCompiler.Quad>(quads);
+        for (int index = 0; index < quads; index++) {
+            int base = offset(0, SCENE_TERRAIN_HEADER + 1 + index * SCENE_TERRAIN_QUAD_TEXELS);
+            float[] positions = new float[3 * SCENE_CUBE_CORNERS], uvs = new float[2 * SCENE_CUBE_CORNERS];
+            for (int vertex = 0; vertex < SCENE_CUBE_CORNERS; vertex++) {
+                int texel = base + vertex * 2 * COMPONENTS;
+                for (int axis = 0; axis < 3; axis++) positions[3 * vertex + axis] = Float.intBitsToFloat(row[texel + axis]);
+                uvs[2 * vertex] = Float.intBitsToFloat(row[texel + COMPONENTS]);
+                uvs[2 * vertex + 1] = Float.intBitsToFloat(row[texel + COMPONENTS + 1]);
+            }
+            int flags = row[base + 3];
+            surfaces.add(new SecondarySurfaceCompiler.Quad(positions, uvs, (flags & SCENE_TERRAIN_CUTOUT) != 0,
+                (flags & SCENE_TERRAIN_TINTED) != 0, sprites[index]));
+        }
+        var compiled = SecondarySurfaceCompiler.compile(surfaces);
+        if (compiled == null) return;
+        int texel = offset(0, SCENE_TERRAIN_PATCH);
+        for (var patch : new SecondarySurfaceCompiler.Patch[] {compiled.outer(), compiled.inner()}) {
+            row[texel] = Float.floatToRawIntBits(patch.plane());
+            row[texel + 1] = patch.direction();
+            row[texel + 3] = 1;
+            for (int channel = 0; channel < 3; channel++) {
+                row[texel + COMPONENTS + channel] = Float.floatToRawIntBits(patch.albedo()[channel]);
+            }
+            row[texel + COMPONENTS + 3] = 1;
+            texel += 2 * COMPONENTS;
+        }
+    }
+
+    private static float[] faceUv(int[] row, int face, int channels) {
+        float[] uv = new float[6];
+        for (int corner = 0; corner < 3; corner++) {
+            int base = offset(0, face * SCENE_CUBE_CORNERS + corner) + channels;
+            uv[2 * corner] = Float.intBitsToFloat(row[base]);
+            uv[2 * corner + 1] = Float.intBitsToFloat(row[base + 1]);
+        }
+        return uv;
     }
 
     private static boolean writePlanarFace(int[] row, int quad, Direction face, int channels) {

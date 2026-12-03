@@ -209,6 +209,22 @@ final class ForwardRoadQueryTest {
         }
     }
 
+    @Test
+    void aPortalBeforeAndAfterAnInteriorStartStillBlocksTheSuffix() throws IOException {
+        var start = point(0);
+        var end = point(3);
+        var portal = new BlockPos(1, 1, 0);
+        var route = new RoadIndex.Descriptor(0, new UUID(1, 0), start.id(), end.id(), null, null,
+            start.position(), end.position(), 5, 5, 1, 1, PathPortalDigest.ofPositions(Set.of(portal)));
+        var key = new RoadAssetKey.Dependencies(route.id(), 0);
+        var assets = new PagedRoadTestAssets(Map.of(key, new RoadIndex.Dependencies(List.of(portal), false, List.of(3L))));
+        var dependencies = new RoadDependencies(assets, Set.of(portal));
+
+        assertEquals(PathPassage.Availability.BLOCKED, dependencies.check(route, 2, new PathWork(1)));
+        assertEquals(PathPassage.Availability.ALLOWED, dependencies.check(route, 4, new PathWork(1)));
+        assertEquals(0, assets.activeLeases());
+    }
+
     private static List<PathPassage.Id> ids(ForwardRoadQuery query) throws IOException {
         var passages = query.candidate().itinerary();
         var ids = new ArrayList<PathPassage.Id>();

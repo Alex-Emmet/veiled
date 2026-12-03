@@ -20,13 +20,16 @@ vec3 geometricNormal(vec3 dx, vec3 dy, vec3 supplied) {
 
 // X/Z relative to the camera-position anchor; Y absolute.
 // CloudLayer.offset later supplies wrapped camera X/Z and drift.
-vec3 cloudFramePointFromView(vec3 positionView) {
-    vec3 point = playerPointFromView(positionView);
+vec3 cloudFramePointFromPlayer(vec3 point) {
     return point + vec3(
         0.0,
         float(cameraPositionInt.y) + cameraPositionFract.y,
         0.0
     );
+}
+
+vec3 cloudFramePointFromView(vec3 positionView) {
+    return cloudFramePointFromPlayer(playerPointFromView(positionView));
 }
 
 #endif

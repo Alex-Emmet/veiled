@@ -246,9 +246,11 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             acceptNavigation(afterConfirm);
             if (client.gui.screen() != confirmation) throw new AssertionError("Preparation replaced setup confirmation");
             confirmation.onClose();
+            var compatibility = net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld"))
+                .withRuntimePreparationFormat(null);
             var release = new net.methanium.veiled.hosting.catalogue.release.MapRelease("a".repeat(64), "Fixture", "", 4,
                 new net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection("a".repeat(64), "fixture", 1, "fixture", 1), 100,
-                net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld")), null);
+                compatibility, null);
             var launch = new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),
                 net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
                 net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE);
@@ -490,6 +492,11 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
     static Button button(Screen screen, String text) {
         return screen.children().stream().filter(child -> child instanceof Button b && b.getMessage().getString().equals(text))
             .map(Button.class::cast).findFirst().orElseThrow();
+    }
+
+    static void setGuiScale(Minecraft client, int scale) {
+        client.options.guiScale().set(scale);
+        client.resizeGui();
     }
     private static void click(Screen screen, AbstractWidget widget) {
         screen.mouseClicked(BookAndLetterClientGameTest.click(widget.getX() + widget.getWidth() / 2, widget.getY() + widget.getHeight() / 2), false);

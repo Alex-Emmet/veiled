@@ -4,16 +4,19 @@ import static net.methanium.veiled.map.persistence.PathSourceRepository.*;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
+import net.methanium.veiled.map.persistence.AuthoredNavigation;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.RoutingSettings;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
 
 public final class H2PathSourceRepository implements PathSourceRepository {
     private final H2SourceDatabase database;
-    private final Map<Revision, Integer> pins = new HashMap<>();
+    private final Map<Revision, Integer> pins = new ConcurrentHashMap<>();
 
     H2PathSourceRepository(H2SourceDatabase database) { this.database = database; }
 
@@ -21,6 +24,22 @@ public final class H2PathSourceRepository implements PathSourceRepository {
     public Revision createMap(UUID mapId) {
         Objects.requireNonNull(mapId);
         return Jdbc.sourceCall(() -> transaction(connection -> insertMap(connection, mapId)));
+    }
+
+    @Override
+    public Revision createAuthoredMap(UUID mapId, UUID operationId, UUID actorId) {
+        if (database.sourceSchemaVersion() < 2) throw new RepositoryFailure("Authored navigation requires source schema 2");
+        Objects.requireNonNull(mapId);
+        var edit = new Edit(new Revision(mapId, 0), operationId, actorId,
+            java.util.List.of(new Put(new RoutingSettings(mapId, NavigationRoutingPolicy.AUTHORED_REQUIRED,
+                AuthoredNavigation.SEMANTIC_FORMAT))));
+        var command = SourceEdits.prepare(edit, 1);
+        return Jdbc.sourceCall(() -> transaction(connection -> {
+            var replay = SourceEdits.Receipts.replay(connection, command.key());
+            if (replay != null) return replay.committed().orElseThrow();
+            insertMap(connection, mapId);
+            return SourceEdits.write(connection, command, 1, true).committed().orElseThrow();
+        }));
     }
 
     void ensureImportMap(UUID mapId) throws SQLException {
@@ -35,7 +54,10 @@ public final class H2PathSourceRepository implements PathSourceRepository {
 
     static Revision insertMap(Connection connection, UUID mapId) throws SQLException {
         Jdbc.update(connection, "INSERT INTO map_catalog VALUES (?, 0, 0)", mapId);
-        Jdbc.update(connection, "INSERT INTO source_revision VALUES (?, 0, NULL, -1, ?, TRUE)", mapId, new byte[32]);
+        Jdbc.update(connection, """
+            INSERT INTO source_revision (map_id, ordinal, parent_ordinal, identity_high_water, mutation_digest, retained)
+            VALUES (?, 0, NULL, -1, ?, TRUE)
+            """, mapId, new byte[32]);
         return new Revision(mapId, 0);
     }
 
@@ -67,7 +89,7 @@ public final class H2PathSourceRepository implements PathSourceRepository {
         return new SourceView(database, revision, highWater, () -> releasePin(revision));
     }
 
-    synchronized boolean pinned(Revision revision) { return pins.containsKey(revision); }
+    boolean pinned(Revision revision) { return pins.containsKey(revision); }
 
     private synchronized void releasePin(Revision revision) {
         pins.computeIfPresent(revision, (ignored, count) -> count == 1 ? null : count - 1);
@@ -120,6 +142,7 @@ public final class H2PathSourceRepository implements PathSourceRepository {
     public CompactionPage compact(UUID map, Kind kind, VersionCursor after, int limit) throws SQLException {
         if (limit < 1) throw new IllegalArgumentException("Invalid compaction allowance");
         var table = SourceTable.of(kind);
+        if (!database.sourceTables().contains(table)) return new CompactionPage(after, 0, true);
         String seek = table.history + " USE INDEX (" + table.versionOrder + ")";
         return transaction(connection -> {
             SourceEdits.lock(connection, map);
@@ -164,7 +187,7 @@ public final class H2PathSourceRepository implements PathSourceRepository {
         return Jdbc.sourceCall(() -> {
             Connection connection = database.acquire(false);
             try {
-                return commitEdit(connection, command, maxChanges);
+                return commitEdit(connection, command, maxChanges, database.sourceSchemaVersion() >= 2);
             } finally {
                 database.release(false);
             }
@@ -172,7 +195,13 @@ public final class H2PathSourceRepository implements PathSourceRepository {
     }
 
     static Attempt commitEdit(Connection connection, SourceEdits.Command command, int maxChanges) throws SQLException {
-        var settlement = H2Transactions.settle(connection, tx -> SourceEdits.write(tx, command, maxChanges));
+        int version = Jdbc.one(connection, "SELECT schema_version FROM veiled_schema", row -> row.getInt(1));
+        return commitEdit(connection, command, maxChanges, version >= 2);
+    }
+
+    private static Attempt commitEdit(Connection connection, SourceEdits.Command command, int maxChanges, boolean authoredSchema)
+            throws SQLException {
+        var settlement = H2Transactions.settle(connection, tx -> SourceEdits.write(tx, command, maxChanges, authoredSchema));
         if (settlement.uncertainty() != null) return new Uncertain(command.edit().operationId(), settlement.uncertainty());
         return new Confirmed(settlement.outcome(), settlement.cleanupFailure());
     }

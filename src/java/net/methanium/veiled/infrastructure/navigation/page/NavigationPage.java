@@ -3,6 +3,7 @@ package net.methanium.veiled.infrastructure.navigation.page;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import net.methanium.veiled.infrastructure.navigation.geometry.LinearMotion;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
@@ -27,14 +28,20 @@ public record NavigationPage(NavigationPageId id, List<Node> nodes) {
     }
 
     public record Arc(NavigationNodeRef target, TraversalType traversal, double cost,
-            List<Vec3> passage, List<BlockPos> portals) {
+            List<Vec3> passage, List<BlockPos> portals, LinearMotion motion) {
+        public Arc(NavigationNodeRef target, TraversalType traversal, double cost,
+                List<Vec3> passage, List<BlockPos> portals) {
+            this(target, traversal, cost, passage, portals, null);
+        }
+
         public Arc {
             Objects.requireNonNull(target);
             Objects.requireNonNull(traversal);
             passage = List.copyOf(passage);
             portals = portals.stream().map(BlockPos::immutable).toList();
             if (!(Double.isFinite(cost) && cost > 0) || passage.isEmpty() || passage.size() > 4
-                    || portals.size() > 16 || passage.stream().anyMatch(point -> !validPoint(point)))
+                    || portals.size() > 16 || passage.stream().anyMatch(point -> !validPoint(point))
+                    || motion != null && (traversal == TraversalType.JUMP || !motion.matches(passage)))
                 throw new IllegalArgumentException("Invalid paged navigation passage");
         }
 

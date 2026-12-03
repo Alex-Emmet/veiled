@@ -3,18 +3,14 @@
 
 #include "/lib/scene/hit.glsl"
 #include "/lib/scene/triangle.glsl"
+#include "/lib/scene/actor_texture.glsl"
 #ifdef VEILED_REFLECTIONS_ACTIVE
-#include "/lib/reflection/surface.glsl"
+#include "/lib/reflection/hit_color.glsl"
 #endif
 
 uniform bool veiledTraceSceneReady;
 uniform bool veiledSceneIncludesActors;
-uniform usampler2D veiledSceneActorMeshTex;
 uniform sampler2D veiledSceneActorAtlasTex;
-
-const int VEILED_SCENE_ACTOR_TRIANGLE_START = 1 + int(VEILED_SCENE_ACTOR_BOUNDS);
-const int VEILED_SCENE_ACTOR_RIGID_COLUMN = int(VEILED_SCENE_ACTOR_ROW_WIDTH);
-const int VEILED_SCENE_ACTOR_PART_COLUMN = 2 * VEILED_SCENE_ACTOR_RIGID_COLUMN;
 
 struct VeiledActorInstance {
     ivec2 geometry;
@@ -24,10 +20,6 @@ struct VeiledActorInstance {
     uvec3 appearance;
     uvec2 identity;
 };
-
-uvec4 veiledActorTexel(int column, int row) {
-    return texelFetch(veiledSceneActorMeshTex, ivec2(column, row), 0);
-}
 
 float veiledActorBoundsEntry(vec3 origin, vec3 direction, vec3 lower, vec3 upper,
         float minDistance, float maxDistance) {
@@ -62,7 +54,7 @@ void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin
         float minDistance, float footprint, float spread, inout VeiledSceneHit result) {
     int column = instance.geometry.x;
     int row = instance.geometry.y + triangle;
-    bool rigid = column == VEILED_SCENE_ACTOR_RIGID_COLUMN;
+    bool rigid = column == int(VEILED_SCENE_ACTOR_RIGID_COLUMN);
     uvec4 metadata = rigid ? instance.surface : veiledActorTexel(6, row);
     vec4 a = uintBitsToFloat(veiledActorTexel(column, row));
     vec4 b = uintBitsToFloat(veiledActorTexel(column + 2, row));
@@ -245,59 +237,112 @@ void veiledTraceActorMesh(VeiledActorInstance instance, vec3 origin, vec3 direct
     }
 }
 
+void veiledTraceActorLeaf(int row, uint partCount, vec3 origin, vec3 direction, float minDistance,
+        float entry, float footprint, float spread, inout int workBudget, inout VeiledSceneHit result) {
+    uvec4 metadata = veiledActorTexel(2, row);
+    if (metadata.x != 0u) {
+        veiledActorIncomplete(entry, VEILED_TRACE_UNKNOWN, result);
+        return;
+    }
+    uvec2 partRange = veiledActorTexel(3, row).xy;
+    if (partRange.x > partRange.y || partRange.y > partCount) {
+        veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+        return;
+    }
+    uvec2 identity = veiledActorTexel(int(VEILED_SCENE_ACTOR_IDENTITY_TEXEL), row).xy;
+    if (metadata.w != 0u) {
+        VeiledActorInstance dynamicMesh = VeiledActorInstance(ivec2(0, VEILED_SCENE_ACTOR_TRIANGLE_START),
+            mat3(1.0), vec4(0.0), uvec4(0u), uvec3(0u), identity);
+        veiledTraceActorMesh(dynamicMesh, origin, direction, minDistance, entry, ivec2(metadata.yz),
+            footprint, spread, workBudget, result);
+    }
+    for (int part = int(partRange.x); part < int(partRange.y); part++) {
+        if (workBudget <= 0) {
+            veiledActorIncomplete(entry, VEILED_TRACE_BUDGET, result);
+            break;
+        }
+        workBudget--;
+        int column = int(VEILED_SCENE_ACTOR_PART_COLUMN);
+        uvec4 partLow = veiledActorTexel(column, part);
+        uvec4 partHigh = veiledActorTexel(column + 1, part);
+        float partEntry = veiledActorBoundsEntry(origin, direction, uintBitsToFloat(partLow.xyz),
+            uintBitsToFloat(partHigh.xyz), minDistance, result.distance);
+        if (partEntry > result.distance) continue;
+
+        vec4 x = uintBitsToFloat(veiledActorTexel(column + 2, part));
+        vec4 y = uintBitsToFloat(veiledActorTexel(column + 3, part));
+        vec4 z = uintBitsToFloat(veiledActorTexel(column + 4, part));
+        mat3 toLocal = transpose(mat3(x.xyz, y.xyz, z.xyz));
+        VeiledActorInstance instance = VeiledActorInstance(ivec2(VEILED_SCENE_ACTOR_RIGID_COLUMN, 0),
+            toLocal, uintBitsToFloat(veiledActorTexel(column + 5, part)), veiledActorTexel(column + 6, part),
+            veiledActorTexel(column + 7, part).xyz, identity);
+        veiledTraceActorMesh(instance, toLocal * origin + vec3(x.w, y.w, z.w), toLocal * direction,
+            minDistance, partEntry, ivec2(partLow.w, partHigh.w), footprint, spread, workBudget, result);
+    }
+}
+
 VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance, float maxDistance,
         float footprint, float spread, inout int workBudget) {
     VeiledSceneHit result = veiledEmptySceneHit(VEILED_TRACE_CLEAR_SEGMENT, maxDistance);
     if (!veiledSceneIncludesActors) return result;
-    uvec3 header = veiledActorTexel(0, 0).xyz;
-    if (header.y != 0u || header.x > VEILED_SCENE_ACTOR_BOUNDS || header.z > VEILED_SCENE_ACTOR_PARTS) {
-        result.status = VEILED_TRACE_UNKNOWN;
-        result.distance = minDistance;
+    if (!veiledActorTextureMatches()) {
+        veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
         return result;
     }
 
-    for (int row = 1; row <= int(header.x); row++) {
-        uvec4 low = veiledActorTexel(0, row);
-        uvec4 high = veiledActorTexel(1, row);
-        float entry = veiledActorBoundsEntry(origin, direction, uintBitsToFloat(low.xyz),
-            uintBitsToFloat(high.xyz), minDistance, result.distance);
-        if (entry > result.distance) continue;
-        uvec4 metadata = veiledActorTexel(2, row);
-        if (metadata.x != 0u) {
-            veiledActorIncomplete(entry, VEILED_TRACE_UNKNOWN, result);
+    uvec4 header = veiledActorTexel(0, 0);
+    uint expectedNodes = header.x == 0u ? 0u : 2u * header.x - 1u;
+    if (header.y != 0u || header.x > VEILED_SCENE_ACTOR_BOUNDS || header.z > VEILED_SCENE_ACTOR_PARTS
+            || header.w > VEILED_SCENE_ACTOR_INDEX_CAPACITY || header.w != expectedNodes) {
+        veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+        return result;
+    }
+
+    int column = int(VEILED_SCENE_ACTOR_INDEX_COLUMN);
+    int end = int(header.w);
+    int node = 0;
+    while (node < end) {
+        if (workBudget <= 0) {
+            veiledActorIncomplete(minDistance, VEILED_TRACE_BUDGET, result);
+            break;
+        }
+        workBudget--;
+
+        uvec4 low = veiledActorTexel(column, node);
+        uvec4 high = veiledActorTexel(column + 1, node);
+        int link = int(low.w);
+        int escape = int(high.w);
+        bool leaf = link > 0;
+        vec3 lower = uintBitsToFloat(low.xyz);
+        vec3 upper = uintBitsToFloat(high.xyz);
+        if (escape <= node || escape > end || (node == 0 && escape != end)
+                || any(isnan(lower)) || any(isinf(lower)) || any(isnan(upper)) || any(isinf(upper))
+                || any(greaterThan(lower, upper))) {
+            veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+            break;
+        }
+        bool validLink = leaf ? uint(link) <= header.x && escape == node + 1
+            : link < -(node + 1) && link > -escape;
+        if (!validLink) {
+            veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+            break;
+        }
+
+        float entry = veiledActorBoundsEntry(origin, direction, lower, upper, minDistance, result.distance);
+        if (entry > result.distance) {
+            node = escape;
             continue;
         }
-        uvec2 identity = veiledActorTexel(int(VEILED_SCENE_ACTOR_IDENTITY_TEXEL), row).xy;
-        if (metadata.w != 0u) {
-            VeiledActorInstance dynamicMesh = VeiledActorInstance(ivec2(0, VEILED_SCENE_ACTOR_TRIANGLE_START),
-                mat3(1.0), vec4(0.0), uvec4(0u), uvec3(0u), identity);
-            veiledTraceActorMesh(dynamicMesh, origin, direction, minDistance, entry, ivec2(metadata.yz),
-                footprint, spread, workBudget, result);
-        }
-        uvec2 partRange = veiledActorTexel(3, row).xy;
-        for (int part = int(partRange.x); part < int(partRange.y); part++) {
+        if (leaf) {
             if (workBudget <= 0) {
-                veiledActorIncomplete(entry, VEILED_TRACE_BUDGET, result);
+                veiledActorIncomplete(minDistance, VEILED_TRACE_BUDGET, result);
                 break;
             }
             workBudget--;
-            int column = VEILED_SCENE_ACTOR_PART_COLUMN;
-            uvec4 partLow = veiledActorTexel(column, part);
-            uvec4 partHigh = veiledActorTexel(column + 1, part);
-            float partEntry = veiledActorBoundsEntry(origin, direction, uintBitsToFloat(partLow.xyz),
-                uintBitsToFloat(partHigh.xyz), minDistance, result.distance);
-            if (partEntry > result.distance) continue;
-
-            vec4 x = uintBitsToFloat(veiledActorTexel(column + 2, part));
-            vec4 y = uintBitsToFloat(veiledActorTexel(column + 3, part));
-            vec4 z = uintBitsToFloat(veiledActorTexel(column + 4, part));
-            mat3 toLocal = transpose(mat3(x.xyz, y.xyz, z.xyz));
-            VeiledActorInstance instance = VeiledActorInstance(ivec2(VEILED_SCENE_ACTOR_RIGID_COLUMN, 0),
-                toLocal, uintBitsToFloat(veiledActorTexel(column + 5, part)), veiledActorTexel(column + 6, part),
-                veiledActorTexel(column + 7, part).xyz, identity);
-            veiledTraceActorMesh(instance, toLocal * origin + vec3(x.w, y.w, z.w), toLocal * direction,
-                minDistance, partEntry, ivec2(partLow.w, partHigh.w), footprint, spread, workBudget, result);
+            veiledTraceActorLeaf(link, header.z, origin, direction, minDistance, entry,
+                footprint, spread, workBudget, result);
         }
+        node++;
     }
     if (result.status == VEILED_TRACE_HIT) {
         result.cell = ivec3(floor(lpvPosition(origin + direction * result.distance)));

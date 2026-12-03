@@ -2,12 +2,11 @@
 #define VEILED_ATMOSPHERE_GLSL
 
 #include "/lib/pipeline/features.glsl"
+#include "/lib/pipeline/camera_position.glsl"
 #include "/lib/skylight.glsl"
 
 uniform vec2 veiledAtmosphere;
 uniform ivec2 eyeBrightnessSmooth;
-uniform ivec3 cameraPositionInt;
-uniform vec3 cameraPositionFract;
 uniform mat4 gbufferModelViewInverse;
 uniform int worldTime;
 uniform int worldDay;

@@ -65,6 +65,7 @@ public final class IrisOpticalScene {
     private int historyGeneration;
     private int reflectionSceneSerial;
     private int reflectionOpticalGeneration;
+    private long reflectionActorEpoch;
     private long terrainGeneration;
     private BlockPos terrainAnchor;
     private boolean terrainCovered;
@@ -92,7 +93,9 @@ public final class IrisOpticalScene {
         textureSize = extent + SIZE;
         failed = !matches(baseline, textureSize, textureSize, textureSize, GL45C.GL_RG32UI)
             || !matches(validity, textureSize, textureSize, textureSize, GL45C.GL_R32UI)
-            || !matches(atlasFaces, FACE_WIDTH, RendererContract.SCENE_CUBE_CAPACITY, 0, GL45C.GL_RGBA32UI);
+            || !matches(atlasFaces, FACE_WIDTH, RendererContract.SCENE_CUBE_CAPACITY, 0, GL45C.GL_RGBA32UI)
+            || !matches(find(images, "veiledLightSources"), RendererContract.LPV_LIGHT_SOURCE_ROW_WIDTH,
+                RendererContract.lightSourceRows(extent), 0, GL45C.GL_R32UI);
         actors = failed || !useActorSamplers ? null : SceneActorMeshes.allocate();
         lanterns = failed ? null : LanternSourceTexture.allocate();
         captures = new OpticalCaptureViews(extent, actors != null, lanterns != null);
@@ -123,9 +126,16 @@ public final class IrisOpticalScene {
         }
         try {
             update(client, camera);
-            if (ready && (reflectionOpticalGeneration != historyGeneration || actors != null && actors.historyChanged())) {
-                reflectionSceneSerial = (reflectionSceneSerial + 1) & 0x00ff_ffff;
+            long actorEpoch = actors == null ? 0 : actors.journalEpoch();
+            if (ready && (reflectionOpticalGeneration != historyGeneration || reflectionActorEpoch != actorEpoch)) {
+                if (reflectionSceneSerial == RendererContract.REFLECTION_EXACT_INTEGER) {
+                    ClientShaderHistory.invalidate();
+                    reflectionSceneSerial = 0;
+                } else {
+                    reflectionSceneSerial++;
+                }
                 reflectionOpticalGeneration = historyGeneration;
+                reflectionActorEpoch = actorEpoch;
             }
         } catch (RuntimeException failure) {
             updateLanternDomain(null, ClientLanternFrame.clear());
@@ -512,8 +522,8 @@ public final class IrisOpticalScene {
         return ready() && scene().animatedAtlas;
     }
 
-    public static boolean actorHistoryBlocked() {
-        return !traceable() || ClientRenderView.current().optical != null || current.actors.historyBlocked();
+    public static boolean actorJournalUnavailable() {
+        return !traceable() || ClientRenderView.current().optical != null || !current.actors.journalAvailable();
     }
 
     public static boolean traceable() {
@@ -529,7 +539,7 @@ public final class IrisOpticalScene {
 
     private SceneActorMeshes viewActors() {
         var view = ClientRenderView.current();
-        if (view == null || view.primary()) return actors;
+        if (view == null || view.primary()) return actorReady ? actors : null;
         var capture = view.optical;
         return capture != null && capture.terrain().owner() == this ? capture.actors() : null;
     }
@@ -590,7 +600,9 @@ public final class IrisOpticalScene {
         }
         scene.faces.addCoverageEvidence(resident, fingerprint);
         int controls = ReflectionControlAtlas.addCoverageEvidence(fingerprint);
+        int fullWeightWidth = Math.max(0, scene.extent - 2 * RendererContract.LPV_DIRECT_FULL_WEIGHT_INSET);
         String report = "Veiled client optical coverage, " + scene.captureStatus() + " asset evidence=" + fingerprint.hash()
+            + " light volume width=" + scene.extent + " maximum full traced light width=" + fullWeightWidth
             + " baked cubes=" + cubes + " baked meshes=" + meshes + " unverified model cells=" + (candidates - cubes - meshes)
             + " validated reflection sprites=" + controls;
         LogUtils.getLogger().info(report);

@@ -13,10 +13,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
@@ -150,12 +152,9 @@ public final class SourceGenerationActivation {
         maps.forEach((id, source) -> heads.put(id, drafts.containsKey(id) ? drafts.get(id).source() : source.primary().stagedHead()));
         try (var reopened = H2SourceDatabase.open(database, 1)) {
             requireStagedSources(reopened, legacy, verified, maps);
-            var publications = PathSourceStorage.loadPublications(reopened.publications(), heads);
-            try {
-                requirePublications(commit, reopened, heads, publications);
-            } finally {
-                PathSourceStorage.releasePublications(publications);
-            }
+            var publications = SourceMapCatalogue.loadPublicationMetadata(reopened.publications(), heads);
+            requirePublications(commit, reopened, heads, publications, true);
+            SourceMapCatalogue.releasePublications(SourceMapCatalogue.loadPublications(reopened.publications(), heads));
         }
 
         DurableFiles.forceTree(database);
@@ -202,6 +201,69 @@ public final class SourceGenerationActivation {
 
     record CapturedGeneration(StagedPathSourceImport.Engine engine, Map<String, Revision> heads) {}
 
+    record SelectedProvenance(CapturedGeneration captured, Engine expectedEngine,
+            NativeGenerationSchema.Identity nativeIdentity, Path legacyRoot) {
+        Map<String, Revision> verify(H2SourceDatabase owner) throws IOException, SQLException {
+            if (!expectedEngine.equals(StagedPathSourceImport.databaseIdentity(owner))
+                    || !Objects.equals(nativeIdentity, owner.nativeGeneration())) {
+                throw new IOException("Selected database does not match the verified engine, schema and generation");
+            }
+            return currentImportedHeads(owner, captured);
+        }
+
+        void verifyActivation(H2SourceDatabase owner, Map<String, Revision> current) throws IOException, SQLException {
+            if (legacyRoot != null) {
+                var retained = SourceMapCatalogue.loadPublicationMetadata(owner.publications(), current);
+                requirePublications(legacyRoot, owner, current, retained, false);
+            }
+        }
+    }
+
+    static SelectedProvenance selectedProvenance(Path root, Selection selected) throws IOException {
+        var schemaMigrations = new ArrayList<SourceSchemaMigration.Receipt>();
+        var physical = selected;
+        while (physical != null && SourceSchemaMigration.isSchemaSelector(physical)) {
+            var receipt = SourceSchemaMigration.receipt(root, physical);
+            schemaMigrations.addFirst(receipt);
+            physical = receipt.predecessor();
+        }
+        NativeGenerationMigration.Committed migration = null;
+        Selection legacy = null;
+        if (physical != null) {
+            switch (physical.version()) {
+                case 2 -> legacy = physical;
+                case NativeGenerationMigration.SELECTOR_VERSION -> {
+                    migration = NativeGenerationMigration.committed(root, physical);
+                    legacy = NativeGenerationMigration.legacyPredecessor(migration);
+                }
+                default -> throw new IOException("Unsupported path source selection. Activate a verified generation offline.");
+            }
+        }
+        Path legacyRoot = null;
+        CapturedGeneration captured;
+        if (legacy != null) {
+            legacyRoot = generation(root, legacy.generation());
+            requireCommitted(root, legacyRoot, legacy);
+            captured = verifiedGeneration(legacyRoot, legacy);
+        } else {
+            var engine = migration == null ? schemaMigrations.getFirst().source() : migration.receipt().engine();
+            captured = new CapturedGeneration(engine, Map.of());
+        }
+        if (migration != null && !migration.intent().predecessor().importedMaps().equals(captured.heads().keySet()))
+            throw new IOException("Selected database provenance differs");
+
+        var nativeIdentity = migration == null ? null : new NativeGenerationSchema.Identity(
+            migration.receipt().operation(), migration.receipt().intentSha256());
+        var expectedEngine = captured.engine();
+        for (var schemaMigration : schemaMigrations) {
+            if (!Objects.equals(nativeIdentity, schemaMigration.nativeIdentity()) || !expectedEngine.equals(schemaMigration.source())) {
+                throw new IOException("Source schema migration predecessor differs");
+            }
+            expectedEngine = schemaMigration.target();
+        }
+        return new SelectedProvenance(captured, expectedEngine, nativeIdentity, legacyRoot);
+    }
+
     static Map<String, Revision> currentImportedHeads(H2SourceDatabase owner, CapturedGeneration captured) throws IOException {
         var current = new HashMap<String, Revision>();
         for (var entry : captured.heads().entrySet()) {
@@ -237,12 +299,12 @@ public final class SourceGenerationActivation {
     }
 
     static void requirePublications(Path staged, H2SourceDatabase db, Map<String, Revision> imported,
-            Map<String, PathSourceStorage.Publication> current) throws IOException, SQLException {
-        requirePublications(read(staged.resolve(ACTIVATION), Activation.class), db, imported, current);
+            Map<String, Manifest> current, boolean verifyPayloads) throws IOException, SQLException {
+        requirePublications(read(staged.resolve(ACTIVATION), Activation.class), db, imported, current, verifyPayloads);
     }
 
     private static void requirePublications(Activation activation, H2SourceDatabase db, Map<String, Revision> imported,
-            Map<String, PathSourceStorage.Publication> current) throws IOException, SQLException {
+            Map<String, Manifest> current, boolean verifyPayloads) throws IOException, SQLException {
         var captured = new java.util.HashSet<String>();
         activation.releases().forEach(release -> captured.add(release.mapId()));
         activation.drafts().forEach(draft -> captured.add(draft.mapId()));
@@ -263,19 +325,22 @@ public final class SourceGenerationActivation {
             if (head == null) throw new IOException("Missing publication head for " + map);
 
             var repository = db.publications();
-            var initial = repository.manifest(expected.operation());
-            if (initial.isEmpty() || !release(map, initial.orElseThrow().manifest()).equals(expected)) {
+            var initial = repository.committedManifest(expected.operation()).orElseThrow(() ->
+                new IOException("Missing initial publication for " + map));
+            if (!initial.intent().source().mapId().equals(imported.get(map).mapId())
+                    || !release(map, initial).equals(expected)) {
                 throw new IOException("Initial publication receipts differ for " + map);
             }
-            if (!head.operationId().equals(expected.operation())) {
-                var replacement = repository.manifest(head.operationId()).orElseThrow().manifest();
-                var original = initial.orElseThrow().manifest();
-                if (!replacement.intent().source().mapId().equals(original.intent().source().mapId())
-                        || replacement.intent().source().ordinal() < original.intent().source().ordinal()
-                        || !replacement.artifacts().keySet().containsAll(
-                            java.util.Set.of(ArtifactKind.MAP_DEFINITION, ArtifactKind.ACOUSTIC, ArtifactKind.MATCH_TEMPLATE))) {
-                    throw new IOException("Replacement publication is inconsistent for " + map);
-                }
+            if (!head.intent().id().equals(expected.operation())
+                    && (!head.intent().source().mapId().equals(initial.intent().source().mapId())
+                        || head.intent().source().ordinal() < initial.intent().source().ordinal()
+                        || !head.artifacts().keySet().containsAll(
+                            Set.of(ArtifactKind.MAP_DEFINITION, ArtifactKind.ACOUSTIC, ArtifactKind.MATCH_TEMPLATE)))) {
+                throw new IOException("Replacement publication is inconsistent for " + map);
+            }
+            if (verifyPayloads) {
+                var checked = repository.manifest(expected.operation()).orElseThrow();
+                if (checked.unavailableReason().isPresent()) throw new IOException(checked.unavailableReason().orElseThrow());
             }
         }
     }

@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import java.util.HashSet;
 import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
@@ -18,6 +19,7 @@ import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+import net.minecraft.client.renderer.feature.phase.FeatureRenderPhase;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import org.joml.Vector4f;
@@ -59,29 +61,44 @@ abstract class LevelTemporalFrameMixin {
     private FeatureRenderDispatcher.PreparedFrame veiled$captureActorPoses(FeatureRenderDispatcher dispatcher,
             SubmitNodeStorage storage, Operation<FeatureRenderDispatcher.PreparedFrame> original) {
         boolean classic = !gameRenderer.useImprovedTransparency() && !levelRenderState.renderWireframeTerrain;
-        ClientRenderView.recordWaterLayer(classic && storage.getSubmitsPerOrder().values().stream().noneMatch(collection ->
-            !collection.shadows.isEmpty() || !collection.translucentModels.isEmpty() || !collection.nameTags.isEmpty()
-                || !collection.texts.isEmpty() || !collection.translucentCustomGeometry.isEmpty()
+        var collections = storage.getSubmitsPerOrder().values();
+        boolean eligible = classic && collections.stream().noneMatch(collection ->
+            !collection.shadows.isEmpty() || !collection.translucentModels.isEmpty() || !collection.translucentCustomGeometry.isEmpty()
                 || !collection.shapeOutlines.isEmpty() || !collection.translucentGizmos.isEmpty()
                 || !collection.translucentBlocksAndItems.isEmpty() || !collection.breakingOverlay.isEmpty()
-                || !collection.waterMask.isEmpty()));
+                || !collection.waterMask.isEmpty() || !collection.afterTerrain.isEmpty()
+                || !collection.alwaysOnTopGizmos.isEmpty() || !collection.outline.isEmpty());
+        var textPhases = new HashSet<FeatureRenderPhase<?>>();
+        if (eligible) {
+            for (var collection : collections) {
+                if (!collection.nameTags.isEmpty()) textPhases.add(collection.nameTags);
+                if (!collection.texts.isEmpty()) textPhases.add(collection.texts);
+            }
+            if (!storage.seeThrough().isEmpty()) textPhases.add(storage.seeThrough());
+        }
+        ClientRenderView.recordWaterLayer(eligible && textPhases.isEmpty());
+
         var camera = ClientTemporalFrame.currentCamera();
         if (camera == null || !camera.initialized || !classic || !FabricLoader.getInstance().isModLoaded("iris")
                 || !(Iris.getPipelineManager().getPipelineNullable() instanceof IrisTemporalTargets targets)) {
             return original.call(dispatcher, storage);
         }
 
+        int frameCounter = SystemTimeUniforms.COUNTER.getAsInt();
+        if (!textPhases.isEmpty()) {
+            var target = gameRenderer.mainRenderTarget();
+            ClientRenderView.beginWaterText(textPhases, frameCounter, target.width, target.height);
+        }
         var actors = targets.veiled$actorMotion();
-        if (actors == null) return original.call(dispatcher, storage);
-
-        actors.begin(SystemTimeUniforms.COUNTER.getAsInt(), camera.projectionMatrix);
+        if (actors != null) actors.begin(frameCounter, camera.projectionMatrix);
         boolean prepared = false;
         try {
             var frame = original.call(dispatcher, storage);
             prepared = true;
             return frame;
         } finally {
-            actors.finish(prepared);
+            if (actors != null) actors.finish(prepared);
+            ClientRenderView.finishWaterText(prepared);
         }
     }
 }

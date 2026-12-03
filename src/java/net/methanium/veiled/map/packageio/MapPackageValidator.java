@@ -14,10 +14,15 @@ import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationCompiler;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPlanCodec;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import net.methanium.veiled.hosting.catalogue.*;
@@ -40,7 +45,8 @@ public final class MapPackageValidator {
         return validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation()).definition();
     }
 
-    record ValidatedSource(MapDefinition definition, PublishedNavigationInput navigation) {}
+    record ValidatedSource(MapDefinition definition, PublishedNavigationInput navigation, long navigationRevision,
+            RuntimePreparationCompiler.Plan runtimePreparation) {}
 
     static ValidatedSource validateSource(Path root, MapRelease release, MapCompatibility expected, PackageLimits limits,
             IoCancellation cancellation) throws IOException {
@@ -78,14 +84,20 @@ public final class MapPackageValidator {
             var acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
             if (AcousticArtifactStore.format(acoustics.path(template, artifactRevision)) != release.compatibility().acousticFormat())
                 throw new IOException("Acoustic format differs from the published package contract");
+            RuntimePreparationCompiler.Plan runtimePreparation = null;
             try (var topology = acoustics.load(template, artifactRevision, cancellation)) {
                 if (!topology.requiresNavigation() || !topology.requiresMatchTemplate()) throw new IOException("Package is not precompiled");
-                new RuntimePositionPlanBuilder().build(map, topology);
+                if (manifest.hasRuntimePreparation()) {
+                    runtimePreparation = validateRuntimePreparation(root, map, topology, manifest.compatibility().runtimePreparationFormat(),
+                        cancellation);
+                } else {
+                    new RuntimePositionPlanBuilder().build(map, topology);
+                }
             }
             var navigationStore = acoustics.navigationArtifacts();
             PublishedNavigationInput pinned = null;
             if (manifest.hasPinnedNavigation()) {
-                pinned = PackageNavigation.validate(root, map, release.compatibility().navigationFormat(),
+                pinned = PackageNavigation.validate(root, map, manifest.encodedNavigationRevision(), release.compatibility().navigationFormat(),
                     release.compatibility().movementProfile(), navigationStore, cancellation);
             } else {
                 var navigation = navigationStore.validate(template, artifactRevision, NavigationValidationInput.from(map), cancellation::check);
@@ -109,9 +121,21 @@ public final class MapPackageValidator {
                     }
                 }
             }
-            return new ValidatedSource(map, pinned);
+            return new ValidatedSource(map, pinned, manifest.encodedNavigationRevision(), runtimePreparation);
         } catch (java.util.concurrent.CancellationException cancelled) {
             throw cancelled;
         } catch (RuntimeException malformed) { throw new IOException("Invalid map package payload", malformed); }
+    }
+
+    private static RuntimePreparationCompiler.Plan validateRuntimePreparation(Path root, MapDefinition map, AcousticTopology topology,
+            int format, IoCancellation cancellation) throws IOException {
+        if (format != RuntimePreparationPlanCodec.FORMAT_VERSION) throw new IOException("Unsupported runtime preparation format");
+        try (var input = Files.newInputStream(root.resolve(PackageManifest.RUNTIME_PREPARATION_PATH), LinkOption.NOFOLLOW_LINKS)) {
+            return RuntimePreparationPlanCodec.validate(input, map, topology, cancellation::check);
+        } catch (java.util.concurrent.CancellationException | IOException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new IOException("Invalid packaged runtime preparation", failure);
+        }
     }
 }

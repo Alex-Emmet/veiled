@@ -14,6 +14,26 @@ class RendererOptionPolicyTest {
         "IRIS_FEATURE_CUSTOM_IMAGES", 1, "IRIS_FEATURE_COMPUTE_SHADERS", 1, "IRIS_FEATURE_PER_BUFFER_BLENDING", 1);
 
     @Test
+    void directMaterialsUseTheHostWithoutSceneOrHistoryCapabilities() {
+        var requested = Map.of("VEILED_DIRECT_MATERIALS", true, "VEILED_REFLECTIONS", false);
+        var host = Map.of("VEILED_HOST_BUILD", 1, "MC_GLSL_VERSION", 330, "REFLECTION_DEPTH", 0);
+        assertEquals(requested, RendererOptionPolicy.resolve(requested, host, Map.of()).effective());
+
+        var noHost = RendererOptionPolicy.resolve(requested, Map.of(), Map.of());
+        assertEquals("requires the Veiled host bridge", noHost.disabled().get("VEILED_DIRECT_MATERIALS"));
+        assertTrue(noHost.requested().get("VEILED_DIRECT_MATERIALS"));
+
+        var noSampler = RendererOptionPolicy.resolve(requested, host,
+            Map.of("VEILED_DIRECT_MATERIALS", "insufficient fragment samplers"));
+        assertFalse(noSampler.effective().get("VEILED_DIRECT_MATERIALS"));
+        assertEquals(requested, noSampler.requested());
+        var custom = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true, "VEILED_REFLECTIONS", true);
+        var reflections = RendererOptionPolicy.resolve(custom, FULL, Map.of());
+        assertEquals(custom, reflections.effective());
+        assertFalse(reflections.requested().containsKey("VEILED_DIRECT_MATERIALS"));
+    }
+
+    @Test
     void failedTerrainUploadDisablesDependentFeaturesAndKeepsLpv() {
         var requested = Map.of("VEILED_LPV", true, "VEILED_DIRECT_BLOCK_LIGHTS", true,
             "VEILED_ACTOR_SHADOWS", true, "VEILED_REFLECTIONS", true);

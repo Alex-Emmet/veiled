@@ -10,16 +10,18 @@ import java.util.HexFormat;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
+import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.MapDefinitionPublication;
+import net.methanium.veiled.map.publication.PublicationProducts.ProductRef;
 import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.map.publication.PublicationRepository.Manifest;
-import net.methanium.veiled.map.publication.PublicationRepository.Receipt;
 
 public final class PublishedMapFiles {
     private PublishedMapFiles() {}
@@ -46,7 +48,14 @@ public final class PublishedMapFiles {
             long maximumCartographyBytes)
             throws IOException {
         return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
-            maximumJsonBytes, maximumCartographyBytes, true, true);
+            maximumJsonBytes, maximumCartographyBytes, true, true, false).definition();
+    }
+
+    public static MapDefinitionPublication.Materialized materializePackage(PublicationRepository repository, Manifest manifest,
+            String mapId, Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, int maximumJsonBytes,
+            long maximumCartographyBytes) throws IOException {
+        return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
+            maximumJsonBytes, maximumCartographyBytes, true, true, true);
     }
 
     public static MapDefinition materializeMatch(PublicationRepository repository, Manifest manifest, String mapId,
@@ -58,72 +67,92 @@ public final class PublishedMapFiles {
             Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, boolean resolveCartography)
             throws IOException {
         return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
-            MapDefinitionPublication.MAX_DOCUMENT_BYTES, Long.MAX_VALUE, false, resolveCartography);
+            MapDefinitionPublication.MAX_DOCUMENT_BYTES, Long.MAX_VALUE, false, resolveCartography, false).definition();
     }
 
-    private static MapDefinition materialize(PublicationRepository repository, Manifest manifest, String mapId,
-            Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, int maximumJsonBytes,
-            long maximumCartographyBytes, boolean requireNavigation, boolean resolveCartography) throws IOException {
-        try {
-            var definition = require(manifest, ArtifactKind.MAP_DEFINITION);
-            var map = MapDefinitionPublication.materialize(repository, definition, mapId, metadata, scratch, cancellation,
-                maximumJsonBytes, maximumCartographyBytes, resolveCartography);
+    public static MapDefinitionPublication.Materialized materializeMatchWithProducts(PublicationRepository repository, Manifest manifest,
+            String mapId, Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation) throws IOException {
+        return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
+            MapDefinitionPublication.MAX_DOCUMENT_BYTES, Long.MAX_VALUE, false, true, true);
+    }
 
-            String template = map.worldTemplateId();
-            long revision = map.artifactRevision();
+    private static MapDefinitionPublication.Materialized materialize(PublicationRepository repository, Manifest manifest, String mapId,
+            Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, int maximumJsonBytes,
+            long maximumCartographyBytes, boolean requireNavigation, boolean resolveCartography, boolean allowMixedRevisions) throws IOException {
+        try {
+            var materialized = MapDefinitionPublication.materialize(repository, manifest, mapId, metadata, scratch, cancellation,
+                maximumJsonBytes, maximumCartographyBytes, resolveCartography);
+            var products = materialized.products();
+            if (!allowMixedRevisions) products.requireSharedRevision(materialized.definition());
+            var world = products.require(ArtifactKind.MATCH_TEMPLATE);
+            var acoustic = products.require(ArtifactKind.ACOUSTIC);
+            var navigation = requireNavigation ? products.require(ArtifactKind.NAVIGATION) : products.find(ArtifactKind.NAVIGATION);
+            var snapshot = world.receipt();
             var templates = WorldTemplateStore.readOnly(worlds.resolve("templates"));
-            Path editor = templates.revisionPath(template, revision);
-            Path match = templates.matchVariants().revisionPath(template, revision);
-            var snapshot = require(manifest, ArtifactKind.MATCH_TEMPLATE);
+            Path editor = templates.revisionPath(world.encodedTemplateId(), world.encodedRevision());
+            Path match = templates.matchVariants().revisionPath(world.encodedTemplateId(), world.encodedRevision());
+            boolean sealedEditor = snapshot.compatibility().equals(PublishedWorldSnapshot.sealedCompatibility(
+                world.encodedTemplateId(), world.encodedRevision(), manifest.intent().worldSnapshot()));
             if (!snapshot.blob().mediaKind().equals(PublishedWorldSnapshot.MEDIA_KIND)
-                    || !snapshot.compatibility().equals(PublishedWorldSnapshot.compatibility(
-                        template, revision, manifest.intent().worldSnapshot()))) {
+                    || !sealedEditor && !snapshot.compatibility().equals(PublishedWorldSnapshot.compatibility(
+                        world.encodedTemplateId(), world.encodedRevision(), manifest.intent().worldSnapshot()))) {
                 throw new IOException("Incompatible published world snapshot");
             }
             Files.createDirectories(editor.getParent());
             Files.createDirectories(match.getParent());
             var hash = PackageHashes.sha256Digest();
             try (var input = new DigestInputStream(repository.open(snapshot.blob()), hash)) {
-                PublishedWorldSnapshot.read(input, editor, match, template, revision, scratch, cancellation);
+                PublishedWorldSnapshot.read(input, editor, match, world.encodedTemplateId(), world.encodedRevision(),
+                    scratch, cancellation);
             }
-            checkDigest(hash, snapshot);
+            checkDigest(hash, world);
+            if (sealedEditor) {
+                PublishedWorldSnapshot.requireSealedEditor(editor, world.encodedTemplateId(), world.encodedRevision(),
+                    snapshot.validationResult(), cancellation);
+            }
 
             var acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
-            copy(repository, require(manifest, ArtifactKind.ACOUSTIC), acoustics.path(template, revision),
-                scratch, cancellation, Long.MAX_VALUE);
-            if (requireNavigation || manifest.artifacts().containsKey(ArtifactKind.NAVIGATION)) {
-                copy(repository, require(manifest, ArtifactKind.NAVIGATION), acoustics.navigationArtifacts().path(template, revision),
-                    scratch, cancellation, Long.MAX_VALUE);
+            Path acousticPath = acoustics.path(acoustic.encodedTemplateId(), acoustic.encodedRevision());
+            copy(repository, acoustic, acousticPath, scratch, cancellation);
+            int acousticFormat = acoustic.receipt().compatibility().formatVersion();
+            if (AcousticArtifactStore.format(acousticPath) != acousticFormat) {
+                throw new IOException("Acoustic format differs from the publication receipt");
             }
-            return map;
+            if (acousticFormat == PagedAcousticFile.FORMAT_VERSION) {
+                PagedAcousticFile.requireEncodedIdentity(acousticPath, acoustic.encodedTemplateId(), acoustic.encodedRevision());
+            } else if (acoustic.encodedRevision() != materialized.definition().artifactRevision()) {
+                throw new IOException("Acoustic format does not encode a distinct publication product revision");
+            }
+
+            if (navigation != null) {
+                Path navigationPath = acoustics.navigationArtifacts().path(navigation.encodedTemplateId(), navigation.encodedRevision());
+                copy(repository, navigation, navigationPath, scratch, cancellation);
+                NavigationArtifactStore.requireEncodedIdentity(navigationPath, navigation.encodedRevision(),
+                    navigation.receipt().compatibility().formatVersion(), cancellation::check);
+            }
+            return materialized;
         } catch (SQLException | IllegalArgumentException failure) {
             throw new IOException("Could not materialize publication " + manifest.intent().id(), failure);
         }
     }
 
-    private static Receipt require(Manifest manifest, ArtifactKind kind) throws IOException {
-        var receipt = manifest.artifacts().get(kind);
-        if (receipt == null) throw new IOException("Publication is missing " + kind);
-        return receipt;
-    }
-
-    private static void copy(PublicationRepository repository, Receipt receipt, Path target, PackageScratch scratch,
-            IoCancellation cancellation, long limit) throws IOException, SQLException {
-        long expected = receipt.blob().byteLength();
-        if (expected > limit) throw new IOException("Publication blob exceeds its output limit");
+    private static void copy(PublicationRepository repository, ProductRef product, Path target, PackageScratch scratch,
+            IoCancellation cancellation) throws IOException, SQLException {
+        var blob = product.receipt().blob();
+        long expected = blob.byteLength();
         Files.createDirectories(target.getParent());
         var hash = PackageHashes.sha256Digest();
-        try (var input = new DigestInputStream(repository.open(receipt.blob()), hash);
+        try (var input = new DigestInputStream(repository.open(blob), hash);
                 var output = scratch.open(target, expected)) {
             FileTreeOps.copyBytes(input, output, new byte[64 * 1024], cancellation);
         }
-        if (Files.size(target) != expected) throw new IOException("Publication blob changed during materialization");
-        checkDigest(hash, receipt);
+        if (Files.size(target) != expected) throw new IOException("Publication blob length mismatch for " + product.kind());
+        checkDigest(hash, product);
     }
 
-    private static void checkDigest(MessageDigest hash, Receipt receipt) throws IOException {
-        if (!HexFormat.of().formatHex(hash.digest()).equals(receipt.blob().digest().hex())) {
-            throw new IOException("Publication blob digest mismatch during materialization");
+    private static void checkDigest(MessageDigest hash, ProductRef product) throws IOException {
+        if (!HexFormat.of().formatHex(hash.digest()).equals(product.receipt().blob().digest().hex())) {
+            throw new IOException("Publication blob digest mismatch for " + product.kind());
         }
     }
 }

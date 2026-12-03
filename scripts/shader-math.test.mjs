@@ -87,32 +87,62 @@ const subtract = (a, b) => a.map((value, i) => value - b[i]);
 const scale = (a, factor) => a.map(value => value * factor);
 const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 
-test('reflection fallback drops partial radiance and leaves the primary sample intact', () => {
-    const primary = { radiance: 0.6, opacity: 0.35, retainedDiffuse: 1 };
-    const sample = (status, contribution, reconstruct, terminal = false) => {
-        const accepted = status === 'hit' && Number.isFinite(contribution);
-        const base = accepted
-            ? { radiance: primary.radiance * 0.7, opacity: 1, retainedDiffuse: 0.7 }
-            : primary;
-        const raw = accepted && reconstruct ? contribution : 0;
-        return { ...base, radiance: base.radiance + (accepted && !reconstruct ? contribution : 0),
-            raw, history: accepted && reconstruct, reactive: !accepted || !reconstruct, terminal: accepted && terminal };
+test('physical primary terms survive incomplete reflection and only mixed samples become reactive', () => {
+    const retainedDiffuse = 0.7;
+    const contact = 0.2 * retainedDiffuse;
+    const primary = 0.6 * retainedDiffuse + 0.03 + 0.05 + 0.02;
+    const sample = (status, contribution, reconstruct, historyEligible = true) => {
+        const complete = ['hit', 'environment'].includes(status) && Number.isFinite(contribution);
+        return {
+            base: primary + (complete && !reconstruct ? contribution : 0),
+            carried: complete && reconstruct ? contribution : 0,
+            complete,
+            contact,
+            history: reconstruct && complete && historyEligible,
+            reactive: !reconstruct
+        };
     };
     for (const reconstruct of [false, true]) {
         for (const [status, radiance] of [['unknown', 0.4], ['budget', 1], ['clear', 0.2], ['hit', Infinity]]) {
             assert.deepEqual(sample(status, radiance, reconstruct), {
-                ...primary, raw: 0, history: false, reactive: true, terminal: false
+                base: primary, carried: 0, complete: false, contact, history: false, reactive: !reconstruct
             });
         }
-        near(sample('hit', 0, reconstruct).radiance, primary.radiance * 0.7);
-        assert.equal(sample('hit', 0, reconstruct).history, reconstruct);
-        assert.equal(sample('hit', 0.4, reconstruct, true).terminal, true);
+        const absorbed = sample('hit', 0, reconstruct);
+        assert.equal(absorbed.base, primary);
+        assert.equal(absorbed.complete, true);
+        assert.equal(absorbed.history, reconstruct);
     }
 
-    const frames = [sample('hit', 0.4, true), sample('unknown', 0.4, true), sample('hit', 0, true)];
-    assert.deepEqual(frames.map(frame => frame.history), [true, false, true]);
-    assert.deepEqual(frames.map(frame => frame.reactive), [false, true, false]);
-    near(frames[1].radiance + frames[1].raw, primary.radiance);
+    assert.deepEqual(sample('hit', 0.4, true, false), {
+        base: primary, carried: 0.4, complete: true, contact, history: false, reactive: false
+    });
+    near(sample('hit', 0.4, false).base, primary + 0.4);
+});
+
+test('water preserves each admitted branch and reserves Fresnel energy across misses', () => {
+    const background = 0.8;
+    const layer = 0.3;
+    const opacity = 0.4;
+    const fresnel = 0.2;
+    const reflection = 0.12;
+    const transmission = 0.5;
+    const compose = (f, reflected, hit) => {
+        const diffuseCoverage = opacity * (1 - f);
+        const coverage = hit ? 1 : diffuseCoverage + f;
+        const premultiplied = reflected + (hit ? (1 - f) * transmission : diffuseCoverage * layer);
+        return [premultiplied + (1 - coverage) * background, coverage];
+    };
+
+    for (const admitted of [0, reflection]) {
+        const [hit, hitOpacity] = compose(fresnel, admitted, true);
+        near(hit, admitted + (1 - fresnel) * transmission);
+        assert.equal(hitOpacity, 1);
+        const [fallback, fallbackOpacity] = compose(fresnel, admitted, false);
+        near(fallback, admitted + (1 - fresnel) * (opacity * layer + (1 - opacity) * background));
+        near(fallbackOpacity, opacity * (1 - fresnel) + fresnel);
+        assert.deepEqual(compose(1, admitted, false), [admitted, 1]);
+    }
 });
 
 test('captured UV orientation determines the shading normal', () => {
@@ -492,4 +522,95 @@ test('bare-hand motion projects the previous arm pose in HUD space', () => {
         const decoded = -2 - metadata;
         assert.deepEqual([decoded & 1023, decoded >>> 10], [x, y]);
     }
+});
+
+test('water screen search accepts a behind-water hit and rejects uncertain depth or forward coverage', () => {
+    const start = 0.02;
+    const limit = 8;
+    const waterDepth = -2;
+    const sample = (distance, depth) => {
+        if (depth === 'outside') return { status: 'outside' };
+        if (!Number.isFinite(depth) || depth >= waterDepth - start) return { status: 'unknown' };
+        return { status: 'opaque', gap: depth - (waterDepth - distance) };
+    };
+    const screenSearch = (at) => {
+        let lower = start;
+        const initial = at(lower, 0);
+        if (initial.status === 'unknown' || initial.status === 'layer') return 'unknown';
+        if (initial.status === 'outside' || initial.gap >= 0) return 'miss';
+
+        for (let step = 1; step <= 24; step++) {
+            let upper = start + step / 24 * (limit - start);
+            let accepted = at(upper, lower);
+            if (accepted.status === 'unknown' || accepted.status === 'layer') return 'unknown';
+            if (accepted.status === 'outside') return 'miss';
+            if (accepted.status === 'sky' || accepted.gap < 0) {
+                lower = upper;
+                continue;
+            }
+
+            for (let refine = 0; refine < 6; refine++) {
+                const middle = (lower + upper) * 0.5;
+                const midpoint = at(middle, lower);
+                if (midpoint.status === 'unknown' || midpoint.status === 'layer') return 'unknown';
+                if (midpoint.status === 'outside') return 'miss';
+                if (midpoint.status === 'sky' || midpoint.gap < 0) lower = middle;
+                else {
+                    upper = middle;
+                    accepted = midpoint;
+                }
+            }
+            return accepted.gap < 0.08 ? 'hit' : 'miss';
+        }
+        return 'miss';
+    };
+
+    const behindWater = (distance) => sample(distance, -3);
+    const sky = { status: 'sky' };
+    assert.equal(screenSearch(behindWater), 'hit');
+    assert.equal(screenSearch((distance) => distance < 0.5 ? sky : behindWater(distance)), 'hit');
+    assert.equal(screenSearch(() => sky), 'miss');
+    assert.equal(screenSearch((distance) => sample(distance, -1.5)), 'unknown');
+    assert.equal(screenSearch((distance) => sample(distance, Number.NaN)), 'unknown');
+    assert.equal(screenSearch((distance) => sample(distance, 'outside')), 'miss');
+    assert.equal(screenSearch((distance) => distance > 0.5 && distance < 0.8
+        ? sample(distance, -1.5) : behindWater(distance)), 'unknown');
+    assert.equal(screenSearch((distance) => distance > 0.85 && distance < 0.86
+        ? sample(distance, Number.NaN) : behindWater(distance)), 'unknown');
+
+    // A one-dimensional section through the mask still rejects coverage between march samples.
+    const withText = (lower, upper) => (distance, previous) => distance >= lower && previous <= upper
+        ? { status: 'layer' } : behindWater(distance);
+    assert.equal(screenSearch(withText(0, 0.005)), 'unknown');
+    assert.equal(screenSearch(withText(0.25, 0.26)), 'unknown');
+    assert.equal(screenSearch(withText(2.0, 2.1)), 'hit');
+});
+
+test('low-light softening skips depth work at fully rejected contrast', () => {
+    const smoothstep = (lo, hi, value) => {
+        const t = Math.max(0, Math.min(1, (value - lo) / (hi - lo)));
+        return t * t * (3 - 2 * t);
+    };
+    const light = 0.01;
+    const depths = [0.002, 0.03, 0.045, 0.007, 2.0, 0.1];
+    const neighbors = [0.01, 0.017, 0.025, 0.03, 0.009, 0.012];
+    const run = (skipRejected) => {
+        let sum = light * 2;
+        let weights = 2;
+        let reads = 0;
+        for (const [index, neighbor] of neighbors.entries()) {
+            const contrastWeight = 1 - smoothstep(0.55, 1.5, Math.abs(neighbor - light) / light);
+            if (skipRejected && contrastWeight <= 0) continue;
+            const depthWeight = 1 - smoothstep(0.015, 0.09, depths[index]);
+            reads++;
+            const weight = depthWeight * contrastWeight;
+            sum += neighbor * weight;
+            weights += weight;
+        }
+        return { result: sum / weights, reads };
+    };
+    const reference = run(false);
+    const filtered = run(true);
+    assert.equal(filtered.result, reference.result);
+    assert.equal(filtered.reads, reference.reads - 2);
 });

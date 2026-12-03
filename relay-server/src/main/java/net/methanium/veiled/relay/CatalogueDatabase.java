@@ -86,7 +86,8 @@ final class CatalogueDatabase {
     static String recommendationKey(MapCompatibility compatibility) {
         return compatibilityKey(new MapCompatibility(compatibility.minecraftVersion(), compatibility.mapSchema(),
             compatibility.acousticFormat(), compatibility.navigationFormat(), compatibility.movementProfile(),
-            compatibility.veiledBuildFingerprint(), compatibility.registryProfileFingerprint(), java.util.List.of("minecraft:overworld")));
+            compatibility.veiledBuildFingerprint(), compatibility.registryProfileFingerprint(), java.util.List.of("minecraft:overworld"),
+            compatibility.runtimePreparationFormat(), compatibility.productRevisionFormat()));
     }
 
     static long addFamily(Connection db, MapFamilyKey key, String name) throws SQLException {

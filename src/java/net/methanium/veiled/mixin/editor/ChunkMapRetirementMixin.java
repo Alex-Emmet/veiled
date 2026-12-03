@@ -1,20 +1,32 @@
 package net.methanium.veiled.mixin.editor;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
 import net.methanium.veiled.infrastructure.world.runtime.FrozenChunkRetirement;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.storage.RegionStorageInfo;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.gen.Invoker;
+import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(ChunkMap.class)
 abstract class ChunkMapRetirementMixin implements FrozenChunkRetirement {
@@ -26,6 +38,7 @@ abstract class ChunkMapRetirementMixin implements FrozenChunkRetirement {
     @Shadow @Final private AtomicInteger activeChunkWrites;
     @Shadow private volatile Long2ObjectLinkedOpenHashMap<ChunkHolder> visibleChunkMap;
     @Shadow private boolean modified;
+    @Unique private final AtomicReference<Throwable> veiled$chunkWriteFailure = new AtomicReference<>();
 
     @Invoker("scheduleUnload")
     abstract void veiled$scheduleUnload(long chunk, ChunkHolder holder);
@@ -40,8 +53,39 @@ abstract class ChunkMapRetirementMixin implements FrozenChunkRetirement {
     }
 
     @Override
-    public java.util.concurrent.CompletableFuture<Void> veiled$chunkWritesSettled() {
-        return ((ChunkMap) (Object) this).synchronize(false);
+    public CompletableFuture<Void> veiled$chunkWritesSettled() {
+        return ((ChunkMap) (Object) this).synchronize(false).thenRun(this::veiled$requireChunkWritesSucceeded);
+    }
+
+    @Override
+    public void veiled$requireChunkWritesSucceeded() {
+        var failure = veiled$chunkWriteFailure.get();
+        if (failure != null) throw new CompletionException(failure);
+    }
+
+    @WrapOperation(method = "save", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/level/ChunkMap;write(Lnet/minecraft/world/level/ChunkPos;Ljava/util/function/Supplier;)Ljava/util/concurrent/CompletableFuture;"))
+    private CompletableFuture<Void> veiled$rememberFailedWrite(ChunkMap map, ChunkPos pos, Supplier<CompoundTag> data,
+            Operation<CompletableFuture<Void>> write) {
+        Supplier<CompoundTag> tracked = () -> {
+            try {
+                return data.get();
+            } catch (RuntimeException | Error failure) {
+                veiled$chunkWriteFailure.compareAndSet(null, failure);
+                throw failure;
+            }
+        };
+        return write.call(map, pos, tracked).whenComplete((ignored, failure) -> {
+            if (failure != null) veiled$chunkWriteFailure.compareAndSet(null, failure);
+        });
+    }
+
+    @WrapOperation(method = "save", at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/server/MinecraftServer;reportChunkSaveFailure(Ljava/lang/Throwable;Lnet/minecraft/world/level/chunk/storage/RegionStorageInfo;Lnet/minecraft/world/level/ChunkPos;)V"))
+    private void veiled$rememberFailedEncoding(MinecraftServer server, Throwable failure, RegionStorageInfo info,
+            ChunkPos pos, Operation<Void> report) {
+        veiled$chunkWriteFailure.compareAndSet(null, failure);
+        report.call(server, failure, info, pos);
     }
 
     @Override

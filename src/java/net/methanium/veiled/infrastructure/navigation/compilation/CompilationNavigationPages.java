@@ -108,11 +108,21 @@ final class CompilationNavigationPages {
     }
 
     Adjacency<NavigationPage.Arc> outgoing(NavigationNodeRef ref, long first) throws IOException {
+        if (sharded == null) {
+            var arcs = legacyNode(ref).outgoing();
+            int next = Math.min(arcs.size(), Math.toIntExact(first) + PhysicalRouteSearchState.BATCH);
+            return new Adjacency<>(arcs.subList(Math.toIntExact(first), next), next, next == arcs.size());
+        }
+
         long count = shardedNode(ref).outgoing();
         if (first == count) return new Adjacency<>(List.of(), first, true);
         var page = (ShardedNavigationPage.Outgoing) adjacency(ref, ShardedNavigationPage.Kind.OUTGOING, first, count);
         long next = first + page.size();
         return new Adjacency<>(page.entries(), next, next == count);
+    }
+
+    NavigationNode node(NavigationNodeRef ref) throws IOException {
+        return sharded == null ? legacyNode(ref).geometry() : shardedNode(ref).geometry();
     }
 
     Adjacency<NavigationNodeRef> incoming(NavigationNodeRef ref, long first) throws IOException {

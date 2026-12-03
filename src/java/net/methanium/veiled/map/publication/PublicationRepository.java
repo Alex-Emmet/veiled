@@ -13,7 +13,7 @@ import java.util.UUID;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 
 public interface PublicationRepository {
-    enum ArtifactKind { ACOUSTIC, NAVIGATION, MATCH_TEMPLATE, MAP_DEFINITION }
+    enum ArtifactKind { ACOUSTIC, NAVIGATION, MATCH_TEMPLATE, MAP_DEFINITION, RUNTIME_PREP }
     enum Policy { CURRENT_DRAFT, HISTORICAL }
     enum State { PENDING, COMMITTED, HEAD_CONFLICT, SOURCE_CONFLICT, CANCELLED }
 
@@ -113,6 +113,8 @@ public interface PublicationRepository {
         void encode(Path ownedFile) throws IOException;
     }
 
+    default boolean supports(ArtifactKind kind) { return kind != ArtifactKind.RUNTIME_PREP; }
+
     Outcome begin(Intent intent) throws SQLException;
     void install(Intent intent, ArtifactKind kind, Path encoded, Validator validator) throws IOException, SQLException;
     void install(Intent intent, ArtifactKind kind, ArtifactWriter writer, Validator validator) throws IOException, SQLException;
@@ -121,12 +123,14 @@ public interface PublicationRepository {
     }
     Map<ArtifactKind, Receipt> reuse(Intent target, Set<ArtifactKind> kinds, UUID publicationId)
         throws IOException, SQLException;
+    Map<ArtifactKind, Receipt> installedArtifacts(Intent intent) throws SQLException;
     Attempt publish(Intent intent) throws IOException, SQLException;
     Optional<Outcome> outcome(Intent intent) throws SQLException;
     PendingPage pending(UUID map, Optional<UUID> after, int max) throws SQLException;
     Outcome cancel(Intent intent) throws SQLException;
     Optional<UUID> headId(UUID map) throws SQLException;
     Optional<CheckedManifest> head(UUID map) throws IOException, SQLException;
+    Optional<Manifest> committedManifest(UUID id) throws SQLException;
     Optional<CheckedManifest> manifest(UUID id) throws IOException, SQLException;
     PublicationLease leasePublication(UUID publicationId) throws IOException, SQLException;
     InputStream open(Blob blob) throws IOException, SQLException;

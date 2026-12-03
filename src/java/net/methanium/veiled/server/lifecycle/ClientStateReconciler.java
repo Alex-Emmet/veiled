@@ -1,19 +1,15 @@
 package net.methanium.veiled.server.lifecycle;
 
-import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import java.util.function.LongPredicate;
-import java.util.function.Predicate;
-import net.methanium.veiled.game.session.state.GameSession;
+import java.util.function.Supplier;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.network.payload.match.MatchClientLifecycle;
 import net.methanium.veiled.server.diagnostic.ServerDiagnostics;
 import net.methanium.veiled.server.presentation.MatchClientLifecyclePublisher;
 
 public final class ClientStateReconciler {
-    private final MatchRuntimeOwner.Access match;
-    private final Predicate<GameSession> terminating;
-    private final BooleanSupplier failedStartCleanup;
+    private final Supplier<MatchRuntimeOwner.Access.Lifecycle> match;
     private final MatchClientLifecyclePublisher lifecycle;
     private final ServerDiagnostics diagnostics;
     private final ServerOperationalSupervisor.Status recovery;
@@ -21,23 +17,23 @@ public final class ClientStateReconciler {
     private final Runnable publishReference;
     private final LongConsumer publishWaiting;
 
-    public ClientStateReconciler(MatchRuntimeOwner.Access match, Predicate<GameSession> terminating,
-            BooleanSupplier failedStartCleanup, MatchClientLifecyclePublisher lifecycle, ServerDiagnostics diagnostics,
+    public ClientStateReconciler(Supplier<MatchRuntimeOwner.Access.Lifecycle> match,
+            MatchClientLifecyclePublisher lifecycle, ServerDiagnostics diagnostics,
             ServerOperationalSupervisor.Status recovery,
             LongPredicate referenceDue, Runnable publishReference, LongConsumer publishWaiting) {
-        this.match = match; this.terminating = terminating; this.failedStartCleanup = failedStartCleanup;
+        this.match = match;
         this.lifecycle = lifecycle; this.diagnostics = diagnostics; this.referenceDue = referenceDue;
         this.recovery = recovery;
         this.publishReference = publishReference; this.publishWaiting = publishWaiting;
     }
     public void tick(long tick) {
-        var active = match.session();
-        var state = active == null
-            ? failedStartCleanup.getAsBoolean() ? MatchClientLifecycle.RETURNING_TO_LOBBY : MatchClientLifecycle.WAITING
-            : active.finished() || terminating.test(active) ? MatchClientLifecycle.RETURNING_TO_LOBBY
+        var active = match.get();
+        var state = !active.ownsRuntime()
+            ? active.failedStartCleanup() ? MatchClientLifecycle.RETURNING_TO_LOBBY : MatchClientLifecycle.WAITING
+            : active.finished() || active.terminationAdmitted() ? MatchClientLifecycle.RETURNING_TO_LOBBY
             : active.phase() == MatchPhase.GAME_END ? MatchClientLifecycle.GAME_END : MatchClientLifecycle.ACTIVE;
-        lifecycle.publish(state, active == null ? lifecycle.matchId() : active.matchId().value());
-        if (active != null) {
+        lifecycle.publish(state, active.ownsRuntime() ? active.matchId() : lifecycle.matchId());
+        if (active.ownsRuntime()) {
             if (referenceDue.test(tick)) recovery.recover(diagnostics, "active-book-reference", publishReference);
         } else publishWaiting.accept(tick);
     }

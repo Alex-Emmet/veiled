@@ -1,7 +1,15 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
-public record PreparationTimeouts(long createWorldMillis, long chunkLoadMillis, long acousticMillis, long sessionMillis) {
+public record PreparationTimeouts(long createWorldMillis, long chunkLoadMillis, long acousticMillis, long sessionMillis,
+        ActivePhaseClientStallPolicy activePhaseClientStallPolicy) {
+    public enum ActivePhaseClientStallPolicy { MANUAL, DISCONNECT }
+
+    public PreparationTimeouts(long createWorldMillis, long chunkLoadMillis, long acousticMillis, long sessionMillis) {
+        this(createWorldMillis, chunkLoadMillis, acousticMillis, sessionMillis, ActivePhaseClientStallPolicy.MANUAL);
+    }
+
     public PreparationTimeouts {
+        java.util.Objects.requireNonNull(activePhaseClientStallPolicy);
         if (createWorldMillis <= 0 || chunkLoadMillis <= 0 || acousticMillis <= 0 || sessionMillis <= 0) {
             throw new IllegalArgumentException("Preparation timeouts must be positive");
         }

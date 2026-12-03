@@ -196,7 +196,7 @@ public final class NavigationGraphReceiver {
         if (stopping) return;
         if (!attached(next.matchId(), next.contextSequence())) return;
         var context = net.methanium.veiled.client.session.ClientSpatialState.context();
-        if (!context.dimension().equals(next.dimension()) || context.artifactRevision() != next.revision()) return;
+        if (!context.dimension().equals(next.dimension()) || context.navigationRevision() != next.revision()) return;
         if (next.equals(manifest)) return;
         var access = pendingAccess;
         var pagesAccess = pagedAccess;

@@ -23,7 +23,9 @@ final class RoadInteriorSearch {
     private final NavigationGraphAccess graph;
     private final PathSearchContext context;
     private final RoadIndex.Destination destination;
+    private final boolean exactOnly;
     private final PathPassage.Gate gate;
+    private final RoadDependencies dependencies;
     private final List<NavigationPageId> pages;
     private final List<RoadIndex.Entry> exact = new ArrayList<>();
     private final TreeSet<RoadIndex.Entry> nearby;
@@ -32,19 +34,27 @@ final class RoadInteriorSearch {
     private long ordinal;
     private boolean scanned, eligibleExact;
     private ForwardRoadQuery.InteriorEntry checking;
+    private RoadIndex.Descriptor summaryRoad;
 
     RoadInteriorSearch(PathGraphAccess assets, NavigationGraphAccess graph, PathSearchContext context,
             RoadIndex.Destination destination, boolean exactAllowed) {
+        this(assets, graph, context, destination, exactAllowed, false);
+    }
+
+    RoadInteriorSearch(PathGraphAccess assets, NavigationGraphAccess graph, PathSearchContext context,
+            RoadIndex.Destination destination, boolean exactAllowed, boolean exactOnly) {
         this.assets = assets;
         this.graph = graph;
         this.context = context;
         this.destination = destination;
+        this.exactOnly = exactOnly;
         gate = new PathPassage.Gate(assets, context);
+        dependencies = new RoadDependencies(assets, context.blocked());
         var origin = context.origin();
         var center = NavigationPageId.containing(origin);
         var buckets = new ArrayList<NavigationPageId>();
         if (exactAllowed || !destination.hints().isEmpty()) buckets.add(center);
-        if (!destination.hints().isEmpty()) {
+        if (!exactOnly && !destination.hints().isEmpty()) {
             var neighbors = new ArrayList<NavigationPageId>();
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dy = -1; dy <= 1; dy++) {
@@ -84,7 +94,7 @@ final class RoadInteriorSearch {
                     if (exactAllowed && entry.position().equals(context.origin())) {
                         if (exact.size() == MAX_EXACT_ENTRIES) return new PathJourneyPlanner.Result.ResourceUnavailable();
                         exact.add(entry);
-                    } else {
+                    } else if (!exactOnly) {
                         nearby.add(entry);
                         if (nearby.size() > MAX_NEARBY_ENTRIES) nearby.pollLast();
                     }
@@ -124,6 +134,7 @@ final class RoadInteriorSearch {
         resolving = 0;
         resolved.clear();
         checking = null;
+        summaryRoad = null;
     }
 
     PathJourneyPlanner.Result resolve(List<LocalConnectorSearch.Attachment> attachments, boolean atOrigin, double incumbent,
@@ -162,25 +173,45 @@ final class RoadInteriorSearch {
                 var road = outgoing.routes().get(entry.outgoingOffset());
                 if (!entry.fromId().equals(road.fromId()) || road.destination() != null || entry.firstPiece() >= road.pieces())
                     throw new IOException("Invalid interior road direction: " + key);
-                var hint = destination.hint(road.toId());
-                if (!destination.hints().isEmpty() && hint == null) return null;
+                var hint = exactOnly ? null : destination.hint(road.toId());
+                if (!exactOnly && !destination.hints().isEmpty() && hint == null) return null;
                 double connector = attachment == null ? 0 : attachment.cost();
                 if (hint != null && connector + entry.position().distanceTo(road.to()) + hint.cost() > incumbent + 1e-6)
                     return null;
-                checking = new ForwardRoadQuery.InteriorEntry(road.toId(), PathPassage.suffix(road, entry), attachment);
-                if (atOrigin) eligibleExact = true;
+                var suffix = PathPassage.suffix(road, entry);
+                if (exactOnly) {
+                    var suffixKey = new RoadAssetKey.Suffix(road.id(), suffix.firstChunk());
+                    try (var summary = RoadPages.acquire(assets, suffixKey, work.checkpoint())) {
+                        if (summary == null) return new PathJourneyPlanner.Result.AwaitingPaths(Set.of(suffixKey));
+                        if (summary.value() instanceof RoadIndex.Suffix(var costs)) {
+                            if (costs.size() != Math.min(RoadIndex.PIECES_PER_PAGE,
+                                    road.pieces() - suffix.firstChunk() * RoadIndex.PIECES_PER_PAGE + 1))
+                                throw new IOException("Invalid road suffix extent: " + suffixKey);
+                            suffix = suffix.withCost(costs.get(suffix.firstOffset()));
+                            if ((context.boundary() == null || context.boundary().volumes().isEmpty())
+                                    && context.seedGeometry().obstacles().boxes().isEmpty()) summaryRoad = road;
+                        } else if (!(summary.value() instanceof RoadIndex.Absent) || destination.policyPages() > 0) {
+                            throw new IOException("Invalid road suffix: " + suffixKey);
+                        }
+                    }
+                }
+                checking = new ForwardRoadQuery.InteriorEntry(road.toId(), suffix, attachment);
+                if (atOrigin && !exactOnly) eligibleExact = true;
             }
         }
-        return switch (gate.check(checking.suffix(), work)) {
-            case MISSING -> new PathJourneyPlanner.Result.AwaitingPaths(Set.of(gate.awaiting()));
+        var suffix = checking.suffix();
+        var availability = summaryRoad == null ? gate.check(suffix, work) : dependencies.check(summaryRoad, suffix.firstPiece(), work);
+        return switch (availability) {
+            case MISSING -> new PathJourneyPlanner.Result.AwaitingPaths(Set.of(summaryRoad == null ? gate.awaiting() : dependencies.awaiting()));
             case INCOMPLETE -> new PathJourneyPlanner.Result.Incomplete();
-            case BLOCKED -> {
+            case BLOCKED, ALLOWED -> {
+                if (availability == PathPassage.Availability.ALLOWED) {
+                    if (atOrigin) eligibleExact = true;
+                    if (suffix.cost() == 0) suffix = suffix.withCost(gate.cost());
+                    resolved.add(new ForwardRoadQuery.InteriorEntry(checking.exit(), suffix, attachment));
+                }
                 checking = null;
-                yield null;
-            }
-            case ALLOWED -> {
-                resolved.add(new ForwardRoadQuery.InteriorEntry(checking.exit(), checking.suffix().withCost(gate.cost()), attachment));
-                checking = null;
+                summaryRoad = null;
                 yield null;
             }
         };

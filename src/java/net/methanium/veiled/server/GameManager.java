@@ -430,6 +430,8 @@ public final class GameManager {
     private DetachedStorageDrain detachedLobby;
     private DetachedStorageDrain detachedApprovals;
     private DetachedStorageDrain detachedRecaps;
+    private DetachedStorageDrain detachedPanorama;
+    private DetachedStorageDrain detachedExports;
     private DetachedStorageDrain detachedPathSource;
 
     long shutdownBudgetMillis() { return worldHost.shutdownBudgetMillis(); }
@@ -473,10 +475,12 @@ public final class GameManager {
             if (hostedMaps != null) hostedMaps.beginShutdown();
         });
         cleanup.run("published cartography", publishedCartography::close);
-        cleanup.run("panorama", panoramaService::close);
+        cleanup.run("panorama admission", () -> detachedPanorama =
+            retainShutdownStorage("panorama", panoramaService.beginShutdown()));
         cleanup.run("asset sends", assetSendScheduler::close);
         cleanup.run("waiting voice", waitingVoice::close);
-        cleanup.run("package exports", packageExports::terminate);
+        var exportAdmission = cleanup.run("export admission", () -> detachedExports =
+            retainShutdownStorage("package exports", packageExports.terminate()));
         var match = cleanup.drain("match and editor storage", () -> shutdown.shutdown(deadline));
         var detachedMatch = shutdown.detachedStorage();
         cleanup.drain("recaps", () -> {
@@ -488,6 +492,7 @@ public final class GameManager {
             mapStorage.beginShutdown();
             return DrainOutcome.settled("map storage admission");
         }, match);
+        var catalogueDrain = matchMapSources.closePublicationAvailability();
         var configurationAdmission = cleanup.run("waiting configuration admission",
             () -> configurationDrain = configuration.beginStorageShutdown());
 
@@ -511,9 +516,10 @@ public final class GameManager {
             }
             mapDrain.join();
             var matchReads = detachedMatch == null ? CompletableFuture.<Void>completedFuture(null) : detachedMatch.settled();
-            detachedPathSource = new DetachedStorageDrain("source repository", matchReads.thenCompose(ignored -> this.maps.closePathSource()));
+            var sourceReads = CompletableFuture.allOf(matchReads, detachedExports.settled(), catalogueDrain);
+            detachedPathSource = new DetachedStorageDrain("source repository", sourceReads.thenCompose(ignored -> this.maps.closePathSource()));
             return DrainOutcome.settled("map storage owner thread");
-        }, lobby, match, evacuation, mapAdmission);
+        }, lobby, match, evacuation, mapAdmission, exportAdmission);
         var worldAdmission = cleanup.drain("world host admission", () -> {
             worldHost.beginShutdown();
             return DrainOutcome.settled("world host admission");
@@ -554,8 +560,16 @@ public final class GameManager {
         if (detachedLobby != null) dependencies.add(detachedLobby.settled());
         if (detachedMatch != null) dependencies.add(detachedMatch.settled());
         if (detachedRecaps != null) dependencies.add(detachedRecaps.settled());
+        dependencies.add(detachedPanorama.settled());
+        dependencies.add(detachedExports.settled());
         if (detachedPathSource != null) dependencies.add(detachedPathSource.settled());
         return CompletableFuture.allOf(dependencies.toArray(CompletableFuture[]::new));
+    }
+
+    private static DetachedStorageDrain retainShutdownStorage(String resource, CompletableFuture<Void> receipt) {
+        return new DetachedStorageDrain(resource, receipt.whenComplete((ignored, failure) -> {
+            if (failure != null) Veiled.LOGGER.error("Shutdown storage release failed for {}", resource, failure);
+        }));
     }
 
     public void declineAutomaticObservation(ServerPlayer player) { automaticObservers.decline(player); }

@@ -38,6 +38,10 @@ public interface DynamicDimensionBackend {
         var settled = result.handle((level, failure) -> (Void) null);
         return new CloneWork(result, settled, settled);
     }
+    final class RetryableRetirementFailure extends RuntimeException {
+        public RetryableRetirementFailure(String message, Throwable cause) { super(message, cause); }
+    }
+
     enum RetirementStage { SOURCE_SNAPSHOT, PREPARING_FLUSH, ATTACHED, UNREGISTERED, STORAGE }
 
     default RetirementStage retirementStage(String id) { return RetirementStage.ATTACHED; }
@@ -70,6 +74,13 @@ public interface DynamicDimensionBackend {
     default java.util.concurrent.CompletableFuture<Void> stageTemplateRevisionAsync(String templateId, long revision,
             String sourceRuntimeId, net.methanium.veiled.infrastructure.world.template.WorldTemplateStore staging,
             net.methanium.veiled.map.publication.PublicationProgress progress) {
+        return stageTemplateRevisionAsync(templateId, revision, sourceRuntimeId, staging, progress,
+            new net.methanium.veiled.infrastructure.world.storage.IoCancellation());
+    }
+    default java.util.concurrent.CompletableFuture<Void> stageTemplateRevisionAsync(String templateId, long revision,
+            String sourceRuntimeId, net.methanium.veiled.infrastructure.world.template.WorldTemplateStore staging,
+            net.methanium.veiled.map.publication.PublicationProgress progress,
+            net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation) {
         return java.util.concurrent.CompletableFuture.failedFuture(new UnsupportedOperationException("World snapshot staging is unavailable"));
     }
     void deleteTemplateRevision(String templateId, long revision);

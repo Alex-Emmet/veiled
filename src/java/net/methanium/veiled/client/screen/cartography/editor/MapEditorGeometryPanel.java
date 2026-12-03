@@ -7,6 +7,7 @@ import net.methanium.veiled.client.screen.book.reference.RoleBookTextRenderer;
 
 import net.methanium.veiled.client.editor.navigation.PathEditorTool;
 import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -181,6 +182,15 @@ final class MapEditorGeometryPanel {
         port.add(Button.builder(Component.translatable("screen.veiled.map_editor.split_path_link"), button -> {
             port.close();
             PathEditorTool.startEdit(PathEditorTool.Mode.SPLIT);
+        }).bounds(x + 155, y, 145, 20).build());
+        y += 26;
+        port.add(Button.builder(Component.translatable("screen.veiled.map_editor.one_way_path_link"), button -> {
+            port.close();
+            PathEditorTool.startLink(PathLink.Direction.FORWARD);
+        }).bounds(x, y, 145, 20).build());
+        port.add(Button.builder(Component.translatable("screen.veiled.map_editor.two_way_path_link"), button -> {
+            port.close();
+            PathEditorTool.startLink(PathLink.Direction.BOTH);
         }).bounds(x + 155, y, 145, 20).build());
         return y + 26;
     }

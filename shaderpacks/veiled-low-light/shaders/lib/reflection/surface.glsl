@@ -4,7 +4,6 @@
 #include "/lib/reflection/surface_catalogue.glsl"
 #include "/lib/reflection/ggx.glsl"
 #include "/lib/optics/tangent_frame.glsl"
-#include "/lib/scene/block_atlas.glsl"
 
 uniform sampler2D veiledSurfaceControls;
 uniform int veiledReflectionBlockAtlas;
@@ -72,28 +71,6 @@ vec4 veiledSurfaceSpriteControls(int slot, vec2 spriteUv, float lod) {
     return veiledSampleSurfaceSprite(size, spriteUv, min(lod, float(veiledReflectionSpriteTopMip(size))));
 }
 
-bool veiledReflectionSpriteColor(int slot, vec2 spriteUv, float lod, out vec4 color) {
-    vec4 descriptor = texelFetch(veiledSurfaceControls, ivec2(1, slot + 1), 0);
-    vec4 bounds = texelFetch(veiledSurfaceControls, ivec2(0, slot + 1), 0);
-    ivec2 extent = textureSize(veiledBlockAtlas, 0);
-    ivec2 start = ivec2(round(bounds.xy * vec2(extent)));
-    ivec2 finish = ivec2(round(bounds.zw * vec2(extent)));
-    ivec2 size = ivec2(descriptor.xy);
-    int topMip = veiledReflectionSpriteTopMip(descriptor);
-    if (topMip < 0 || any(notEqual(finish - start, size))
-            || any(lessThan(start, ivec2(0))) || any(greaterThan(finish, extent))) return false;
-
-    float level = clamp(lod, 0.0, float(topMip));
-    int lower = int(level);
-    color = veiledReflectionBilinear(veiledBlockAtlas, start >> lower, max(size >> lower, ivec2(1)), spriteUv, lower);
-    if (lower < topMip) {
-        int upper = lower + 1;
-        vec4 next = veiledReflectionBilinear(veiledBlockAtlas, start >> upper, max(size >> upper, ivec2(1)), spriteUv, upper);
-        color = mix(color, next, fract(level));
-    }
-    return true;
-}
-
 vec4 veiledSurfaceAtlasControls(int materialId, vec2 atlasUv, float lod) {
     ivec2 slots = veiledReflectionSprites(materialId);
     if (slots.y == 0 || !veiledReflectionControlsReady(slots.x + slots.y)) return vec4(0.0);
@@ -117,8 +94,13 @@ vec3 veiledReflectionMoments(int materialId, vec2 atlasUv, float lod) {
 bool veiledApplyMaterialMap(inout VeiledPhysicalMaterial material, vec4 controls, out vec2 tangentNormal) {
     tangentNormal = vec2(0.0);
     if (material.lookup != veiledMappedMaterialLookup) return false;
+    if (controls.a <= 0.0) {
+        material = veiledPhysicalMaterial(0);
+        return false;
+    }
+
     vec3 basis = texelFetch(veiledSurfaceControls, ivec2(1, 0), 0).gba;
-    if (controls.a <= 0.0 || basis.x < 1.0
+    if (basis.x < 1.0
             || any(notEqual(ivec2(basis.yz), ivec2(veiledGgxBasisIntervals + 1, veiledMappedGgxIntervals + 1)))) {
         material = veiledPhysicalMaterial(0);
         return false;

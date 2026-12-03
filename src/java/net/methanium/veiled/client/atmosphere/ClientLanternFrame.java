@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
 import net.methanium.veiled.Veiled;
@@ -69,9 +70,8 @@ public final class ClientLanternFrame {
     }
 
     private static void bindEntity(Minecraft client, WorldCapture capture, WorldAnchor anchor) {
-        Entity entity = client.level.getEntity(anchor.networkId());
-        if (entity == null || entity.isRemoved() || entity.isSpectator() || entity.isInvisibleTo(client.player)
-                || !anchor.entityUuid().equals(entity.getUUID())) return;
+        var entity = liveEntity(client, anchor.entityUuid(), anchor.networkId());
+        if (entity == null || entity.isInvisibleTo(client.player)) return;
 
         capture.entity = entity;
         if (entity instanceof ItemEntity item && anchor.groundReceipt() != null) {
@@ -80,6 +80,12 @@ public final class ClientLanternFrame {
                     && receipt.stamp().equals(anchor.groundReceipt())
                     && represents(item.getItem(), grant)) capture.emitter = grant;
         }
+    }
+
+    private static Entity liveEntity(Minecraft client, UUID entityUuid, int networkId) {
+        var entity = client.level.getEntity(networkId);
+        return entity != null && !entity.isRemoved() && !entity.isSpectator()
+            && entityUuid.equals(entity.getUUID()) ? entity : null;
     }
 
     public static void beginHand(InteractionHand hand, ItemStack stack) {
@@ -116,6 +122,8 @@ public final class ClientLanternFrame {
         if (capture == null || capture.camera != camera || capture.snapshot == null
                 || capture.snapshot != ClientLanternEmitters.current(client) || texture == null) return !previous.isEmpty();
 
+        capture.positions.clear();
+        capture.ambiguous.clear();
         captureWorld(client, camera, capture);
         captureFirstPerson(client, camera, capture);
         var next = new ArrayList<Source>();
@@ -203,9 +211,11 @@ public final class ClientLanternFrame {
                 client.getDeltaTracker().getGameTimeDeltaPartialTick(true), new PoseStack(), SUBMISSIONS,
                 player, player.firstPersonHandsAndItems);
             for (var grant : world.snapshot.emitters()) {
-                if (!(grant.receipt() instanceof SelfItem) || !grant.anchor().entityUuid().equals(client.player.getUUID())
-                        || grant.anchor().entityNetworkId() != client.player.getId()) continue;
-                var position = capture.positions()[grant.anchor().hand().ordinal()];
+                var anchor = grant.anchor();
+                if (!(grant.receipt() instanceof SelfItem receipt) || !anchor.entityUuid().equals(client.player.getUUID())
+                        || anchor.entityNetworkId() != client.player.getId()
+                        || payload.exposures().stream().noneMatch(exposure -> matches(exposure, receipt, anchor.hand()))) continue;
+                var position = capture.positions()[anchor.hand().ordinal()];
                 if (position != null) world.positions.put(grant.handle(), position);
             }
         } catch (RuntimeException failure) {
@@ -255,6 +265,11 @@ public final class ClientLanternFrame {
         };
     }
 
+    private static boolean matches(LocalLanternProxyPayload.Exposure exposure, SelfItem receipt, InteractionHand hand) {
+        return exposure.hand() == hand && exposure.lanternId().equals(receipt.itemId())
+            && exposure.itemRevision() == receipt.itemRevision();
+    }
+
     public static boolean active() { return !current.isEmpty(); }
 
     record Source(Emitter grant, BlockPos proxy, int first, int count, int selfHand, Vec3 point) {}
@@ -286,8 +301,9 @@ public final class ClientLanternFrame {
             if (position == null || ambiguous.contains(grant.handle())) return null;
 
             var anchor = grant.anchor();
-            var entity = client.level.getEntity(anchor.entityNetworkId());
-            if (entity == null || !entity.getUUID().equals(anchor.entityUuid()) || entity.isRemoved()) return null;
+            var entity = liveEntity(client, anchor.entityUuid(), anchor.entityNetworkId());
+            if (entity == null || (!(camera.isFirstPerson && entity == client.player) && entity.isInvisibleTo(client.player)))
+                return null;
 
             var stack = switch (entity) {
                 case ItemEntity item when anchor.hand() == null -> item.getItem();
@@ -297,12 +313,11 @@ public final class ClientLanternFrame {
             if (!represents(stack, grant)) return null;
 
             int self = 0;
-            if (grant.receipt() instanceof SelfItem) {
+            if (grant.receipt() instanceof SelfItem receipt) {
                 if (entity != client.player) return null;
                 var selfExposure = ClientLanternProxy.exposureForCurrentPlayer(client);
                 if (selfExposure == null || selfExposure.exposures().stream().noneMatch(exposure ->
-                        exposure.hand() == anchor.hand() && java.util.Objects.equals(proxy, exposure.proxyPosition())
-                            && ClientLanternProxy.represents(stack, exposure))) return null;
+                        matches(exposure, receipt, anchor.hand()) && Objects.equals(proxy, exposure.proxyPosition()))) return null;
                 self = anchor.hand() == InteractionHand.MAIN_HAND ? 1 : 2;
             }
             return new Source(grant, proxy, first, count, self, camera.pos.add(position.x, position.y, position.z));

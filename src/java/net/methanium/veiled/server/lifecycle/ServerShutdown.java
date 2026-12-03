@@ -5,11 +5,20 @@ import java.util.List;
 import java.util.function.Supplier;
 
 public final class ServerShutdown {
-    public record Report(List<DrainOutcome> outcomes) {
-        public Report { outcomes = List.copyOf(outcomes); }
+    public record Report(List<DrainOutcome> ownerThread, List<DrainOutcome> detachedStorage) {
+        public Report {
+            ownerThread = List.copyOf(ownerThread);
+            detachedStorage = List.copyOf(detachedStorage);
+        }
+
+        public Report(List<DrainOutcome> ownerThread) { this(ownerThread, List.of()); }
+
+        public List<DrainOutcome> outcomes() {
+            return java.util.stream.Stream.concat(ownerThread.stream(), detachedStorage.stream()).toList();
+        }
 
         public boolean isSettled() {
-            return outcomes.stream().allMatch(DrainOutcome::isSettled);
+            return outcomes().stream().allMatch(DrainOutcome::isSettled);
         }
     }
 

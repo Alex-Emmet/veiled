@@ -16,4 +16,8 @@ import java.util.List;
 public record MatchSetupMapView(String id, String displayName, int playerSlots,
         int executionPositions, boolean compatible, List<MatchSetupIssueView> issues) {
     public MatchSetupMapView { issues = List.copyOf(issues); }
+
+    public java.util.Optional<MatchSetupIssueView> publicationIssue() {
+        return issues.stream().filter(issue -> issue.code().startsWith("map.publication.")).findFirst();
+    }
 }

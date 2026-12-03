@@ -119,16 +119,32 @@ final class SessionOutcome {
                 publicDeathAnnouncements.add(announcement);
             }
 
-            for (var death : pendingReveal.deaths()) discloseDeathToOwner(death.victim(), death.eventId());
+            for (var death : pendingReveal.deaths()) {
+                publishDeathNotice(() -> discloseDeathToOwner(death.victim(), death.eventId()));
+            }
             var announcement = pendingReveal.announcement();
-            session.presentation().noticeAll(new MatchNotice(MatchNotice.Kind.LIFE_EVENT,
-                announcement.titleTranslationKey(), "", announcement.argument(), "life"));
+            publishDeathNotice(() -> session.presentation().noticeAll(new MatchNotice(MatchNotice.Kind.LIFE_EVENT,
+                announcement.titleTranslationKey(), "", announcement.argument(), "life")));
             for (var death : pendingReveal.deaths()) {
                 pendingDeaths.remove(death.victim(), death);
                 pendingPrivateNotices.remove(death.victim(), death.eventId());
             }
             pendingReveal = null;
         } while (!pendingDeaths.isEmpty());
+    }
+
+    private void publishDeathNotice(Runnable notice) {
+        if (session.phase() != MatchPhase.GAME_END) {
+            notice.run();
+            return;
+        }
+
+        try {
+            notice.run();
+        } catch (RuntimeException deliveryFailure) {
+            System.getLogger(SessionOutcome.class.getName()).log(System.Logger.Level.WARNING,
+                "Could not publish terminal death notice", deliveryFailure);
+        }
     }
 
     void announcePublicDeaths() {

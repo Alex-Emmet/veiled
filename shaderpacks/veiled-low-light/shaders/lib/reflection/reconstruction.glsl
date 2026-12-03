@@ -1,6 +1,8 @@
 #ifndef VEILED_REFLECTION_RECONSTRUCTION_GLSL
 #define VEILED_REFLECTION_RECONSTRUCTION_GLSL
 
+#include "/lib/reflection/sample_flags.glsl"
+#include "/lib/reflection/guide.glsl"
 #include "/lib/color.glsl"
 #include "/lib/temporal/validation.glsl"
 #include "/lib/pipeline/depth.glsl"
@@ -10,19 +12,22 @@ uniform bool veiledReflectionTargetsReady;
 uniform sampler2D colortex9;
 uniform sampler2D colortex25;
 uniform sampler2D colortex26;
+uniform sampler2D colortex27;
 uniform sampler2D colortex28;
 uniform sampler2D colortex29;
+uniform sampler2D colortex30;
+uniform sampler2D colortex31;
 uniform sampler2D depthtex1;
-
-const float roughReflection = 1.0;
-const float planarReflection = 2.0;
 
 bool reflectionPixelInside(ivec2 pixel, ivec2 extent) {
     return all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, extent));
 }
 
 bool sameReflectionReceiver(vec4 a, vec4 b) {
-    return a.w > 0.0 && b.w == a.w && a.x == b.x && abs(a.y - b.y) <= 1e-4;
+    uint mode = veiledReflectionGuideMode(a);
+    return mode != 0u && mode == veiledReflectionGuideMode(b)
+        && veiledReflectionGuideMaterial(a) == veiledReflectionGuideMaterial(b)
+        && (mode == VEILED_REFLECTION_GUIDE_PLANAR || abs(a.y - b.y) <= 1e-4);
 }
 
 vec3 reflectionViewPoint(ivec2 pixel, ivec2 extent) {
@@ -34,7 +39,9 @@ bool sameRoughSurface(vec4 guide, vec3 point, vec3 normal, ivec2 tap, ivec2 exte
         out float agreement) {
     distance = 0.0;
     agreement = 0.0;
-    if (!reflectionPixelInside(tap, extent) || texelFetch(colortex25, tap, 0).a < 0.5
+    if (!reflectionPixelInside(tap, extent)) return false;
+    vec4 raw = texelFetch(colortex25, tap, 0);
+    if (!finiteVector(raw) || !veiledReflectionHistoryEligible(raw.a)
             || !sameReflectionReceiver(guide, texelFetch(colortex26, tap, 0))) return false;
     vec3 other = reflectionViewPoint(tap, extent);
     vec4 receiver = texelFetch(colortex9, tap, 0);

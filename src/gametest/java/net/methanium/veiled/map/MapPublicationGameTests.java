@@ -19,12 +19,15 @@ import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStore;
+import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
+import net.methanium.veiled.map.publication.PublishedMapFiles;
 import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
 import net.methanium.veiled.map.runtime.EditorWorldMutationTracker;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 
+import net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftDynamicDimensionBackend;
 import net.methanium.veiled.infrastructure.world.runtime.MinecraftServerLevelLifecycle;
@@ -157,10 +160,225 @@ public final class MapPublicationGameTests {
         }).thenExecute(() -> {
             runtimes.remove(editor);
             runtimes.released(runtime);
-            backend.deleteWorld(reopenedId);
-            backend.deleteWorld(id);
-            backend.shutdown();
+            RuntimeBackendGameTestFixture.deleteRuntimesAndShutdown(backend, reopenedId, id);
         }).thenSucceed();
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void nativePublicationPreservesEditsMadeDuringCompilation(GameTestHelper helper) throws Exception {
+        publishNativeSnapshot(helper, NativeOutcome.COMMITTED);
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void nativePublicationReportsSourceConflictAfterSealing(GameTestHelper helper) throws Exception {
+        publishNativeSnapshot(helper, NativeOutcome.SOURCE_CONFLICT);
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void nativePublicationLeavesEditorReadyAfterCompilerFailure(GameTestHelper helper) throws Exception {
+        publishNativeSnapshot(helper, NativeOutcome.COMPILATION_FAILED);
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void nativePublicationSettlesDuringShutdownAfterSealing(GameTestHelper helper) throws Exception {
+        publishNativeSnapshot(helper, NativeOutcome.SHUTDOWN);
+    }
+
+    @GameTest(maxTicks = 50000)
+    public void nativePublicationCannotBeginCaptureDuringShutdown(GameTestHelper helper) throws Exception {
+        publishNativeSnapshot(helper, NativeOutcome.SHUTDOWN_BEFORE_CAPTURE);
+    }
+
+    private enum NativeOutcome { COMMITTED, SOURCE_CONFLICT, COMPILATION_FAILED, SHUTDOWN, SHUTDOWN_BEFORE_CAPTURE }
+
+    private static void publishNativeSnapshot(GameTestHelper helper, NativeOutcome expected) throws Exception {
+        var server = helper.getLevel().getServer();
+        var player = helper.makeMockServerPlayerInLevel();
+        var id = "sealed_" + UUID.randomUUID().toString().replace("-", "");
+        var root = RuntimeBackendGameTestFixture.root(id);
+        var backend = RuntimeBackendGameTestFixture.backend(server, root);
+        var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
+        var host = new net.methanium.veiled.infrastructure.world.preparation.MinecraftWorldHost(server, backend,
+            new VeiledWorldConfig("minecraft:overworld", new PositionRegion(.5, 80, .5, 0, 0, 1), "minecraft:overworld"), artifacts);
+        var source = net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.open(root.resolve("path-source"), 2, 4);
+        var repository = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService(), source);
+        var runtimes = new EditorRuntimeRegistry();
+        var admin = new MapAdministrationService(new MapEditorService(repository, runtimes), () -> true);
+        var storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
+        var compilerAllowed = new CompletableFuture<Void>();
+        boolean shutdownBeforeCapture = expected == NativeOutcome.SHUTDOWN_BEFORE_CAPTURE;
+        var admissionHeld = new java.util.concurrent.atomic.AtomicBoolean();
+        var deliverAdmission = new CompletableFuture<Void>();
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> {
+                if (shutdownBeforeCapture && method.getName().equals("submitArtifact")
+                        && arguments[0] == PerformanceStage.DEFERRED_CLEANUP && admissionHeld.compareAndSet(false, true)) {
+                    var admission = host.submitArtifact(PerformanceStage.DEFERRED_CLEANUP, (java.util.concurrent.Callable<?>) arguments[1]);
+                    return admission.thenCompose(receipt -> deliverAdmission.thenApply(ignored -> receipt));
+                }
+                if (method.getName().equals("compileEditorAcoustics") && arguments.length == 6) {
+                    helper.assertFalse(shutdownBeforeCapture, "Shutdown admitted an acoustic capture after closing");
+                    @SuppressWarnings("unchecked")
+                    var seal = (java.util.function.Supplier<CompletableFuture<Void>>) arguments[5];
+                    arguments[5] = (java.util.function.Supplier<CompletableFuture<Void>>) () ->
+                        seal.get().thenCompose(ignored -> compilerAllowed);
+                }
+                try {
+                    var result = method.invoke(host, arguments);
+                    if (shutdownBeforeCapture && method.getName().equals("cancelPreparation")) deliverAdmission.complete(null);
+                    return result;
+                } catch (java.lang.reflect.InvocationTargetException failure) {
+                    throw failure.getCause();
+                }
+            });
+        var committer = new MapRevisionCommitter(worlds, artifacts, new MapSaveTransactionStore(root.resolve("transactions")),
+            storage, server, (reservation, map) -> CompletableFuture.completedFuture(false),
+            net.methanium.veiled.map.publication.PublicationFaultInjector.NONE);
+        var controller = new MapEditorWorldController(server, new ServerNextTickQueue(), admin, repository, worlds, committer, runtimes);
+        helper.onEachTick(() -> {
+            host.tick(admin::advanceWorldValidation);
+            controller.tick();
+        });
+        host.createNewEditorWorldAsync(id, UUID.randomUUID(), 5)
+            .thenCompose(runtime -> host.prepareEditorWorld(runtime).thenApply(ignored -> runtime))
+            .thenCompose(runtime -> {
+                var spawn = host.finishNewEditorWorld(runtime);
+                var arena = PublishedArenaFixture.build(runtime.level(), spawn, id, "Captured name");
+                var marker = arena.marker();
+                var initialDraft = MapDraft.from(arena.definition());
+                var page = new net.methanium.veiled.map.cartography.model.MapPage("base", "Base map", 512, 512,
+                    new net.methanium.veiled.map.cartography.model.MapProjection(spawn.x(), spawn.z(), 256, 256, 1, 1),
+                    net.methanium.veiled.map.cartography.model.MapDrawing.empty(), List.of(), List.of());
+                initialDraft.setCartography(new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page)));
+                runtimes.bind(player.getUUID(), runtime);
+                admin.create(player, initialDraft);
+                var workspace = admin.workspaceFor(player.getUUID());
+                var captured = workspace.document().snapshot();
+                var compilationFailure = new IllegalStateException("Test compilation failure");
+                var saved = controller.checkpoint(player, admin.prepareDraftSave(player));
+                helper.assertTrue(EditorWorldMutationTracker.protectedForSave(runtime.level()), "Capture started without a world guard");
+
+                helper.startSequence().thenWaitUntil(() -> {
+                    if (saved.isCompletedExceptionally()) saved.join();
+                    if (shutdownBeforeCapture) helper.assertTrue(admissionHeld.get(), "Waiting for native publication admission");
+                    else helper.assertTrue(workspace.state() == MapEditorWorkspace.State.READY, "Waiting for the world and acoustics to seal");
+                }).thenExecute(() -> {
+                    if (shutdownBeforeCapture) {
+                        admin.detach(player.getUUID(), net.methanium.veiled.map.authoring.EditorDetachReason.EXPLICIT_DISCARD);
+                        runtimes.remove(player.getUUID(), runtime);
+                        shutdownEditor(helper, controller);
+                        return;
+                    }
+
+                    helper.assertFalse(saved.isDone(), "Publication finished before the compiler was allowed to start");
+                    helper.assertFalse(EditorWorldMutationTracker.protectedForSave(runtime.level()), "World writes are still protected after sealing");
+                    helper.assertTrue(backend.diagnostics().sourceSnapshots() == 0, "World copy still owns the live source");
+                    admin.cancel(player);
+                    runtimes.remove(player.getUUID(), runtime);
+                    if (expected == NativeOutcome.SHUTDOWN) {
+                        compilerAllowed.complete(null);
+                        shutdownEditor(helper, controller);
+                        return;
+                    }
+
+                    runtimes.bind(player.getUUID(), runtime);
+                    admin.edit(player, id);
+                    helper.assertTrue(admin.workspaceFor(player.getUUID()) == workspace, "Reattachment lost the publishing workspace");
+
+                    var point = new net.methanium.veiled.map.navigation.PathPoint(UUID.randomUUID(), spawn.x(), spawn.y(), spawn.z());
+                    admin.setDisplayName(player, "Later name");
+                    workspace.document().mutate(draft -> {
+                        draft.setCartography(null);
+                        draft.setPaths(draft.paths().addPoint(point));
+                    });
+                    runtime.level().setBlockAndUpdate(marker, Blocks.DIAMOND_BLOCK.defaultBlockState());
+                    helper.assertTrue(runtime.level().getBlockState(marker).is(Blocks.DIAMOND_BLOCK), "Editor could not place a block after capture");
+                    try {
+                        controller.checkpointDraft(player, admin.prepareDraftSave(player));
+                        helper.fail("A draft checkpoint was admitted during publication");
+                    } catch (VeiledOperationException rejected) {}
+                    if (expected == NativeOutcome.SOURCE_CONFLICT) {
+                        var edit = new net.methanium.veiled.map.persistence.PathSourceRepository.Edit(
+                            repository.pathSourceHead(id).orElseThrow(), UUID.randomUUID(), player.getUUID(),
+                            List.of(new net.methanium.veiled.map.persistence.PathSourceRepository.Put(
+                                new net.methanium.veiled.map.persistence.PathSourceRepository.Point(point))));
+                        var submitted = repository.editPathSource(id, edit, 1);
+                        server.managedBlock(submitted.workerFinished()::isDone);
+                        var applied = (net.methanium.veiled.map.persistence.PathSourceRepository.Confirmed) submitted.completion().join();
+                        helper.assertTrue(applied.outcome().committed().isPresent(), "Later path edit did not advance the source head");
+                    }
+                    if (expected == NativeOutcome.COMPILATION_FAILED) compilerAllowed.completeExceptionally(compilationFailure);
+                    else compilerAllowed.complete(null);
+                });
+                return saved.handle((ignored, failure) -> {
+                    var cause = net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(failure);
+                    if (expected == NativeOutcome.COMMITTED && cause != null) throw new java.util.concurrent.CompletionException(cause);
+                    return cause;
+                }).thenCompose(cause -> {
+                    helper.assertTrue(workspace.state() == MapEditorWorkspace.State.READY && !controller.hasPendingSave(player.getUUID()),
+                        "Publication left edit admission blocked");
+                    if (shutdownBeforeCapture || expected == NativeOutcome.SHUTDOWN) {
+                        helper.assertTrue(shutdownBeforeCapture ? cause instanceof java.util.concurrent.CancellationException : cause == null,
+                            "Unexpected publication outcome during shutdown: " + cause);
+                        helper.assertTrue((repository.get(id) != null) == !shutdownBeforeCapture,
+                            "Shutdown failed to preserve the sealed publication boundary");
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    if (expected != NativeOutcome.COMMITTED) {
+                        helper.assertTrue(repository.get(id) == null, "Rejected publication became visible");
+                        helper.assertTrue(workspace.hasUnsavedChanges(runtimes.worldRevision(runtime)), "Rejected publication cleared later changes");
+                        helper.assertTrue(expected == NativeOutcome.COMPILATION_FAILED ? cause == compilationFailure
+                                : cause != null && cause.getMessage().contains("SOURCE_CONFLICT"),
+                            "Unexpected publication rejection: " + cause);
+                        return CompletableFuture.completedFuture(null);
+                    }
+
+                    var published = repository.require(id);
+                    helper.assertTrue(published.displayName().equals(captured.displayName()), "Publication used later metadata");
+                    helper.assertTrue(published.paths().equals(captured.paths()) && published.cartography().equals(captured.cartography()),
+                        "Publication used later path or cartography edits");
+                    helper.assertTrue(workspace.document().baseMapRevision() == published.revision(), "Captured revision was not adopted");
+                    helper.assertTrue(workspace.hasUnsavedChanges(runtimes.worldRevision(runtime)), "Later changes were marked saved");
+                    var draft = workspace.document().draft();
+                    helper.assertTrue(draft.displayName().equals("Later name") && draft.cartography() == null && draft.paths().points().size() == 1,
+                        "Adopting the captured revision reverted live edits");
+
+                    var selected = repository.sourcePublication(id).orElseThrow();
+                    try {
+                        var manifest = PublishedMapFiles.head(source.publications(), selected.source().mapId());
+                        var snapshot = manifest.artifacts().get(ArtifactKind.MATCH_TEMPLATE);
+                        var expectedContract = PublishedWorldSnapshot.sealedCompatibility(published.worldTemplateId(),
+                            published.artifactRevision(), manifest.intent().worldSnapshot());
+                        helper.assertTrue(snapshot.compatibility().equals(expectedContract), "Native publication omitted sealed world evidence");
+                    } catch (java.io.IOException failure) {
+                        return CompletableFuture.failedFuture(failure);
+                    }
+                    var publishedSource = new PublishedMatchSource(published, selected.source().mapId(), selected.operationId(),
+                        source.publications(), source::pin);
+                    return host.createMatchWorldAsync(publishedSource, net.methanium.veiled.game.session.state.MatchId.create())
+                        .thenCompose(host::prepareMatchWorld).thenAccept(prepared -> {
+                            helper.assertTrue(prepared.world().level().getBlockState(marker).is(Blocks.GOLD_BLOCK),
+                                "Match template read the live world after release");
+                            host.release(prepared.world());
+                        });
+                }).whenCompleteAsync((ignored, failure) -> {
+                    admin.cancel(player);
+                    runtimes.remove(player.getUUID(), runtime);
+                    if (!shutdownBeforeCapture && expected != NativeOutcome.SHUTDOWN) host.release(runtime);
+                }, server);
+            }).whenComplete((ignored, failure) -> helper.runAfterDelay(1, () -> {
+                storage.close();
+                host.shutdown();
+                repository.closePathSource().join();
+                player.discard();
+                if (failure != null) helper.fail(failure.toString());
+                else helper.succeed();
+            }));
+    }
+
+    private static void shutdownEditor(GameTestHelper helper, MapEditorWorldController controller) {
+        var deadline = net.methanium.veiled.server.lifecycle.ShutdownDeadline.after(java.time.Duration.ofSeconds(30), System::nanoTime);
+        helper.assertTrue(controller.shutdown(deadline), "Shutdown did not settle the publication");
     }
 
     private static void save(GameTestHelper helper, String scenario) {

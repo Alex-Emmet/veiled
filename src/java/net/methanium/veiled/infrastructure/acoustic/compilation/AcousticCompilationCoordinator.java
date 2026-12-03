@@ -111,17 +111,33 @@ public final class AcousticCompilationCoordinator {
 
     public Handle submitOwned(AcousticCompilationKey key, ServerLevel level, MapDefinition map, PreparationTrace trace,
             NavigationCompileSource source, AcousticSnapshotCapture.Columns columns) {
-        return submitOwned(key, () -> new AcousticCompilationJob(level, map, worker, key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION
+        return submitOwned(key, level, map, trace, source, columns, null);
+    }
+
+    public Handle submitOwned(AcousticCompilationKey key, ServerLevel level, MapDefinition map, PreparationTrace trace,
+            NavigationCompileSource source, AcousticSnapshotCapture.Columns columns,
+            java.util.function.Supplier<CompletableFuture<Void>> beforeCompile) {
+        return submitOwned(key, level, map, trace, source, columns, beforeCompile, true);
+    }
+
+    public Handle submitOwned(AcousticCompilationKey key, ServerLevel level, MapDefinition map, PreparationTrace trace,
+            NavigationCompileSource source, AcousticSnapshotCapture.Columns columns,
+            java.util.function.Supplier<CompletableFuture<Void>> beforeCompile, boolean buildAcoustics) {
+        boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
+        if (!buildAcoustics && (!publication || source == null || !source.hasAuthoredIntent()))
+            throw new IllegalArgumentException("Navigation-only compilation requires a pinned publication source");
+        return submitOwned(key, () -> new AcousticCompilationJob(level, map, worker, publication
             ? net.methanium.veiled.map.publication.PublicationProfile.forKind(map.kind()).navigationMode(navigationMode)
             : net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode.DISABLED, captureWriter)
             .cleanupAdmission(cleanupAdmission)
             .captureColumns(columns)
+            .beforeCompile(beforeCompile)
             .captureCredits(captureCredits)
             .partitions(partitions)
             .trace(trace)
             .stageNavigation(staging, source)
-            .stageAcoustics(acousticStaging)
-            .validateForPublication(key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION));
+            .stageAcoustics(acousticStaging, buildAcoustics)
+            .validateForPublication(publication));
     }
 
     CompletableFuture<MapCompilationResult> submit(AcousticCompilationKey key, java.util.function.Supplier<AcousticCompilationJob> factory) {
@@ -202,9 +218,24 @@ public final class AcousticCompilationCoordinator {
         }
     }
 
-    public void invalidateRuntime(String runtimeId) {
+    public void pollPublications() {
         for (var entry : List.copyOf(jobs.entrySet())) {
-            if (entry.getKey().runtimeId().equals(runtimeId)) entry.getValue().cancel();
+            if (entry.getKey().purpose() == AcousticCompilationKey.Purpose.PUBLICATION) entry.getValue().poll();
+        }
+    }
+
+    public void invalidateRuntime(String runtimeId) {
+        invalidateRuntime(runtimeId, false);
+    }
+
+    public void invalidateRuntimeGeometry(String runtimeId) {
+        invalidateRuntime(runtimeId, true);
+    }
+
+    private void invalidateRuntime(String runtimeId, boolean keepIndependentCaptures) {
+        for (var entry : List.copyOf(jobs.entrySet())) {
+            var job = entry.getValue();
+            if (entry.getKey().runtimeId().equals(runtimeId) && !(keepIndependentCaptures && job.hasIndependentCapture())) job.cancel();
         }
         cache.keySet().removeIf(key -> key.runtimeId().equals(runtimeId));
     }

@@ -53,7 +53,7 @@ public record StorageServices(DedicatedWaitingConfigStore waitingStore, Optional
         Path sourceDirectory = context == null ? paths.standalonePathSourceDirectory()
             : context.storage().profileRoot().resolve("path-source");
         var source = loadOnWorker(server, "Veiled-Source-Bootstrap", "Unable to open path source storage at " + sourceDirectory,
-            () -> PathSourceStorage.open(sourceDirectory, 4, 64), PathSourceStorage::close);
+            () -> PathSourceStorage.openCatalogue(sourceDirectory, 4, 64), PathSourceStorage::close);
         rollback.ownStorage("source repository", source::close);
         var maps = ServerStorageServices.maps(paths, context != null, source);
         var worldConfig = ServerStorageServices.worldConfig(server, paths);

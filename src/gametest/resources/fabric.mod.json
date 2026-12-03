@@ -48,10 +48,13 @@
 			"net.methanium.veiled.infrastructure.world.preparation.ChunkPreparationGameTests",
 			"net.methanium.veiled.infrastructure.world.PublishedAcousticsGameTests",
 			"net.methanium.veiled.map.MapPublicationGameTests",
+			"net.methanium.veiled.map.SealedEditorReuseGameTests",
             "net.methanium.veiled.network.RosterSetupViewCodecGameTests",
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest",
+            "net.methanium.veiled.client.atmosphere.ShaderWaterTextClientGameTest",
             "net.methanium.veiled.server.item.WavewatcherClientGameTest",
             "net.methanium.veiled.client.hosting.ManagedHostingClientGameTest",
             "net.methanium.veiled.client.diagnostics.ClientCrashTelemetryGameTest",
@@ -60,6 +63,7 @@
             "net.methanium.veiled.client.session.ClientUiRefreshClientGameTest",
             "net.methanium.veiled.spatial.SpatialContextClientGameTest",
             "net.methanium.veiled.spatial.PagedNavigationClientGameTest",
+            "net.methanium.veiled.spatial.StrictNavigationClientGameTest",
             "net.methanium.veiled.server.BoundaryClientGameTest",
             "net.methanium.veiled.client.hosting.HostingMenuClientGameTest",
             "net.methanium.veiled.client.hosting.PagedCataloguePreviewClientGameTest",

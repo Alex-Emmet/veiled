@@ -25,6 +25,10 @@ import net.methanium.veiled.map.runtime.RuntimeMap;
 
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.world.api.PublicationWorlds;
+import net.methanium.veiled.infrastructure.world.api.PublicationWorlds.SealedEditorWorld;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 public final class MapRevisionCommitter {
     private final PublicationWorlds worlds;
@@ -107,19 +111,31 @@ public final class MapRevisionCommitter {
     public java.util.concurrent.CompletableFuture<PublicationOutcome> commitImmutableAsync(RuntimeMap runtime,
             ImmutableMapPublication publication, MapCompilationResult products,
             MetadataCommit mapCommit, PublicationProgress progress, PreparationTrace trace) {
+        return commitImmutableAsync(publication, products, mapCommit, progress, trace,
+            topology -> worlds.installPublishedWorldAsync(runtime, publication.definition(), topology, publication.repository(),
+                publication.intent(), PublicationProgress.NONE));
+    }
+
+    public CompletableFuture<SealedEditorWorld> captureEditorWorld(RuntimeMap editor, MapDefinition definition,
+            PublicationProgress progress, IoCancellation cancellation) {
+        return worlds.captureEditorWorld(editor, definition, progress, cancellation);
+    }
+
+    public CompletableFuture<PublicationOutcome> commitSealedAsync(SealedEditorSnapshot snapshot, MapCompilationResult products,
+            MetadataCommit mapCommit, PublicationProgress progress, PreparationTrace trace) {
+        var publication = snapshot.publication();
+        return commitImmutableAsync(publication, products, mapCommit, progress, trace,
+            topology -> snapshot.world().install(topology, publication.repository(), publication.intent(), PublicationProgress.NONE));
+    }
+
+    private CompletableFuture<PublicationOutcome> commitImmutableAsync(ImmutableMapPublication publication,
+            MapCompilationResult products, MetadataCommit mapCommit, PublicationProgress progress, PreparationTrace trace,
+            Function<AcousticTopology, CompletableFuture<Void>> installWorld) {
         var definition = publication.definition();
         var reservation = storage.reserve(definition.id(), definition.worldTemplateId());
         var commitAdmitted = new java.util.concurrent.atomic.AtomicBoolean();
         try {
-            java.util.concurrent.CompletableFuture<Void> installation;
-            if (publication.reusesArtifacts()) {
-                installation = storage.submit(reservation, () -> {
-                    publication.installReused();
-                    return null;
-                });
-            } else {
-                installation = prepareImmutableArtifacts(runtime, publication, products, reservation, progress, trace);
-            }
+            var installation = prepareImmutableArtifacts(publication, products, reservation, progress, trace, installWorld);
             var workflow = installation.thenComposeAsync(ignored -> {
                     mapCommit.validateOnServer().run();
                     progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COMMITTING);
@@ -152,41 +168,68 @@ public final class MapRevisionCommitter {
         }
     }
 
-    private java.util.concurrent.CompletableFuture<Void> prepareImmutableArtifacts(RuntimeMap runtime,
+    private java.util.concurrent.CompletableFuture<Void> prepareImmutableArtifacts(
             ImmutableMapPublication publication, MapCompilationResult products, MapStorageCoordinator.Reservation reservation,
-            PublicationProgress progress, PreparationTrace trace) {
-        var definition = publication.definition();
+            PublicationProgress progress, PreparationTrace trace, Function<AcousticTopology, CompletableFuture<Void>> installWorld) {
+        var jobs = new java.util.ArrayList<PublicationPreparationBatch.Operation>();
+        if (publication.requiresCompilation()) {
+            progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION);
+        }
+        if (publication.reusesArtifacts()) {
+            jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
+                () -> storage.submit(reservation, () -> {
+                    publication.installReused();
+                    return null;
+                })));
+            if (publication.requiresCompilation()) jobs.add(navigationInstallation(publication, products, trace));
+            return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, reservation, trace));
+        }
+
         var worldTopology = products.topology().requiringMatchTemplate();
         if (products.hasNavigationOutput()) worldTopology = worldTopology.requiringNavigation();
         var topology = worldTopology;
-        progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION);
-        // World preparation retains its server-owned stages. Artifact workers only read captured products.
-        return PublicationPreparationBatch.start(java.util.List.of(
-            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
-                () -> trace.await(Stage.WORLD_PUBLICATION, Stage.MEDIA_VALIDATION,
-                    () -> worlds.installPublishedWorldAsync(runtime, definition, topology, publication.repository(),
-                        publication.intent(), PublicationProgress.NONE))),
-            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.ACOUSTIC, () -> {
-                long queued = trace.now();
-                return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE, () -> {
-                    publication.installAcoustics(acoustics, products, trace, queued);
+        jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
+            () -> trace.await(Stage.WORLD_PUBLICATION, Stage.MEDIA_VALIDATION, () -> installWorld.apply(topology))));
+        jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.ACOUSTIC, () -> {
+            long queued = trace.now();
+            return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.ACOUSTIC_ARTIFACT_WRITE, () -> {
+                publication.installAcoustics(acoustics, products, trace, queued);
+                return null;
+            });
+        }));
+        jobs.add(navigationInstallation(publication, products, trace));
+        var kind = PublicationRepository.ArtifactKind.RUNTIME_PREP;
+        if (publication.intent().required().containsKey(kind)) {
+            jobs.add(new PublicationPreparationBatch.Operation(kind,
+                () -> worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.POSITION_PLAN_BUILD, () -> {
+                    net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPublication.install(
+                        publication.repository(), publication.intent(), publication.definition(), topology);
                     return null;
-                });
-            }),
-            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.NAVIGATION, () -> {
-                long queued = trace.now();
-                return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
-                    publication.installNavigation(products, trace, queued);
-                    return null;
-                });
-            }),
-            new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MAP_DEFINITION, () -> {
-                long queued = trace.now();
-                return storage.submit(reservation, () -> {
-                    publication.installDefinition(trace, queued);
-                    return null;
-                });
-            })));
+                })));
+        }
+        jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MAP_DEFINITION,
+            () -> installDefinition(publication, reservation, trace)));
+        return PublicationPreparationBatch.start(jobs);
+    }
+
+    private PublicationPreparationBatch.Operation navigationInstallation(ImmutableMapPublication publication,
+            MapCompilationResult products, PreparationTrace trace) {
+        return new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.NAVIGATION, () -> {
+            long queued = trace.now();
+            return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
+                publication.installNavigation(products, trace, queued);
+                return null;
+            });
+        });
+    }
+
+    private CompletableFuture<Void> installDefinition(ImmutableMapPublication publication, MapStorageCoordinator.Reservation reservation,
+            PreparationTrace trace) {
+        long queued = trace.now();
+        return storage.submit(reservation, () -> {
+            publication.installDefinition(trace, queued);
+            return null;
+        });
     }
 
     public java.util.concurrent.CompletableFuture<PublicationOutcome> abortImmutableAsync(ImmutableMapPublication publication,

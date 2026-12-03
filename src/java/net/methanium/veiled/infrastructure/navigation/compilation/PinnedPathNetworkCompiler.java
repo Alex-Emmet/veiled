@@ -28,6 +28,11 @@ import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Allowance;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Cell;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Configuration;
+import net.methanium.veiled.map.persistence.PathSourceRepository.Kind;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.Direction;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.RequiredRoute;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
+import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Destination;
 import net.methanium.veiled.map.persistence.PathSourceRepository.View;
 import net.methanium.veiled.map.persistence.PathSourceScan;
@@ -50,6 +55,7 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
     private final Output output;
     private final NavigationCompileSteps<?> work;
     private final boolean stableDestinations;
+    private final PathNetworkCompiler.ProvenWitnessOutput proofs;
     private final NavigationScratchIndex index;
     private final MVMap<String, byte[]> points;
     private final MVMap<String, byte[]> columns;
@@ -57,19 +63,21 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
     private final MVMap<String, byte[]> destinations;
     private final MVMap<String, byte[]> visited;
     private final MVMap<String, byte[]> queue;
+    private final RequiredRouteCoverage requiredCoverage;
     private final List<ValidationIssue> warnings = new ArrayList<>();
     private final List<ValidationIssue> errors = new ArrayList<>();
     private long suppressedWarnings, suppressedErrors;
     private long queueRead, queueWrite;
 
     PinnedPathNetworkCompiler(MapDefinition map, View source, RouteInput routes,
-            boolean stableDestinations, Output output, NavigationCompileSteps<?> work) throws IOException {
+            boolean stableDestinations, Output output, boolean corridorProofs, NavigationCompileSteps<?> work) throws IOException {
         this.map = map;
         this.source = source;
         this.routes = routes;
         this.output = output;
         this.work = work;
         this.stableDestinations = stableDestinations;
+        proofs = corridorProofs ? (PathNetworkCompiler.ProvenWitnessOutput) output : null;
         index = new NavigationScratchIndex(routes.scratch());
         try {
             points = index.map("bound-points");
@@ -78,6 +86,7 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
             destinations = index.map("compiled-targets");
             visited = index.map("coverage-visited");
             queue = index.map("coverage-queue");
+            requiredCoverage = corridorProofs ? new RequiredRouteCoverage(source, work, index, this::record) : null;
         } catch (RuntimeException failure) {
             ResourceCleanup.closeAfterFailure(index, failure);
             throw failure;
@@ -87,7 +96,16 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
     void compile(Result<List<ValidationIssue>> done) throws IOException {
         var boundary = NavigationBoundaryClearance.compile(map.playArea(), map.boundaryContract());
         var scan = new PathSourceScan<>(source.revision(), source::points, PAGE);
-        bindPoints(scan, boundary, () -> validateBindings(() -> compileLinks(done)));
+        Step bind = () -> bindPoints(scan, boundary, () -> validateBindings(() -> compileLinks(done)));
+        if (proofs == null) bind.run();
+        else visit((after, allowance) -> source.authored(Kind.REQUIRED_ROUTE, after, allowance), (row, next) -> {
+            if (!(row instanceof RequiredRoute route)) throw new IOException("Invalid required navigation route row");
+            requiredCoverage.register(route);
+            next.run();
+        }, () -> {
+            sourceErrors();
+            bind.run();
+        });
     }
 
     private void bindPoints(PathSourceScan<PathPoint> scan, CompiledMovementPlan boundary, Step done) throws IOException {
@@ -156,10 +174,20 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
 
     private void compileDirection(PathConnectionCompiler connections, PathLink link, Point from, Point to, Step done)
             throws IOException {
-        connections.compile(link, from, to, output, work, reached -> {
+        Result<Boolean> finish = reached -> {
             if (!reached) record(unreachableConnection(link, from, to));
             done.run();
-        });
+        };
+        if (proofs == null) {
+            connections.compile(link, from, to, output, work, finish);
+            return;
+        }
+
+        var direction = from.id().equals(link.fromId()) ? Direction.FORWARD : Direction.REVERSE;
+        var request = AuthoredCorridorInputs.link(source, link, direction, from, to, NavigationMovementProfile.V6);
+        if (request.isEmpty()) finish.accept(false);
+        else compileProven(connections, from, request.get(), () -> proofs.beginProvenConnection(link.id(), from, to),
+            () -> requiredCoverage.connection(from.id(), to.id()), finish);
     }
 
     private void compileDestinations(Result<List<ValidationIssue>> done) throws IOException {
@@ -167,12 +195,67 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
             sourceErrors();
             done.accept(withSuppressed(warnings, IssueSeverity.WARNING, suppressedWarnings));
         };
+        Step completed = requiredCoverage == null ? finish : () -> {
+            sourceErrors();
+            requiredCoverage.verify(finish);
+        };
         if (points.isEmpty() && explicit.isEmpty()) {
-            finish.run();
+            completed.run();
             return;
         }
-        var terminals = new PathTerminalCompiler(routes);
-        visit(source::destinations, (destination, next) -> compileDestination(destination, terminals, next), finish);
+        if (proofs == null) {
+            var terminals = new PathTerminalCompiler(routes);
+            visit(source::destinations, (destination, next) -> compileDestination(destination, terminals, next), finish);
+        } else {
+            var connections = new PathConnectionCompiler(routes);
+            visit(source::destinations, (destination, next) -> compileProvenDestination(destination, connections, next), completed);
+        }
+    }
+
+    private void compileProvenDestination(Destination destination, PathConnectionCompiler connections, Step done)
+            throws IOException {
+        var target = compiledTarget(destination);
+        var key = destinationKey(target);
+        if (!configured(destination)) {
+            record(issue(IssueSeverity.WARNING, "missing_approach",
+                new Vec3(target.x(), target.y(), target.z()), null, List.of()));
+            done.run();
+            return;
+        }
+
+        resetCoverage();
+        var subject = new PathIssueSubject.Binding(DestinationKey.of(target), destination.id());
+        visit((after, allowance) -> source.approaches(destination.id(), after, allowance), (approach, next) -> {
+            var from = point(approach.pointId());
+            var request = AuthoredCorridorInputs.approach(source, approach, destination, from, NavigationMovementProfile.V6);
+            Result<Boolean> finish = reached -> {
+                if (reached) enqueue(from.id());
+                else record(bindingIssue("binding_unreachable_point", subject, from.id(), from.position()));
+                next.run();
+            };
+            if (request.isEmpty()) finish.accept(false);
+            else compileProven(connections, from, request.get(), () -> proofs.beginProvenTerminal(from, key, target),
+                () -> requiredCoverage.terminal(destination.id(), from.id()), finish);
+        }, () -> traverse(true, () -> checkDirectedCoverage(key, points.keyIterator(null), null, 0, done)));
+    }
+
+    private void compileProven(PathConnectionCompiler compiler, Point from, LinearAuthoredCorridor.Request request,
+            Step begin, Step portalFreeWitness, Result<Boolean> done) throws IOException {
+        compiler.compileAuthored(from, request, new PathConnectionCompiler.AuthoredOutput() {
+            private boolean portalFree = requiredCoverage.active();
+
+            @Override public void begin(NavigationNodeRef reached) throws IOException { begin.run(); }
+
+            @Override public void accept(PhysicalArcRef arc, LinearAuthoredCorridor.Proof proof) throws IOException {
+                if (portalFree) routes.pages().emit(arc, (witness, piece) -> portalFree = piece.portals().isEmpty());
+                proofs.accept(arc, proof.evidence());
+            }
+
+            @Override public void end() throws IOException {
+                proofs.endRoute();
+                if (portalFree) portalFreeWitness.run();
+            }
+        }, work, done);
     }
 
     private void validateBindings(Step done) throws IOException {

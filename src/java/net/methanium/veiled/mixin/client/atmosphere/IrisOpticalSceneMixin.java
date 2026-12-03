@@ -13,6 +13,7 @@ import net.irisshaders.iris.mixin.LevelRendererAccessor;
 import net.irisshaders.iris.pipeline.CompositeRenderer;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.irisshaders.iris.shadows.ShadowRenderer;
+import net.methanium.veiled.client.atmosphere.IrisActorSamplerAccess;
 import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
 import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
@@ -32,7 +33,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.pipeline.IrisRenderingPipeline", remap = false)
-abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess {
+abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess, IrisActorSamplerAccess {
     @Shadow @Final private ShaderPack pack;
     @Shadow @Final private Set<GlImage> customImages;
     @Shadow @Final private CompositeRenderer beginRenderer;
@@ -44,9 +45,14 @@ abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess {
     @Unique private ShaderGpuTimings veiled$timings;
 
     @Inject(method = "addGbufferOrShadowSamplers", at = @At("RETURN"))
-    private void veiled$attachActorSamplers(SamplerHolder samplers, ImageHolder images,
+    private void veiled$attachTerrainActorSamplers(SamplerHolder samplers, ImageHolder images,
             Supplier<ImmutableSet<Integer>> flipped, boolean fullscreen, boolean shadow, boolean hasTerrain,
             boolean hasLightmap, CallbackInfo callback) {
+        veiled$attachActorSamplers(samplers);
+    }
+
+    @Override
+    public void veiled$attachActorSamplers(SamplerHolder samplers) {
         if (samplers.hasSampler("veiledSceneActorMeshTex")) {
             veiled$usesActorSamplers = true;
             samplers.addDynamicSampler(() -> veiled$scene == null ? 0 : veiled$scene.actorMeshTexture(),

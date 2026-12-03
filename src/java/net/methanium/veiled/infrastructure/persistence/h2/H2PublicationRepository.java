@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 
@@ -27,7 +28,7 @@ public final class H2PublicationRepository implements PublicationRepository {
     private final Map<UUID, Integer> installing = new HashMap<>();
     private final Set<UUID> settling = new HashSet<>();
     // Retirement must use this monitor before detaching payloads or source roots; it is currently disabled.
-    private final Map<UUID, Integer> publicationLeases = new HashMap<>();
+    private final Map<UUID, Integer> publicationLeases = new ConcurrentHashMap<>();
 
     H2PublicationRepository(H2SourceDatabase database, PublicationFiles files) {
         this.database = database;
@@ -37,6 +38,11 @@ public final class H2PublicationRepository implements PublicationRepository {
     }
 
     public H2PhotographRepository photographs() { return photographs; }
+
+    @Override
+    public boolean supports(ArtifactKind kind) {
+        return kind != ArtifactKind.RUNTIME_PREP || database.sourceSchemaVersion() >= 3;
+    }
 
     @Override
     public Outcome begin(Intent intent) throws SQLException {
@@ -89,8 +95,12 @@ public final class H2PublicationRepository implements PublicationRepository {
         }
         try (var publication = leasePublication(publicationId)) {
             var previous = publication.checked().manifest();
-            if (!previous.intent().source().equals(target.source())
-                    || !previous.intent().worldSnapshot().equals(target.worldSnapshot())) {
+            boolean sameSource = previous.intent().source().equals(target.source());
+            boolean sameCapture = target.policy() == Policy.CURRENT_DRAFT
+                && target.expectedHead().filter(publicationId::equals).isPresent()
+                && previous.intent().source().mapId().equals(target.source().mapId())
+                && !kinds.contains(ArtifactKind.NAVIGATION);
+            if ((!sameSource && !sameCapture) || !previous.intent().worldSnapshot().equals(target.worldSnapshot())) {
                 throw new IOException("Reused publication source or world snapshot differs");
             }
             var receipts = new java.util.EnumMap<ArtifactKind, Receipt>(ArtifactKind.class);
@@ -108,6 +118,17 @@ public final class H2PublicationRepository implements PublicationRepository {
                 installing.compute(target.id(), (id, count) -> count == 1 ? null : count - 1);
             }
         }
+    }
+
+    @Override
+    public Map<ArtifactKind, Receipt> installedArtifacts(Intent intent) throws SQLException {
+        return database.read(connection -> {
+            var stored = PublicationRows.stored(connection, intent.id());
+            if (PublicationRows.checked(stored, intent).state() != State.PENDING) {
+                throw new SQLException("Publication is already settled " + intent.id());
+            }
+            return PublicationRows.artifacts(connection, intent);
+        });
     }
 
     @Override
@@ -197,8 +218,12 @@ public final class H2PublicationRepository implements PublicationRepository {
     }
 
     Optional<CheckedManifest> retainedHead(UUID map) throws IOException, SQLException {
-        UUID id = database.read(connection -> PublicationRows.head(connection, map));
-        return id == null ? Optional.empty() : manifest(id);
+        var id = retainedHeadId(map);
+        return id.isEmpty() ? Optional.empty() : manifest(id.orElseThrow());
+    }
+
+    Optional<UUID> retainedHeadId(UUID map) throws SQLException {
+        return Optional.ofNullable(database.read(connection -> PublicationRows.head(connection, map)));
     }
 
     @Override
@@ -212,6 +237,18 @@ public final class H2PublicationRepository implements PublicationRepository {
         try (var activity = database.fileActivity()) {
             return checkedManifest(id);
         }
+    }
+
+    @Override
+    public Optional<Manifest> committedManifest(UUID id) throws SQLException {
+        return Optional.ofNullable(database.read(connection -> {
+            var stored = PublicationRows.stored(connection, id);
+            if (stored == null || stored.outcome().state() != State.COMMITTED) return null;
+            if (Jdbc.one(connection, "SELECT 1 FROM publication_manifest WHERE publication_id = ?", row -> row.getInt(1), id) == null) {
+                throw new SQLException("Missing committed publication manifest " + id);
+            }
+            return new Manifest(stored.intent(), PublicationRows.artifacts(connection, stored.intent()));
+        }));
     }
 
     @Override
@@ -262,12 +299,11 @@ public final class H2PublicationRepository implements PublicationRepository {
         publicationLeases.compute(id, (key, count) -> count == 1 ? null : count - 1);
     }
 
+    boolean publicationLeased(UUID id) { return publicationLeases.containsKey(id); }
+    boolean blobPinned(Digest digest) { return references.pinned(digest); }
+
     private Optional<CheckedManifest> checkedManifest(UUID id) throws SQLException, IOException {
-        var manifest = database.read(connection -> {
-            var stored = PublicationRows.stored(connection, id);
-            if (stored == null || stored.outcome().state() != State.COMMITTED) return null;
-            return new Manifest(stored.intent(), PublicationRows.artifacts(connection, stored.intent()));
-        });
+        var manifest = committedManifest(id).orElse(null);
         if (manifest == null) return Optional.empty();
 
         String unavailable = null;

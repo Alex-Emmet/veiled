@@ -2,58 +2,93 @@
 #define VEILED_WATER_REFRACTION_GLSL
 
 #include "/lib/depthRay.glsl"
+#include "/lib/optics/water_coverage.glsl"
+#include "/lib/optics/water_interface.glsl"
 
 uniform sampler2D veiledOpaqueSnapshotTex;
-uniform bool veiledWaterLayerClear;
 
 const float waterRayLimit = 8.0;
 const float waterRayStart = 0.02;
-const uint waterTransmissionInactive = 0u;
-const uint waterTransmissionHit = 1u;
-const uint waterTransmissionUnknown = 2u;
-const uint waterTransmissionNoScreenHit = 3u;
+const uint waterDepthUnknown = 0u;
+const uint waterDepthOutside = 1u;
+const uint waterDepthSky = 2u;
+const uint waterDepthOpaque = 3u;
+const uint waterDepthUnknownLayer = 4u;
 
-struct WaterTransmission {
-    vec3 radiance;
+struct WaterDepthSample {
     uint status;
+    float gap;
+    vec3 hit;
+    vec3 radiance;
 };
 
-float waterDepthGap(vec3 point, ivec2 extent, vec3 waterView, out vec3 hit, out vec3 radiance) {
-    vec2 uv = projectRayPoint(point);
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 1e6;
+WaterDepthSample waterDepthGap(vec3 point, vec2 previousUv, ivec2 extent, vec3 waterView, out vec2 uv) {
+    uv = projectRayPoint(point);
+    if (any(isnan(uv)) || any(isinf(uv)))
+        return WaterDepthSample(waterDepthUnknown, 0.0, vec3(0.0), vec3(0.0));
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0))))
+        return WaterDepthSample(waterDepthOutside, 0.0, vec3(0.0), vec3(0.0));
+    if (!waterForwardClear(previousUv, uv, extent))
+        return WaterDepthSample(waterDepthUnknownLayer, 0.0, vec3(0.0), vec3(0.0));
+
     ivec2 pixel = ivec2(uv * vec2(extent));
     vec4 sampleValue = texelFetch(veiledOpaqueSnapshotTex, pixel, 0);
-    if (sampleValue.a >= 1.0) return -1e6;
-    hit = viewPointAtDepth((vec2(pixel) + 0.5) / vec2(extent), sampleValue.a);
-    if (hit.z >= waterView.z - waterRayStart) return 1e6;
-    radiance = sampleValue.rgb;
-    return hit.z - point.z;
+    if (any(isnan(sampleValue)) || any(isinf(sampleValue)) || sampleValue.a < 0.0 || sampleValue.a > 1.0)
+        return WaterDepthSample(waterDepthUnknown, 0.0, vec3(0.0), vec3(0.0));
+    if (sampleValue.a == 1.0) return WaterDepthSample(waterDepthSky, 0.0, vec3(0.0), vec3(0.0));
+
+    vec3 hit = viewPointAtDepth((vec2(pixel) + 0.5) / vec2(extent), sampleValue.a);
+    if (any(isnan(hit)) || any(isinf(hit)) || hit.z >= waterView.z - waterRayStart)
+        return WaterDepthSample(waterDepthUnknown, 0.0, vec3(0.0), vec3(0.0));
+    return WaterDepthSample(waterDepthOpaque, hit.z - point.z, hit, sampleValue.rgb);
 }
 
-bool waterScreenHit(vec3 waterView, vec3 ray, out vec3 hit, out vec3 radiance) {
+uint waterScreenHit(vec3 waterView, vec3 ray, out WaterDepthSample sampleHit) {
     ivec2 extent = textureSize(veiledOpaqueSnapshotTex, 0);
-    if (any(lessThanEqual(extent, ivec2(0)))) return false;
+    if (any(lessThanEqual(extent, ivec2(0))) || !waterLayersMatch(extent)) return VEILED_WATER_TRANSMISSION_UNKNOWN;
+
     float lower = waterRayStart;
-    if (waterDepthGap(waterView + lower * ray, extent, waterView, hit, radiance) >= 0.0) return false;
+    vec2 receiverUv = gl_FragCoord.xy / vec2(extent);
+    vec2 lowerUv;
+    WaterDepthSample initial = waterDepthGap(waterView + lower * ray, receiverUv, extent, waterView, lowerUv);
+    if (initial.status == waterDepthUnknown || initial.status == waterDepthUnknownLayer)
+        return VEILED_WATER_TRANSMISSION_UNKNOWN;
+    if (initial.status == waterDepthOutside || (initial.status == waterDepthOpaque && initial.gap >= 0.0))
+        return VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT;
+
     for (int step = 1; step <= 24; ++step) {
         float upper = mix(waterRayStart, waterRayLimit, float(step) / 24.0);
-        float gap = waterDepthGap(waterView + upper * ray, extent, waterView, hit, radiance);
-        if (gap > 1e5) return false;
-        if (gap < 0.0) {
+        vec2 upperUv;
+        WaterDepthSample sampleValue = waterDepthGap(waterView + upper * ray, lowerUv, extent, waterView, upperUv);
+        if (sampleValue.status == waterDepthUnknown || sampleValue.status == waterDepthUnknownLayer)
+            return VEILED_WATER_TRANSMISSION_UNKNOWN;
+        if (sampleValue.status == waterDepthOutside) return VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT;
+        if (sampleValue.status == waterDepthSky || sampleValue.gap < 0.0) {
             lower = upper;
+            lowerUv = upperUv;
             continue;
         }
         for (int refine = 0; refine < 6; ++refine) {
             float middle = 0.5 * (lower + upper);
-            gap = waterDepthGap(waterView + middle * ray, extent, waterView, hit, radiance);
-            if (gap > 1e5) return false;
-            if (gap < 0.0) lower = middle;
-            else upper = middle;
+            vec2 middleUv;
+            WaterDepthSample midpoint = waterDepthGap(waterView + middle * ray, lowerUv, extent, waterView, middleUv);
+            if (midpoint.status == waterDepthUnknown || midpoint.status == waterDepthUnknownLayer)
+                return VEILED_WATER_TRANSMISSION_UNKNOWN;
+            if (midpoint.status == waterDepthOutside) return VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT;
+            if (midpoint.status == waterDepthSky || midpoint.gap < 0.0) {
+                lower = middle;
+                lowerUv = middleUv;
+            } else {
+                upper = middle;
+                sampleValue = midpoint;
+            }
         }
-        gap = waterDepthGap(waterView + upper * ray, extent, waterView, hit, radiance);
-        return gap >= 0.0 && gap < 0.08 && distance(waterView + upper * ray, hit) < 0.08;
+        if (sampleValue.gap >= 0.08 || distance(waterView + upper * ray, sampleValue.hit) >= 0.08)
+            return VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT;
+        sampleHit = sampleValue;
+        return VEILED_WATER_TRANSMISSION_HIT;
     }
-    return false;
+    return VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT;
 }
 
 bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, bool water,
@@ -112,37 +147,36 @@ bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, bool water,
 }
 
 WaterTransmission veiledWaterTransmission(vec3 waterView, vec3 waterPoint,
-        vec3 normal, vec3 shadingNormal, vec3 incident, int material) {
-    if (!veiledWaterLayerClear || !opticalBaselineDescriptorMatches() || abs(normal.y) < 0.999)
-        return WaterTransmission(vec3(0.0), waterTransmissionUnknown);
+        vec3 normal, vec3 incident, int material, VeiledDielectricInterface optics) {
+    if (optics.totalInternalReflection) return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_INACTIVE);
+    if (!opticalBaselineDescriptorMatches() || abs(normal.y) < 0.999)
+        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
     vec3 surface = lpvPosition(waterPoint);
     ivec3 cell = ivec3(floor(surface - vec3(0.0, waterRayStart, 0.0)));
     if (!opticalCellKnown(cell) || opticalMaterialId(cell) != uint(material))
-        return WaterTransmission(vec3(0.0), waterTransmissionUnknown);
+        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
     uint height = (opticalSceneCell(cell) >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
     if (height == 0u || height == 9u || abs(surface.y - float(cell.y) - float(height) / 9.0) > waterRayStart)
-        return WaterTransmission(vec3(0.0), waterTransmissionUnknown);
+        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
     bool leavingWater = isEyeInWater == 1;
-    float incidentIor = leavingWater ? veiledWaterIor : 1.0;
-    float transmittedIor = leavingWater ? 1.0 : veiledWaterIor;
-    if (dot(normal, incident) > 0.0) shadingNormal = -shadingNormal;
-    VeiledDielectricInterface optics = veiledInterface(incident, shadingNormal, incidentIor, transmittedIor);
-    if (optics.totalInternalReflection) return WaterTransmission(vec3(0.0), waterTransmissionInactive);
     vec3 direction = optics.transmittedDirection;
     if (leavingWater ? direction.y <= 0.0 : direction.y >= 0.0)
-        return WaterTransmission(vec3(0.0), waterTransmissionUnknown);
+        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
     FogResult transfer;
     vec3 camera = playerPointFromView(vec3(0.0));
     if (!waterPathMedium(camera, incident, waterPoint - waterRayStart * incident, leavingWater, false, transfer))
-        return WaterTransmission(vec3(0.0), waterTransmissionUnknown);
+        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
     vec3 directionView = transpose(mat3(gbufferModelViewInverse)) * direction;
-    vec3 hit, radiance;
-    if (!waterScreenHit(waterView, directionView, hit, radiance))
-        return WaterTransmission(vec3(0.0), waterTransmissionNoScreenHit);
-    if (!waterPathMedium(waterPoint, direction, playerPointFromView(hit), !leavingWater, true, transfer))
-        return WaterTransmission(vec3(0.0), waterTransmissionUnknown);
-    float eta = incidentIor / transmittedIor;
-    return WaterTransmission(eta * eta * applyAtmosphere(transfer, radiance), waterTransmissionHit);
+    WaterDepthSample screenHit;
+    uint screenStatus = waterScreenHit(waterView, directionView, screenHit);
+    if (screenStatus != VEILED_WATER_TRANSMISSION_HIT)
+        return WaterTransmission(vec3(0.0), screenStatus);
+    if (!waterPathMedium(waterPoint, direction, playerPointFromView(screenHit.hit), !leavingWater, true, transfer))
+        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
+    vec3 transmitted = optics.eta * optics.eta * applyAtmosphere(transfer, screenHit.radiance);
+    if (any(isnan(transmitted)) || any(isinf(transmitted)))
+        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
+    return WaterTransmission(transmitted, VEILED_WATER_TRANSMISSION_HIT);
 }
 
 #endif

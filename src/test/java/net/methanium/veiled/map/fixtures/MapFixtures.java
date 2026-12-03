@@ -2,6 +2,12 @@ package net.methanium.veiled.map.fixtures;
 
 import java.util.ArrayList;
 import java.util.List;
+import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTestGrid;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.MapDrawing;
 import net.methanium.veiled.map.cartography.model.MapPage;
@@ -10,9 +16,14 @@ import net.methanium.veiled.map.cartography.raster.PixelLayer;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
-import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PlayerSlot;
-import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.Strategy;
 
 public final class MapFixtures {
     public static java.util.concurrent.CompletableFuture<?> submitArtifact(Object[] arguments) {
@@ -27,6 +38,31 @@ public final class MapFixtures {
             new CircularPlayArea(0, 0, 32), position,
             List.of(new PlayerSlot(position, position)), List.of(position), GameConfigs.standard(), revision,
             new PositionRegion(0, 64, 0, 0, 0, 16));
+    }
+
+    public static MapDefinition portableArena(String mapId, String displayName, long revision) {
+        var house = new PositionRegion(9.5, 5, 8.5, 0, 0, .25);
+        var seat = new PositionRegion(8.5, 5, 8.5, 0, 0, .25);
+        return new MapDefinition(MapDefinition.CURRENT_SCHEMA, mapId, displayName, "terrain",
+            new CircularPlayArea(8.5, 8.5, 5), new VerticalPlayBounds(0, 12),
+            new PositionRegion(7.5, 5, 8.5, 0, 0, .25), List.of(new PlayerSlot(house, seat)),
+            List.of(new PositionRegion(8.5, 5, 9.5, 0, 0, .25)), GameConfigs.standard(), revision,
+            new PositionRegion(8.5, 5, 8.5, 0, 0, 2), null, 4);
+    }
+
+    public static AcousticTopology portableArenaAcoustics(MapDefinition map) {
+        var house = map.playerSlots().getFirst().house();
+        var grid = new AcousticGrid(8, 10, 4, 6, 7, 9);
+        AcousticTestGrid.set(grid, BlockPos.containing(house.x(), house.y(), house.z()), AcousticCellType.AIR);
+        return AcousticTestGrid.topology(grid);
+    }
+
+    public static AcousticSectionSnapshot portableArenaFloor() {
+        var cells = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) cells.set(x, 4, z, Blocks.STONE.defaultBlockState());
+        }
+        return new AcousticSectionSnapshot(cells);
     }
 
     public static CartographyDefinition largeCartography() {

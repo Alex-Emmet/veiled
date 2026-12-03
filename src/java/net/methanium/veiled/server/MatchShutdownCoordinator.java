@@ -56,8 +56,8 @@ public final class MatchShutdownCoordinator {
         MatchShutdownStage stage = MatchShutdownStage.TERMINAL_PREPARATION;
         DetachedMatchCleanup detachedCleanup;
         String lastFailure;
-        boolean archiveCaptured;
-        boolean routingRetired;
+        net.methanium.veiled.server.recap.ServerRecapDelivery.CaptureReceipt recap;
+        final MatchShutdownPorts.TerminationAdmission admission = new MatchShutdownPorts.TerminationAdmission();
 
         PendingRelease(MatchId matchId, GameSession session, RuntimeMap runtimeMap, ActiveMatch active) {
             this.matchId = matchId;
@@ -74,16 +74,9 @@ public final class MatchShutdownCoordinator {
         if (pendingTermination != null && pendingTermination.session != session)
             throw new IllegalStateException("Another match already owns termination state");
         if (pendingTermination == null) {
-            ports.presentation().releasePause(session);
-            if (session.finished()) ports.presentation().completeLive(session);
             var active = ports.runtime().active();
             pendingTermination = new PendingRelease(session.matchId(), session, active.runtimeMap(), active);
             session.matchEnd().admitTermination();
-        }
-        if (!pendingTermination.routingRetired) {
-            pendingTermination.active.runtime().acoustics().retireRouting();
-            ports.presentation().refreshVoice();
-            pendingTermination.routingRetired = true;
         }
     }
 
@@ -206,6 +199,7 @@ public final class MatchShutdownCoordinator {
         requestTermination(finished);
         var pending = pendingTermination;
         try {
+            pending.admission.advance(ports.presentation(), pending.active);
             faultInjector.before(pending.stage);
             advanceRelease(pending, mayStartParticipant, true, shuttingDown);
         } catch (RuntimeException failure) {
@@ -225,9 +219,13 @@ public final class MatchShutdownCoordinator {
             case SESSION_RELEASE -> {
                 var session = pending.session;
                 if (session != null) {
-                    if (live && session.historySealed() && !pending.archiveCaptured) {
-                        ports.presentation().capture(session);
-                        pending.archiveCaptured = true;
+                    if (live && pending.recap == null) {
+                        pending.recap = java.util.Objects.requireNonNull(ports.presentation().capture(session));
+                        try {
+                            ports.presentation().captureReference(session);
+                        } catch (RuntimeException failure) {
+                            net.methanium.veiled.Veiled.LOGGER.warn("Could not freeze reference for {}", pending.matchId, failure);
+                        }
                     }
                     ShutdownProgress progress = session.attemptShutdown(mayStartParticipant);
                     if (!progress.worldReleaseReady()) {
@@ -263,7 +261,6 @@ public final class MatchShutdownCoordinator {
             case LOBBY_PUBLICATION -> {
                 if (pending.detachedCleanup != null) queueOrCompleteDetachedCleanup(pending.detachedCleanup, ports.runtime().tick());
                 if (live) {
-                    ports.presentation().captureReference(pending.session);
                     ports.presentation().recordEnded(pending.matchId.value());
                     ports.runtime().retire(pending.active);
                     waitingPublicationPending = true;
@@ -535,6 +532,7 @@ public final class MatchShutdownCoordinator {
                 var active = ports.runtime().session();
                 if (active != null) {
                     requestTermination(active);
+                    pendingTermination.admission.advance(ports.presentation(), pendingTermination.active);
                     do {
                         if (!prepareReleaseForShutdown(pendingTermination, deadline)) break;
                         var before = pendingTermination.stage;

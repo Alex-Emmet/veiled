@@ -60,39 +60,30 @@ final class SceneActorHistoryTest {
         var history = new SceneActorHistory();
         var pose = new Matrix4f().translate(0, 0.25f, 0);
 
-        frame(history, pose, 0, 1, 21_000_000);
-        assertTrue(history.changed());
-        assertFalse(history.blocked());
-
-        frame(history, new Matrix4f(pose), 0, 1, 21_000_000);
-        assertFalse(history.changed());
-
-        frame(history, pose, 0, 1, 21_000_000.125);
-        assertTrue(history.changed());
-        frame(history, pose.rotateX(0.1f), 0, 1, 21_000_000.125);
-        assertTrue(history.changed());
-        frame(history, pose, 1, 1, 21_000_000.125);
-        assertTrue(history.changed());
-        frame(history, pose, 1, 2, 21_000_000.125);
-        assertTrue(history.changed());
+        assertFalse(frame(history, pose, 0, 1, 21_000_000));
+        assertTrue(frame(history, new Matrix4f(pose), 0, 1, 21_000_000));
+        assertFalse(frame(history, pose, 0, 1, 21_000_000.125));
+        assertFalse(frame(history, pose.rotateX(0.1f), 0, 1, 21_000_000.125));
+        assertFalse(frame(history, pose, 1, 1, 21_000_000.125));
+        assertFalse(frame(history, pose, 1, 2, 21_000_000.125));
 
         history.begin();
-        history.finish(false);
-        assertTrue(history.blocked());
-        frame(history, pose, 1, 2, 21_000_000.125);
-        assertTrue(history.changed());
-        assertFalse(history.blocked());
+        int unpublished = history.beginActor();
+        history.part(pose, 2);
+        assertFalse(history.finishActor(unpublished, 1, 1, 2, 21_000_000.125, 64, 0));
+        assertTrue(frame(history, pose, 1, 2, 21_000_000.125));
 
         history.begin();
-        history.finish(true);
-        assertTrue(history.changed());
+        history.commit();
+        assertFalse(frame(history, pose, 1, 2, 21_000_000.125));
     }
 
-    private static void frame(SceneActorHistory history, Matrix4f pose, int light, int appearance, double x) {
+    private static boolean frame(SceneActorHistory history, Matrix4f pose, int light, int appearance, double x) {
         history.begin();
         int actor = history.beginActor();
         history.part(pose, light);
-        history.finishActor(actor, 1, 1, appearance, x, 64, 0);
-        history.finish(true);
+        boolean unchanged = history.finishActor(actor, 1, 1, appearance, x, 64, 0);
+        history.commit();
+        return unchanged;
     }
 }

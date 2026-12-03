@@ -1,7 +1,7 @@
-package net.methanium.veiled.infrastructure.persistence.h2;
+package net.methanium.veiled.infrastructure.persistence.cartography;
 
-import static net.methanium.veiled.infrastructure.persistence.h2.DraftCartographyCodec.*;
-import static net.methanium.veiled.infrastructure.persistence.h2.DraftCartographyIndex.*;
+import static net.methanium.veiled.infrastructure.persistence.cartography.DraftCartographyCodec.*;
+import static net.methanium.veiled.infrastructure.persistence.cartography.DraftCartographyIndex.*;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;

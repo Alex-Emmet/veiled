@@ -81,7 +81,7 @@ vec3 resolveSecondaryBlockLight(vec3 receiver, DirectLightReceiver surface, vec3
         veiledDirectReceiverFlags = directGenerationMismatch;
         return fallback;
     }
-    float coverage = smoothstep(1.0, 4.0, directCoverageMargin(receiver));
+    float coverage = smoothstep(directFadeStart, directFadeEnd, directCoverageMargin(receiver));
     if (coverage <= 0.0) {
         veiledDirectReceiverFlags = directMissingBaseline;
         return fallback;

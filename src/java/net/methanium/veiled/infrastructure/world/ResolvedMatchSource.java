@@ -1,13 +1,21 @@
 package net.methanium.veiled.infrastructure.world;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.navigation.storage.PublishedNavigationInput;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationCompiler;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPublication;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
+import net.methanium.veiled.map.publication.PublicationProducts;
+import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
+import net.methanium.veiled.map.publication.PublicationRepository.PublicationLease;
 
 public final class ResolvedMatchSource implements AutoCloseable {
     private static final class Files {
@@ -17,16 +25,25 @@ public final class ResolvedMatchSource implements AutoCloseable {
         final WorldTemplateStore templates;
         final AcousticArtifactStore acoustics;
         final PublishedNavigationInput navigation;
+        final PublicationLease publication;
+        final PublicationProducts products;
+        final long navigationRevision;
+        final RuntimePreparationCompiler.Plan runtimePreparation;
         final Runnable release;
         int users = 1;
 
-        Files(String namespace, UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation, Runnable release) {
+        Files(String namespace, UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation,
+                PublicationLease publication, PublicationProducts products, long navigationRevision, RuntimePreparationCompiler.Plan runtimePreparation, Runnable release) {
             this.namespace = namespace;
             this.publicationId = publicationId;
             this.definition = definition;
             this.templates = WorldTemplateStore.readOnly(worlds.resolve("templates"));
             this.acoustics = AcousticArtifactStore.readOnly(worlds.resolve("acoustics"));
             this.navigation = navigation;
+            this.publication = publication;
+            this.products = products;
+            this.navigationRevision = navigationRevision;
+            this.runtimePreparation = runtimePreparation;
             this.release = release;
         }
     }
@@ -38,11 +55,12 @@ public final class ResolvedMatchSource implements AutoCloseable {
 
     public ResolvedMatchSource(InstalledPackageRegistry.Lease lease) {
         this(new Files(Objects.requireNonNull(lease).selection().archiveSha256(), null, lease.definition(),
-            lease.root().resolve("payload/worlds"), lease.navigation(), lease::close));
+            lease.root().resolve("payload/worlds"), lease.navigation(), null, null, lease.navigationRevision(), lease.runtimePreparation(), lease::close));
     }
 
-    ResolvedMatchSource(UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation, Runnable release) {
-        this(new Files("publication:" + publicationId, publicationId, definition, worlds, navigation, release));
+    ResolvedMatchSource(UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation,
+            PublicationLease publication, PublicationProducts products, Runnable release) {
+        this(new Files("publication:" + publicationId, publicationId, definition, worlds, navigation, publication, products, definition.artifactRevision(), null, release));
     }
 
     private ResolvedMatchSource(Files files) {
@@ -55,10 +73,27 @@ public final class ResolvedMatchSource implements AutoCloseable {
     public WorldTemplateStore templates() { return files.templates; }
     public AcousticArtifactStore acoustics() { return files.acoustics; }
     public PublishedNavigationInput navigation() { return files.navigation; }
+    public PublicationProducts products() { return files.products; }
+
+    public long encodedRevision(ArtifactKind kind) {
+        var product = files.products == null ? null : files.products.find(kind);
+        if (product != null) return product.encodedRevision();
+        return kind == ArtifactKind.NAVIGATION ? files.navigationRevision : files.definition.artifactRevision();
+    }
+
+    public WorldSource.Template worldSource(boolean matchVariant) {
+        return new WorldSource.Template(files.definition.worldTemplateId(), encodedRevision(ArtifactKind.MATCH_TEMPLATE),
+            false, matchVariant, files.templates);
+    }
+
+    public RuntimePreparationCompiler.Plan runtimePreparation(AcousticTopology topology, IoCancellation cancellation) throws IOException {
+        return files.publication == null ? files.runtimePreparation
+            : RuntimePreparationPublication.read(files.publication, files.definition, topology, cancellation);
+    }
 
     public boolean hasMatchTemplate() {
         var definition = files.definition;
-        boolean present = files.templates.matchVariants().exists(definition.worldTemplateId(), definition.artifactRevision());
+        boolean present = files.templates.matchVariants().exists(definition.worldTemplateId(), encodedRevision(ArtifactKind.MATCH_TEMPLATE));
         if (!present && files.publicationId != null) {
             throw new IllegalStateException("Materialized publication is missing its match template");
         }

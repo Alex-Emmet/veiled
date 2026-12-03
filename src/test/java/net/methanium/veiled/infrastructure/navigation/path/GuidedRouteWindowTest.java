@@ -1,0 +1,328 @@
+package net.methanium.veiled.infrastructure.navigation.path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.IntStream;
+import net.methanium.veiled.infrastructure.navigation.geometry.LinearMotion;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLease;
+import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.DestinationKey;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.Direction;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.Envelope;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.Traversal;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+class GuidedRouteWindowTest {
+    private static final UUID FROM = new UUID(0, 1);
+    private static final UUID TO = new UUID(0, 2);
+    private static final UUID LINK = new UUID(0, 3);
+    private static final UUID CORRIDOR = new UUID(0, 4);
+    private static final UUID CONTROL = new UUID(0, 5);
+    private static final int PIECES = 255;
+    private static final int FORMAT = PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT;
+    private static final NavigationArtifactIdentity ARTIFACT =
+        new NavigationArtifactIdentity("1".repeat(64), FORMAT, PagedNavigationFile.movement(FORMAT).id());
+
+    @Test
+    void preservesProofAcrossOverlapAndOrdersTwoVisitsToTheSameDirectedLink() throws IOException {
+        var fixture = forwardRoad();
+        var reverse = road(fixture.pages(), fixture.graph(), 1, Direction.REVERSE);
+        var assets = fixture.assets();
+        try (var passages = new JourneyPassages()) {
+            appendItinerary(passages, List.of(fixture.passage(), reverse, fixture.passage()));
+            var journey = journey(passages, fixture);
+
+            var first = journey.guidedWindow(null).advanceGuided(new PathWork(1024));
+            var second = journey.guidedWindow(first).advanceGuided(new PathWork(1024));
+            var third = journey.guidedWindow(second).advanceGuided(new PathWork(1024));
+            assertTrue(third.geometry().last());
+            assertEquals(252, second.geometry().startSegment());
+            assertEquals(first.spans().subList(252, 256), second.spans().subList(0, 4));
+            assertEquals(first.nodeGates().getFirst(), second.nodeGates().getFirst());
+            assertEquals(0, assets.activeLeases());
+
+            var firstVisit = first.nodeGates().getFirst();
+            var reverseVisit = second.nodeGates().getLast();
+            var repeatedVisit = third.nodeGates().getLast();
+            assertEquals(firstVisit.pointId(), repeatedVisit.pointId());
+            assertEquals(new RoadIndex.NodeGate(TO, .25, .125), repeatedVisit.arrival().gate());
+            assertEquals(firstVisit.incoming().origin(), repeatedVisit.incoming().origin());
+            assertEquals(firstVisit.incoming().witness(), repeatedVisit.incoming().witness());
+            assertEquals(first.spans().getFirst().corridor(), repeatedVisit.incoming().corridor());
+            assertEquals(Direction.REVERSE, reverseVisit.incoming().corridor().direction());
+            assertEquals(new Envelope(.75, 0, 2), repeatedVisit.incoming().corridor().envelope());
+            assertEquals(0, firstVisit.incoming().fromSection());
+            assertEquals(1, firstVisit.incoming().toSection());
+            assertEquals(0, firstVisit.incoming().firstMicrosegment());
+            assertEquals(3, firstVisit.incoming().endMicrosegment());
+            assertEquals(2, firstVisit.incoming().witness().transition().crossings().getFirst().segment());
+            assertEquals(2, repeatedVisit.incoming().occurrence());
+
+            var frontier = new AuthoredJourneyCursor(first, 9, 0, pose(0), 4);
+            assertFalse(frontier.install(third));
+            frontier.observe(9, 1, pose(PIECES));
+            assertEquals(AuthoredJourneyCursor.State.WAITING_FOR_WORK, trace(frontier, 2));
+            assertEquals(0, frontier.nextGateOrdinal());
+            trace(frontier, 512);
+            assertEquals(1, frontier.nextGateOrdinal());
+            assertTrue(frontier.install(second));
+            frontier.observe(9, 2, pose(0));
+            trace(frontier, 512);
+            assertEquals(2, frontier.nextGateOrdinal());
+            frontier.observe(9, 3, pose(PIECES));
+            assertEquals(AuthoredJourneyCursor.State.WAITING_FOR_WINDOW, trace(frontier, 512));
+            assertEquals(2, frontier.nextGateOrdinal());
+            assertTrue(frontier.install(third));
+            trace(frontier, 512);
+            assertEquals(3, frontier.nextGateOrdinal());
+        }
+    }
+
+    @Test
+    void waitsForSupportedObservedArrivalAndDropsPendingMotionAfterCorrection() throws IOException {
+        try (var passages = new JourneyPassages()) {
+            var frontier = singleRoadCursor(passages, 4);
+            arriveWhileGeometryIsPending(frontier);
+            assertEquals(0, frontier.nextGateOrdinal());
+            frontier.observe(10, 3, pose(PIECES));
+            assertEquals(AuthoredJourneyCursor.State.REATTACH, trace(frontier, 512));
+            assertEquals(0, frontier.nextGateOrdinal());
+        }
+    }
+
+    @Test
+    void resumesAStationarySupportedArrivalAfterGeometryIsReady() throws IOException {
+        try (var passages = new JourneyPassages()) {
+            var frontier = singleRoadCursor(passages, 3);
+            arriveWhileGeometryIsPending(frontier);
+            trace(frontier, 512);
+            assertEquals(1, frontier.nextGateOrdinal());
+        }
+    }
+
+    @Test
+    void retriesBlockedMovementWithoutDiscardingTheCurrentGate() throws IOException {
+        try (var passages = new JourneyPassages()) {
+            var frontier = singleRoadCursor(passages, 3);
+            frontier.observe(9, 1, pose(PIECES));
+            assertEquals(AuthoredJourneyCursor.State.BLOCKED,
+                frontier.advance(512, (from, to, traversal, portals, supported, floor) -> from.equals(to)
+                    ? AuthoredJourneyCursor.Verification.PERMITTED : AuthoredJourneyCursor.Verification.BLOCKED));
+            assertEquals(0, frontier.nextGateOrdinal());
+            assertEquals(AuthoredJourneyCursor.State.COMPLETE, trace(frontier, 512));
+            assertEquals(1, frontier.nextGateOrdinal());
+        }
+    }
+
+    @Test
+    void retreatsThroughObservedAdjacentSegmentsWithoutAdvancingTheGate() throws IOException {
+        try (var passages = new JourneyPassages()) {
+            var frontier = singleRoadCursor(passages, 3);
+            frontier.observe(9, 1, pose(5));
+            assertEquals(AuthoredJourneyCursor.State.TRACKING, trace(frontier, 32));
+            assertEquals(5, frontier.sourceSegment());
+
+            frontier.observe(9, 2, pose(2));
+            assertEquals(AuthoredJourneyCursor.State.TRACKING, trace(frontier, 32));
+            assertEquals(2, frontier.sourceSegment());
+            assertEquals(0, frontier.fraction());
+            assertEquals(0, frontier.nextGateOrdinal());
+        }
+    }
+
+    @Test
+    void waitsForTheAuthenticatedArrivalBeforePublishingItsFinalSegment() throws IOException {
+        var fixture = forwardRoad();
+        var key = new RoadAssetKey.Point(TO);
+        var gate = fixture.pages().remove(key);
+        var arcKey = ShardedNavigationPage.Key.adjacency(ref(0), ShardedNavigationPage.Kind.OUTGOING, 0);
+        fixture.graph().missing.add(arcKey);
+        try (var passages = new JourneyPassages()) {
+            var builder = singleRoadWindow(fixture, passages);
+            assertNull(builder.advanceGuided(new PathWork(1024)));
+            assertEquals(arcKey, builder.awaitingPhysical());
+            fixture.graph().missing.remove(arcKey);
+
+            assertNull(builder.advanceGuided(new PathWork(1024)));
+            assertEquals(Set.of(key), builder.awaiting());
+            assertEquals(0, fixture.assets().activeLeases());
+
+            fixture.pages().put(key, gate);
+            var window = builder.advanceGuided(new PathWork(1024));
+            assertEquals(gate, window.nodeGates().getFirst().arrival());
+            assertEquals(PIECES, window.geometry().route().segments().size());
+        }
+    }
+
+    @Test
+    void rejectsLegacyGeometryInsideAProvenJourney() throws IOException {
+        var fixture = forwardRoad();
+        var key = new RoadAssetKey.Geometry(0, 0);
+        var proof = (RoadIndex.Geometry) fixture.pages().get(key);
+        fixture.pages().put(key, new RoadIndex.Geometry(proof.pieces()));
+        try (var passages = new JourneyPassages()) {
+            var builder = singleRoadWindow(fixture, passages);
+            assertThrows(InvalidNavigationArtifactException.class, () -> builder.advanceGuided(new PathWork(1024)));
+            assertEquals(0, fixture.assets().activeLeases());
+        }
+    }
+
+    private static AuthoredJourneyCursor.Pose pose(int position) {
+        return new AuthoredJourneyCursor.Pose(position(position), true);
+    }
+
+    private static AuthoredJourneyCursor singleRoadCursor(JourneyPassages passages, int queueLimit) throws IOException {
+        var window = singleRoadWindow(forwardRoad(), passages).advanceGuided(new PathWork(1024));
+        return new AuthoredJourneyCursor(window, 9, 0, pose(0), queueLimit);
+    }
+
+    private static void arriveWhileGeometryIsPending(AuthoredJourneyCursor frontier) {
+        frontier.observe(9, 1, new AuthoredJourneyCursor.Pose(position(PIECES), false));
+        trace(frontier, 512);
+        assertEquals(0, frontier.nextGateOrdinal());
+        frontier.observe(9, 2, pose(PIECES));
+        assertEquals(AuthoredJourneyCursor.State.WAITING_FOR_GEOMETRY,
+            frontier.advance(512, (from, to, traversal, portals, supported, floor) -> AuthoredJourneyCursor.Verification.PENDING));
+    }
+
+    private static AuthoredJourneyCursor.State trace(AuthoredJourneyCursor frontier, int allowance) {
+        return frontier.advance(allowance,
+            (from, to, traversal, portals, supported, floor) -> AuthoredJourneyCursor.Verification.PERMITTED);
+    }
+
+    private static GuidanceJourney journey(JourneyPassages passages, RoadFixture fixture) {
+        return new GuidanceJourney(new NavigationRoute(List.of(position(0))), passages, null,
+            new GuidanceJourney.Proof(ARTIFACT, 7, fixture.assets(), fixture.graph(), terminalRegion().target()));
+    }
+
+    private record RoadFixture(Map<RoadAssetKey, RoadIndex.Page> pages, PathPassage passage, PagedRoadTestAssets assets,
+            PhysicalPages graph) {}
+
+    private static RoadFixture forwardRoad() {
+        var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
+        var graph = new PhysicalPages();
+        pages.put(new RoadAssetKey.Point(FROM), nodeGate(FROM, position(0), 0));
+        pages.put(new RoadAssetKey.Point(TO), nodeGate(TO, position(PIECES), PIECES));
+        return new RoadFixture(pages, road(pages, graph, 0, Direction.FORWARD), new PagedRoadTestAssets(pages), graph);
+    }
+
+    private static RoadIndex.Point nodeGate(UUID point, Vec3 position, int node) {
+        return new RoadIndex.Point(new CompiledPathNetwork.Point(point, position, ref(node)), new RoadIndex.NodeGate(point, .25, .125));
+    }
+
+    private static void appendItinerary(JourneyPassages passages, List<PathPassage> roads) throws IOException {
+        passages.append(terminal());
+        for (var road : roads.reversed()) passages.append(road);
+    }
+
+    private static GuidanceJourney.WindowBuilder singleRoadWindow(RoadFixture fixture, JourneyPassages passages)
+            throws IOException {
+        appendItinerary(passages, List.of(fixture.passage()));
+        return journey(passages, fixture).guidedWindow(null);
+    }
+
+    private static PathPassage road(Map<RoadAssetKey, RoadIndex.Page> pages, PhysicalPages graph, long id, Direction direction) {
+        boolean forward = direction == Direction.FORWARD;
+        var startId = forward ? FROM : TO;
+        var endId = forward ? TO : FROM;
+        var start = position(forward ? 0 : PIECES);
+        var end = position(forward ? PIECES : 0);
+        int count = forward ? PIECES : 4;
+        var corridor = new RoadIndex.DirectedCorridor(CORRIDOR, direction, new Envelope(.75, 0, 2), Set.of(Traversal.WALK),
+            start, List.of(new RoadIndex.CorridorWaypoint(CONTROL, start.lerp(end, (count - .25) / count))), end);
+        for (int first = 0; first < count; first += RoadIndex.PIECES_PER_PAGE) {
+            var pieces = new ArrayList<CompiledPathPiece>();
+            var proofs = new ArrayList<RoadIndex.CorridorWitness>();
+            for (int i = first; i < Math.min(count, first + RoadIndex.PIECES_PER_PAGE); i++) {
+                int fromIndex = forward ? i : reverseNode(i);
+                int toIndex = forward ? i + 1 : reverseNode(i + 1);
+                var position = position(fromIndex);
+                var to = position(toIndex);
+                boolean last = i == count - 1;
+                double cost = position.distanceTo(to);
+                pieces.add(new CompiledPathPiece(position, TraversalType.WALK, cost, List.of(to), List.of()));
+                var ends = forward && last ? List.of(position.lerp(to, .25), position.lerp(to, .5), to) : List.of(to);
+                var motion = new LinearMotion(PagedNavigationFile.movement(FORMAT), ends);
+                var arc = new NavigationPage.Arc(ref(toIndex), TraversalType.WALK, cost, List.of(to), List.of(), motion);
+                var transition = new RoadIndex.CorridorTransition(CORRIDOR, direction, RoadIndex.CORRIDOR_TRACE_SEMANTICS,
+                    0, last ? 1 : 0, last ? List.of(new RoadIndex.CorridorCrossing(CONTROL, ends.size() - 1)) : List.of());
+                proofs.add(new RoadIndex.CorridorWitness(graph.add(fromIndex, arc), transition));
+            }
+            pages.put(new RoadAssetKey.Geometry(id, first / RoadIndex.PIECES_PER_PAGE),
+                new RoadIndex.Geometry(pieces, proofs, first == 0 ? corridor : null));
+        }
+        return new PathPassage(false, id, start, end, start.distanceTo(end), count,
+            Math.ceilDiv(count, RoadIndex.PIECES_PER_PAGE), true, 0, new PassageOrigin(id, startId, LINK, endId, null));
+    }
+
+    private static PathPassage terminal() {
+        var position = position(PIECES);
+        return new PathPassage(true, 2, position, position, 0, 0, 0, true, 0,
+            new PassageOrigin(2, TO, null, null, DestinationKey.of(terminalRegion())));
+    }
+
+    private static PositionRegion terminalRegion() {
+        var position = position(PIECES);
+        return new PositionRegion(position.x, position.y, position.z, 0, 0, 1);
+    }
+
+    private static Vec3 position(int index) { return new Vec3(index / 64.0, 1, 0); }
+    private static int reverseNode(int index) { return Math.min(PIECES, (4 - index) * 64); }
+    private static NavigationNodeRef ref(int index) {
+        return new NavigationNodeRef(NavigationPageId.containing(position(index)), index);
+    }
+
+    private static final class PhysicalPages implements NavigationGraphAccess.Sharded {
+        private final NavigationAccounting accounting = new NavigationAccounting();
+        private final Map<Integer, List<NavigationPage.Arc>> outgoing = new HashMap<>();
+        private final Set<ShardedNavigationPage.Key> missing = new HashSet<>();
+
+        PhysicalArcRef add(int index, NavigationPage.Arc arc) {
+            var arcs = outgoing.computeIfAbsent(index, ignored -> new ArrayList<>());
+            long ordinal = arcs.size();
+            arcs.add(arc);
+            return new PhysicalArcRef(ref(index), ordinal);
+        }
+
+        @Override public NavigationArtifactIdentity identity() { return ARTIFACT; }
+
+        @Override public NavigationPageLookup acquire(ShardedNavigationPage.Key key) {
+            if (missing.contains(key)) return new NavigationPageLookup.Missing(key.coordinate());
+            ShardedNavigationPage page = switch (key.kind()) {
+                case NODES -> new ShardedNavigationPage.Nodes(key, IntStream.rangeClosed(0, PIECES).mapToObj(index ->
+                    new ShardedNavigationPage.Node(new NavigationNode(index, position(index)),
+                        outgoing.getOrDefault(index, List.of()).size(), 0)).toList());
+                case OUTGOING -> new ShardedNavigationPage.Outgoing(key, outgoing.get(key.localNode()));
+                case INCOMING -> throw new AssertionError("Unexpected incoming adjacency");
+            };
+            return new NavigationPageLookup.Available(new NavigationPageLease(page, accounting));
+        }
+    }
+}

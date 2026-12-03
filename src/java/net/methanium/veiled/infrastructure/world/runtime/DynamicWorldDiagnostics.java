@@ -10,5 +10,5 @@ public record DynamicWorldDiagnostics(int activeRuntimes, int preparingRuntimes,
             runtimes, "UNKNOWN");
     }
     public record RuntimeDiagnostic(String id, String releaseState, int players, int loadedChunks,
-            boolean activeTickets) {}
+            boolean activeTickets, String flushStage) {}
 }

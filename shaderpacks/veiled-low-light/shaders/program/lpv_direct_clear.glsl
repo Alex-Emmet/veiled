@@ -22,7 +22,7 @@ void main() {
             readDirectStatus(directSkyBlue));
         if (!veiledOpticalAnimatedAtlas && readDirectStatus(directCutoutDependency) == 0u) {
             if (unchanged && sameOrigin && readDirectStatus(directDomainStamp) == secondaryDomainStamp()
-                    && all(equal(sky, floatBitsToUint(skyIrradiance())))) {
+                    && all(equal(sky, floatBitsToUint(skyIrradiance()))) && !secondaryCelestialActive()) {
                 if (readDirectStatus(directFlags) == 0u) reuse |= directReuseSecondary;
                 if (readDirectStatus(directIntervalPublished) != 0u) reuse |= directReuseIntervals;
             }
@@ -36,7 +36,7 @@ void main() {
     if ((reuse & directReuseSources) == 0u) {
         writeDirectStatus(directSourceFlags, 0u);
         writeDirectStatus(directCutoutDependency, 0u);
-        writeDirectStatus(directEmitterCount, 0u);
+        writeDirectStatus(directPossibleEmitterCount, 0u);
     }
     if ((reuse & directReuseSecondary) == 0u) {
         writeDirectStatus(directFlags, opticalBaselineDescriptorMatches() ? 0u : directMissingBaseline);

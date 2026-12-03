@@ -20,6 +20,7 @@ import net.methanium.veiled.map.persistence.PathSourceRepository.Cell;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Destination;
 import net.methanium.veiled.map.persistence.PathSourceRepository.PositionedLink;
 import net.methanium.veiled.network.codec.cartography.PathSourceRows;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Kind;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Page;
@@ -60,6 +61,7 @@ final class ClientPathWindow {
 
     private final UUID session;
     private final long revision;
+    private final ClientAuthoredPathWindow authored;
     private final Map<Cell, Scan> cells = new LinkedHashMap<>();
     // One crossing page per cell bounds the number of retained endpoint descriptors.
     private final Map<Cell, Scan> cellLinks = new LinkedHashMap<>();
@@ -76,6 +78,7 @@ final class ClientPathWindow {
     private Vec3 policyAnchor;
     private List<Destination> policyDestinations = List.of();
     private Request request;
+    private boolean authoredTurn;
     private long retryAt;
     private int attempts;
     private boolean failed;
@@ -86,6 +89,7 @@ final class ClientPathWindow {
     ClientPathWindow(UUID session, long revision, ClientPathWindow previous) {
         this.session = session;
         this.revision = revision;
+        authored = new ClientAuthoredPathWindow(session, revision);
         if (previous != null && session.equals(previous.session)) {
             previous.cells.forEach((cell, scan) -> cells.put(cell, new Scan(scan.start, false)));
             previous.cellLinks.forEach((cell, scan) -> cellLinks.put(cell, new Scan(scan.start, false)));
@@ -95,17 +99,28 @@ final class ClientPathWindow {
         }
     }
 
-    void tick(Vec3 position, UUID selectedPoint, UUID inspectedDestination, List<Destination> destinations) {
+    void tick(Vec3 position, UUID selectedPoint, UUID inspectedDestination, List<Destination> destinations, boolean showAuthored) {
         if (failed || !ClientPlayNetworking.canSend(Request.TYPE)) return;
 
         updatePolicies(position, destinations, inspectedDestination);
         updateInterest(position, selectedPoint, inspectedDestination);
+        if (showAuthored) authored.locate(center, position, cells.keySet());
+        else authored.clear();
+        // Legacy and authored windows share one server request slot.
+        if (request == null && (authored.pending() || installed && authoredTurn)) {
+            authoredTurn = false;
+            if (authored.tick()) return;
+        }
         if (request == null) {
             request = nextRequest();
             attempts = 0;
             retryAt = 0;
         }
-        if (request == null || System.nanoTime() < retryAt) return;
+        if (request == null) {
+            if (installed) authored.tick();
+            return;
+        }
+        if (System.nanoTime() < retryAt) return;
         if (++attempts > 3) {
             if (request.kind() == Kind.POLICY) {
                 scan(request).exhausted = true;
@@ -116,7 +131,20 @@ final class ClientPathWindow {
             return;
         }
         retryAt = System.nanoTime() + RETRY_NANOS;
+        authoredTurn = true;
         ClientPlayNetworking.send(request);
+    }
+
+    void clearAuthored() {
+        authored.clear();
+    }
+
+    void accept(AuthoredPathWindowProtocol.Page page) {
+        authored.accept(page);
+    }
+
+    List<ClientAuthoredPathWindow.Bounds> authoredBounds(Vec3 position) {
+        return authored.bounds(position);
     }
 
     private void updatePolicies(Vec3 position, List<Destination> destinations, UUID inspectedDestination) {

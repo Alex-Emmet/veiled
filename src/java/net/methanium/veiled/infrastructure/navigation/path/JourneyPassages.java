@@ -15,15 +15,21 @@ import java.util.Set;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.minecraft.world.phys.Vec3;
 
-// Write terminal first during reconstruction and read the same records in forward route order.
 final class JourneyPassages implements Closeable {
-    private static final int RECORD_BYTES = Byte.BYTES + 4 * Long.BYTES + 7 * Double.BYTES;
+    private static final int RECORD_BYTES = Byte.BYTES + 4 * Long.BYTES + 7 * Double.BYTES + PassageOrigin.BYTES;
 
     private final ByteBuffer record = ByteBuffer.allocate(RECORD_BYTES);
+    private final boolean reverse;
     private FileChannel file;
     private java.nio.file.Path path;
     private boolean retiring;
     private long size;
+
+    JourneyPassages() { this(true); }
+
+    JourneyPassages(boolean reverse) {
+        this.reverse = reverse;
+    }
 
     long size() { return size; }
 
@@ -36,6 +42,7 @@ final class JourneyPassages implements Closeable {
         putPosition(passage.from());
         putPosition(passage.to());
         record.putDouble(passage.cost());
+        PassageOrigin.write(record, passage.origin());
         file.position(Math.multiplyExact(size, RECORD_BYTES));
         record.flip();
         while (record.hasRemaining()) file.write(record);
@@ -45,7 +52,7 @@ final class JourneyPassages implements Closeable {
     PathPassage get(long index) throws IOException {
         if (retiring) throw new IOException("Navigation passages are retiring");
         if (index < 0 || index >= size) throw new IndexOutOfBoundsException(Long.toString(index));
-        file.position(Math.multiplyExact(size - 1L - index, RECORD_BYTES));
+        file.position(Math.multiplyExact(reverse ? size - 1L - index : index, RECORD_BYTES));
         record.clear();
         while (record.hasRemaining()) {
             if (file.read(record) < 0) throw new EOFException("Incomplete navigation passage record");
@@ -58,8 +65,9 @@ final class JourneyPassages implements Closeable {
         long firstPiece = record.getLong();
         var from = readPosition();
         var to = readPosition();
-        return new PathPassage((flags & 1) != 0, id, from, to, record.getDouble(), pieces, chunks,
-            (flags & 2) != 0, firstPiece);
+        double cost = record.getDouble();
+        return new PathPassage((flags & 1) != 0, id, from, to, cost, pieces, chunks,
+            (flags & 2) != 0, firstPiece, PassageOrigin.read(record, id));
     }
 
     Set<PathAssetKey> requestedGeometry(PathGraphAccess assets, long index, long chunk, Runnable checkpoint) throws IOException {

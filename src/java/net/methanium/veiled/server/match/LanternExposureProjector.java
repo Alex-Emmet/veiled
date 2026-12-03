@@ -55,7 +55,7 @@ final class LanternExposureProjector {
         var visited = new HashSet<BlockPos>();
         for (var source : sources) {
             var emitter = visible.get(source.itemId());
-            if (emitter == null) continue;
+            if (!matches(source, emitter)) continue;
             var position = source.proxyPosition();
             if (position == null) {
                 if (emitters.size() < LanternEmitterPayload.CAPACITY) emitters.add(emitter);
@@ -64,8 +64,10 @@ final class LanternExposureProjector {
             if (!visited.add(position)) continue;
             var owners = frame.proxyOwners().getOrDefault(position, Set.of());
             if (owners.isEmpty() || emitters.size() + owners.size() > LanternEmitterPayload.CAPACITY
-                    || !visible.keySet().containsAll(owners) || !owners.contains(source.itemId())
-                    || owners.stream().anyMatch(owner -> !position.equals(frame.sources().get(owner).proxyPosition()))) continue;
+                    || !owners.contains(source.itemId()) || owners.stream().anyMatch(owner -> {
+                        var physical = frame.sources().get(owner);
+                        return physical == null || !position.equals(physical.proxyPosition()) || !matches(physical, visible.get(owner));
+                    })) continue;
 
             var members = owners.stream().map(visible::get).sorted(Comparator.comparing(Emitter::handle)).toList();
             emitters.addAll(members);
@@ -75,13 +77,26 @@ final class LanternExposureProjector {
         return new Projection(List.copyOf(emitters), List.copyOf(groups));
     }
 
+    private static boolean matches(PhysicalSource source, Emitter emitter) {
+        if (emitter == null || !source.observation().handle().equals(emitter.handle())
+                || source.observation().revision() != emitter.exposureRevision()) return false;
+        var anchor = emitter.anchor();
+        return source.entityUuid().equals(anchor.entityUuid()) && source.entityNetworkId() == anchor.entityNetworkId()
+            && source.hand() == anchor.hand() && switch (emitter.receipt()) {
+                case SelfItem item -> source.itemId().equals(item.itemId()) && source.itemRevision() == item.itemRevision();
+                case ObservedItem item -> source.observation().equals(item.stamp());
+            };
+    }
+
     static List<Exposure> project(LanternFrame frame, List<HandExposure> hands) {
         return hands.stream().map(hand -> {
             var position = hand.proxyPosition();
             var owners = position == null ? Set.of() : frame.proxyOwners().getOrDefault(position, Set.of());
-            long projected = hands.stream().filter(other -> position != null && position.equals(other.proxyPosition())
-                && owners.contains(other.itemId())).count();
-            boolean complete = !owners.isEmpty() && projected == owners.size();
+            var projected = new HashSet<UUID>();
+            for (var other : hands) {
+                if (position != null && position.equals(other.proxyPosition())) projected.add(other.itemId());
+            }
+            boolean complete = owners.contains(hand.itemId()) && projected.equals(owners);
             return new Exposure(hand.itemId(), hand.itemRevision(), hand.hand(), position, complete);
         }).toList();
     }

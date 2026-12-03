@@ -6,18 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import net.methanium.veiled.map.model.geometry.RectangleArea;
-import net.minecraft.SharedConstants;
+import net.methanium.veiled.MinecraftTestBootstrap;
 import net.minecraft.core.Direction;
-import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import org.junit.jupiter.api.Test;
 
-class MapOpticalPaletteValidatorTest {
+class MapOpticalPaletteValidatorTest extends MinecraftTestBootstrap {
     @Test
     void reportsOnlyCapturedPlayableStatesWithARepresentativeLocation() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
         var palette = new MapOpticalPaletteValidator(new RectangleArea(0, 0, 6, 6), 4, 8);
         var torch = Blocks.WALL_TORCH.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST);
 
@@ -38,12 +35,19 @@ class MapOpticalPaletteValidatorTest {
         assertEquals("map.optical.catalogue_transport", warning.code());
         assertEquals(List.of("minecraft:wall_torch:facing=west", "2"), warning.arguments());
         assertEquals(new IssueLocation(1, 4, 2), warning.location());
+
+        assertEquals(2, report.inventory().size());
+        var capturedTorch = report.inventory().getFirst();
+        assertEquals(2, capturedTorch.occurrences());
+        assertEquals(warning.location(), capturedTorch.example());
+        assertEquals(MapOpticalPaletteValidator.Evidence.REQUIRES_CLIENT,
+            capturedTorch.paths().get(MapOpticalPaletteValidator.Path.LOCAL_EMISSION));
+        assertEquals(MapOpticalPaletteValidator.Evidence.UNKNOWN,
+            capturedTorch.paths().get(MapOpticalPaletteValidator.Path.SECONDARY_TRANSPORT));
     }
 
     @Test
     void wallTorchVariantsHaveEmissionAndVisibilityButUnknownTransport() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
         var palette = new MapOpticalPaletteValidator(new RectangleArea(0, 0, 15, 15), 0, 0);
         palette.beginSection(0, 0, 0);
         int x = 0;
@@ -58,5 +62,19 @@ class MapOpticalPaletteValidatorTest {
         assertNotNull(report);
         assertEquals(x, report.warnings().size());
         assertTrue(report.warnings().stream().allMatch(issue -> issue.code().equals("map.optical.catalogue_transport")));
+    }
+
+    @Test
+    void retainsInventoryBeyondTheWarningDisplayLimit() {
+        var palette = new MapOpticalPaletteValidator(new RectangleArea(0, 0, 15, 15), 0, 0);
+        var states = Blocks.OAK_STAIRS.getStateDefinition().getPossibleStates();
+        palette.beginSection(0, 0, 0);
+        for (int i = 0; i < states.size(); i++) palette.accept(i % 16, 0, i / 16, states.get(i));
+
+        var report = palette.report();
+        assertNotNull(report);
+        assertEquals(states.size(), report.inventory().size());
+        assertTrue(report.inventory().size() > report.warnings().size());
+        assertEquals("map.optical.catalogue_omitted", report.warnings().getLast().code());
     }
 }

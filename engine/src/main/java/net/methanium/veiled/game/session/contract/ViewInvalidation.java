@@ -12,6 +12,7 @@ public final class ViewInvalidation implements MatchViews {
     private int depth;
     private final Set<UUID> pendingActionBindings = new LinkedHashSet<>();
     private boolean publishing;
+    private boolean retired;
 
     public ViewInvalidation(MatchViews publisher) { this.publisher = publisher; }
 
@@ -27,18 +28,20 @@ public final class ViewInvalidation implements MatchViews {
 
     @Override
     public void publish(UUID playerId) {
+        if (retired) return;
         recipients.add(playerId);
         if (depth == 0) flush();
     }
 
     @Override
     public void publishAll() {
+        if (retired) return;
         publicChange = true;
         if (depth == 0) flush();
     }
 
     private void flush() {
-        if (depth != 0 || publishing) return;
+        if (retired || depth != 0 || publishing) return;
         publishing = true;
         try {
             for (UUID player : Set.copyOf(pendingActionBindings)) {
@@ -73,8 +76,13 @@ public final class ViewInvalidation implements MatchViews {
 
     @Override public void retryPendingPublications() { if (depth == 0) flush(); }
 
-    public boolean publicationsPending() {
-        return publicChange || !recipients.isEmpty() || !pendingActionBindings.isEmpty();
+    public void retireTerminal() {
+        if (retired) return;
+        if (depth != 0 || publishing) throw new IllegalStateException("Cannot retire an active view mutation");
+        retired = true;
+        publicChange = false;
+        recipients.clear();
+        pendingActionBindings.clear();
     }
 
     @Override
@@ -82,6 +90,7 @@ public final class ViewInvalidation implements MatchViews {
 
     @Override
     public void resynchronize(UUID playerId) {
+        if (retired) return;
         retryPendingPublications();
         publisher.resynchronize(playerId);
     }
@@ -90,6 +99,7 @@ public final class ViewInvalidation implements MatchViews {
     public String diagnostics() { return publisher.diagnostics(); }
 
     @Override public void refreshActionBindings(Set<UUID> players) {
+        if (retired) return;
         pendingActionBindings.addAll(players);
         if (depth == 0) flush();
     }

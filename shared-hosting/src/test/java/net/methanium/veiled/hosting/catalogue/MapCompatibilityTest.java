@@ -1,5 +1,6 @@
 package net.methanium.veiled.hosting.catalogue;
 
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 
 import java.util.List;
@@ -7,6 +8,25 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MapCompatibilityTest {
+    @Test
+    void runtimePreparationIsNegotiatedIndependentlyAndLegacyJsonKeepsItsShape() throws Exception {
+        var stems = List.of("minecraft:overworld");
+        var legacy = new MapCompatibility("26.3", 9, 6, 3, "movement-v1", "build", "content", stems);
+        var preparation = new MapCompatibility("26.3", 9, 6, 3, "movement-v1", "build", "content", stems, 1);
+        assertTrue(legacy.canLoadOn(preparation));
+        assertFalse(preparation.canLoadOn(legacy));
+        assertEquals(List.of(new MapCompatibility.Mismatch("runtime_preparation", "1", "absent")), preparation.mismatches(legacy));
+        assertEquals(1, preparation.withAcousticFormat(7).withNavigationFormat(4).runtimePreparationFormat());
+
+        var legacyJson = StrictJson.GSON.toJsonTree(legacy).getAsJsonObject();
+        assertFalse(legacyJson.has("runtimePreparationFormat"));
+        assertEquals(legacy, StrictJson.decode(legacyJson, MapCompatibility.class));
+        var preparationJson = StrictJson.GSON.toJsonTree(preparation).getAsJsonObject();
+        assertEquals(preparation, StrictJson.decode(preparationJson, MapCompatibility.class));
+        preparationJson.addProperty("runtimePreparationFormat", "1");
+        assertThrows(java.io.IOException.class, () -> StrictJson.decode(preparationJson, MapCompatibility.class));
+    }
+
     @Test
     void pagedHostsCanReadLegacyNavigation() {
         var stems = List.of("minecraft:overworld");
@@ -39,6 +59,25 @@ class MapCompatibilityTest {
         assertTrue(historical.canLoadOn(current));
         assertFalse(current.canLoadOn(historical));
         assertEquals(List.of("movement"), mislabeled.mismatches(current).stream().map(MapCompatibility.Mismatch::category).toList());
+    }
+
+    @Test void corridorProofFormatKeepsSparseJumpMovementAndRequiresRuntimeAdoption() {
+        var historical = new MapCompatibility("26.3", 12, 12, 12, MapCompatibility.LEGACY_MOVEMENT_PROFILE,
+            "build", "content", List.of("minecraft:overworld"));
+        var current = historical.withNavigationFormat(MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT);
+        var proof = historical.withNavigationFormat(MapCompatibility.CORRIDOR_PROOF_NAVIGATION_FORMAT);
+        var nodeGate = historical.withNavigationFormat(MapCompatibility.NODE_GATE_PROOF_NAVIGATION_FORMAT);
+        var envelope = historical.withNavigationFormat(MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT);
+
+        assertEquals(current.movementProfile(), proof.movementProfile());
+        assertFalse(proof.canLoadOn(current));
+        assertFalse(proof.canLoadOn(proof));
+        assertFalse(proof.canLoadOn(envelope));
+        assertFalse(nodeGate.canLoadOn(envelope));
+        assertTrue(envelope.canLoadOn(envelope));
+        assertFalse(envelope.canLoadOn(current));
+        assertTrue(current.canLoadOn(envelope));
+        assertTrue(historical.canLoadOn(envelope));
     }
 
     @Test void routedHostReadsPublishedNavigationFormats() {

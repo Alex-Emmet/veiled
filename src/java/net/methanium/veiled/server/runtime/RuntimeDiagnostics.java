@@ -14,6 +14,7 @@ import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.infrastructure.world.api.WorldDiagnostics;
 import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.map.persistence.MapSaveRecovery;
+import net.methanium.veiled.server.lifecycle.MatchRuntimeOwner;
 
 public final class RuntimeDiagnostics {
     public record OperationalStatus(Map<String, Integer> failures, String lastFailure, UUID faultedMatchId, String faultedMatchReason) {}
@@ -24,15 +25,19 @@ public final class RuntimeDiagnostics {
     private final MatchStartupCoordinator startup;
     private final MatchShutdownCoordinator shutdown;
     private final Supplier<GameSession> session;
+    private final Supplier<MatchRuntimeOwner.Access.Lifecycle> lifecycle;
     private final BooleanSupplier waiting;
     private final IntSupplier queuedTasks;
     private final Supplier<OperationalStatus> operationalStatus;
+    private MatchRuntimeOwner.Access.Lifecycle lastLifecycle;
+    private long lifecycleRevision;
 
     public RuntimeDiagnostics(WorldDiagnostics worldHost, MapEditorWorldController editorWorlds, MapPreviewCoordinator previews,
             MapSaveRecovery recovery, MatchStartupCoordinator startup, MatchShutdownCoordinator shutdown,
-            Supplier<GameSession> session, BooleanSupplier waiting, IntSupplier queuedTasks, Supplier<OperationalStatus> operationalStatus) {
+            Supplier<GameSession> session, Supplier<MatchRuntimeOwner.Access.Lifecycle> lifecycle,
+            BooleanSupplier waiting, IntSupplier queuedTasks, Supplier<OperationalStatus> operationalStatus) {
         this.worldHost = worldHost; this.editorWorlds = editorWorlds; this.previews = previews; this.recovery = recovery;
-        this.startup = startup; this.shutdown = shutdown; this.session = session; this.waiting = waiting;
+        this.startup = startup; this.shutdown = shutdown; this.session = session; this.lifecycle = lifecycle; this.waiting = waiting;
         this.queuedTasks = queuedTasks; this.operationalStatus = operationalStatus;
     }
 
@@ -52,8 +57,14 @@ public final class RuntimeDiagnostics {
         var backend = worlds.backend();
         var editors = editorWorlds.diagnostics();
         var preview = previews.diagnostics();
-        lines.add("match active=" + (session.get() != null) + ", pending-start=" + startup.matchPreparationProgress().isPresent()
-            + ", failed-start-cleanup=" + shutdown.failedStartCleanupStatus().isPresent());
+        var match = lifecycle.get();
+        if (!match.equals(lastLifecycle)) {
+            lastLifecycle = match;
+            lifecycleRevision++;
+        }
+        lines.add("match lifecycle revision=" + lifecycleRevision + ", " + match
+            + ", pending-start=" + startup.matchPreparationProgress().isPresent());
+        shutdown.terminationStatus().ifPresent(termination -> lines.add("match release " + termination));
         lines.add("shutdown detached-cleanups=" + shutdown.pendingDetachedCleanupCount());
         lines.add("operational tick failures=" + operational.failures() + ", last failure=" + operational.lastFailure());
         if (operational.faultedMatchId() != null) lines.add("faulted match=" + operational.faultedMatchId() + ", reason=" + operational.faultedMatchReason());
@@ -73,15 +84,19 @@ public final class RuntimeDiagnostics {
         for (var retirement : worlds.retirements()) {
             lines.add("retirement " + retirement.runtimeId() + " stage=" + retirement.stage() + ", blocker=" + retirement.blocker()
                 + ", blocked tick=" + retirement.firstBlockedTick() + ", progress tick=" + retirement.lastProgressTick()
-                + ", failure=" + retirement.failureType());
+                + ", release=" + retirement.release());
         }
         lines.add("backend recovery=" + backend.recoveryState() + ", map-recovery=" + recovery.report());
-        if (session.get() != null) {
-            var resolution = session.get().resolution();
+        var active = session.get();
+        if (active != null) {
+            if (active.host() instanceof net.methanium.veiled.server.match.MinecraftMatchHost host) {
+                host.activePhaseDiagnostics().ifPresent(lines::add);
+            }
+            var resolution = active.resolution();
             lines.add("resolution state=" + resolution.status() + ", batches=" + resolution.pendingBatches()
                 + ", events=" + resolution.cascadeEvents() + ", candidates=" + resolution.cascadeCandidates()
                 + ", failure=" + resolution.failure());
-            lines.add("views " + session.get().views().diagnostics());
+            lines.add("views " + active.views().diagnostics());
         }
         lines.add("editor pending=" + editors.pending() + ", active=" + editors.active() + ", deferred=" + editors.deferred());
         lines.addAll(editorWorlds.saveDiagnostics());
@@ -90,7 +105,8 @@ public final class RuntimeDiagnostics {
         lines.add("next-tick queued=" + queuedTasks.getAsInt());
         for (var runtime : backend.runtimes()) {
             lines.add("runtime " + runtime.id() + " state=" + runtime.releaseState() + ", players=" + runtime.players()
-                + ", loaded-chunks=" + runtime.loadedChunks() + ", active-tickets=" + runtime.activeTickets());
+                + ", loaded-chunks=" + runtime.loadedChunks() + ", active-tickets=" + runtime.activeTickets()
+                + (runtime.flushStage() == null ? "" : ", flush=" + runtime.flushStage()));
         }
         return List.copyOf(lines);
     }

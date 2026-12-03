@@ -597,8 +597,10 @@ public final class MatchStartupCoordinator {
         if (ports.workspaces().previewActive()) issues.add(error("map.preview.active", "runtime"));
         if (ports.workspaces().previewCleanup()) issues.add(error("map.preview.cleanup", "runtime"));
         if (!ConfigValidator.errors(ports.setup().configuration().waitingConfig()).isEmpty()) issues.add(error("game.config.invalid", "config"));
-        MapDefinition map = ports.setup().configuration().waitingConfig().mapId() == null ? null : runtime.sources().matchMap(ports.setup().configuration().waitingConfig().mapId());
-        if (map == null) issues.add(error("map.selection.missing", "mapId"));
+        String mapId = ports.setup().configuration().waitingConfig().mapId();
+        MapDefinition map = mapId == null ? null : runtime.sources().matchMap(mapId);
+        if (map == null) issues.add(runtime.sources().unavailablePublicationIssue(mapId)
+            .orElseGet(() -> error("map.selection.missing", "mapId")));
         if (ports.workspaces().editorActive()) {
             issues.add(error("map.edit.active", "runtime"));
         }

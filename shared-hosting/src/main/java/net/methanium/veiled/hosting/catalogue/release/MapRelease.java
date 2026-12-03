@@ -20,6 +20,8 @@ public record MapRelease(String releaseId, String displayName, String descriptio
         PackagePaths.requireId(releaseId);
         Objects.requireNonNull(selection);
         Objects.requireNonNull(compatibility);
+        if (wireVersion < 3 && (compatibility.runtimePreparationFormat() != null || compatibility.productRevisionFormat() != null))
+            throw new IllegalArgumentException("Publication product formats require a streamed release");
         if (displayName == null || displayName.isBlank() || displayName.length() > 128 || description == null
                 || description.length() > 4096 || capacity <= 0 || capacity > 1024 || archiveBytes <= 0
                 || displayName.codePoints().anyMatch(Character::isISOControl)

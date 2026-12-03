@@ -15,6 +15,7 @@ import net.methanium.veiled.infrastructure.world.preparation.ChunkPreparationHan
 import net.methanium.veiled.infrastructure.world.preparation.PreparedMatchRuntime;
 import net.methanium.veiled.network.payload.match.MatchClientReadyPayload;
 import net.methanium.veiled.server.connection.ClientReadinessTracker;
+import net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime;
 import net.methanium.veiled.server.spatial.SpatialBoundaryService;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,10 +29,11 @@ public final class PendingPortalPreparation implements AutoCloseable {
     private final MatchWorlds worlds;
     private final ClientReadinessTracker readiness;
     private PhasePreparationRequest initialNight;
-    private record LoadingSubmission(long token, long retryTick) {}
+    private record LoadingSubmission(long token, long retryTick, boolean submitted) {}
     private final Map<UUID, LoadingSubmission> loadingSubmissions = new HashMap<>();
     private final Map<UUID, ServerPlayer> destinations = new HashMap<>();
     private PhasePreparationRequest request;
+    private ActivePhaseReadiness activeReadiness;
     private ChunkPreparationHandle phaseChunks;
     private RuntimeException phaseFailure;
     private boolean transferred, activated, closed;
@@ -90,13 +92,17 @@ public final class PendingPortalPreparation implements AutoCloseable {
 
     public void acceptClient(ServerPlayer player, MatchClientReadyPayload receipt, SpatialBoundaryService boundaries) {
         var id = player.getUUID();
-        if ((activated && request == null && !destinationPending(player))
+        if (runtime.world().level().getServer().getPlayerList().getPlayer(id) != player
+                || (activated && request == null && !destinationPending(player))
+                || (activeReadiness != null && activeReadiness.disconnecting(id, player.connection))
                 || !Objects.equals(readiness.token(id), receipt.token()) || !matchesClientReadiness(player, boundaries))
             return;
         var portals = access.preparation(player);
         var usability = new MatchClientReadyPayload.PortalUsability(portals.request(), portals.header().key());
         if (!Objects.equals(usability, receipt.portalUsability())) return;
-        if (readiness.accept(id, receipt.matchId(), receipt.token(), true, true, true, true) && request == null) {
+        if (!readiness.accept(id, receipt.matchId(), receipt.token(), true, true, true, true)) return;
+        if (activeReadiness != null) activeReadiness.acknowledge(id, player.connection, receipt.token());
+        else {
             destinations.remove(id, player);
             loadingSubmissions.remove(id);
         }
@@ -107,15 +113,28 @@ public final class PendingPortalPreparation implements AutoCloseable {
         for (var participant : session.players()) {
             var player = server.getPlayerList().getPlayer(participant.id());
             participant.setConnected(player != null);
-            if (player == null) continue; // Offline roster members retain roles and may rejoin the active match.
+            if (player == null) {
+                if (activeReadiness != null) {
+                    activeReadiness.offline(participant.id());
+                    readiness.forget(participant.id());
+                    loadingSubmissions.remove(participant.id());
+                }
+                continue;
+            }
+
             required++;
-            if (synchronizeClient(player, server, boundaries)) received++;
+            boolean acknowledged = synchronizeClient(player, server, boundaries);
+            if (acknowledged) received++;
+            if (activeReadiness != null) {
+                activeReadiness.observe(player.getUUID(), player.connection, readiness.token(player.getUUID()), acknowledged);
+            }
         }
         return new Readiness(required, received);
     }
 
     private boolean synchronizeClient(ServerPlayer player, MinecraftServer server, SpatialBoundaryService boundaries) {
         var id = player.getUUID();
+        if (activeReadiness != null && activeReadiness.disconnecting(id, player.connection)) return false;
         if (player.level() != runtime.world().level()) {
             readiness.forget(id);
             return false;
@@ -143,11 +162,15 @@ public final class PendingPortalPreparation implements AutoCloseable {
                 net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::x).thenComparingInt(
                 net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::y).thenComparingInt(
                 net.methanium.veiled.spatial.portal.PortalProjectionHeader.Address::z)).toList());
-        loadingSubmissions.put(id, new LoadingSubmission(token, tick + 20));
-        try { net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload); }
+        boolean submitted = submission != null && submission.token() == token && submission.submitted();
+        try {
+            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, payload);
+            submitted = true;
+        }
         catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.debug("Could not submit portal readiness to {}", id, failure);
         }
+        loadingSubmissions.put(id, new LoadingSubmission(token, tick + 20, submitted));
         return false;
     }
 
@@ -182,13 +205,16 @@ public final class PendingPortalPreparation implements AutoCloseable {
         if (!transferred || closed || request != null || !phase.match().equals(session.matchId()))
             throw new IllegalStateException("Portal phase preparation is not available");
         request = phase;
+        var timeouts = worlds.preparationTimeouts();
+        activeReadiness = new ActivePhaseReadiness(phase, System::nanoTime, timeouts.chunkLoadMillis(),
+            timeouts.sessionMillis(), timeouts.activePhaseClientStallPolicy());
         initialNight = null;
         access.beginPreparation();
         states.synchronize(phase.target());
         if (!states.readyForAdoption()) phaseChunks = worlds.preparePortalChunks(runtime.world(), entranceChunks);
     }
 
-    public void tick(MinecraftServer server, SpatialBoundaryService boundaries) {
+    public void tick(MinecraftServer server, SpatialBoundaryService boundaries, ParticipantNetworkRuntime network) {
         destinations.entrySet().removeIf(entry -> {
             if (server.getPlayerList().getPlayer(entry.getKey()) == entry.getValue()
                     && entry.getValue().level() == runtime.world().level()) return false;
@@ -197,10 +223,47 @@ public final class PendingPortalPreparation implements AutoCloseable {
             return true;
         });
         if (request != null) {
-            if (states.readyForAdoption()) synchronizeClients(server, boundaries);
+            if (phaseFailure != null) return;
+            boolean chunksReady = phaseChunks == null || phaseChunks.future().isDone() && !phaseChunks.future().isCompletedExceptionally();
+            boolean ready = chunksReady && states.readyForAdoption();
+            if (activeReadiness.serverProgress(phaseChunks == null ? 0 : phaseChunks.completedChunks(),
+                    phaseChunks == null ? 0 : phaseChunks.requiredChunks(), chunksReady, completed(), total(), ready)) {
+                failPhase(new IllegalStateException("Server portal preparation stalled"));
+                return;
+            }
+            if (ready) {
+                synchronizeClients(server, boundaries);
+                if (activeReadiness.disconnectsStalledClients()) disconnectStalledClients(server, boundaries, network);
+            }
             return;
         }
         destinations.values().forEach(player -> synchronizeClient(player, server, boundaries));
+    }
+
+    private void disconnectStalledClients(MinecraftServer server, SpatialBoundaryService boundaries, ParticipantNetworkRuntime network) {
+        var operation = activeReadiness;
+        for (var id : operation.blockedClients()) {
+            if (activeReadiness != operation || session.matchEnd().terminationAdmitted()) return;
+
+            var player = server.getPlayerList().getPlayer(id);
+            var loading = loadingSubmissions.get(id);
+            if (player == null || loading == null || !loading.submitted() || readiness.acknowledged(id)
+                    || !Objects.equals(readiness.token(id), loading.token()) || !matchesClientReadiness(player, boundaries)
+                    || !net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player,
+                        net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload.TYPE)) continue;
+
+            var connection = player.connection;
+            if (!operation.beginDisconnect(id, connection, loading.token())) continue;
+
+            try {
+                if (!network.disconnectStalledPhaseClient(server, player, connection)) {
+                    operation.disconnectRejected(id, connection, false);
+                }
+            } catch (RuntimeException failure) {
+                operation.disconnectRejected(id, connection, true);
+                net.methanium.veiled.Veiled.LOGGER.warn("Could not disconnect stalled phase client {}", id, failure);
+            }
+        }
     }
 
     public boolean phasePrepared(PhasePreparationRequest phase, MinecraftServer server, SpatialBoundaryService boundaries) {
@@ -213,7 +276,8 @@ public final class PendingPortalPreparation implements AutoCloseable {
         if (!states.readyForAdoption()) return false;
         for (var participant : session.players()) {
             var player = server.getPlayerList().getPlayer(participant.id());
-            if (player != null && (!readiness.acknowledged(participant.id()) || !matchesClientReadiness(player, boundaries)))
+            if (player != null && (activeReadiness.disconnecting(participant.id(), player.connection)
+                    || !readiness.acknowledged(participant.id()) || !matchesClientReadiness(player, boundaries)))
                 return false;
         }
         return true;
@@ -236,8 +300,14 @@ public final class PendingPortalPreparation implements AutoCloseable {
             destinations.clear();
         } else access.cancelPreparation();
         request = null;
+        activeReadiness = null;
         phaseFailure = null;
         loadingSubmissions.clear();
+    }
+
+    public java.util.Optional<String> activePhaseDiagnostics() {
+        return activeReadiness == null ? java.util.Optional.empty()
+            : java.util.Optional.of(activeReadiness.diagnostics(phaseFailure));
     }
 
     public void failPhase(RuntimeException failure) {

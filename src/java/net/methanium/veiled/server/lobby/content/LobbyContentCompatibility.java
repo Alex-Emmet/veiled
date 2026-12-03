@@ -44,6 +44,8 @@ public final class LobbyContentCompatibility {
     private static boolean supportsNavigation(String host, String required) {
         if (host.equals(required)) return true;
         return switch (host) {
+            case NavigationMetadata.CORRIDOR_ENVELOPE_SEMANTICS ->
+                supportsNavigation(NavigationMetadata.STABLE_DESTINATION_SEMANTICS, required);
             case NavigationMetadata.STABLE_DESTINATION_SEMANTICS ->
                 supportsNavigation(NavigationMetadata.SHARDED_ROUTED_SEMANTICS, required);
             case NavigationMetadata.SHARDED_ROUTED_SEMANTICS ->

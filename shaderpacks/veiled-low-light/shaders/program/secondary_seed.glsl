@@ -1,11 +1,18 @@
 #ifdef VEILED_SECONDARY_LIGHT_ACTIVE
 #define DIRECT_STATUS_WRITE
+#include "/lib/options.glsl"
 #include "/lib/skylight.glsl"
 #include "/lib/lpv/block_shadow.glsl"
 #include "/lib/lpv/secondary_reduce.glsl"
 #include "/lib/lpv/interval.glsl"
 #include "/lib/scene/cube_faces.glsl"
 #include "/lib/color.glsl"
+#ifdef DIRECTIONAL_LIGHTING
+#include "/lib/lighting/celestial_direct.glsl"
+#include "/lib/shadow/filter.glsl"
+#include "/lib/shadow/bias.glsl"
+#include "/lib/cloudShadow.glsl"
+#endif
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 layout(rgba32f) uniform image3D veiledSecondarySeed;
@@ -13,8 +20,45 @@ layout(rgba32f) uniform image3D veiledSecondarySeed;
 struct SecondarySeedParts {
     vec3 localLight;
     vec3 skyWeight;
+    vec3 celestial;
     uint flags;
 };
+
+#ifdef DIRECTIONAL_LIGHTING
+// Point-sampled shadow-map and cloud visibility of the active celestial source; known is false outside full map coverage.
+vec3 patchCelestialVisibility(vec3 player, vec3 normal, vec3 light, float facing, out bool known) {
+    known = false;
+    vec3 raster = projectPlayerToShadow(player);
+    float texel = shadowWorldTexel(raster.xy);
+    if (texel <= 0.0 || shadowCasterCoverage(player) < 1.0) return vec3(0.0);
+
+    vec3 offset = normal * (texel * SHADOW_NORMAL_BIAS_TEXELS * sqrt(1.0 - facing * facing))
+        + light * (texel * SHADOW_LIGHT_BIAS_TEXELS);
+    offset *= min(1.0, 0.12 / max(length(offset), 1e-6));
+    vec3 anchor = projectPlayerToShadow(player + offset);
+    vec2 extent = vec2(textureSize(shadowtex0, 0));
+    if (shadowMapCoverage(anchor, extent, 0.0) < 1.0) return vec3(0.0);
+
+    bool complete = true;
+    vec4 visibility = compareShadowTexel(ivec2(anchor.xy * extent), extent, anchor, vec2(0.0),
+        2.0 / 65535.0, true, complete);
+    known = complete;
+    return visibility.rgb * cloudTransmissionForPlayer(player, light);
+}
+
+// Celestial irradiance over pi at a patch; an unavailable active-source visibility keeps the ambient-only model.
+vec3 patchCelestialIrradiance(vec3 point, vec3 normal) {
+    vec3 normalView = transpose(mat3(gbufferModelViewInverse)) * normal;
+    vec3 activeLightView, primary, secondary;
+    veiledCelestialDirect(normalView, activeLightView, primary, secondary);
+    vec3 light = worldDirectionFromView(activeLightView);
+    float facing = dot(normal, light);
+    if (max(primary.r, max(primary.g, primary.b)) <= 0.0 || facing <= 0.0) return secondary;
+    bool known;
+    vec3 visibility = patchCelestialVisibility(playerFromLpv(point), normal, light, facing, known);
+    return secondary + (known ? primary * visibility : vec3(0.0));
+}
+#endif
 
 uint diffuseFaceColor(ivec3 solid, int face, out vec3 albedo) {
     uint data = opticalSceneCell(solid);
@@ -31,6 +75,14 @@ uint diffuseFaceColor(ivec3 solid, int face, out vec3 albedo) {
     uint enabled = (data >> VEILED_SCENE_TERRAIN_CULL_SHIFT) & 63u;
     if ((layer & VEILED_SCENE_TERRAIN_PLANAR_VALID) == 0u || (enabled & (1u << bakedFace)) == 0u)
         return directUnsupportedTopology;
+
+    // Untinted static faces carry a host-integrated mean of the visible texture in linear space.
+    uvec4 prepared = texelFetch(veiledSceneCubeFacesTex, ivec2(int(VEILED_SCENE_TERRAIN_ALBEDO) + bakedFace, cube - 1), 0);
+    if (prepared.a == 1u) {
+        albedo = uintBitsToFloat(prepared.rgb);
+        return all(greaterThanEqual(albedo, vec3(0.0))) && all(lessThanEqual(albedo, vec3(1.0)))
+            ? 0u : directInvalidNumeric;
+    }
 
     bool hasOverlay = (layer & VEILED_SCENE_TERRAIN_PLANAR_OVERLAY) != 0u;
     uint tintFlags = VEILED_SCENE_TERRAIN_TINTED | VEILED_SCENE_TERRAIN_PLANAR_OVERLAY_TINTED;
@@ -56,46 +108,114 @@ uint diffuseFaceColor(ivec3 solid, int face, out vec3 albedo) {
     return 0u;
 }
 
+const int lpvFaceDirections[6] = int[6](5, 4, 1, 0, 3, 2);
+
+int closedBoundaryFace(uint material) {
+    uint faces = materialFaces(material);
+    for (int face = 0; face < 6; ++face) {
+        if (faces == (1u << uint(face))) return face;
+    }
+    return -1;
+}
+
+// Reads one host-compiled boundary-plane patch: side 0 lies on the closed cell face, side 1 faces the cell interior.
+uint boundaryPatch(ivec3 cell, uint material, int side, out vec3 albedo, out float plane) {
+    albedo = vec3(0.0);
+    plane = 0.0;
+    int closed = closedBoundaryFace(material);
+    uint data = opticalSceneCell(cell);
+    int cube = int((data >> VEILED_SCENE_CUBE_SHIFT) & VEILED_SCENE_CUBE_MASK);
+    if (closed < 0 || cube == 0 || cube > int(VEILED_SCENE_CUBE_CAPACITY)) return directUnsupportedTopology;
+    uvec4 mesh = texelFetch(veiledSceneCubeFacesTex, ivec2(int(VEILED_SCENE_TERRAIN_HEADER), cube - 1), 0);
+    uint generation = (data >> VEILED_SCENE_CUBE_GENERATION_SHIFT) & VEILED_SCENE_CUBE_GENERATION_MASK;
+    if (mesh.b != generation) return directGenerationMismatch;
+
+    int texel = int(VEILED_SCENE_TERRAIN_PATCH) + 2 * side;
+    uvec4 geometry = texelFetch(veiledSceneCubeFacesTex, ivec2(texel, cube - 1), 0);
+    uvec4 reflectance = texelFetch(veiledSceneCubeFacesTex, ivec2(texel + 1, cube - 1), 0);
+    // The compiled blocking plane must be the face the discrete transport model closes.
+    int outward = lpvFaceDirections[closed];
+    int expected = side == 0 ? outward : (outward ^ 1);
+    if (geometry.a != 1u || reflectance.a != 1u || int(geometry.g) != expected) return directUnsupportedTopology;
+    albedo = uintBitsToFloat(reflectance.rgb);
+    plane = uintBitsToFloat(geometry.r);
+    bool valid = all(greaterThanEqual(albedo, vec3(0.0))) && all(lessThanEqual(albedo, vec3(1.0)))
+        && plane >= 0.0 && plane <= 1.0;
+    return valid ? 0u : directInvalidNumeric;
+}
+
+bool boundaryPatchesAdmitted(ivec3 cell, uint material) {
+    vec3 albedo;
+    float plane;
+    return materialShape(material) == OPTICAL_BOUNDARY_PLANE
+        && boundaryPatch(cell, material, 0, albedo, plane) == 0u
+        && boundaryPatch(cell, material, 1, albedo, plane) == 0u;
+}
+
 uint secondaryTopologyFlags(ivec3 cell, uint material) {
     if (!opticalCellKnown(cell)) return directMissingBaseline;
     if (materialTransportKind(material) != OPTICAL_TRANSPORT_EXACT) return directUnsupportedTopology;
-    // The thin torch stem does not close any diffusion face.
-    uint geometry = materialShape(material) == OPTICAL_FLOOR_TORCH
-        && directBakedGeometry(cell, material) == directBakedMesh ? directBakedMesh : directNoBakedGeometry;
-    return directGeometryFlags(cell, material, geometry);
+    // The thin torch stem does not close any diffusion face, and boundary planes carry compiled patches.
+    bool admitted = (materialShape(material) == OPTICAL_FLOOR_TORCH || boundaryPatchesAdmitted(cell, material))
+        && directBakedGeometry(cell, material) == directBakedMesh;
+    return directGeometryFlags(cell, material, admitted ? directBakedMesh : directNoBakedGeometry);
 }
 
-SecondarySeedParts secondarySeedForCell(ivec3 cell) {
-    SecondarySeedParts parts = SecondarySeedParts(vec3(0.0), vec3(0.0), 0u);
+uint seedSurfacePatch(vec3 point, vec3 normal, vec3 reflectance, inout SecondarySeedParts parts, uint skyLevel,
+        bool local) {
+#ifdef DIRECTIONAL_LIGHTING
+    if (skyLevel == 15u) parts.celestial += reflectance * patchCelestialIrradiance(point, normal) / 6.0;
+#endif
+    if (!local) return 0u;
+    DirectLightReceiver surface = DirectLightReceiver(normal, normal, vec3(0.0), veiledPhysicalMaterial(0));
+    DirectLightingResult incident = evaluateDirectLighting(playerFromLpv(point), surface);
+    if (incident.flags != 0u) return incident.flags | directIncompleteRay;
+    parts.localLight += reflectance * incident.irradiance / (veiledPi * 6.0);
+    if (skyLevel == 15u) parts.skyWeight += reflectance * (0.5 + 0.5 * normal.y) / 6.0;
+    return 0u;
+}
+
+// With local false, only the per-frame celestial term is evaluated for a cell whose local parts are cached.
+SecondarySeedParts secondarySeedForCell(ivec3 cell, bool local) {
+    SecondarySeedParts parts = SecondarySeedParts(vec3(0.0), vec3(0.0), vec3(0.0), 0u);
     uint receiver = opticalMaterial(cell);
     parts.flags = secondaryTopologyFlags(cell, receiver);
     if (parts.flags != 0u || materialFaces(receiver) == 63u) return parts;
 
     uint skyLevel = (opticalSceneCell(cell) >> VEILED_SCENE_SKY_LIGHT_SHIFT) & 15u;
+    bool boundary = materialShape(receiver) == OPTICAL_BOUNDARY_PLANE;
     for (int face = 0; face < 6; ++face) {
-        if (!materialFaceOpen(receiver, face)) continue;
-        ivec3 solid = cell + lpvNeighbors[face];
-        uint material = opticalMaterial(solid);
-        parts.flags = secondaryTopologyFlags(solid, material);
-        if (parts.flags != 0u) return parts;
-        if (materialFaceOpen(material, face ^ 1) || materialEmissionLevel(material) != 0u) continue;
-        if (all(equal(materialReflectance(material), vec3(0.0)))) continue;
-
+        vec3 normal = -vec3(lpvNeighbors[face]);
+        ivec3 solid = cell;
         vec3 reflectance;
-        parts.flags = diffuseFaceColor(solid, face ^ 1, reflectance);
+        vec3 offset = vec3(0.5) + 0.5 * normal;
+        if (!materialFaceOpen(receiver, face)) {
+            if (!boundary) continue;
+            float plane;
+            parts.flags = boundaryPatch(cell, receiver, 1, reflectance, plane);
+            offset[face / 2] = plane;
+        } else {
+            solid += lpvNeighbors[face];
+            uint material = opticalMaterial(solid);
+            parts.flags = secondaryTopologyFlags(solid, material);
+            if (parts.flags != 0u) return parts;
+            if (materialFaceOpen(material, face ^ 1) || materialEmissionLevel(material) != 0u) continue;
+            if (all(equal(materialReflectance(material), vec3(0.0)))) continue;
+
+            if (materialShape(material) == OPTICAL_BOUNDARY_PLANE) {
+                float plane;
+                parts.flags = boundaryPatch(solid, material, 0, reflectance, plane);
+                offset[face / 2] = plane;
+            } else {
+                parts.flags = diffuseFaceColor(solid, face ^ 1, reflectance);
+            }
+        }
         if (parts.flags != 0u) return parts;
         if (all(equal(reflectance, vec3(0.0)))) continue;
 
-        vec3 normal = -vec3(lpvNeighbors[face]);
-        vec3 point = vec3(solid) + 0.5 + (0.5 + lightReceiverOffset) * normal;
-        DirectLightReceiver surface = DirectLightReceiver(normal, normal, vec3(0.0), veiledPhysicalMaterial(0));
-        DirectLightingResult incident = evaluateDirectLighting(playerFromLpv(point), surface);
-        if (incident.flags != 0u) {
-            parts.flags = incident.flags | directIncompleteRay;
-            return parts;
-        }
-        parts.localLight += reflectance * incident.irradiance / (veiledPi * 6.0);
-        if (skyLevel == 15u) parts.skyWeight += reflectance * (0.5 + 0.5 * normal.y) / 6.0;
+        parts.flags = seedSurfacePatch(vec3(solid) + offset + lightReceiverOffset * normal, normal, reflectance,
+            parts, skyLevel, local);
+        if (parts.flags != 0u) return parts;
     }
     return parts;
 }
@@ -116,24 +236,27 @@ void main() {
     wrapped += ivec3(lessThan(wrapped, ivec3(0))) * lpvSize;
     ivec3 localSlot = wrapped + ivec3(LPV_SIZE, 0, 0);
     ivec3 skySlot = wrapped + ivec3(2 * LPV_SIZE, 0, 0);
-    SecondarySeedParts parts = SecondarySeedParts(vec3(0.0), vec3(0.0), 0u);
+    SecondarySeedParts parts = SecondarySeedParts(vec3(0.0), vec3(0.0), vec3(0.0), 0u);
     if (evaluate) {
-        bool cached = false;
+        vec4 cachedLocal = vec4(0.0);
         if ((reuse & directReuseCleanSeeds) != 0u && (unchanged || outsideChanges)) {
             ivec3 previousCell = world - directPublicationOrigin() + lpvSize / 2;
             ivec4 previousBounds = ivec4((uvec4(readDirectStatus(directDomainStamp))
                 >> uvec4(0u, 8u, 16u, 24u)) & 255u) - 1;
             if (secondaryCellInSolveDomain(previousCell, previousBounds)) {
-                vec4 local = imageLoad(veiledSecondarySeed, localSlot);
-                cached = local.a == 1.0;
-                if (cached) {
-                    parts.localLight = local.rgb;
-                    parts.skyWeight = imageLoad(veiledSecondarySeed, skySlot).rgb;
-                }
+                cachedLocal = imageLoad(veiledSecondarySeed, localSlot);
             }
         }
-        if (!cached) {
-            parts = secondarySeedForCell(cell);
+        bool cached = cachedLocal.a == 1.0;
+#ifdef DIRECTIONAL_LIGHTING
+        parts = secondarySeedForCell(cell, !cached);
+#else
+        if (!cached) parts = secondarySeedForCell(cell, true);
+#endif
+        if (cached) {
+            parts.localLight = cachedLocal.rgb;
+            parts.skyWeight = imageLoad(veiledSecondarySeed, skySlot).rgb;
+        } else {
             bool exact = parts.flags == 0u;
             imageStore(veiledSecondarySeed, localSlot, vec4(parts.localLight, float(exact)));
             if (exact) imageStore(veiledSecondarySeed, skySlot, vec4(parts.skyWeight, 0.0));
@@ -142,7 +265,7 @@ void main() {
         imageStore(veiledSecondarySeed, localSlot, vec4(0.0));
     }
 
-    vec3 seed = parts.flags == 0u ? parts.localLight + parts.skyWeight * skyIrradiance() : vec3(0.0);
+    vec3 seed = parts.flags == 0u ? parts.localLight + parts.skyWeight * skyIrradiance() + parts.celestial : vec3(0.0);
     if (parts.flags != 0u) flagDirectStatus(parts.flags);
     vec4 stored = parts.flags == 0u ? vec4(secondaryStoredValue(seed), 0.0)
         : packSecondaryInterval(RadianceInterval(vec3(0.0), vec3(secondarySeedBound())));

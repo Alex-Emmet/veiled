@@ -119,7 +119,7 @@ public final class PathSourcePackageImport implements PathSourcePackage.Visitor 
     private static Manifest load(Path input, H2SourceDatabase database, IoCancellation cancellation) throws IOException {
         var loader = new PathSourcePackageImport(database);
         var manifest = PathSourcePackage.read(input, cancellation, loader);
-        loader.finish(manifest);
+        loader.finish(manifest, cancellation);
         return manifest;
     }
 
@@ -133,8 +133,10 @@ public final class PathSourcePackageImport implements PathSourcePackage.Visitor 
         database.repository().createMap(revision.mapId());
         if (revision.ordinal() == 0) return;
 
-        write(connection -> Jdbc.update(connection, "INSERT INTO source_revision VALUES (?, ?, 0, -1, ?, TRUE)",
-            revision.mapId(), revision.ordinal(), new byte[32]));
+        write(connection -> Jdbc.update(connection, """
+            INSERT INTO source_revision (map_id, ordinal, parent_ordinal, identity_high_water, mutation_digest, retained)
+            VALUES (?, ?, 0, -1, ?, TRUE)
+            """, revision.mapId(), revision.ordinal(), new byte[32]));
     }
 
     @Override public void tombstone(Tombstone tombstone) throws IOException {
@@ -185,11 +187,14 @@ public final class PathSourcePackageImport implements PathSourcePackage.Visitor 
         return order;
     }
 
-    private void finish(Manifest manifest) throws IOException {
+    private void finish(Manifest manifest, IoCancellation cancellation) throws IOException {
         flush();
         if (revision.ordinal() == 0) return;
 
         write(connection -> {
+            if (PathSourcePackage.AUTHORED_FORMAT.equals(manifest.origin().format())) {
+                AuthoredSourceImport.index(connection, revision, cancellation::check);
+            }
             Jdbc.update(connection, "UPDATE source_revision SET identity_high_water = ?, mutation_digest = ? WHERE map_id = ? AND ordinal = ?",
                 nextOrder - 1, HexFormat.of().parseHex(manifest.sha256()), revision.mapId(), revision.ordinal());
             return Jdbc.update(connection, "UPDATE map_catalog SET draft_ordinal = ?, next_identity_order = ? WHERE map_id = ?",

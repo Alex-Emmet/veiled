@@ -16,7 +16,7 @@ final class RoadDependencies {
     private final ByteBuffer portalBytes = ByteBuffer.allocate(Long.BYTES);
     private RoadIndex.Descriptor descriptor;
     private RoadAssetKey awaiting;
-    private long dependencies, dependencyPage;
+    private long dependencies, dependencyPage, firstPiece;
     private int dependencyOffset;
     private BlockPos previousDependency;
     private MessageDigest portalDigest;
@@ -39,10 +39,15 @@ final class RoadDependencies {
     }
 
     PathPassage.Availability check(RoadIndex.Descriptor road, PathWork work) throws IOException {
+        return check(road, 0, work);
+    }
+
+    PathPassage.Availability check(RoadIndex.Descriptor road, long start, PathWork work) throws IOException {
         awaiting = null;
-        if (!road.equals(descriptor)) {
+        if (!road.equals(descriptor) || start != firstPiece) {
             descriptor = road;
             if (road.dependencies() == 0) return finish(true);
+            firstPiece = start;
             dependencies = dependencyPage = 0;
             dependencyOffset = 0;
             previousDependency = null;
@@ -57,16 +62,19 @@ final class RoadDependencies {
                     return PathPassage.Availability.MISSING;
                 }
                 long remaining = road.dependencies() - dependencyPage * RoadIndex.PORTALS_PER_PAGE;
-                if (!(lease.value() instanceof RoadIndex.Dependencies(var positions, var more))
+                if (!(lease.value() instanceof RoadIndex.Dependencies(var positions, var more, var lastPieces))
                         || positions.size() != Math.min(remaining, RoadIndex.PORTALS_PER_PAGE)
-                        || more != (remaining > RoadIndex.PORTALS_PER_PAGE))
+                        || more != (remaining > RoadIndex.PORTALS_PER_PAGE)
+                        || start > 0 && lastPieces.isEmpty())
                     throw new IOException("Invalid road dependencies: " + key);
 
                 while (dependencyOffset < positions.size() && work.take()) {
+                    long last = lastPieces.isEmpty() ? 0 : lastPieces.get(dependencyOffset);
+                    if (last >= road.pieces()) throw new IOException("Road dependency is beyond its passage: " + key);
                     var portal = positions.get(dependencyOffset++);
                     if (previousDependency != null && previousDependency.compareTo(portal) >= 0)
                         throw new IOException("Unordered road dependencies: " + key);
-                    if (blocked.contains(portal)) return finish(false);
+                    if (last >= start && blocked.contains(portal)) return finish(false);
                     portalDigest.update(portalBytes.clear().putLong(portal.asLong()).flip());
                     previousDependency = portal;
                     dependencies++;

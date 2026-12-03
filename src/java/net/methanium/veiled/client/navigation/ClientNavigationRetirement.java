@@ -72,6 +72,17 @@ final class ClientNavigationRetirement {
         }
     }
 
+    static final class Receipts {
+        private final java.util.Queue<CompletableFuture<Void>> receipts = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+        void track(CompletableFuture<Void> receipt) {
+            receipts.add(receipt);
+            receipt.thenRun(() -> receipts.remove(receipt));
+        }
+
+        CompletableFuture<Void> settled() { return CompletableFuture.allOf(receipts.toArray(CompletableFuture[]::new)); }
+    }
+
     static final class Ticket {
         private boolean activated;
 

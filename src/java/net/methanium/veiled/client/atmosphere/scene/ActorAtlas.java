@@ -93,12 +93,18 @@ final class ActorAtlas {
         int regionWidth = sprite == null ? width : Math.max(1, sprite.contents().width() >> mip);
         int regionHeight = sprite == null ? height : Math.max(1, sprite.contents().height() >> mip);
         var region = new Region(view.texture(), sprite, mip, x, y, regionWidth, regionHeight);
+        var content = contentStamp(region);
         Position position = regions.get(region);
-        boolean dynamic = sprite == null || sprite.contents().isAnimated();
         if (position != null) {
-            if (dynamic && !refreshed.contains(region)) {
-                if (!copyRegion(view, region, position)) return null;
-                refreshed.add(region);
+            boolean changed = !java.util.Objects.equals(position.content(), content);
+            if (!changed && (content != null || refreshed.contains(region))) return position;
+
+            if (!copyRegion(view, region, position)) return null;
+            refreshed.add(region);
+            if (changed) {
+                position = new Position(position.width(), position.height(), position.offsetX(), position.offsetY(),
+                    position.min(), position.max(), position.controlSlot(), content);
+                regions.put(region, position);
             }
             return position;
         }
@@ -115,8 +121,7 @@ final class ActorAtlas {
             if (atlasY + regionHeight <= ATLAS_SIZE) {
                 position = new Position(width, height, atlasX - x, atlasY - y,
                     atlasX | atlasY << 16, (atlasX + regionWidth - 1) | (atlasY + regionHeight - 1) << 16,
-                    ReflectionControlAtlas.controlSlot(sprite, view.texture()),
-                    dynamic ? null : new ContentStamp(region, resourceEpoch));
+                    ReflectionControlAtlas.controlSlot(sprite, view.texture()), content);
                 if (!copyRegion(view, region, position)) return null;
                 regions.put(region, position);
                 refreshed.add(region);
@@ -129,6 +134,14 @@ final class ActorAtlas {
         return position;
     }
 
+    private ContentStamp contentStamp(Region region) {
+        if (region.sprite() != null) {
+            return region.sprite().contents().isAnimated() ? null : new ContentStamp(region, resourceEpoch, 0);
+        }
+        long revision = ActorTextureRevisions.current(region.texture());
+        return revision == 0 ? null : new ContentStamp(region, resourceEpoch, revision);
+    }
+
     private boolean copyRegion(GlTextureView view, Region region, Position position) {
         if (!budget.hasCpuTime() || !budget.reserveTransfer(4L * region.width * region.height)) {
             transferDeferred = true;
@@ -139,11 +152,17 @@ final class ActorAtlas {
             atlas, GL45C.GL_TEXTURE_2D, 0, region.x + position.offsetX, region.y + position.offsetY,
             0, region.width, region.height, 1);
         copyNanos += System.nanoTime() - start;
+        if (GL45C.glGetError() != GL45C.GL_NO_ERROR) {
+            regions.remove(region);
+            refreshed.remove(region);
+            transferDeferred = true;
+            return false;
+        }
         return true;
     }
 
     record Region(GpuTexture texture, TextureAtlasSprite sprite, int level, int x, int y, int width, int height) {}
-    record ContentStamp(Region region, int resourceEpoch) {}
+    record ContentStamp(Region region, int resourceEpoch, long revision) {}
     record Position(int width, int height, int offsetX, int offsetY, int min, int max, int controlSlot,
             ContentStamp content) {}
 

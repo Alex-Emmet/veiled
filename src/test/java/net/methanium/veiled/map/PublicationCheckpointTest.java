@@ -32,6 +32,27 @@ class PublicationCheckpointTest {
     private final net.methanium.veiled.map.persistence.MapStorageCoordinator storage = new net.methanium.veiled.map.persistence.MapStorageCoordinator();
     @org.junit.jupiter.api.AfterEach void closeStorage() { storage.close(); }
 
+    @org.junit.jupiter.api.Test
+    void adoptingCapturedBaselineKeepsLaterMetadataAndWorldEditsDirty() {
+        var draft = net.methanium.veiled.map.authoring.MapDraft.from(MapFixtures.map("village", 1));
+        var document = new net.methanium.veiled.map.authoring.MapEditorDocument(draft, 1, true);
+        var workspace = new net.methanium.veiled.map.authoring.MapEditorWorkspace(java.util.UUID.randomUUID(), document);
+        document.mutate(edit -> edit.setDisplayName("Captured"));
+        var captured = document.snapshot();
+        document.mutate(edit -> edit.setDisplayName("Later"));
+
+        workspace.markSaved(2, 4, captured);
+
+        assertEquals(2, document.baseMapRevision());
+        assertEquals("Later", document.draft().displayName());
+        assertTrue(document.dirty());
+        assertTrue(workspace.hasWorldChanges(5));
+        assertFalse(workspace.hasWorldChanges(4));
+        document.undo();
+        assertFalse(document.dirty());
+        assertTrue(workspace.hasUnsavedChanges(5));
+    }
+
     @TestFactory
     Stream<DynamicTest> interruptedPublicationKeepsExactlyTheCommittedRevision() {
         return Stream.of(PublicationCheckpoint.values()).flatMap(checkpoint -> Stream.of(false, true)

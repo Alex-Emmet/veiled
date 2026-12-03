@@ -18,6 +18,10 @@ public final class CompiledBoundaryVolume {
     public BoundaryGeometryContract contract() { return contract; }
     public BoundaryVector origin() { return shape.origin(); }
     public List<BoundaryVector> contour() { return shape.contour(); }
+    public long estimatedBytes() { return shape.estimatedBytes(); }
+
+    BoundaryPrimitive shape() { return shape; }
+
     public boolean contains(BoundaryBox worldBody) {
         return shape.contains(worldBody.relativeTo(origin()), contract.contactSkin());
     }

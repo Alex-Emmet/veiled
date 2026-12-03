@@ -6,6 +6,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -14,7 +15,10 @@ import java.util.stream.Collectors;
 import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.position.PositionTarget;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
+import net.methanium.veiled.map.persistence.AuthoredNavigation;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.*;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.spatial.NamedLocation;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
@@ -30,7 +34,29 @@ enum SourceTable {
     APPROACH("destination_id UUID,point_id UUID",
         "FOREIGN KEY (map_id, destination_id) REFERENCES source_identity",
         "FOREIGN KEY (map_id, point_id) REFERENCES source_identity"),
-    POLICY("configuration VARCHAR(16)");
+    POLICY("configuration VARCHAR(16)"),
+    ROUTING("routing_policy VARCHAR(24),semantic_format INT"),
+    CORRIDOR("owner_kind VARCHAR(8),owner_id UUID,half_width DOUBLE PRECISION,below_feet DOUBLE PRECISION,"
+        + "above_feet DOUBLE PRECISION,traversals INT", reference("owner_id")),
+    CONTROL("corridor_id UUID,sequence_key BIGINT,x DOUBLE PRECISION,y DOUBLE PRECISION,z DOUBLE PRECISION,"
+        + "control_role VARCHAR(16)", reference("corridor_id")),
+    GATE("point_id UUID,horizontal DOUBLE PRECISION,vertical DOUBLE PRECISION", reference("point_id")),
+    ENTRY_REGION("min_x DOUBLE PRECISION,min_y DOUBLE PRECISION,min_z DOUBLE PRECISION,"
+        + "max_x DOUBLE PRECISION,max_y DOUBLE PRECISION,max_z DOUBLE PRECISION"),
+    ENTRY_BINDING("entry_id UUID,corridor_id UUID,travel_direction VARCHAR(8),first_before UUID,first_after UUID,"
+        + "first_fraction DOUBLE PRECISION,last_before UUID,last_after UUID,last_fraction DOUBLE PRECISION",
+        reference("entry_id"), reference("corridor_id"), reference("first_before"), reference("first_after"),
+        reference("last_before"), reference("last_after")),
+    ORIGIN_DOMAIN("domain_tag VARCHAR(16)"),
+    ORIGIN_MEMBER("domain_id UUID,origin_kind VARCHAR(16),origin_id UUID", reference("domain_id"), reference("origin_id")),
+    REQUIRED_ROUTE("domain_id UUID,destination_id UUID,baseline_digest VARCHAR(64)",
+        reference("domain_id"), reference("destination_id"));
+
+    static final List<SourceTable> V1 = List.of(POINT, LINK, DESTINATION, APPROACH, POLICY);
+
+    private static String reference(String column) {
+        return "FOREIGN KEY (map_id, " + column + ") REFERENCES source_identity";
+    }
 
     final String current;
     final String history;
@@ -51,6 +77,8 @@ enum SourceTable {
         this.decodedBytes = switch (name()) {
             case "DESTINATION" -> 1_024;
             case "LINK", "APPROACH" -> 192;
+            case "ENTRY_BINDING" -> 512;
+            case "CORRIDOR", "CONTROL", "ENTRY_REGION", "REQUIRED_ROUTE" -> 256;
             default -> 128;
         };
     }
@@ -67,6 +95,11 @@ enum SourceTable {
         String currentChecks = switch (this) {
             case LINK -> ", UNIQUE (map_id, first_id, second_id)";
             case APPROACH -> ", UNIQUE (map_id, destination_id, point_id)";
+            case ROUTING -> ", CHECK (object_id = map_id)";
+            case CORRIDOR -> ", UNIQUE (map_id, owner_kind, owner_id)";
+            case CONTROL -> ", UNIQUE (map_id, corridor_id, sequence_key)";
+            case GATE -> ", UNIQUE (map_id, point_id)";
+            case ORIGIN_MEMBER -> ", UNIQUE (map_id, domain_id, origin_kind, origin_id)";
             default -> "";
         };
 
@@ -85,9 +118,39 @@ enum SourceTable {
                 + " (map_id, cell_x, cell_y, cell_z, identity_order)");
             case APPROACH -> statements.add("CREATE INDEX source_approach_destination ON " + current
                 + " (map_id, destination_id, identity_order)");
+            case CONTROL -> statements.add("CREATE INDEX source_control_sequence ON " + current
+                + " (map_id, corridor_id, sequence_key, identity_order)");
             default -> {}
         }
+        for (String column : owners()) {
+            statements.add("CREATE INDEX " + current + "_" + column + " ON " + current
+                + " (map_id, " + column + ", identity_order)");
+        }
         return statements;
+    }
+
+    List<String> owners() {
+        return switch (this) {
+            case CORRIDOR -> List.of("owner_id");
+            case CONTROL -> List.of("corridor_id");
+            case GATE -> List.of("point_id");
+            case ENTRY_BINDING -> List.of("entry_id", "corridor_id");
+            case ORIGIN_MEMBER -> List.of("domain_id", "origin_id");
+            case REQUIRED_ROUTE -> List.of("domain_id", "destination_id");
+            default -> List.of();
+        };
+    }
+
+    List<UUID> ownerIds(AuthoredNavigation.Row value) {
+        return switch (value) {
+            case Corridor row -> List.of(row.owner().id());
+            case Control row -> List.of(row.corridorId());
+            case Gate row -> List.of(row.pointId());
+            case EntryBinding row -> List.of(row.entryRegionId(), row.corridorId());
+            case OriginMember row -> List.of(row.domainId(), row.originId());
+            case RequiredRoute row -> List.of(row.domainId(), row.destinationId());
+            default -> List.of();
+        };
     }
 
     static Object[] fields(Value value) {
@@ -109,6 +172,20 @@ enum SourceTable {
                 presentation.map(LocationPresentation::labelKey).orElse("")};
             case Approach(var id, var destination, var point) -> new Object[]{destination, point};
             case Policy(var id, var configuration) -> new Object[]{configuration.name()};
+            case RoutingSettings row -> new Object[]{row.policy().name(), row.semanticFormat()};
+            case Corridor row -> new Object[]{row.owner().kind().name(), row.owner().id(), row.envelope().halfWidth(),
+                row.envelope().belowFeet(), row.envelope().aboveFeet(), traversalBits(row.traversals())};
+            case Control row -> new Object[]{row.corridorId(), row.sequence(), row.position().x(), row.position().y(),
+                row.position().z(), row.role().name()};
+            case Gate row -> new Object[]{row.pointId(), row.horizontal(), row.vertical()};
+            case EntryRegion row -> new Object[]{row.min().x(), row.min().y(), row.min().z(),
+                row.max().x(), row.max().y(), row.max().z()};
+            case EntryBinding row -> new Object[]{row.entryRegionId(), row.corridorId(), row.direction().name(),
+                row.first().before(), row.first().after(), row.first().fraction(),
+                row.last().before(), row.last().after(), row.last().fraction()};
+            case OriginDomain row -> new Object[]{"ORIGIN_DOMAIN"};
+            case OriginMember row -> new Object[]{row.domainId(), row.originKind().name(), row.originId()};
+            case RequiredRoute row -> new Object[]{row.domainId(), row.destinationId(), row.baselineAccessDigest()};
         };
     }
 
@@ -132,7 +209,57 @@ enum SourceTable {
             }
             case APPROACH -> new Approach(id, row.getObject("destination_id", UUID.class), row.getObject("point_id", UUID.class));
             case POLICY -> new Policy(id, Configuration.valueOf(row.getString("configuration")));
+            case ROUTING -> new RoutingSettings(id, NavigationRoutingPolicy.valueOf(row.getString("routing_policy")),
+                row.getInt("semantic_format"));
+            case CORRIDOR -> new Corridor(id, new Owner(OwnerKind.valueOf(row.getString("owner_kind")), id(row, "owner_id")),
+                new Envelope(row.getDouble("half_width"), row.getDouble("below_feet"), row.getDouble("above_feet")),
+                traversals(row.getInt("traversals")));
+            case CONTROL -> new Control(id, id(row, "corridor_id"), row.getLong("sequence_key"),
+                new Position(row.getDouble("x"), row.getDouble("y"), row.getDouble("z")),
+                ControlRole.valueOf(row.getString("control_role")));
+            case GATE -> new Gate(id, id(row, "point_id"), row.getDouble("horizontal"), row.getDouble("vertical"));
+            case ENTRY_REGION -> new EntryRegion(id,
+                new Position(row.getDouble("min_x"), row.getDouble("min_y"), row.getDouble("min_z")),
+                new Position(row.getDouble("max_x"), row.getDouble("max_y"), row.getDouble("max_z")));
+            case ENTRY_BINDING -> new EntryBinding(id, id(row, "entry_id"), id(row, "corridor_id"),
+                Direction.valueOf(row.getString("travel_direction")), location(row, "first"), location(row, "last"));
+            case ORIGIN_DOMAIN -> new OriginDomain(id);
+            case ORIGIN_MEMBER -> new OriginMember(id, id(row, "domain_id"), OriginKind.valueOf(row.getString("origin_kind")),
+                id(row, "origin_id"));
+            case REQUIRED_ROUTE -> new RequiredRoute(id, id(row, "domain_id"), id(row, "destination_id"),
+                row.getString("baseline_digest"));
         };
+    }
+
+    private static UUID id(ResultSet row, String column) throws SQLException {
+        return row.getObject(column, UUID.class);
+    }
+
+    private static ShapeLocation location(ResultSet row, String prefix) throws SQLException {
+        return new ShapeLocation(id(row, prefix + "_before"), id(row, prefix + "_after"), row.getDouble(prefix + "_fraction"));
+    }
+
+    private static int traversalTag(Traversal traversal) {
+        return switch (traversal) {
+            case WALK -> 1;
+            case JUMP -> 2;
+            case CLIMB -> 4;
+        };
+    }
+
+    private static int traversalBits(java.util.Set<Traversal> values) {
+        int bits = 0;
+        for (var value : values) bits |= traversalTag(value);
+        return bits;
+    }
+
+    private static EnumSet<Traversal> traversals(int bits) throws SQLException {
+        if (bits < 1 || bits > 7) throw new SQLException("Invalid source traversal flags");
+        var values = EnumSet.noneOf(Traversal.class);
+        for (var value : Traversal.values()) {
+            if ((bits & traversalTag(value)) != 0) values.add(value);
+        }
+        return values;
     }
 
     void append(Connection connection, UUID map, UUID id, long order, long ordinal, Value value) throws SQLException {

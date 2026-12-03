@@ -2,10 +2,12 @@ package net.methanium.veiled.network.payload.gameplay.spatial;
 
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -37,7 +39,11 @@ public record NavigationManifestPayload(UUID matchId, long contextSequence, Stri
             throw new IllegalArgumentException("Invalid paged navigation layout");
         } else {
             try {
-                if (PagedNavigationFile.revision(java.util.HexFormat.of().parseHex(pageHeader)) != revision)
+                var header = java.util.HexFormat.of().parseHex(pageHeader);
+                int format = PagedNavigationFile.version(header);
+                if (MapCompatibility.authoredProofFormat(format) && format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+                    throw new IllegalArgumentException("Obsolete corridor proof navigation requires republication");
+                if (PagedNavigationFile.revision(header) != revision)
                     throw new IllegalArgumentException("Invalid paged navigation revision");
             } catch (java.io.IOException invalid) {
                 throw new IllegalArgumentException("Invalid paged navigation root", invalid);
@@ -46,6 +52,20 @@ public record NavigationManifestPayload(UUID matchId, long contextSequence, Stri
     }
 
     public boolean paged() { return !pageHeader.isEmpty(); }
+
+    public NavigationRoutingPolicy routingPolicy() {
+        if (!paged()) return NavigationRoutingPolicy.LEGACY_PREFERRED;
+        try {
+            return policy(PagedNavigationFile.version(java.util.HexFormat.of().parseHex(pageHeader)));
+        } catch (java.io.IOException invalid) {
+            throw new IllegalStateException("Validated navigation manifest has an invalid format", invalid);
+        }
+    }
+
+    private static NavigationRoutingPolicy policy(int format) {
+        return MapCompatibility.authoredProofFormat(format)
+            ? NavigationRoutingPolicy.AUTHORED_REQUIRED : NavigationRoutingPolicy.LEGACY_PREFERRED;
+    }
 
     public static final Type<NavigationManifestPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_manifest_v8"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationManifestPayload> CODEC = StreamCodec.of(

@@ -17,6 +17,7 @@ import net.methanium.veiled.game.mechanics.meeting.HandState;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.navigation.DestinationKey;
+import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPointPlacement;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Destination;
@@ -83,7 +84,7 @@ public final class PathEditorTool {
 
     public static void screenOpened() {
         pointPicker = null;
-        state.setMode(Mode.LINK);
+        state.setDirection(PathLink.Direction.BOTH);
     }
 
     static void focusLost() {
@@ -103,6 +104,11 @@ public final class PathEditorTool {
         if (ClientHandState.get(client.player.getUUID()) != HandState.POINTING) {
             VeiledClientActions.toggleHand(HandState.POINTING);
         }
+    }
+
+    public static void startLink(PathLink.Direction direction) {
+        startEdit(Mode.LINK);
+        state.setDirection(direction);
     }
 
     public static boolean scrollSource(Minecraft client, double scroll) {
@@ -286,7 +292,8 @@ public final class PathEditorTool {
             case null -> idle;
             case PathEditorHit.Point point -> state.source() == null ? "select_point"
                 : state.source().equals(point) ? "cancel_selected"
-                : state.source() instanceof PathEditorHit.Destination ? "connect_approach" : "connect_point";
+                : state.source() instanceof PathEditorHit.Destination ? "connect_approach"
+                : state.oneWay() ? "connect_forward_point" : "connect_point";
             case PathEditorHit.Destination destination -> state.source() == null ? switch (destinationStatus(destination.id())) {
                 case BROKEN -> "inspect_broken_destination";
                 case EXPLICIT -> "inspect_explicit_destination";

@@ -102,6 +102,13 @@ public final class NavigationArtifactCodec {
         }
     }
 
+    static long encodedRevision(InputStream compressed) throws IOException {
+        try (var input = new DataInputStream(new GZIPInputStream(compressed))) {
+            if (!hasCurrentHeader(input)) throw new InvalidNavigationArtifactException("Unsupported navigation format");
+            return input.readLong();
+        }
+    }
+
     private static boolean hasCurrentHeader(DataInputStream input) throws IOException {
         return input.readInt() == MAGIC && input.readInt() == FORMAT_VERSION;
     }

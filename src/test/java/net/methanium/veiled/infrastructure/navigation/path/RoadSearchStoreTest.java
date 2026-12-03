@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.util.UUID;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class RoadSearchStoreTest {
@@ -42,6 +43,19 @@ class RoadSearchStoreTest {
             assertEquals(first, stale.point());
             assertNotEquals(stale.generation(), stale.label().generation());
             assertNull(store.pollBest());
+        }
+    }
+
+    @Test
+    void roundTripsDirectedPassageOriginInTheSpilledLabel() throws IOException {
+        var from = new UUID(0, 1);
+        var to = new UUID(0, 2);
+        var origin = new PassageOrigin(3, from, new UUID(0, 4), to, null);
+        var passage = new PathPassage(false, 3, Vec3.ZERO, new Vec3(1, 0, 0), 1, 1, 1, true, 0, origin);
+        try (var store = new RoadSearchStore()) {
+            var label = new RoadSearchStore.RoadLabel(new AttachmentScore(1, 0, to), null, from, passage, 0, 1, false);
+            assertEquals(RoadSearchStore.Admission.ACCEPTED, store.improve(to, label));
+            assertEquals(passage, store.label(to).connection());
         }
     }
 

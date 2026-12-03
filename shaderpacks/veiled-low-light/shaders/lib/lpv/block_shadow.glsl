@@ -4,6 +4,7 @@
 #include "/lib/lpv/direct_status.glsl"
 #include "/lib/lpv/material.glsl"
 #include "/lib/lpv/light_sources.glsl"
+#include "/lib/lpv/receiver_sources.glsl"
 #include "/lib/lpv/lantern_sources.glsl"
 #include "/lib/lpv/secondary_domain.glsl"
 #include "/lib/lpv/cutout_shadow.glsl"
@@ -11,7 +12,7 @@
 #include "/lib/scene/cell_event.glsl"
 #include "/lib/scene/terrain.glsl"
 #include "/lib/lighting/direct_sample.glsl"
-#ifdef VEILED_REFLECTION_RECEIVER
+#ifdef VEILED_SURFACE_RECEIVER
 #include "/lib/reflection/ggx.glsl"
 #endif
 
@@ -218,18 +219,73 @@ bool veiledDirectTerrainEmitterCovered(uvec4 emitterKey, vec3 receiver, vec3 geo
 
     ivec3 local = (cell + lpvLightBinOffset()) & (lpvLightBinSize - 1);
     int index = local.x + lpvLightBinSize * (local.y + lpvLightBinSize * local.z);
-    uint sources = lpvLightSourceMask(lpvLightBinRow(lpvLightBin(cell)), index / 32);
+    uint sources = lpvLightSourceMask(lpvLightBinRow(lpvLightBin(cell)), index / 32, false);
     return (sources & (1u << uint(index & 31))) != 0u;
 }
 
-bool directSourceBehindReceiver(ivec3 cell, vec3 origin, vec3 normal) {
-    vec3 lower = vec3(cell) - origin;
-    vec3 upper = vec3(cell) + 1.0 - origin;
+bool directSourceBehindReceiver(vec3 lower, vec3 upper, vec3 origin, vec3 normal, float errorScale) {
+    lower -= origin;
+    upper -= origin;
     vec3 projected = normal * mix(lower, upper, greaterThanEqual(normal, vec3(0.0)));
     vec3 magnitudes = abs(normal) * max(abs(lower), abs(upper));
     // Cover subtraction, multiplication and summation error in both the bound and the sample test.
     float error = (16.0 / 16777216.0) * (magnitudes.x + magnitudes.y + magnitudes.z) + 1e-36;
-    return projected.x + projected.y + projected.z < -error;
+    return projected.x + projected.y + projected.z < -errorScale * error;
+}
+
+bool directSourceSupportExcluded(vec3 lower, vec3 upper, vec3 origin, vec3 normal) {
+    vec3 nearest = clamp(origin, lower, upper) - origin;
+    const float radiusSquared = directRadius * directRadius;
+    // Include roundoff in both the support distance and the per-source distance comparison.
+    const float radiusAllowance = (16.0 / 16777216.0) * radiusSquared;
+    return dot(nearest, nearest) > radiusSquared + radiusAllowance
+        || directSourceBehindReceiver(lower, upper, origin, normal, 2.0);
+}
+
+bool directSourceBinExcluded(ivec3 bin, vec3 origin, vec3 normal) {
+    vec3 lower = vec3(lpvLightSourceCell(bin, 0));
+    return directSourceSupportExcluded(lower, lower + float(lpvLightBinSize), origin, normal);
+}
+
+uint directSourceUncertainty(ivec3 bin, int row, vec3 origin, vec3 normal, inout int work) {
+    for (int group = 0; group < lpvLightSourceOccupancyWords; ++group) {
+        uint occupied = lpvLightSourceOccupancy(row, group, true);
+        while (occupied != 0u) {
+            int word = group * 32 + lpvFirstLightSourceBit(occupied);
+            occupied &= occupied - 1u;
+            if (word >= lpvLightSourceWords) return directGenerationMismatch;
+            uint mask = lpvLightSourceMask(row, word, true);
+            if (mask == 0u) return directGenerationMismatch;
+            while (mask != 0u) {
+                if (work <= 0) {
+                    recordDirectWorkLimit(directLimitSources);
+                    return directWorkExhausted;
+                }
+                work--;
+                int bit = lpvFirstLightSourceBit(mask);
+                mask &= mask - 1u;
+                ivec3 cell = lpvLightSourceCell(bin, word * 32 + bit);
+                if (!opticalCellKnown(cell)) return directGenerationMismatch;
+                uint material = opticalMaterial(cell);
+                if (materialEmitterKind(material) != OPTICAL_EMITTER_QUADRATURE
+                        || materialEmitterGeometry(material) != OPTICAL_EMITTER_GEOMETRY_BAKED_BOUNDS
+                        || materialEmissionLevel(material) == 0u) return directGenerationMismatch;
+                vec3 lower, upper;
+                uint flags = bakedEmitterSupport(cell, lower, upper);
+                if (flags != 0u || bakedEmitterHasVolume(lower, upper)) return flags | directGenerationMismatch;
+#ifdef DIRECT_STATUS_WRITE
+                // Secondary seeds charge the bin to the interval bound after verifying its source support.
+                return directIncompleteRay;
+#else
+                // Include the face displacement and roundoff when the baked bounds are translated into LPV cells.
+                const float padding = 2.0 * bakedEmitterFaceOffset;
+                if (!directSourceSupportExcluded(vec3(cell) + lower - padding, vec3(cell) + upper + padding,
+                        origin, normal)) return directUnsupportedEmitter;
+#endif
+            }
+        }
+    }
+    return 0u;
 }
 
 DirectLightSample veiledSampleDirectEmitter(vec3 origin, vec3 point, ivec3 cell, uint receiver,
@@ -275,7 +331,7 @@ void veiledAccumulateDirectSample(DirectLightSample lightSample, DirectLightRece
     float cosine = max(dot(surface.shadingNormal, lightSample.directionToSource), 0.0);
     vec3 weight = lightSample.incidentWeight * cosine;
     result.irradiance += weight;
-#ifdef VEILED_REFLECTION_RECEIVER
+#ifdef VEILED_SURFACE_RECEIVER
     if (surface.material.kind != 0 && cosine > 0.0) {
         bool valid;
         vec3 brdf = veiledGgxBrdf(surface.material, surface.shadingNormal, surface.outgoing, lightSample.directionToSource, valid);
@@ -285,52 +341,60 @@ void veiledAccumulateDirectSample(DirectLightSample lightSample, DirectLightRece
 #endif
 }
 
+vec3 softenedEmitterPoint(vec3 center, vec3 spread, int index) {
+    return center + spread * vec3(index < 2 ? 1.0 : -1.0, (index & 1) == 0 ? 1.0 : -1.0,
+        index == 0 || index == 3 ? 1.0 : -1.0);
+}
+
+// Project softened-power samples toward the receiver to exit the opaque support.
+vec3 softenedBoxEmitterPoint(vec3 center, vec3 halfExtent, vec3 start, vec3 receiver, float faceOffset) {
+    vec3 segment = receiver - start;
+    vec3 bound = center + mix(-halfExtent, halfExtent, greaterThanEqual(segment, vec3(0.0)));
+    bvec3 moving = notEqual(segment, vec3(0.0));
+    vec3 time = mix(vec3(3.4e38), (bound - start) / mix(vec3(1.0), segment, moving), moving);
+    float exit = min(time.x, min(time.y, time.z));
+    float distance = length(segment);
+    float offset = min(faceOffset, 0.5 * (1.0 - exit) * distance);
+    return start + segment * (exit + offset / distance);
+}
+
 void accumulateFiniteEmitter(vec3 origin, DirectLightReceiver surface, ivec3 cell, uint receiver,
         ivec3 source, uint emitter, bool hasCutouts, inout int work, inout DirectLightingResult result) {
     bool bounded = materialEmitterGeometry(emitter) == OPTICAL_EMITTER_GEOMETRY_BAKED_BOUNDS;
-    vec3 center;
-    vec3 tangent = vec3(0.0), bitangent = vec3(0.0);
+    bool lantern = lanternApproximation(emitter);
+    bool cube = materialFullCube(emitter);
+    bool box = bounded || lantern || cube;
+    vec3 center = vec3(source) + vec3(0.5, materialSourceHeight(emitter), 0.5);
+    vec3 halfExtent = vec3(0.0), spread = vec3(0.12);
+    float faceOffset = 0.0;
     if (bounded) {
         vec3 lower, upper;
         result.flags |= boundedEmitterBounds(source, lower, upper);
         if (result.flags != 0u) return;
 
-        vec3 local = 0.5 * (lower + upper);
-        vec3 delta = origin - vec3(source) - local;
-        vec3 axis = abs(delta);
-        int face = axis.x > max(axis.y, axis.z) ? 0 : (axis.y > axis.z ? 1 : 2);
-        local[face] = delta[face] < 0.0 ? lower[face] - 1e-4 : upper[face] + 1e-4;
-        if (local[face] <= 0.0 || local[face] >= 1.0) {
-            result.flags |= directUnsupportedEmitter;
-            return;
-        }
-        int u = (face + 1) % 3, v = (face + 2) % 3;
-        tangent[u] = 0.5 * (upper[u] - lower[u]) / sqrt(3.0);
-        bitangent[v] = 0.5 * (upper[v] - lower[v]) / sqrt(3.0);
-        center = vec3(source) + local;
-    } else {
-        center = vec3(source) + vec3(0.5, materialSourceHeight(emitter), 0.5);
-        vec3 delta = center - origin;
-        if (dot(delta, delta) >= (directRadius + 0.7) * (directRadius + 0.7)) return;
-
-        vec3 axis = abs(delta);
-        int face = axis.x > max(axis.y, axis.z) ? 0 : (axis.y > axis.z ? 1 : 2);
-        float radius = materialFullCube(emitter) ? 0.24 : 0.12;
-        if (lanternApproximation(emitter)) {
-            // Four equal samples on the facing side of the body, outside the opaque bounds.
-            face = axis.x > axis.z ? 0 : 2;
-            center[face] -= (delta[face] < 0.0 ? -1.0 : 1.0) * (3.0 / 16.0 + 1e-4);
-            radius = 1.0 / 16.0;
-        }
-        tangent[(face + 1) % 3] = radius;
-        bitangent[(face + 2) % 3] = radius;
-        if (materialFullCube(emitter)) center[face] -= sign(delta[face]) * 0.49;
+        center = vec3(source) + 0.5 * (lower + upper);
+        halfExtent = 0.5 * (upper - lower);
+        spread = halfExtent / sqrt(3.0);
+        faceOffset = bakedEmitterFaceOffset;
+    } else if (lantern) {
+        halfExtent = vec3(3.0, 3.5, 3.0) / 16.0;
+        spread = vec3(1.0 / 16.0);
+        faceOffset = bakedEmitterFaceOffset;
+    } else if (cube) {
+        halfExtent = vec3(0.49);
+        spread = vec3(0.24);
+    }
+    if (box && all(lessThanEqual(abs(origin - center), halfExtent))) {
+        result.flags |= directUnsupportedEmitter;
+        return;
     }
 
     for (int index = 0; index < 4; index++) {
-        vec3 point = center + ((index & 1) == 0 ? tangent : -tangent)
-            + ((index & 2) == 0 ? bitangent : -bitangent);
-        if (bounded && (!all(greaterThan(point, vec3(source))) || !all(lessThan(point, vec3(source) + 1.0)))) {
+        vec3 point = softenedEmitterPoint(center, spread, index);
+        if (box) point = softenedBoxEmitterPoint(center, halfExtent, point, origin, faceOffset);
+        // The standing lantern touches its cell floor, so keep its lower endpoints addressable in the source cell.
+        if (lantern) point.y = max(point.y, float(source.y));
+        if (any(lessThan(point, vec3(source))) || any(greaterThanEqual(point, vec3(source) + 1.0))) {
             result.flags |= directUnsupportedEmitter;
             return;
         }
@@ -343,6 +407,76 @@ void accumulateFiniteEmitter(vec3 origin, DirectLightReceiver surface, ivec3 cel
         veiledAccumulateDirectSample(lightSample, surface, result);
         if (result.flags != 0u) return;
     }
+}
+
+const int directSourceBudget = 128;
+
+struct DirectSourceBins {
+    ivec3 first;
+    ivec3 last;
+    ivec3 bin;
+    int row;
+    int group;
+    int word;
+    uint occupied;
+    uint mask;
+    uint flags;
+};
+
+bool nextDirectBinSource(inout DirectSourceBins bins, vec3 origin, vec3 normal, inout int uncertaintyWork,
+        out ivec3 source) {
+    while (bins.mask == 0u) {
+        if (bins.occupied != 0u) {
+            bins.word = (bins.group - 1) * 32 + lpvFirstLightSourceBit(bins.occupied);
+            bins.occupied &= bins.occupied - 1u;
+            bins.mask = lpvLightSourceMask(bins.row, bins.word, false);
+            continue;
+        }
+        if (bins.group < lpvLightSourceOccupancyWords) {
+            bins.occupied = lpvLightSourceOccupancy(bins.row, bins.group++, false);
+            continue;
+        }
+
+        if (++bins.bin.x > bins.last.x) {
+            bins.bin.x = bins.first.x;
+            if (++bins.bin.y > bins.last.y) {
+                bins.bin.y = bins.first.y;
+                bins.bin.z++;
+            }
+        }
+        if (bins.bin.z > bins.last.z) return false;
+        bins.row = lpvLightBinRow(bins.bin);
+        bins.flags = lpvLightSourceFlags(bins.row);
+        if (bins.flags != 0u) return false;
+        bins.flags = directSourceUncertainty(bins.bin, bins.row, origin, normal, uncertaintyWork);
+        if (bins.flags != 0u) return false;
+        if (!directSourceBinExcluded(bins.bin, origin, normal)) bins.group = 0;
+    }
+
+    int bit = lpvFirstLightSourceBit(bins.mask);
+    bins.mask &= bins.mask - 1u;
+    source = lpvLightSourceCell(bins.bin, bins.word * 32 + bit);
+    return true;
+}
+
+bool accumulateDirectCandidate(vec3 origin, DirectLightReceiver surface, ivec3 cell, uint material, ivec3 source,
+        bool hasCutouts, inout int candidates, inout int geometryWork, inout DirectLightingResult direct) {
+    vec3 nearest = clamp(origin, vec3(source), vec3(source) + 1.0) - origin;
+    if (dot(nearest, nearest) >= directRadius * directRadius) return true;
+    if (directSourceBehindReceiver(vec3(source), vec3(source) + 1.0, origin, surface.geometricNormal, 1.0)) return true;
+    if (++candidates > directSourceBudget) {
+        recordDirectWorkLimit(directLimitSources);
+        direct = veiledIncompleteDirectLight(directWorkExhausted);
+        return false;
+    }
+    if (!opticalCellKnown(source)) {
+        direct = veiledIncompleteDirectLight(directGenerationMismatch);
+        return false;
+    }
+
+    uint emitter = opticalMaterial(source);
+    accumulateFiniteEmitter(origin, surface, cell, material, source, emitter, hasCutouts, geometryWork, direct);
+    return direct.flags == 0u;
 }
 
 DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver surface) {
@@ -364,46 +498,26 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
     const float discoveryRadius = directRadius + cutoutOverhang + lightReceiverOffset;
     ivec3 first = lpvLightBin(ivec3(floor(origin - discoveryRadius)));
     ivec3 last = lpvLightBin(ivec3(floor(origin + discoveryRadius)));
-    const int sourceBudget = 128;
     int candidates = 0;
+    int uncertaintyWork = directSourceBudget;
     int geometryWork = 256;
     bool hasCutouts = readDirectStatus(directCutoutDependency) != 0u;
     DirectLightingResult direct = DirectLightingResult(vec3(0.0), vec3(0.0), 0u);
-    for (int z = first.z; z <= last.z; ++z) {
-        for (int y = first.y; y <= last.y; ++y) {
-            for (int x = first.x; x <= last.x; ++x) {
-                ivec3 bin = ivec3(x, y, z);
-                int row = lpvLightBinRow(bin);
-                flags = lpvLightSourceFlags(row);
-                if (flags != 0u) return veiledIncompleteDirectLight(flags);
-
-                for (int group = 0; group < lpvLightSourceOccupancyWords; ++group) {
-                    uint occupied = lpvLightSourceOccupancy(row, group);
-                    while (occupied != 0u) {
-                        int word = group * 32 + lpvFirstLightSourceBit(occupied);
-                        occupied &= occupied - 1u;
-                        uint mask = lpvLightSourceMask(row, word);
-                        while (mask != 0u) {
-                            int bit = lpvFirstLightSourceBit(mask);
-                            mask &= mask - 1u;
-                            ivec3 source = lpvLightSourceCell(bin, word * 32 + bit);
-                            vec3 nearest = clamp(origin, vec3(source), vec3(source) + 1.0) - origin;
-                            if (dot(nearest, nearest) >= directRadius * directRadius) continue;
-                            if (directSourceBehindReceiver(source, origin, surface.geometricNormal)) continue;
-                            if (++candidates > sourceBudget) {
-                                recordDirectWorkLimit(directLimitSources);
-                                return veiledIncompleteDirectLight(directWorkExhausted);
-                            }
-                            if (!opticalCellKnown(source)) return veiledIncompleteDirectLight(directGenerationMismatch);
-
-                            uint emitter = opticalMaterial(source);
-                            accumulateFiniteEmitter(origin, surface, cell, material, source, emitter, hasCutouts, geometryWork, direct);
-                            if (direct.flags != 0u) return direct;
-                        }
-                    }
-                }
-            }
+    uint listOffset, listCount;
+    bool listed = receiverSourceList(origin, listOffset, listCount);
+    DirectSourceBins bins = DirectSourceBins(first, last, first - ivec3(1, 0, 0), 0,
+        lpvLightSourceOccupancyWords, 0, 0u, 0u, 0u);
+    for (uint index = 0u; ; ++index) {
+        ivec3 source;
+        if (listed) {
+            if (index >= listCount) break;
+            source = receiverListSource(listOffset, index);
+        } else if (!nextDirectBinSource(bins, origin, surface.geometricNormal, uncertaintyWork, source)) {
+            if (bins.flags != 0u) return veiledIncompleteDirectLight(bins.flags);
+            break;
         }
+        if (!accumulateDirectCandidate(origin, surface, cell, material, source, hasCutouts, candidates, geometryWork, direct))
+            return direct;
     }
     int lanternCount = veiledLanternCount();
     if (lanternCount < 0) return veiledIncompleteDirectLight(directGenerationMismatch);
@@ -414,7 +528,7 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
         vec3 point = lpvPosition(lantern.xyz);
         vec3 offset = point - origin;
         if (dot(offset, offset) >= directRadius * directRadius || dot(surface.geometricNormal, offset) <= 0.0) continue;
-        if (++candidates > sourceBudget) {
+        if (++candidates > directSourceBudget) {
             recordDirectWorkLimit(directLimitSources);
             return veiledIncompleteDirectLight(directWorkExhausted);
         }

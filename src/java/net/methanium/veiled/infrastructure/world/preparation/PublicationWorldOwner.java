@@ -6,7 +6,7 @@ import java.util.function.Function;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.game.session.state.*;
 
-import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.api.PublicationWorlds.SealedEditorWorld;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
 import net.methanium.veiled.infrastructure.world.WorldHost;
@@ -93,37 +93,102 @@ final class PublicationWorldOwner {
 
     CompletableFuture<Void> installPublishedWorldAsync(RuntimeMap editor, MapDefinition definition, AcousticTopology topology,
             PublicationRepository repository, PublicationRepository.Intent intent, PublicationProgress progress) {
+        return captureEditorWorld(editor, definition, progress, new IoCancellation()).thenComposeAsync(snapshot -> {
+            CompletableFuture<Void> installation;
+            try {
+                installation = snapshot.install(topology, repository, intent, progress);
+            } catch (RuntimeException | Error failure) {
+                installation = CompletableFuture.failedFuture(failure);
+            }
+            return installation.whenComplete((ignored, failure) -> snapshot.retire());
+        }, serverTasks).copy();
+    }
+
+    CompletableFuture<SealedEditorWorld> captureEditorWorld(RuntimeMap editor, MapDefinition definition,
+            PublicationProgress progress, IoCancellation cancellation) {
         requirePublicationLease(editor, definition);
-        String templateId = definition.worldTemplateId();
-        long revision = definition.artifactRevision();
-        return io.submit(PerformanceStage.TEMPLATE_COPY, () -> {
+        var captured = io.submit(PerformanceStage.TEMPLATE_COPY, () -> {
+            cancellation.check();
             var root = Files.createDirectories(acousticArtifacts.worldRoot().resolve("publication-staging"));
             return Files.createTempDirectory(root, "world-");
         }).thenComposeAsync(staging -> {
             var templates = new WorldTemplateStore(staging.resolve("templates"));
-            CompletableFuture<Void> workflow;
+            CompletableFuture<Void> copy;
             try {
-                workflow = backend.stageTemplateRevisionAsync(templateId, revision, editor.runtimeId(), templates, progress)
-                    .thenComposeAsync(ignored -> {
-                        progress.entered(EditorSaveProgress.Phase.PREPARING_TEMPLATE);
-                        var source = new WorldSource.Template(templateId, revision, false, false, templates);
-                        return prepareMatchTemplate(definition, topology, source, runtime ->
-                            backend.stageTemplateRevisionAsync(templateId, revision, runtime.runtimeId(),
-                                templates.matchVariants(), PublicationProgress.NONE));
-                    }, serverTasks).thenCompose(ignored -> io.<Void>submit(PerformanceStage.TEMPLATE_COPY, () -> {
-                        var cancellation = new IoCancellation();
-                        repository.install(intent, PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
-                            owned -> PublishedWorldSnapshot.capture(owned, templates.revisionPath(templateId, revision),
-                                templates.matchVariants().revisionPath(templateId, revision), templateId, revision, cancellation),
-                            PublishedWorldSnapshot.validator(templateId, revision, intent.worldSnapshot(), cancellation));
-                        return null;
-                    }));
-            } catch (RuntimeException failure) {
-                workflow = CompletableFuture.failedFuture(failure);
+                copy = backend.stageTemplateRevisionAsync(definition.worldTemplateId(), definition.artifactRevision(),
+                    editor.runtimeId(), templates, progress, cancellation);
+            } catch (RuntimeException | Error failure) {
+                copy = CompletableFuture.failedFuture(failure);
             }
-            return workflow.whenComplete((ignored, failure) ->
-                artifactResidency.retireCleanup(() -> FileTreeOps.deleteTree(staging)));
-        }, serverTasks).copy();
+            return copy.thenCompose(ignored -> io.<SealedEditorWorld>submit(PerformanceStage.TEMPLATE_COPY, () -> {
+                    var identity = PublishedWorldSnapshot.sealedEditorIdentity(
+                        templates.revisionPath(definition.worldTemplateId(), definition.artifactRevision()),
+                        definition.worldTemplateId(), definition.artifactRevision(), cancellation);
+                    cancellation.check();
+                    return new StagedEditorWorld(definition, templates, staging, identity);
+                }))
+                .exceptionallyCompose(failure -> retireStaging(staging).handle((ignored, cleanup) -> {
+                    if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
+                    throw new CompletionException(failure);
+                }));
+        }, serverTasks);
+        var delivery = new CompletableFuture<SealedEditorWorld>();
+        delivery.whenComplete((ignored, failure) -> {
+            if (delivery.isCancelled()) cancellation.request();
+        });
+        captured.whenCompleteAsync((snapshot, failure) -> {
+            if (failure != null) delivery.completeExceptionally(failure);
+            else if (!delivery.complete(snapshot)) snapshot.retire();
+        }, serverTasks);
+        return delivery;
+    }
+
+    private final class StagedEditorWorld implements SealedEditorWorld {
+        private final MapDefinition definition;
+        private final WorldTemplateStore templates;
+        private final java.nio.file.Path staging;
+        private final PublicationRepository.Digest sealedIdentity;
+
+        private StagedEditorWorld(MapDefinition definition, WorldTemplateStore templates, java.nio.file.Path staging,
+                PublicationRepository.Digest sealedIdentity) {
+            this.definition = definition;
+            this.templates = templates;
+            this.staging = staging;
+            this.sealedIdentity = sealedIdentity;
+        }
+
+        @Override public PublicationRepository.Digest identity() { return sealedIdentity; }
+
+        @Override public CompletableFuture<Void> install(AcousticTopology topology, PublicationRepository repository,
+                PublicationRepository.Intent intent, PublicationProgress progress) {
+            String templateId = definition.worldTemplateId();
+            long revision = definition.artifactRevision();
+            progress.entered(EditorSaveProgress.Phase.PREPARING_TEMPLATE);
+            var source = new WorldSource.Template(templateId, revision, false, false, templates);
+            return prepareMatchTemplate(definition, topology, source, runtime ->
+                backend.stageTemplateRevisionAsync(templateId, revision, runtime.runtimeId(),
+                    templates.matchVariants(), PublicationProgress.NONE)
+            ).thenCompose(ignored -> io.<Void>submit(PerformanceStage.TEMPLATE_COPY, () -> {
+                var cancellation = new IoCancellation();
+                var sealedContract = PublishedWorldSnapshot.sealedCompatibility(templateId, revision, intent.worldSnapshot());
+                var validator = sealedContract.equals(intent.compatibility(PublicationRepository.ArtifactKind.MATCH_TEMPLATE))
+                    ? PublishedWorldSnapshot.sealedValidator(templateId, revision, intent.worldSnapshot(), sealedIdentity, cancellation)
+                    : PublishedWorldSnapshot.validator(templateId, revision, intent.worldSnapshot(), cancellation);
+                repository.install(intent, PublicationRepository.ArtifactKind.MATCH_TEMPLATE,
+                    owned -> PublishedWorldSnapshot.capture(owned, templates.revisionPath(templateId, revision),
+                        templates.matchVariants().revisionPath(templateId, revision), templateId, revision, cancellation),
+                    validator);
+                return null;
+            })).copy();
+        }
+
+        @Override public CompletableFuture<Void> retire() {
+            return retireStaging(staging);
+        }
+    }
+
+    private CompletableFuture<Void> retireStaging(java.nio.file.Path staging) {
+        return artifactResidency.retireCleanupTracked(() -> FileTreeOps.deleteTree(staging));
     }
 
     private CompletableFuture<Void> prepareMatchTemplate(MapDefinition definition, AcousticTopology topology,

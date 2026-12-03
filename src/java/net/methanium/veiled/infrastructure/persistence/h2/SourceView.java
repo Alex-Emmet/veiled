@@ -13,6 +13,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.*;
 
 final class SourceView implements View {
     private record Identity(UUID id, long order) {}
@@ -120,6 +121,101 @@ final class SourceView implements View {
             List.of("destination_id"), new Object[]{Objects.requireNonNull(destinationId)},
             value -> ((Approach) value).destinationId().equals(destinationId));
         return page(Kind.APPROACH, after, allowance, filter, Approach.class::cast);
+    }
+
+    @Override
+    public Optional<Row> authored(Kind kind, UUID id) {
+        requireAuthored(kind);
+        return database.sourceSchemaVersion() == 1 ? View.super.authored(kind, id) : get(kind, id, Row.class::cast);
+    }
+
+    @Override
+    public Page<Row> authored(Kind kind, long after, Allowance allowance) {
+        requireAuthored(kind);
+        return database.sourceSchemaVersion() == 1 ? View.super.authored(kind, after, allowance)
+            : page(kind, after, allowance, null, Row.class::cast);
+    }
+
+    @Override
+    public Page<Row> authored(Kind kind, UUID owner, long after, Allowance allowance) {
+        requireAuthored(kind);
+        var table = SourceTable.of(kind);
+        if (table.owners().isEmpty()) throw new IllegalArgumentException("Source kind has no owner query");
+        if (database.sourceSchemaVersion() == 1) return View.super.authored(kind, owner, after, allowance);
+        return authoredOwner(kind, owner, 0, after, allowance);
+    }
+
+    @Override
+    public Page<Row> entryBindings(UUID corridor, long after, Allowance allowance) {
+        return database.sourceSchemaVersion() == 1 ? View.super.entryBindings(corridor, after, allowance)
+            : authoredOwner(Kind.ENTRY_BINDING, corridor, 1, after, allowance);
+    }
+
+    private Page<Row> authoredOwner(Kind kind, UUID owner, int ownerColumn, long after, Allowance allowance) {
+        var table = SourceTable.of(kind);
+        String column = table.owners().get(ownerColumn);
+        var filter = highWater == null
+            ? new Filter(table.current + " USE INDEX (" + table.current + "_" + column + ")", List.of(column),
+                new Object[]{owner}, value -> true)
+            : new Filter("source_authored_owner_history", List.of("object_kind", "owner_column", "owner_id"),
+                new Object[]{kind.name(), column, owner}, value -> owner.equals(table.ownerIds((Row) value).get(ownerColumn)));
+        return page(kind, after, allowance, filter, Row.class::cast);
+    }
+
+    @Override
+    public ControlPage orderedControls(ControlCursor after, Allowance allowance) {
+        if (!revision.equals(after.revision())) throw new IllegalArgumentException("Control cursor revision differs");
+        if (database.sourceSchemaVersion() == 1) return View.super.orderedControls(after, allowance);
+        int limit = (int) Math.min(Math.min(allowance.rows(), (allowance.work() - 2) / 2),
+            allowance.decodedBytes() / SourceTable.CONTROL.decodedBytes);
+        if (limit == 0) throw new IllegalArgumentException("Read allowance cannot admit one control");
+        return read(connection -> {
+            String table = highWater == null ? SourceTable.CONTROL.current + " USE INDEX (source_control_sequence)"
+                : "source_control_sequence_history";
+            record Candidate(UUID id, long sequence, long order) {}
+            String select = "SELECT object_id, sequence_key, identity_order FROM " + table
+                + " WHERE map_id = ? AND corridor_id = ? AND ";
+            String order = " ORDER BY map_id, corridor_id, sequence_key, identity_order FETCH FIRST ? ROWS ONLY";
+            Jdbc.Read<Candidate> decode = row -> new Candidate(row.getObject(1, UUID.class), row.getLong(2), row.getLong(3));
+            var candidates = Jdbc.rows(connection, select + "sequence_key = ? AND identity_order > ?" + order,
+                decode, revision.mapId(), after.corridorId(), after.sequence(), after.identityOrder(), limit);
+            if (candidates.size() < limit) {
+                candidates.addAll(Jdbc.rows(connection, select + "sequence_key > ?" + order,
+                    decode, revision.mapId(), after.corridorId(), after.sequence(), limit - candidates.size()));
+            }
+            var values = new ArrayList<Control>();
+            for (var candidate : candidates) {
+                if (value(connection, SourceTable.CONTROL, revision.mapId(), candidate.id(),
+                        highWater == null ? null : revision.ordinal()) instanceof Control control
+                        && after.corridorId().equals(control.corridorId()) && candidate.sequence() == control.sequence()) {
+                    values.add(control);
+                }
+            }
+            var cursor = after;
+            if (!candidates.isEmpty()) {
+                var last = candidates.getLast();
+                cursor = new ControlCursor(revision, after.corridorId(), last.sequence(), last.order());
+            }
+            return new ControlPage(cursor, values, candidates.size() < limit);
+        });
+    }
+
+    @Override
+    public Page<Section> sections(Cell cell, long after, Allowance allowance) {
+        return database.sourceSchemaVersion() == 1 ? View.super.sections(cell, after, allowance)
+            : read(connection -> SourceShapeCells.page(connection, revision, highWater != null, cell, Kind.CORRIDOR,
+                after, allowance, Section.class));
+    }
+
+    @Override
+    public Page<EntryRegion> entries(Cell cell, long after, Allowance allowance) {
+        return database.sourceSchemaVersion() == 1 ? View.super.entries(cell, after, allowance)
+            : read(connection -> SourceShapeCells.page(connection, revision, highWater != null, cell, Kind.ENTRY_REGION,
+                after, allowance, EntryRegion.class));
+    }
+
+    private static void requireAuthored(Kind kind) {
+        if (!kind.authoredNavigation()) throw new IllegalArgumentException("Expected an authored navigation row kind");
     }
 
     private <T> Optional<T> get(Kind kind, UUID id, Function<Value, T> map) {

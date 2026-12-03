@@ -25,6 +25,8 @@ import net.methanium.veiled.map.persistence.MapCartographyFiles;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.PanoramaStore;
 import net.methanium.veiled.map.publication.PublicationRepository;
+import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
+import net.methanium.veiled.map.publication.PublicationRepository.PublicationLease;
 import net.methanium.veiled.map.publication.PublishedMapFiles;
 
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
@@ -35,6 +37,7 @@ import net.methanium.veiled.infrastructure.world.template.TemplateManifest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.DigestInputStream;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -60,13 +63,19 @@ public final class MapPackageExporter {
 
     public static Path export(MapDefinition map, Path maps, Path worlds, PanoramaStore panoramas, MapSaveTransactionStore transactions,
             PackageExportConfiguration config, String minecraftVersion, BooleanSupplier cancelled) throws IOException {
+        return export(map, maps, worlds, panoramas, transactions, config, minecraftVersion, cancelled, new StagingCleanup());
+    }
+
+    public static Path export(MapDefinition map, Path maps, Path worlds, PanoramaStore panoramas, MapSaveTransactionStore transactions,
+            PackageExportConfiguration config, String minecraftVersion, BooleanSupplier cancelled, StagingCleanup staging)
+            throws IOException {
         if (map.kind() != MapKind.MATCH) throw new IOException("Only match maps can be exported as private-host packages");
         var cancellation = new IoCancellation(cancelled);
         var limits = PackageLimits.deployment();
         Path sourceMetadata = maps.resolve(map.id()).resolve("map.json");
         requireCommitted(map, sourceMetadata, transactions, limits);
         String metadataHash = inspect(sourceMetadata, cancellation).sha256();
-        return export(map.id(), panoramas, config, minecraftVersion, cancellation, limits, (root, metadata, targetWorlds, scratch) -> {
+        return export(map.id(), panoramas, config, minecraftVersion, cancellation, limits, staging, (root, metadata, targetWorlds, scratch) -> {
             scratch.copy(sourceMetadata, metadata, cancellation::check);
             var reference = MapCartographyFiles.reference(StrictJson.read(metadata, limits.maximumJsonBytes()));
             if (reference != null) {
@@ -76,7 +85,7 @@ public final class MapPackageExporter {
                 scratch.copy(reference.path(sourceMetadata.getParent()), archive, reference.bytes(), cancellation::check);
             }
             copyCommittedWorlds(map, worlds, targetWorlds, cancellation, scratch);
-            return new StagedRelease(map, false);
+            return new StagedRelease(map, false, null, null);
         }, () -> {
             requireCommitted(map, sourceMetadata, transactions, limits);
             if (!metadataHash.equals(inspect(sourceMetadata, cancellation).sha256())) throw new IOException("Published map changed during export");
@@ -91,28 +100,92 @@ public final class MapPackageExporter {
     public static Path export(String mapId, UUID sourceMapId, PublicationRepository repository, Function<Revision, View> pin,
             PanoramaStore panoramas, PackageExportConfiguration config, String minecraftVersion, BooleanSupplier cancelled)
             throws IOException {
+        try {
+            var selected = repository.headId(sourceMapId).orElseThrow(() -> new IOException("Map has no immutable publication"));
+            return exportPublication(mapId, sourceMapId, selected, repository, pin, panoramas, config, minecraftVersion,
+                cancelled, new StagingCleanup());
+        } catch (java.sql.SQLException failure) {
+            throw new IOException("Could not select the exported publication", failure);
+        }
+    }
+
+    public static Path exportPublication(String mapId, UUID sourceMapId, UUID selected, PublicationRepository repository,
+            Function<Revision, View> pin, PanoramaStore panoramas, PackageExportConfiguration config, String minecraftVersion,
+            BooleanSupplier cancelled, StagingCleanup staging) throws IOException {
         MapIds.require(mapId);
         var cancellation = new IoCancellation(cancelled);
         var limits = PackageLimits.deployment();
-        try {
-            var selected = repository.headId(sourceMapId).orElseThrow(() -> new IOException("Map has no immutable publication"));
-            try (var lease = repository.leasePublication(selected)) {
-                var manifest = lease.checked().manifest();
-                if (!manifest.intent().source().mapId().equals(sourceMapId)) throw new IOException("Selected publication identity differs");
-                return export(mapId, panoramas, config, minecraftVersion, cancellation, limits,
-                    (root, metadata, targetWorlds, scratch) -> {
-                        var map = PublishedMapFiles.materialize(repository, manifest, mapId, metadata, targetWorlds, scratch,
-                            cancellation, limits.maximumJsonBytes(), limits.maximumFileBytes());
-                        boolean pinned = PackageNavigation.stage(root, map, manifest, pin, scratch, limits, cancellation);
-                        return new StagedRelease(map, pinned);
-                    }, () -> {});
-            }
+        try (var lease = repository.leasePublication(selected)) {
+            var manifest = lease.checked().manifest();
+            if (!manifest.intent().source().mapId().equals(sourceMapId)) throw new IOException("Selected publication identity differs");
+            return export(mapId, panoramas, config, minecraftVersion, cancellation, limits, staging,
+                (root, metadata, targetWorlds, scratch) -> {
+                    var materialized = PublishedMapFiles.materializePackage(repository, manifest, mapId, metadata, targetWorlds, scratch,
+                        cancellation, limits.maximumJsonBytes(), limits.maximumFileBytes());
+                    var map = materialized.definition();
+                    var products = materialized.products();
+                    if (products.require(ArtifactKind.MATCH_TEMPLATE).encodedRevision() != map.artifactRevision()
+                            || products.require(ArtifactKind.ACOUSTIC).encodedRevision() != map.artifactRevision()) {
+                        throw new IOException("Package world and acoustic products must share the map artifact revision");
+                    }
+                    long navigationRevision = products.require(ArtifactKind.NAVIGATION).encodedRevision();
+                    boolean pinned = PackageNavigation.stage(root, map, manifest, pin, scratch, limits, cancellation);
+                    var preparation = stageRuntimePreparation(root, lease, scratch, limits, cancellation);
+                    return new StagedRelease(map, pinned, preparation,
+                        navigationRevision == map.artifactRevision() ? null : navigationRevision);
+                }, () -> {});
         } catch (java.sql.SQLException failure) {
             throw new IOException("Could not lease the exported publication", failure);
         }
     }
 
-    private record StagedRelease(MapDefinition map, boolean pinnedNavigation) {}
+    public static final class StagingCleanup implements AutoCloseable {
+        private Path directory;
+
+        private Path create(Path output) throws IOException {
+            if (directory != null) throw new IllegalStateException("Export staging is already owned");
+            directory = Files.createTempDirectory(output, ".export-");
+            return directory;
+        }
+
+        public boolean pending() { return directory != null; }
+
+        @Override public void close() throws IOException {
+            if (directory == null) return;
+            FileTreeOps.deleteTree(directory);
+            directory = null;
+        }
+    }
+
+    private record StagedRelease(MapDefinition map, boolean pinnedNavigation, Integer runtimePreparationFormat,
+            Long navigationRevision) {
+        String readiness() {
+            if (runtimePreparationFormat != null) {
+                return pinnedNavigation ? PackageManifest.PINNED_PREPARATION_READINESS : PackageManifest.PREPARATION_READINESS;
+            }
+            return pinnedNavigation ? PackageManifest.PINNED_READINESS : PackageManifest.READINESS;
+        }
+    }
+
+    private static Integer stageRuntimePreparation(Path root, PublicationLease lease, PackageScratch scratch,
+            PackageLimits limits, IoCancellation cancellation) throws IOException {
+        var receipt = lease.checked().manifest().artifacts().get(ArtifactKind.RUNTIME_PREP);
+        if (receipt == null) return null;
+
+        var path = root.resolve(PackageManifest.RUNTIME_PREPARATION_PATH);
+        Files.createDirectories(path.getParent());
+        var digest = PackageHashes.sha256Digest();
+        try (var input = new DigestInputStream(lease.open(ArtifactKind.RUNTIME_PREP), digest);
+                var output = scratch.open(path, Math.min(receipt.blob().byteLength(), limits.maximumFileBytes()))) {
+            FileTreeOps.copyBytes(input, output, new byte[64 * 1024], cancellation);
+        } catch (java.sql.SQLException failure) {
+            throw new IOException("Could not export the published runtime preparation", failure);
+        }
+        if (!HexFormat.of().formatHex(digest.digest()).equals(receipt.blob().digest().hex())) {
+            throw new IOException("Runtime preparation bytes differ from the admitted publication");
+        }
+        return receipt.compatibility().formatVersion();
+    }
 
     @FunctionalInterface
     private interface ReleaseFiles {
@@ -120,22 +193,22 @@ public final class MapPackageExporter {
     }
 
     private static Path export(String mapId, PanoramaStore panoramas, PackageExportConfiguration config,
-            String minecraftVersion, IoCancellation cancellation, PackageLimits limits, ReleaseFiles source,
+            String minecraftVersion, IoCancellation cancellation, PackageLimits limits, StagingCleanup staging, ReleaseFiles source,
             PackageHashes.Checkpoint checkSource) throws IOException {
         Files.createDirectories(config.outputDirectory());
         try (var scratch = PackageScratch.track(config.outputDirectory())) {
-            return stage(mapId, panoramas, config, minecraftVersion, cancellation, limits, source, checkSource, scratch);
+            return stage(mapId, panoramas, config, minecraftVersion, cancellation, limits, source, checkSource, scratch, staging);
         }
     }
 
-    private static String worldRevision(MapDefinition map) {
+    private static String worldRevision(MapDefinition map, long revision) {
         String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(map.worldTemplateId().getBytes(StandardCharsets.UTF_8));
-        return encoded + "/revisions/" + map.artifactRevision();
+        return encoded + "/revisions/" + revision;
     }
 
     private static void copyCommittedWorlds(MapDefinition map, Path worlds, Path targetWorlds, IoCancellation cancellation,
             PackageScratch scratch) throws IOException {
-        String revision = worldRevision(map);
+        String revision = worldRevision(map, map.artifactRevision());
         for (String kind : List.of("templates", "match-templates")) {
             Path source = worlds.resolve(kind).resolve(revision);
             Path target = targetWorlds.resolve(kind).resolve(revision);
@@ -151,9 +224,9 @@ public final class MapPackageExporter {
 
     private static Path stage(String mapId, PanoramaStore panoramas, PackageExportConfiguration config, String minecraftVersion,
             IoCancellation cancellation, PackageLimits limits, ReleaseFiles source, PackageHashes.Checkpoint checkSource,
-            PackageScratch scratch) throws IOException {
-        Path staging = Files.createTempDirectory(config.outputDirectory(), ".export-");
-        try {
+            PackageScratch scratch, StagingCleanup cleanup) throws IOException {
+        try (cleanup) {
+            Path staging = cleanup.create(config.outputDirectory());
             Path root = Files.createDirectory(staging.resolve("package"));
             Path metadata = root.resolve("payload/maps/" + mapId + "/map.json");
             Files.createDirectories(metadata.getParent());
@@ -161,13 +234,13 @@ public final class MapPackageExporter {
             var staged = source.stage(root, metadata, worlds, scratch);
             var map = staged.map();
             if (map.kind() != MapKind.MATCH) throw new IOException("Only match maps can be exported as private-host packages");
-            String revision = worldRevision(map);
+            String revision = worldRevision(map, map.artifactRevision());
             var stems = new TreeSet<String>();
             for (String kind : List.of("templates", "match-templates")) {
                 String stem = Files.readString(worlds.resolve(kind).resolve(revision).resolve("stem")).trim();
                 stems.add(stem);
             }
-            boolean streamed = staged.pinnedNavigation() || config.streamedArchive();
+            boolean streamed = staged.pinnedNavigation() || staged.runtimePreparationFormat() != null || config.streamedArchive();
             var mapMetadata = StrictJson.read(metadata, limits.maximumJsonBytes());
             PackagePreview preview = null;
             if (map.cartography() != null && !map.cartography().pages().isEmpty()) {
@@ -193,11 +266,14 @@ public final class MapPackageExporter {
                 }
             }
             long sourceSchema = StrictJson.integer(mapMetadata, "schemaVersion");
-            int navigationFormat = NavigationArtifactStore.format(root.resolve("payload/worlds/navigation/" + revision + ".bin"));
+            Long navigationRevision = staged.navigationRevision();
+            String navigationPath = navigationRevision == null ? revision : worldRevision(map, navigationRevision);
+            int navigationFormat = NavigationArtifactStore.format(root.resolve("payload/worlds/navigation/" + navigationPath + ".bin"));
             var compatibility = new MapCompatibility(minecraftVersion, Math.toIntExact(sourceSchema),
                 AcousticArtifactStore.format(root.resolve("payload/worlds/acoustics/" + revision + ".bin")),
                 navigationFormat, PagedNavigationFile.movement(navigationFormat).id(),
-                config.veiledBuildFingerprint(), config.registryProfileFingerprint(), List.copyOf(stems));
+                config.veiledBuildFingerprint(), config.registryProfileFingerprint(), List.copyOf(stems), staged.runtimePreparationFormat(),
+                navigationRevision == null ? null : MapCompatibility.PRODUCT_REVISION_FORMAT);
             PanoramaDescriptor panorama = null;
             if (map.panorama() != null) {
                 var media = panoramas.require(map.panorama().contentDigest());
@@ -212,8 +288,8 @@ public final class MapPackageExporter {
             var files = streamed ? List.<PackageFile>of() : inventory(root, limits, cancellation);
             var manifest = new PackageManifest(format,
                 map.id(), map.revision(), map.artifactRevision(), map.worldTemplateId(),
-                PackagePaths.relative(root, metadata), staged.pinnedNavigation() ? PackageManifest.PINNED_READINESS : PackageManifest.READINESS,
-                compatibility, files, preview, panorama, streamedInventory);
+                PackagePaths.relative(root, metadata), staged.readiness(),
+                compatibility, files, preview, panorama, streamedInventory, navigationRevision);
             scratch.write(root.resolve("package.json"),
                 StrictJson.GSON.toJson(VersionedCatalogueJson.packageJson(manifest)).getBytes(StandardCharsets.UTF_8));
             String archiveName = PackageArchive.filename(version);
@@ -254,7 +330,7 @@ public final class MapPackageExporter {
                 DurableFiles.forceDirectory(config.outputDirectory());
             }
             return target;
-        } finally { FileTreeOps.deleteTree(staging); }
+        }
     }
 
     private static PackageHashes.Content writeZip(Path root, List<PackageFile> files, Path archive, PackageLimits limits,

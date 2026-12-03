@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity;
 import net.methanium.veiled.infrastructure.world.api.EditorInspectionWorlds;
+import net.methanium.veiled.infrastructure.world.api.PublicationWorlds.SealedEditorWorld;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
 import net.methanium.veiled.map.authoring.MapEditorWorkspace;
@@ -23,8 +24,10 @@ import net.methanium.veiled.map.persistence.ImmutableMapPublication;
 import net.methanium.veiled.map.persistence.LegacyPathProjection;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.MapRepository;
+import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveTransaction;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
+import net.methanium.veiled.map.persistence.PublicationPlanner;
 import net.methanium.veiled.map.publication.PublicationOutcome;
 import net.methanium.veiled.map.validation.ValidationReport;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
@@ -34,11 +37,15 @@ import net.minecraft.server.level.ServerPlayer;
 final class EditorPublicationPreflight {
     private static final class Pending {
         final RuntimeMap runtime;
+        final IoCancellation cancellation = new IoCancellation();
+        SealedEditorWorld world;
 
         Pending(RuntimeMap runtime) {
             this.runtime = runtime;
         }
     }
+
+    record Capture(PublicationPlanner.Plan reuse, SealedEditorWorld rebuildWorld) {}
 
     private final Map<UUID, Pending> pending = new HashMap<>();
     private final Map<UUID, RuntimeMap> destinationChecks = new HashMap<>();
@@ -46,18 +53,20 @@ final class EditorPublicationPreflight {
     private final Executor serverTasks;
     private final MapAdministrationService maps;
     private final MapRepository repository;
+    private final MapRevisionCommitter revisions;
     private final EditorInspectionWorlds worlds;
     private final EditorRuntimeRegistry runtimes;
     private boolean closing;
 
     EditorPublicationPreflight(MinecraftServer server, MapAdministrationService maps, MapRepository repository,
-            EditorInspectionWorlds worlds, EditorRuntimeRegistry runtimes, Executor serverTasks) {
-        this.server = server;
-        this.serverTasks = serverTasks;
-        this.maps = maps;
+            MapRevisionCommitter revisions, EditorInspectionWorlds worlds, EditorRuntimeRegistry runtimes, Executor serverTasks) {
         this.repository = repository;
+        this.revisions = revisions;
         this.worlds = worlds;
         this.runtimes = runtimes;
+        this.maps = maps;
+        this.server = server;
+        this.serverTasks = serverTasks;
     }
 
     CompletableFuture<Void> publishAfterDestinationCheck(ServerPlayer editor, MapEditorWorkspace workspace, MapDefinition definition,
@@ -133,9 +142,9 @@ final class EditorPublicationPreflight {
         }, serverTasks);
     }
 
-    CompletableFuture<Void> begin(ServerPlayer editor, MapDefinition proposed, MapSaveTransaction.SaveKind kind,
-            MapEditorWorkspace workspace, Consumer<Throwable> abort,
-            Function<ImmutableMapPublication.ReusePlan, CompletableFuture<Void>> continuation) {
+    CompletableFuture<Void> begin(MapDefinition proposed, MapSaveTransaction.SaveKind kind,
+            MapEditorWorkspace workspace, UUID operation, Consumer<Throwable> abort,
+            Function<Capture, CompletableFuture<Void>> continuation) {
         if (closing) throw new IllegalStateException("Editor publication is shutting down");
         var previous = repository.get(proposed.id());
         var retained = repository.getEditable(proposed.id());
@@ -143,7 +152,7 @@ final class EditorPublicationPreflight {
             && workspace.document().persisted() && previous != null && retained != null
             && retained.revision() == workspace.document().baseMapRevision()
             && retained.artifactRevision() == previous.artifactRevision() && proposed.sameGeometryAs(previous)
-            && runtimes.contentEvidence(workspace.runtime()) == EditorContentEvidence.TRACKED
+            && EditorWorldMutationTracker.protectedForSave(workspace.runtime().level())
             && !workspace.hasWorldChanges(runtimes.worldRevision(workspace.runtime()));
         if (!candidate) return continuation.apply(null);
         var definition = proposed.withArtifactRevision(previous.artifactRevision());
@@ -151,28 +160,41 @@ final class EditorPublicationPreflight {
         long baseRevision = workspace.document().baseMapRevision();
         var result = new CompletableFuture<Void>();
         var owner = new Pending(workspace.runtime());
+        long worldRevision = runtimes.worldRevision(owner.runtime);
+        long geometryRevision = runtimes.geometryRevision(owner.runtime);
         pending.put(workspace.id(), owner);
         try {
             var admission = worlds.submitArtifact(PerformanceStage.MAP_EDITOR_VALIDATE, () -> {
+                owner.cancellation.check();
                 var source = repository.ensureWritableSource(definition);
                 try (var pinned = repository.pinPathSource(source)) {
-                    var navigation = captureNavigation(pinned, definition);
-                    return ImmutableMapPublication.planReuse(repository.publications().orElseThrow(), source, definition, navigation).orElse(null);
+                    var navigation = captureNavigation(pinned, definition, owner.cancellation);
+                    owner.cancellation.check();
+                    return PublicationPlanner.plan(repository.publications().orElseThrow(), source, definition, navigation)
+                        .orElse(null);
                 }
-            }).thenApplyAsync(plan -> {
-                if (closing) throw new java.util.concurrent.CancellationException("Editor publication is shutting down");
-                requireAttachment(editor, workspace, documentRevision, baseRevision);
-                boolean reusable = runtimes.contentEvidence(workspace.runtime()) == EditorContentEvidence.TRACKED
-                    && !workspace.hasWorldChanges(runtimes.worldRevision(workspace.runtime()));
-                return continuation.apply(reusable ? plan : null);
+            }).thenComposeAsync(plan -> {
+                requireCaptureOwner(workspace, owner.runtime, documentRevision, baseRevision);
+                if (plan == null || plan.sealedWorldIdentity() == null) return CompletableFuture.completedFuture(null);
+                requireFencedWorld(owner.runtime, worldRevision, geometryRevision);
+                return revisions.captureEditorWorld(owner.runtime, proposed.withArtifactRevision(proposed.revision()), phase -> {
+                    if (workspace.progressPhase(operation, phase, null)) maps.publishProgress(workspace);
+                }, owner.cancellation).thenApplyAsync(world -> {
+                    owner.world = world;
+                    requireCaptureOwner(workspace, owner.runtime, documentRevision, baseRevision);
+                    requireFencedWorld(owner.runtime, worldRevision, geometryRevision);
+                    return plan.matchesSealedWorld(world.identity()) ? new Capture(plan, null) : new Capture(null, world);
+                }, serverTasks);
+            }, serverTasks).thenApplyAsync(probe -> {
+                requireCaptureOwner(workspace, owner.runtime, documentRevision, baseRevision);
+                if (probe != null) requireFencedWorld(owner.runtime, worldRevision, geometryRevision);
+                return continuation.apply(probe);
             }, serverTasks);
             admission.thenCompose(Function.identity()).whenCompleteAsync((ignored, failure) -> {
                 try {
                     if (admission.isCompletedExceptionally()) abort.accept(failure);
                 } finally {
-                    pending.remove(workspace.id(), owner);
-                    if (failure == null) result.complete(null);
-                    else result.completeExceptionally(failure);
+                    settleCapture(workspace.id(), owner, result, failure);
                 }
             }, serverTasks);
         } catch (RuntimeException | Error failure) {
@@ -180,6 +202,37 @@ final class EditorPublicationPreflight {
             throw failure;
         }
         return result.copy();
+    }
+
+    private void settleCapture(UUID workspace, Pending owner, CompletableFuture<Void> result, Throwable failure) {
+        CompletableFuture<Void> retirement;
+        try {
+            retirement = owner.world == null ? CompletableFuture.completedFuture(null) : owner.world.retire();
+        } catch (RuntimeException | Error cleanup) {
+            retirement = CompletableFuture.failedFuture(cleanup);
+        }
+        retirement.whenCompleteAsync((ignored, cleanup) -> {
+            pending.remove(workspace, owner);
+            if (failure == null && cleanup == null) result.complete(null);
+            else if (failure == null) result.completeExceptionally(cleanup);
+            else {
+                if (cleanup != null && cleanup != failure) failure.addSuppressed(cleanup);
+                result.completeExceptionally(failure);
+            }
+        }, serverTasks);
+    }
+
+    private void requireFencedWorld(RuntimeMap runtime, long worldRevision, long geometryRevision) {
+        if (!EditorWorldMutationTracker.protectedForSave(runtime.level()) || runtimes.worldRevision(runtime) != worldRevision
+                || runtimes.geometryRevision(runtime) != geometryRevision)
+            throw VeiledOperationException.translated("error.veiled.map.blocks_changed_save_again");
+    }
+
+    private void requireCaptureOwner(MapEditorWorkspace workspace, RuntimeMap runtime, long documentRevision, long baseRevision) {
+        if (closing) throw new java.util.concurrent.CancellationException("Editor publication is shutting down");
+        if (maps.workspace(workspace.mapId()) != workspace || workspace.runtime() != runtime
+                || workspace.document().draftRevision() != documentRevision || workspace.document().baseMapRevision() != baseRevision)
+            throw VeiledOperationException.translated("error.veiled.map.definition_changed_save_again");
     }
 
     private void requireAttachment(ServerPlayer editor, MapEditorWorkspace workspace, long documentRevision, long baseRevision) {
@@ -190,22 +243,25 @@ final class EditorPublicationPreflight {
     }
 
     CompletableFuture<ImmutableMapPublication> admitPublication(MapDefinition definition, UUID operation, UUID actor,
-            net.methanium.veiled.map.publication.PublicationRepository.Digest worldSnapshot, ImmutableMapPublication.ReusePlan reuse) {
+            net.methanium.veiled.map.publication.PublicationRepository.Digest worldSnapshot, PublicationPlanner.Plan reuse,
+            IoCancellation cancellation) {
         return worlds.submitArtifact(PerformanceStage.DEFERRED_CLEANUP, () -> {
+            cancellation.check();
             if (reuse != null) return ImmutableMapPublication.beginReuse(repository.publications().orElseThrow(), reuse, operation, actor);
             var source = repository.ensureWritableSource(definition);
             try (var pinned = repository.pinPathSource(source)) {
-                var navigation = captureNavigation(pinned, definition);
+                var navigation = captureNavigation(pinned, definition, cancellation);
+                cancellation.check();
                 return ImmutableMapPublication.begin(repository.publications().orElseThrow(), source, definition,
                     operation, actor, worldSnapshot, net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot
-                        .compatibility(definition.worldTemplateId(), definition.artifactRevision(), worldSnapshot), navigation);
+                        .sealedCompatibility(definition.worldTemplateId(), definition.artifactRevision(), worldSnapshot), navigation);
             }
         });
     }
 
-    private static PinnedNavigationIdentity captureNavigation(PathSourceRepository.View pinned, MapDefinition definition)
-            throws IOException {
-        var cancellation = new IoCancellation();
+    private static PinnedNavigationIdentity captureNavigation(PathSourceRepository.View pinned, MapDefinition definition,
+            IoCancellation cancellation) throws IOException {
+        cancellation.check();
         LegacyPathProjection.requireDestinationMatches(pinned, definition, cancellation::check);
         return PinnedNavigationIdentity.capture(pinned, definition, cancellation::check);
     }
@@ -215,6 +271,9 @@ final class EditorPublicationPreflight {
             || destinationChecks.values().stream().anyMatch(world -> world == runtime);
     }
 
-    void beginShutdown() { closing = true; }
+    void beginShutdown() {
+        closing = true;
+        pending.values().forEach(owner -> owner.cancellation.request());
+    }
     boolean settled() { return pending.isEmpty() && destinationChecks.isEmpty(); }
 }

@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestInputStream;
+import java.security.DigestOutputStream;
 import java.util.HexFormat;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
@@ -35,14 +36,45 @@ public final class PublishedWorldSnapshot {
     public static final String MEDIA_KIND = "application/vnd.veiled.world-snapshot";
     private static final int MAGIC = 0x56575331;
     private static final String VALIDATOR = "veiled.world-template-manifest.v1";
+    private static final String SEALED_VALIDATOR = "veiled.world-template-manifest.v2";
     private static final int MAX_PATH = 512;
 
     private PublishedWorldSnapshot() {}
 
     public static Compatibility compatibility(String templateId, long artifactRevision, Digest worldSnapshot) {
+        return compatibility(templateId, artifactRevision, worldSnapshot, VALIDATOR);
+    }
+
+    public static Compatibility sealedCompatibility(String templateId, long artifactRevision, Digest worldSnapshot) {
+        return compatibility(templateId, artifactRevision, worldSnapshot, SEALED_VALIDATOR);
+    }
+
+    private static Compatibility compatibility(String templateId, long artifactRevision, Digest worldSnapshot, String validator) {
         var dependencies = PublicationReceiptBinding.digest(MEDIA_KIND, templateId, Long.toString(artifactRevision),
             worldSnapshot.hex());
-        return new Compatibility(1, "veiled.world-snapshot.v1", dependencies, VALIDATOR);
+        return new Compatibility(1, "veiled.world-snapshot.v1", dependencies, validator);
+    }
+
+    public static Digest sealedEditorIdentity(Path editorTree, String templateId, long artifactRevision,
+            IoCancellation cancellation) throws IOException {
+        // The inventory binds file names, lengths and hashes, including the stem and all dimension storage.
+        String inventory = StreamedTemplateInventory.validate(editorTree, templateId, artifactRevision, false, cancellation);
+        var digest = PackageHashes.sha256Digest();
+        try (var index = new SortedPathInventory(String.CASE_INSENSITIVE_ORDER, cancellation::check)) {
+            FileTreeOps.visit(editorTree, cancellation, path -> {
+                if (!path.equals(editorTree) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+                    index.add(PackagePaths.relative(editorTree, path));
+                }
+            });
+            try (var directories = index.finish();
+                    var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+                output.writeUTF(inventory);
+                for (String directory; (directory = directories.next()) != null;) output.writeUTF(directory);
+            }
+        } catch (IllegalArgumentException failure) {
+            throw new IOException("Nonportable sealed editor world path", failure);
+        }
+        return new Digest(HexFormat.of().formatHex(digest.digest()));
     }
 
     // The two revision trees stay worker-owned until the repository installs the validated bytes.
@@ -61,23 +93,42 @@ public final class PublishedWorldSnapshot {
 
     public static Validator validator(String templateId, long artifactRevision, Digest worldSnapshot,
             IoCancellation cancellation) {
-        var compatibility = compatibility(templateId, artifactRevision, worldSnapshot);
+        return validator(templateId, artifactRevision, compatibility(templateId, artifactRevision, worldSnapshot), null, cancellation);
+    }
+
+    public static Validator sealedValidator(String templateId, long artifactRevision, Digest worldSnapshot,
+            Digest sealedEditor, IoCancellation cancellation) {
+        return validator(templateId, artifactRevision, sealedCompatibility(templateId, artifactRevision, worldSnapshot),
+            java.util.Objects.requireNonNull(sealedEditor), cancellation);
+    }
+
+    private static Validator validator(String templateId, long artifactRevision, Compatibility compatibility,
+            Digest sealedEditor, IoCancellation cancellation) {
         return persisted -> {
             Path staging = Files.createTempDirectory(persisted.toAbsolutePath().getParent(), ".verify-world-");
             try {
                 var hash = PackageHashes.sha256Digest();
+                var editor = staging.resolve("editor");
                 try (var input = new DigestInputStream(Files.newInputStream(persisted, LinkOption.NOFOLLOW_LINKS), hash);
                         var scratch = PackageScratch.track(staging)) {
-                    read(input, staging.resolve("editor"), staging.resolve("match"), templateId, artifactRevision,
-                        scratch, cancellation);
+                    read(input, editor, staging.resolve("match"), templateId, artifactRevision, scratch, cancellation);
                 }
                 var digest = new Digest(HexFormat.of().formatHex(hash.digest()));
-                var result = PublicationReceiptBinding.digest(VALIDATOR, compatibility.semanticDigest().hex(), digest.hex());
+                if (sealedEditor != null) requireSealedEditor(editor, templateId, artifactRevision, sealedEditor, cancellation);
+                var result = sealedEditor == null
+                    ? PublicationReceiptBinding.digest(VALIDATOR, compatibility.semanticDigest().hex(), digest.hex()) : sealedEditor;
                 return new ValidatedArtifact(new Blob(digest, Files.size(persisted), MEDIA_KIND), compatibility, result);
             } finally {
                 FileTreeOps.deleteTree(staging);
             }
         };
+    }
+
+    public static void requireSealedEditor(Path editorTree, String templateId, long artifactRevision, Digest expected,
+            IoCancellation cancellation) throws IOException {
+        if (!sealedEditorIdentity(editorTree, templateId, artifactRevision, cancellation).equals(expected)) {
+            throw new IOException("Published world snapshot differs from the sealed editor world");
+        }
     }
 
     // Both destinations must be new directories in staging owned by the caller.

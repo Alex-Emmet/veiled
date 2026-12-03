@@ -603,7 +603,7 @@ public final class MatchLifecycleController {
     }
 
     public boolean terminalEntryComplete() {
-        return phase() == MatchPhase.GAME_END && terminalEntry.complete();
+        return phase() == MatchPhase.GAME_END && terminalEntry.factsSettled();
     }
 
     private void finishTerminalPreparation() {

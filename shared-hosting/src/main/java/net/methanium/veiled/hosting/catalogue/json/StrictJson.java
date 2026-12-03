@@ -3,6 +3,7 @@ package net.methanium.veiled.hosting.catalogue.json;
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifestV1;
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifestV2;
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifestV3;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapReleaseV1;
 import net.methanium.veiled.hosting.catalogue.release.MapReleaseV2;
 import net.methanium.veiled.hosting.catalogue.release.MapReleaseV3;
@@ -109,15 +110,19 @@ public final class StrictJson {
             boolean supportsPanorama = type == MapReleaseV2.class || type == PackageManifestV2.class
                 || type == MapReleaseV3.class || type == PackageManifestV3.class;
             boolean optional = (supportsPanorama || type == MapReleaseV1.class || type == PackageManifestV1.class)
-                && field.getName().equals("preview") || supportsPanorama && field.getName().equals("panorama");
+                && field.getName().equals("preview") || supportsPanorama && field.getName().equals("panorama")
+                || type == PackageManifestV3.class && field.getName().equals("navigationRevision")
+                || type == MapCompatibility.class && (field.getName().equals("runtimePreparationFormat")
+                    || field.getName().equals("productRevisionFormat"));
             if (value == null || value.isJsonNull()) {
                 if (!optional) throw new IOException("Missing field: " + field.getName());
                 continue;
             }
             Class<?> fieldType = field.getType();
-            if (fieldType == int.class || fieldType == long.class) {
+            if (fieldType == int.class || fieldType == long.class || fieldType == Integer.class || fieldType == Long.class) {
                 long number = integer(object, field.getName());
-                if (fieldType == int.class && (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE)) throw new IOException("Integer overflow");
+                if ((fieldType == int.class || fieldType == Integer.class) && (number < Integer.MIN_VALUE || number > Integer.MAX_VALUE))
+                    throw new IOException("Integer overflow");
             } else if (fieldType == float.class) {
                 if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber() || !Float.isFinite(value.getAsFloat()))
                     throw new IOException("Expected finite number");

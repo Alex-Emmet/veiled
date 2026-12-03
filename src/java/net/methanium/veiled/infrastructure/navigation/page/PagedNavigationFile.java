@@ -31,6 +31,7 @@ import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovemen
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.persistence.PathSourceRepository.View;
 
@@ -44,6 +45,9 @@ public final class PagedNavigationFile implements AutoCloseable {
     public static final int ROUTING_HIERARCHY_FORMAT = 11;
     public static final int CROSSING_HIERARCHY_FORMAT = 12;
     public static final int FORMAT_VERSION = MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT;
+    public static final int CORRIDOR_PROOF_FORMAT = MapCompatibility.CORRIDOR_PROOF_NAVIGATION_FORMAT;
+    public static final int NODE_GATE_PROOF_FORMAT = MapCompatibility.NODE_GATE_PROOF_NAVIGATION_FORMAT;
+    public static final int CORRIDOR_ENVELOPE_FORMAT = MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT;
     static final int MAGIC = 0x564e5047;
     private static final String MOVEMENT_PROFILE_HASH = NavigationBytes.contentHash(
         NavigationMovementProfile.V5.id().getBytes(java.nio.charset.StandardCharsets.UTF_8), () -> {});
@@ -256,12 +260,18 @@ public final class PagedNavigationFile implements AutoCloseable {
         return format == STABLE_DESTINATION_FORMAT || format == DESTINATION_HINTS_FORMAT || routingHierarchyFormat(format);
     }
 
+    public static boolean nodeGateProofs(int format) {
+        return format == NODE_GATE_PROOF_FORMAT || format == CORRIDOR_ENVELOPE_FORMAT;
+    }
+
     static boolean routingHierarchyFormat(int format) {
-        return format == ROUTING_HIERARCHY_FORMAT || format == CROSSING_HIERARCHY_FORMAT || format == FORMAT_VERSION;
+        return format == ROUTING_HIERARCHY_FORMAT || format == CROSSING_HIERARCHY_FORMAT || format == FORMAT_VERSION
+            || MapCompatibility.authoredProofFormat(format);
     }
 
     public static NavigationMovementProfile movement(int format) {
-        return format == FORMAT_VERSION ? NavigationMovementProfile.V6 : NavigationMovementProfile.V5;
+        return format == FORMAT_VERSION || MapCompatibility.authoredProofFormat(format)
+            ? NavigationMovementProfile.V6 : NavigationMovementProfile.V5;
     }
 
     public static int detectFormat(InputStream input) throws IOException {
@@ -283,7 +293,7 @@ public final class PagedNavigationFile implements AutoCloseable {
         return version;
     }
 
-    private static long physicalLength(byte[] header) {
+    static long physicalLength(byte[] header) {
         return ByteBuffer.wrap(header).getLong(Integer.BYTES * 2 + Long.BYTES);
     }
 
@@ -294,12 +304,12 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     public static List<ValidationIssue> sealPaths(Path artifact, PathNetworkDefinition source, PathProducer producer,
             Runnable checkpoint) throws IOException {
-        return sealPaths(artifact, source, producer, STRAIGHT_PATH_FORMAT, checkpoint);
+        return PathAssetDirectory.seal(artifact, source, producer, STRAIGHT_PATH_FORMAT, checkpoint);
     }
 
     public static List<ValidationIssue> sealRoutedPaths(Path artifact, PathNetworkDefinition source, PathProducer producer,
             Runnable checkpoint) throws IOException {
-        return sealPaths(artifact, source, producer, ROUTED_OVERLAY_FORMAT, checkpoint);
+        return PathAssetDirectory.seal(artifact, source, producer, ROUTED_OVERLAY_FORMAT, checkpoint);
     }
 
     public static List<ValidationIssue> sealShardedPaths(Path artifact, String physicalIdentity, long revision,
@@ -310,26 +320,16 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     public static List<ValidationIssue> sealShardedPaths(Path artifact, String physicalIdentity, long revision,
             String pathDigest, String compilationFingerprint, int format, PathProducer producer, Runnable checkpoint) throws IOException {
+        if (MapCompatibility.authoredProofFormat(format))
+            throw new IllegalArgumentException("Corridor proof format requires a pinned-source seal");
         return RoadArtifactWriter.seal(artifact, physicalIdentity, revision, pathDigest, compilationFingerprint, format, producer,
             checkpoint);
     }
 
-    private static List<ValidationIssue> sealPaths(Path artifact, PathNetworkDefinition source, PathProducer producer,
-            int format, Runnable checkpoint) throws IOException {
-        try (var file = FileChannel.open(artifact, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-            byte[] header = readFully(file, 0, HEADER_BYTES, checkpoint);
-            if (version(header) != HISTORICAL_FORMAT || file.size() != physicalLength(header))
-                throw new InvalidNavigationArtifactException("Invalid physical section for authored navigation");
-            file.position(file.size());
-            var writer = new PathAssetDirectory.Writer(file, format, checkpoint);
-            List<ValidationIssue> issues = producer.compile(writer);
-            writer.finish(source);
-            checkpoint.run();
-            file.position(Integer.BYTES);
-            writeFully(file, ByteBuffer.allocate(Integer.BYTES).putInt(format).flip());
-            file.force(true);
-            return issues;
-        }
+    public static List<ValidationIssue> sealCorridorProofs(Path artifact, String physicalIdentity,
+            MapDefinition definition, View source, PathProducer producer, Runnable checkpoint) throws IOException {
+        return RoadArtifactWriter.sealCorridorProofs(artifact, physicalIdentity, definition, source, CORRIDOR_ENVELOPE_FORMAT,
+            producer, checkpoint);
     }
 
     public void validatePaths(NavigationValidationInput input, Runnable checkpoint) throws IOException {
@@ -408,7 +408,7 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     public static RoadIndex.Transfer receiveRoadTransfer(byte[] header, RoadAssetKey key, byte[] bytes, Runnable checkpoint)
             throws IOException {
-        return RoadPageCodec.receive(header, key, bytes, checkpoint).transfer(checkpoint);
+        return RoadPageCodec.receive(header, key, bytes, checkpoint).transfer(version(header), checkpoint);
     }
 
     public static boolean hasPaths(byte[] header) throws IOException {

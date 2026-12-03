@@ -71,6 +71,16 @@ public final class NavigationPathRenderer {
         routeSegment = segmentIndex;
     }
 
+    static void authoredProgress(long acceptedGeneration, int segment, double fraction) {
+        var current = spatialGuidance;
+        if (current == null || current.generation() != acceptedGeneration) return;
+        int count = current.route().segments().size();
+        if (!Double.isFinite(fraction) || fraction < 0 || fraction > 1 || segment < 0 || (count == 0 ? segment != 0 : segment >= count))
+            throw new IllegalArgumentException("Authored projection outside its window");
+        routeSegment = segment;
+        routeFraction = fraction;
+    }
+
     static void connector(Connector next) { connector = next; }
 
     static void clipAt(int segment) { blockedSegment = segment; }
@@ -109,7 +119,7 @@ public final class NavigationPathRenderer {
                     || !route.target().equals(ClientSpatialState.target())) return null;
             return new Accepted(new NavigationSurfaceCache.GeometryKey(connection, context, route.generation(), geometryRevision,
                 RouteSurface.HALF_WIDTH), support, route.startSegment(), route.startDistance(), routeSegment, routeFraction, connector,
-                blockedSegment, route.target().destination().contains(body.x, body.y, body.z));
+                blockedSegment, !route.authoredProgress() && route.target().destination().contains(body.x, body.y, body.z));
         }
         var legacy = guidance;
         if (context != 0 || legacy == null || !dimension.equals(legacy.destination().levelId())

@@ -27,6 +27,10 @@ final class RuntimeStorageRelease {
 
     record Quarantine(Path directory, Path receipt) {}
 
+    static final class QuarantineFailure extends IOException {
+        QuarantineFailure(Path source, IOException cause) { super("Runtime quarantine failed for " + source, cause); }
+    }
+
     private final Path source;
     private final Quarantine quarantine;
     private final WorldIoExecutor.ThrowingRunnable closeStorage;
@@ -130,9 +134,14 @@ final class RuntimeStorageRelease {
             storageClosed = true;
         }
         validateReleasePaths(source, quarantine);
-        if (Files.notExists(quarantine.receipt(), LinkOption.NOFOLLOW_LINKS)) writeReceipt(STORAGE_CLOSED);
-        DurableFiles.quarantine(source, quarantine.directory());
-        writeReceipt(QUARANTINED);
+        try {
+            if (Files.notExists(quarantine.receipt(), LinkOption.NOFOLLOW_LINKS)) writeReceipt(STORAGE_CLOSED);
+            DurableFiles.quarantine(source, quarantine.directory());
+            writeReceipt(QUARANTINED);
+        } catch (IOException failure) {
+            // The lock is already released. Retry the same receipt and quarantine destination.
+            throw new QuarantineFailure(source, failure);
+        }
         return quarantine;
     }
 

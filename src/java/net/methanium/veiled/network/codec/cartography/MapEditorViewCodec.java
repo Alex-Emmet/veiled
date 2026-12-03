@@ -122,6 +122,11 @@ public final class MapEditorViewCodec {
                     buffer.writeBoolean(binding.objectId() != null);
                     if (binding.objectId() != null) buffer.writeUUID(binding.objectId());
                 }
+                case PathIssueSubject.Requirement requirement -> {
+                    buffer.writeByte(4);
+                    buffer.writeUUID(requirement.id());
+                    buffer.writeUUID(requirement.destinationId());
+                }
             }
         }
         EditorValidationEvidenceCodec.write(buffer, view.evidence(), view.issues().size());
@@ -195,6 +200,7 @@ public final class MapEditorViewCodec {
                 case 2 -> new PathIssueSubject.Link(buffer.readUUID());
                 case 3 -> new PathIssueSubject.Binding(PathNetworkViewCodec.readDestination(buffer),
                     buffer.readBoolean() ? buffer.readUUID() : null);
+                case 4 -> new PathIssueSubject.Requirement(buffer.readUUID(), buffer.readUUID());
                 default -> throw new IllegalArgumentException("Invalid path issue subject");
             };
             issues.add(new MapEditorIssueView(severity, code, path, arguments, category, target, location, cartography, pathSubject));

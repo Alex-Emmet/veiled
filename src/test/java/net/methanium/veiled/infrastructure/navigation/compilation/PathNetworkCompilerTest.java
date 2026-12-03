@@ -14,11 +14,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
@@ -32,6 +34,7 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Connection;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Point;
@@ -79,6 +82,26 @@ class PathNetworkCompilerTest {
 
     @BeforeAll static void bootstrap() {
         AcousticClassifierTest.loadActualClassificationTags();
+    }
+
+    @Test void certifiedPhysicalStageRetainsValidatedWalkSegmentsThroughItsSpoolAndPages() throws Exception {
+        var captured = geometry(PathNetworkDefinition.EMPTY, null, floor());
+        var stage = root.resolve("certified.bin");
+        Runnable checkpoint = () -> {};
+        var profile = NavigationMovementProfile.V6;
+        var identity = ShardedPhysicalCompiler.compileCertified(captured, stage, null, profile, checkpoint);
+        try (var physical = ShardedNavigationFile.open(stage, identity, checkpoint)) {
+            var pages = new CompilationNavigationPages(physical, checkpoint);
+            var from = pages.exactGround(new Vec3(8.5, 5, 8.5));
+            var target = new Vec3(9, 5, 8.5);
+            var arcs = pages.outgoing(Objects.requireNonNull(from), 0).entries();
+            var walk = arcs.stream().filter(arc -> arc.traversal() == TraversalType.WALK
+                && arc.passage().getLast().equals(target)).findFirst().orElseThrow();
+            assertEquals(List.of(target), walk.passage());
+            assertEquals(profile, walk.motion().profile());
+            assertEquals(List.of(new Vec3(8.625, 5, 8.5), new Vec3(8.75, 5, 8.5),
+                new Vec3(8.875, 5, 8.5), target), walk.motion().ends());
+        }
     }
 
     @Test void stagesDensePhysicalAdjacencyFromRealSampledAnchors() throws Exception {

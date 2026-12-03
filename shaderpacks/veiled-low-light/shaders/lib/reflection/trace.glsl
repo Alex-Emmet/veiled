@@ -1,22 +1,28 @@
 #ifndef VEILED_REFLECTION_TRACE_GLSL
 #define VEILED_REFLECTION_TRACE_GLSL
 
-#include "/lib/reflection/surface.glsl"
-#include "/lib/reflection/ggx.glsl"
+#include "/lib/material/receiver.glsl"
 #include "/lib/scene/trace.glsl"
 #include "/lib/lighting/surface.glsl"
-#include "/lib/optics/dielectric.glsl"
+#include "/lib/optics/water_interface.glsl"
+#include "/lib/reflection/sample_flags.glsl"
+#include "/lib/reflection/guide.glsl"
 
 struct VeiledReflection {
     uint status;
     vec3 radiance;
     bool terminalApproximation;
     bool staticPath;
-    vec4 history;
+    bool hasFirstHit;
+    vec3 firstHit;
+    bool planarHistoryValid;
+    vec3 virtualPoint;
+    uint planarPathKey;
+    ReflectionDependencies dependencies;
 };
 
 bool veiledReflectionComplete(uint status) {
-    return status == VEILED_TRACE_HIT;
+    return status == VEILED_TRACE_HIT || status == VEILED_TRACE_ENVIRONMENT_ESCAPE;
 }
 
 #if defined(VEILED_TAA_ACTIVE) && defined(VEILED_TEMPORAL_MOTION_ACTIVE)
@@ -60,34 +66,18 @@ vec3 veiledSampleReflection(vec3 mirror, vec3 moments, inout uint random) {
     return normalize(mirror * cosine + sine * (tangent * cos(phase) + cross(mirror, tangent) * sin(phase)));
 }
 
-vec3 veiledPhysicalDiffuse(VeiledPhysicalMaterial material, vec3 normal, vec3 outgoing) {
-    if (material.kind == 2) return vec3(0.0);
-    return material.baseColor * (1.0 - veiledGgxReflectance(material, dot(normal, outgoing)));
+#if defined(VEILED_REFLECTION_DENOISE_ACTIVE) && defined(VEILED_ACTOR_BLOCKERS)
+void veiledAddLightDependencies(vec3 lightingPoint, inout ReflectionDependencies dependencies) {
+    if (publishedDirectSceneMatches(frameCounter) && directCoverageMargin(lightingPoint) > 1.0) {
+        dependencies = veiledUnionDependencies(dependencies,
+            veiledReflectionRegion(lightingPoint, lightingPoint, directRadius + lightReceiverOffset));
+    }
 }
-
-vec3 veiledPhysicalCelestial(VeiledPhysicalMaterial material, vec3 normal, vec3 outgoing,
-        vec3 visibility, float skyAccess, out bool valid) {
-    valid = true;
-#ifdef DIRECTIONAL_LIGHTING
-    if (!hasSkylight || skyAccess == 0.0 || material.alpha < veiledMinGgxAlpha) return vec3(0.0);
-    vec3 sun = worldDirectionFromView(sunPosition);
-    vec3 moon = worldDirectionFromView(moonPosition);
-    bool lunar;
-    skyLightDirection(lunar);
-    bool sunValid, moonValid;
-    vec3 sunResponse = veiledGgxBrdf(material, normal, outgoing, sun, sunValid) * max(dot(normal, sun), 0.0);
-    vec3 moonResponse = veiledGgxBrdf(material, normal, outgoing, moon, moonValid) * max(dot(normal, moon), 0.0);
-    valid = sunValid && moonValid;
-    float scale = veiledPi * 0.60 * mix(1.0, 0.22, rainStrength) * skyAccess;
-    return scale * (sunResponse * sunIrradiance(sun.y) * (lunar ? vec3(1.0) : visibility)
-        + moonResponse * moonIrradiance() * (lunar ? visibility : vec3(1.0)));
-#else
-    return vec3(0.0);
 #endif
-}
 
 vec3 veiledReflectionHitLight(VeiledSceneHit hit, vec3 point, vec3 shadingNormal, vec3 outgoing, float strength,
-        float lod, VeiledPhysicalMaterial material, bool terminal, bool alreadyLit, out bool valid, out float directCoverage) {
+        float lod, VeiledPhysicalMaterial material, bool terminal, bool alreadyLit, out bool valid, out float directCoverage,
+        inout ReflectionDependencies dependencies) {
     valid = true;
     vec3 albedo = toLinear(veiledSceneAlbedo(hit, lod));
     vec4 volume;
@@ -95,7 +85,11 @@ vec3 veiledReflectionHitLight(VeiledSceneHit hit, vec3 point, vec3 shadingNormal
     vec3 localSpecular;
     vec3 indirectDiffuse;
     DirectLightReceiver receiver = DirectLightReceiver(hit.normal, shadingNormal, outgoing, material);
-    block = resolveSecondaryBlockLight(point + hit.normal * lightReceiverOffset, receiver, block, localSpecular,
+    vec3 lightingPoint = point + hit.normal * lightReceiverOffset;
+#if defined(VEILED_REFLECTION_DENOISE_ACTIVE) && defined(VEILED_ACTOR_BLOCKERS)
+    veiledAddLightDependencies(lightingPoint, dependencies);
+#endif
+    block = resolveSecondaryBlockLight(lightingPoint, receiver, block, localSpecular,
         directCoverage, indirectDiffuse);
     vec3 sky = skyIrradiance();
     vec3 ambientSky = sky;
@@ -106,6 +100,7 @@ vec3 veiledReflectionHitLight(VeiledSceneHit hit, vec3 point, vec3 shadingNormal
     ambientSky = veiledDirectionalSky(viewNormal, sky, 1.0, activeLightView, primary, secondary);
     if (any(greaterThan(primary, vec3(0.0)))) {
 #ifdef VEILED_SURFACE_SHADOWS
+        dependencies.complete = false;
         bool gradientValid;
         vec3 biasDebug;
         vec3 raster = projectPlayerToShadow(point);
@@ -124,19 +119,19 @@ vec3 veiledReflectionHitLight(VeiledSceneHit hit, vec3 point, vec3 shadingNormal
 
     if (material.kind != 0) {
         float skyAccess = hit.lightLevels.y * hit.lightLevels.y;
-        vec3 direct = veiledPhysicalCelestial(material, shadingNormal, outgoing, visibility, skyAccess, valid);
-        vec3 radiance = material.emission + localSpecular
-            + diffuse * veiledPhysicalDiffuse(material, shadingNormal, outgoing);
-        if (valid) radiance += direct;
+        VeiledReceiverTerms terms = veiledReceiverTerms(material, shadingNormal, outgoing,
+            visibility, skyAccess, localSpecular);
+        valid = terms.directValid;
+        vec3 radiance = diffuse * terms.diffuseMultiplier + terms.emission + terms.directSpecular;
         if (terminal) {
-            SecondarySample indirect = sampleSecondaryRadiance(point + hit.normal * lightReceiverOffset);
+            SecondarySample indirect = sampleSecondaryRadiance(lightingPoint);
             valid = valid && indirect.complete;
             if (indirect.complete) {
                 vec3 indirectIrradiance = indirect.maturity * indirect.radiance + ambientSky * skyAccess;
-                radiance += veiledGgxReflectance(material, dot(shadingNormal, outgoing)) * indirectIrradiance;
+                radiance += material.coverage * veiledGgxReflectance(material, dot(shadingNormal, outgoing)) * indirectIrradiance;
             }
         }
-        return mix(diffuse, radiance, material.coverage);
+        return radiance;
     }
 
     vec3 radiance = (1.0 - strength) * diffuse;
@@ -152,22 +147,21 @@ vec3 veiledReflectionHitLight(VeiledSceneHit hit, vec3 point, vec3 shadingNormal
 
 #ifdef VEILED_REFLECTION_DENOISE_ACTIVE
 uniform int veiledReflectionSceneSerial;
-uniform bool veiledActorHistoryBlocked;
 #endif
 
 VeiledReflection veiledTraceReflection(vec3 point, vec3 normal, vec3 shadingNormal, vec3 incident,
         vec3 moments, VeiledPhysicalMaterial material, int receiverMaterial, float initialLod, bool reconstruct,
-        float directCoverage) {
-    vec3 radiance = vec3(0.0);
+        float directCoverage, bool primaryWater, vec3 waterReflection) {
     vec3 throughput = vec3(1.0);
     float footprint = exp2(initialLod);
     int work = REFLECTION_WORK;
     int actorWork = REFLECTION_WORK * 4;
     uvec2 pixel = uvec2(gl_FragCoord.xy);
     uint seed = pixel.x * 0x9e3779b9u ^ pixel.y * 0x85ebca6bu;
-#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
-    if (reconstruct && !veiledActorHistoryBlocked) {
-        seed ^= uint(frameCounter) * 0xc2b2ae35u ^ uint(veiledReflectionSceneSerial) * 0x27d4eb2du;
+#if defined(VEILED_REFLECTION_DENOISE_ACTIVE) && VEILED_RENDER_DEBUG != 30
+    if (reconstruct) {
+        seed ^= uint(frameCounter) * 0xc2b2ae35u ^ uint(veiledReflectionSceneSerial) * 0x27d4eb2du
+            ^ uint(receiverMaterial) * 0x165667b1u;
         seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
         seed ^= seed >> 15u;
     }
@@ -179,8 +173,14 @@ VeiledReflection veiledTraceReflection(vec3 point, vec3 normal, vec3 shadingNorm
         : material.alpha < veiledMinGgxAlpha && distance(shadingNormal, normal) < 1e-4;
 #endif
     bool waterInterface = false;
-    bool staticPath = true;
-    vec3 firstHit = vec3(0.0);
+    VeiledReflection result = VeiledReflection(VEILED_TRACE_UNKNOWN, vec3(0.0), false, true,
+        false, vec3(0.0), false, vec3(0.0), 0u, veiledIncompleteDependencies());
+#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+    if (reconstruct) result.dependencies = veiledReflectionRegion(point, point, 0.0);
+#endif
+#if defined(VEILED_REFLECTION_DENOISE_ACTIVE) && defined(VEILED_ACTOR_BLOCKERS)
+    if (reconstruct) veiledAddLightDependencies(point + normal * lightReceiverOffset, result.dependencies);
+#endif
 
     for (int bounce = 0; bounce < REFLECTION_DEPTH; ++bounce) {
         vec3 direction;
@@ -194,9 +194,8 @@ VeiledReflection veiledTraceReflection(vec3 point, vec3 normal, vec3 shadingNorm
             if (veiledReflectionRandom(random) < optics.reflectance) {
                 direction = optics.reflectedDirection;
             } else {
-                float eta = etaIncident / etaTransmitted;
                 direction = optics.transmittedDirection;
-                throughput *= eta * eta;
+                throughput *= optics.eta * optics.eta;
                 offsetNormal = -normal;
             }
         } else if (material.kind != 0) {
@@ -205,46 +204,64 @@ VeiledReflection veiledTraceReflection(vec3 point, vec3 normal, vec3 shadingNorm
             vec3 weight;
             bool valid;
             veiledSampleGgx(material, shadingNormal, -incident, vec2(u, v), direction, weight, valid);
-            if (!valid) return VeiledReflection(VEILED_TRACE_UNKNOWN, radiance, false, staticPath, vec4(0.0));
-            if (dot(direction, normal) <= 0.0 || all(equal(weight, vec3(0.0))))
-                return VeiledReflection(VEILED_TRACE_HIT, radiance, false, staticPath, vec4(firstHit, 0.0));
+            if (!valid) return result;
+            if (dot(direction, normal) <= 0.0 || all(equal(weight, vec3(0.0)))) {
+                result.status = VEILED_TRACE_HIT;
+                return result;
+            }
             throughput *= material.coverage * weight;
             spread = 16.0 * length(direction - reflect(incident, shadingNormal));
         } else {
             float strength = moments.x + moments.y;
             if (strength <= 0.0 || dot(incident, normal) >= 0.0) {
-                return VeiledReflection(VEILED_TRACE_HIT, radiance, false, staticPath, vec4(firstHit, 0.0));
+                result.status = VEILED_TRACE_HIT;
+                return result;
             }
-            vec3 mirror = reflect(incident, normal);
+            vec3 mirror = primaryWater && bounce == 0 ? waterReflection : reflect(incident, normal);
             direction = veiledSampleReflection(mirror, moments, random);
-            if (dot(direction, normal) <= 0.0)
-                return VeiledReflection(VEILED_TRACE_HIT, radiance, false, staticPath, vec4(firstHit, 0.0));
+            if (dot(direction, normal) <= 0.0) {
+                result.status = VEILED_TRACE_HIT;
+                return result;
+            }
 
             throughput *= strength;
             spread = 16.0 * length(direction - mirror);
         }
         vec3 origin = point + offsetNormal * rayOffset;
         VeiledSceneHit hit = veiledTraceScene(origin, direction, rayOffset, 32.0, footprint, spread, work, actorWork);
-        radiance += throughput * hit.medium.radiance;
-        if (hit.status != VEILED_TRACE_HIT) return VeiledReflection(hit.status, radiance, false, staticPath, vec4(0.0));
+#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+        if (reconstruct) {
+            result.dependencies = veiledUnionDependencies(result.dependencies,
+                veiledReflectionRegion(origin, origin + direction * hit.distance, rayOffset));
+        }
+#endif
+        result.radiance += throughput * hit.medium.radiance;
+        if (hit.status != VEILED_TRACE_HIT) {
+            // Environment radiance requires its own continuation provider.
+            result.status = hit.status == VEILED_TRACE_ENVIRONMENT_ESCAPE ? VEILED_TRACE_UNKNOWN : hit.status;
+            return result;
+        }
         throughput *= hit.medium.transmittance;
         footprint += hit.distance * spread;
         vec3 receiver = point + normal * lightReceiverOffset;
         bool directSpecularCovered = directCoverage == 1.0 && material.kind != 0 && material.alpha >= veiledMinGgxAlpha;
         point = origin + direction * hit.distance;
-        if (bounce == 0) firstHit = point;
+        if (bounce == 0) {
+            result.hasFirstHit = true;
+            result.firstHit = point;
+        }
         waterInterface = hit.kind == VEILED_SCENE_HIT_WATER_INTERFACE;
         if (waterInterface) {
             directCoverage = 0.0;
             if (bounce == REFLECTION_DEPTH - 1)
-                return VeiledReflection(VEILED_TRACE_UNKNOWN, radiance, false, staticPath, vec4(0.0));
+                return result;
             normal = hit.normal;
             incident = direction;
             continue;
         }
         float lod = log2(max(footprint, 1.0));
         bool actor = hit.kind == VEILED_SCENE_HIT_ACTOR;
-        staticPath = staticPath && !actor;
+        result.staticPath = result.staticPath && !actor;
         material = veiledPhysicalMaterial(int(hit.surfaceId));
         vec3 hitShadingNormal = hit.normal;
         if (material.lookup == veiledMappedMaterialLookup) {
@@ -278,12 +295,11 @@ VeiledReflection veiledTraceReflection(vec3 point, vec3 normal, vec3 shadingNorm
         }
 #endif
         bool lightingValid;
-        radiance += throughput * veiledReflectionHitLight(hit, point, hitShadingNormal, -direction, terminal ? 0.0 : hitStrength,
-            lod, material, terminal && continues, alreadyLit, lightingValid, directCoverage);
-        if (!lightingValid) return VeiledReflection(VEILED_TRACE_UNKNOWN, radiance, false, staticPath, vec4(0.0));
+        result.radiance += throughput * veiledReflectionHitLight(hit, point, hitShadingNormal, -direction, terminal ? 0.0 : hitStrength,
+            lod, material, terminal && continues, alreadyLit, lightingValid, directCoverage, result.dependencies);
+        if (!lightingValid) return result;
         if (terminal || !continues) {
             bool bounded = terminal && continues;
-            vec4 history = vec4(firstHit, 0.0);
 #if defined(VEILED_TAA_ACTIVE) && defined(VEILED_TEMPORAL_MOTION_ACTIVE)
             float hitFacing = dot(direction, hit.normal);
             if (planarMirror && bounce == 0 && !actor && abs(hitFacing) >= 0.05) {
@@ -291,85 +307,67 @@ VeiledReflection veiledTraceReflection(vec3 point, vec3 normal, vec3 shadingNorm
                 // Intersect the secondary plane without the self-intersection offset.
                 float distance = hit.distance + rayOffset * dot(normal, hit.normal) / hitFacing;
                 if (distance > rayOffset) {
-                    vec3 virtualPoint = planePoint + distance * reflect(direction, normal);
-                    history = vec4(virtualPoint, float(veiledReflectionHistory(hit, receiverMaterial, normal, bounded)));
+                    result.planarHistoryValid = true;
+                    result.virtualPoint = planePoint + distance * reflect(direction, normal);
+                    result.planarPathKey = veiledReflectionHistory(hit, receiverMaterial, normal, bounded);
                 }
             }
 #endif
-            return VeiledReflection(VEILED_TRACE_HIT, radiance, bounded, staticPath, history);
+            result.status = VEILED_TRACE_HIT;
+            result.terminalApproximation = bounded;
+            return result;
         }
 
         normal = hit.normal;
         shadingNormal = hitShadingNormal;
         incident = direction;
     }
-    return VeiledReflection(VEILED_TRACE_UNKNOWN, radiance, false, staticPath, vec4(0.0));
+    return result;
 }
 
-bool veiledBlendReflection(int materialId, VeiledPhysicalMaterial material, vec2 uv, float lod, vec3 point, vec3 normal,
-        vec3 shadingNormal, vec3 incident, bool transparent, bool reconstruct, vec3 visibility, float skyAccess, vec3 localSpecular,
-        vec4 transmission, float directCoverage,
-        inout vec3 radiance, inout float opacity,
-        out vec4 history, out vec4 rawReflection, out float roughness, out vec3 retainedDiffuse, out uint status, out bool terminal) {
-    history = rawReflection = vec4(0.0);
+bool veiledReceiverReflection(int materialId, VeiledPhysicalMaterial material, vec2 uv, float lod,
+        vec3 point, vec3 normal, vec3 shadingNormal, vec3 incident, bool water, VeiledDielectricInterface optics,
+        bool reconstruct, float directCoverage, out float strength, out float roughness, out VeiledReflection result) {
+    result = VeiledReflection(VEILED_TRACE_CLEAR_SEGMENT, vec3(0.0), false, false,
+        false, vec3(0.0), false, vec3(0.0), 0u, veiledIncompleteDependencies());
     roughness = 0.0;
-    retainedDiffuse = vec3(1.0);
-    status = VEILED_TRACE_CLEAR_SEGMENT;
-    terminal = false;
     vec3 moments = veiledReflectionMoments(materialId, uv, lod);
-    float strength = moments.x + moments.y;
-    bool water = transparent && veiledWaterInterface(materialId);
+    strength = moments.x + moments.y;
     bool reflective = material.kind == 0 ? strength > 0.0 : material.coverage > 0.0;
-    if (water && strength > 0.0) {
+    if (water) {
         if (dot(incident, normal) > 0.0) {
             normal = -normal;
             shadingNormal = -shadingNormal;
         }
-        bool leavingWater = isEyeInWater == 1;
-        float fresnel = veiledDielectricFresnel(-dot(incident, shadingNormal),
-            leavingWater ? veiledWaterIor : 1.0, leavingWater ? 1.0 : veiledWaterIor);
-        moments *= fresnel / strength;
-        strength = fresnel;
+        if (strength > 0.0) moments *= optics.reflectance / strength;
+        strength = optics.reflectance;
     }
     if (!reflective || dot(incident, normal) >= 0.0) return false;
-    roughness = material.kind == 0 ? moments.z / max(strength, 1e-6) : material.alpha;
-    VeiledReflection reflected = veiledTraceSceneReady
-        ? veiledTraceReflection(point, normal, shadingNormal, incident, moments, material, materialId, lod, reconstruct,
-            directCoverage)
-        : VeiledReflection(VEILED_TRACE_UNKNOWN, vec3(0.0), false, false, vec4(0.0));
-    status = any(isnan(reflected.radiance)) || any(isinf(reflected.radiance)) ? VEILED_TRACE_UNKNOWN : reflected.status;
-    if (!veiledReflectionComplete(status)) return true;
 
-    if (material.kind != 0) {
-        bool valid;
-        vec3 direct = veiledPhysicalCelestial(material, shadingNormal, -incident, visibility, skyAccess, valid);
-        retainedDiffuse = mix(vec3(1.0), veiledPhysicalDiffuse(material, shadingNormal, -incident), material.coverage);
-        radiance = radiance * retainedDiffuse + material.coverage * (material.emission + localSpecular);
-        if (valid) radiance += material.coverage * direct;
-    }
-    vec3 contribution = reflected.radiance;
-    if (reconstruct) {
-        bool valid = reflected.staticPath
-            && (roughness >= veiledMinGgxAlpha || reflected.history.w > 0.0);
-        rawReflection = vec4(contribution, float(valid));
-        contribution = vec3(0.0);
-    }
-    if (material.kind != 0) {
-        radiance += contribution;
-    } else if (water && transmission.a > 0.0) {
-        radiance = (1.0 - strength) * transmission.rgb + contribution;
-        opacity = 1.0;
-    } else if (transparent) {
-        float coverage = opacity * (1.0 - strength);
-        opacity = coverage + strength;
-        radiance = opacity > 0.0 ? (radiance * coverage + contribution) / opacity : vec3(0.0);
+    roughness = material.kind == 0 ? moments.z / max(strength, 1e-6) : material.alpha;
+    if (veiledTraceSceneReady) {
+        result = veiledTraceReflection(point, normal, shadingNormal, incident, moments, material, materialId, lod,
+            reconstruct, directCoverage, water, optics.reflectedDirection);
+        if (any(isnan(result.radiance)) || any(isinf(result.radiance))) result.status = VEILED_TRACE_UNKNOWN;
     } else {
-        retainedDiffuse = vec3(1.0 - strength);
-        radiance = radiance * retainedDiffuse + contribution;
+        result.status = VEILED_TRACE_UNKNOWN;
     }
-    history = reflected.history;
-    terminal = reflected.terminalApproximation;
+
     return true;
+}
+
+uint veiledReflectionFlags(VeiledReflection result, float roughness) {
+    if (!veiledReflectionComplete(result.status)) return 0u;
+
+    uint flags = VEILED_REFLECTION_SAMPLE_COMPLETE;
+    if (result.staticPath && (roughness >= veiledMinGgxAlpha || result.planarHistoryValid)) {
+        flags |= VEILED_REFLECTION_HISTORY_ELIGIBLE;
+    }
+    if (result.hasFirstHit) flags |= VEILED_REFLECTION_HAS_FIRST_HIT;
+    if (result.planarHistoryValid) flags |= VEILED_REFLECTION_PLANAR_VALID;
+    if (result.status == VEILED_TRACE_ENVIRONMENT_ESCAPE) flags |= VEILED_REFLECTION_ENVIRONMENT;
+    if (result.terminalApproximation) flags |= VEILED_REFLECTION_TERMINAL_APPROXIMATION;
+    return flags;
 }
 
 #endif

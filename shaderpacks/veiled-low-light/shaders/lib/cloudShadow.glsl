@@ -46,22 +46,29 @@ float activeCloudTransmission(
 #endif
 }
 
-float cloudTransmissionForSurface(
-    vec3 positionView,
-    vec3 activeLightView
+float cloudTransmissionForPlayer(
+    vec3 positionPlayer,
+    vec3 activeLightWorld
 ) {
 #ifndef VEILED_CLOUD_SHADOWS
     return 1.0;
 #else
     float transmission = activeCloudTransmission(
         cloudLayer(),
-        cloudFramePointFromView(positionView),
-        worldDirectionFromView(activeLightView)
+        cloudFramePointFromPlayer(positionPlayer),
+        activeLightWorld
     );
 
     // Preserve the source's surface attenuation strength.
     return mix(1.0, transmission, 0.85);
 #endif
+}
+
+float cloudTransmissionForSurface(
+    vec3 positionView,
+    vec3 activeLightView
+) {
+    return cloudTransmissionForPlayer(playerPointFromView(positionView), worldDirectionFromView(activeLightView));
 }
 
 #endif

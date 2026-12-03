@@ -64,9 +64,11 @@ vec3 suppressDetail(vec3 center, float light, float depth, float rods) {
     for (int i = 0; i < 8; ++i) {
         vec2 coord = clamp(uv + detailOffsets[i] * radius, pixel * 0.5, 1.0 - pixel * 0.5);
         vec3 neighbor = textureLod(colortex0, coord, 0.0).rgb;
-        float depthWeight = 1.0 - smoothstep(0.015, 0.09, abs(logDepth(coord) - depth));
         float relativeEdge = abs(luminance(neighbor) - light) / max(light, 0.0008);
         float contrastWeight = 1.0 - smoothstep(0.55, 1.5, relativeEdge);
+        if (contrastWeight <= 0.0) continue;
+
+        float depthWeight = 1.0 - smoothstep(0.015, 0.09, abs(logDepth(coord) - depth));
         float weight = depthWeight * contrastWeight;
         sum += neighbor * weight;
         weights += weight;

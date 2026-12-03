@@ -61,7 +61,7 @@ final class PathCommands {
         bytes.writeDouble(z);
     }
 
-    static List<Change> resolve(Connection tx, UUID map, PathEdit action, int allowance)
+    static List<Change> resolve(Connection tx, UUID map, PathEdit action, int allowance, boolean authoredSchema)
             throws SQLException, SourceEdits.InvalidEdit {
         return switch (action) {
             case CreatePathPoint(var id, var x, var y, var z) -> {
@@ -89,6 +89,9 @@ final class PathCommands {
             case DeletePathLink(var id) -> List.of(new Delete(Kind.LINK, id));
             case SplitPathLink(var id, var pointId, var first, var second, var x, var y, var z) -> {
                 if (!(current(tx, map, SourceTable.LINK, id) instanceof Link(var original))) throw new SourceEdits.InvalidEdit();
+                if (authoredSchema && Jdbc.one(tx, "SELECT object_id FROM " + SourceTable.CORRIDOR.current
+                        + " WHERE map_id = ? AND owner_kind = 'LINK' AND owner_id = ?",
+                        row -> row.getObject(1, UUID.class), map, id) != null) throw new SourceEdits.InvalidEdit();
                 requireNew(tx, map, pointId);
                 requireNew(tx, map, first);
                 requireNew(tx, map, second);
@@ -148,7 +151,7 @@ final class PathCommands {
         return SourceView.value(tx, table, map, id, null);
     }
 
-    private static void requireNew(Connection tx, UUID map, UUID id) throws SQLException, SourceEdits.InvalidEdit {
+    static void requireNew(Connection tx, UUID map, UUID id) throws SQLException, SourceEdits.InvalidEdit {
         if (Jdbc.one(tx, "SELECT object_id FROM source_identity WHERE map_id = ? AND object_id = ?",
                 row -> row.getObject(1, UUID.class), map, id) != null) throw new SourceEdits.InvalidEdit();
     }

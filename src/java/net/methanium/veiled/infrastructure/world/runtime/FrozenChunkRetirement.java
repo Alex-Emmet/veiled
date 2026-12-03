@@ -16,6 +16,7 @@ public interface FrozenChunkRetirement {
     ChunkSaves veiled$prepareChunkSaves();
 
     CompletableFuture<Void> veiled$chunkWritesSettled();
+    void veiled$requireChunkWritesSucceeded();
 
     final class ChunkSaves {
         private final Iterator<ChunkHolder> holders;

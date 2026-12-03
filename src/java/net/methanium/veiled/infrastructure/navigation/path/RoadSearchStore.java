@@ -183,6 +183,11 @@ final class RoadSearchStore implements AutoCloseable {
                 output.writeLong(passage.chunks());
                 output.writeBoolean(passage.paged());
                 output.writeLong(passage.firstPiece());
+                if (passage.paged()) {
+                    var origin = java.nio.ByteBuffer.allocate(PassageOrigin.BYTES);
+                    PassageOrigin.write(origin, passage.origin());
+                    output.write(origin.array());
+                }
             }
         }
         return bytes.toByteArray();
@@ -201,12 +206,29 @@ final class RoadSearchStore implements AutoCloseable {
                 entry = new LocalConnectorSearch.Attachment(point, input.readDouble());
             }
             var previous = input.readBoolean() ? uuid(input) : null;
-            var passage = input.readBoolean() ? new PathPassage(input.readBoolean(), input.readLong(), position(input), position(input),
-                input.readDouble(), input.readLong(), input.readLong(), input.readBoolean(), input.readLong()) : null;
+            var passage = input.readBoolean() ? readPassage(input) : null;
             if (generation < 1 || !Double.isFinite(lowerBound) || lowerBound < score.totalCost() || input.read() != -1)
                 throw new IOException("Invalid road label record");
             return new RoadLabel(score, entry, previous, passage, generation, lowerBound, preferred);
         }
+    }
+
+    private static PathPassage readPassage(DataInputStream input) throws IOException {
+        boolean terminal = input.readBoolean();
+        long id = input.readLong();
+        var from = position(input);
+        var to = position(input);
+        double cost = input.readDouble();
+        long pieces = input.readLong(), chunks = input.readLong();
+        boolean paged = input.readBoolean();
+        long firstPiece = input.readLong();
+        PassageOrigin origin = null;
+        if (paged) {
+            var encoded = input.readNBytes(PassageOrigin.BYTES);
+            if (encoded.length != PassageOrigin.BYTES) throw new IOException("Incomplete road passage origin");
+            origin = PassageOrigin.read(java.nio.ByteBuffer.wrap(encoded), id);
+        }
+        return new PathPassage(terminal, id, from, to, cost, pieces, chunks, paged, firstPiece, origin);
     }
 
     private static void uuid(DataOutputStream output, UUID id) throws IOException {

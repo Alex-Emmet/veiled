@@ -29,6 +29,7 @@ import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
+import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.api.PublicationWorlds;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
@@ -43,6 +44,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.persistence.ImmutableMapPublication;
+import net.methanium.veiled.map.persistence.PublicationPlanner;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
@@ -125,23 +127,32 @@ final class H2PublicationArtifactReceiptTest {
         var world = PublicationReceiptBinding.digest("world");
         var cancellation = new IoCancellation();
         var acoustics = new AcousticArtifactStore(directory.resolve("acoustics"));
-        var binding = new AcousticValidationReceipt.Binding(id(13), map.worldTemplateId(), 0, map.artifactRevision(), "", false, true);
-        var descriptor = new PagedAcousticFile.Descriptor(map.worldTemplateId(), map.artifactRevision(),
-            new AcousticBounds(0, 16, 0, 12, 0, 16), 0, 0, false, true);
-        var encoded = acoustics.stagePaged(binding, descriptor, Collections.emptyIterator(), cancellation);
+        var binding = new AcousticValidationReceipt.Binding(id(13), map.worldTemplateId(), map.revision(), map.artifactRevision(), "", true, true);
+        var encoded = acoustics.stagePagedCompilation(binding, map, new AcousticBounds(0, 16, 0, 12, 0, 16),
+            key -> captured.sections().get(SectionPos.asLong(key.x(), key.y(), key.z())), cancellation);
         var editorTree = template("editor", map);
         var matchTree = template("match", map);
-        try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("db")), 2);
+        try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("db")), 3);
                 var storage = new MapStorageCoordinator();
                 var artifacts = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Publication-test-artifacts", 8);
                 var paged = PagedAcousticFile.open(encoded, map.worldTemplateId(), map.artifactRevision(), cancellation::check);
                 var navigation = new NavigationArtifactStore(directory.resolve("navigation")).prepare(captured, cancellation::check)) {
             var source = db.repository().createMap(id(1));
             var repo = db.publications();
+            var previous = H2PublicationRepositoryTest.intent(12, source, null, Policy.CURRENT_DRAFT);
+            H2PublicationRepositoryTest.prepare(repo, previous,
+                Files.writeString(directory.resolve("previous.bin"), "previous payload"));
+            assertEquals(State.COMMITTED, confirmed(repo.publish(previous)).state());
+            var previousBlob = repo.head(source.mapId()).orElseThrow().manifest().artifacts().get(ArtifactKind.ACOUSTIC).blob();
+            var files = new PublicationFiles(directory.resolve("db/publication-blobs"));
+            var previousFile = files.path(previousBlob.digest());
+            Files.writeString(previousFile, "damaged payload!");
+
             var definitionInstalled = new CompletableFuture<Void>();
             var tracked = (net.methanium.veiled.map.publication.PublicationRepository) java.lang.reflect.Proxy.newProxyInstance(
                 net.methanium.veiled.map.publication.PublicationRepository.class.getClassLoader(),
                 new Class<?>[]{net.methanium.veiled.map.publication.PublicationRepository.class}, (proxy, method, arguments) -> {
+                    assertNotEquals("head", method.getName(), "Publication admission verified the previous payload");
                     Object value;
                     try { value = method.invoke(repo, arguments); }
                     catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
@@ -151,6 +162,7 @@ final class H2PublicationArtifactReceiptTest {
                 });
             var publication = ImmutableMapPublication.begin(tracked, source, map, binding.publicationId(), id(2), world,
                 PublishedWorldSnapshot.compatibility(map.worldTemplateId(), map.artifactRevision(), world));
+            assertEquals(Optional.of(previous.id()), publication.intent().expectedHead());
             var worldFinished = new CompletableFuture<Void>();
             var worlds = (PublicationWorlds) java.lang.reflect.Proxy.newProxyInstance(PublicationWorlds.class.getClassLoader(),
                 new Class<?>[]{PublicationWorlds.class}, (proxy, method, arguments) -> {
@@ -159,7 +171,7 @@ final class H2PublicationArtifactReceiptTest {
                         return submitted.workerFinished().thenCompose(ignored -> submitted.completion());
                     }
                     if (method.getName().equals("installPublishedWorldAsync")) {
-                        assertTrue(repo.head(source.mapId()).isEmpty());
+                        assertEquals(Optional.of(previous.id()), repo.headId(source.mapId()));
                         assertSame(PublicationProgress.NONE, arguments[5]);
                         return worldFinished;
                     }
@@ -179,7 +191,7 @@ final class H2PublicationArtifactReceiptTest {
             assertFalse(completion.isDone());
             assertNull(adopted.get());
             assertTrue(storage.busy());
-            assertTrue(repo.head(source.mapId()).isEmpty());
+            assertEquals(Optional.of(previous.id()), repo.headId(source.mapId()));
             assertEquals(List.of(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION), progress);
             repo.install(publication.intent(), ArtifactKind.MATCH_TEMPLATE,
                 owned -> PublishedWorldSnapshot.capture(owned, editorTree, matchTree, map.worldTemplateId(),
@@ -187,7 +199,7 @@ final class H2PublicationArtifactReceiptTest {
                 PublishedWorldSnapshot.validator(map.worldTemplateId(), map.artifactRevision(), world, cancellation));
             worldFinished.complete(null);
             var result = completion.get(30, TimeUnit.SECONDS);
-            assertInstanceOf(PublicationOutcome.Committed.class, result);
+            assertInstanceOf(PublicationOutcome.Committed.class, result, result::toString);
             assertEquals(map, adopted.get().definition());
             assertEquals(List.of(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.PREPARING_TRANSACTION,
                 net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COMMITTING), progress);
@@ -196,6 +208,13 @@ final class H2PublicationArtifactReceiptTest {
             assertEquals(publication.intent(), head.manifest().intent());
             assertEquals(java.util.EnumSet.allOf(ArtifactKind.class), head.manifest().artifacts().keySet());
             assertTrue(head.unavailableReason().isEmpty());
+
+            var selected = new PublishedMatchSource(map, source.mapId(), binding.publicationId(), repo);
+            assertTrue(selected.hasMatchArtifacts());
+            var template = head.manifest().artifacts().get(ArtifactKind.MATCH_TEMPLATE).blob();
+            Files.writeString(files.path(template.digest()), "damaged template");
+            assertEquals(head.manifest(), repo.committedManifest(binding.publicationId()).orElseThrow());
+            assertThrows(IOException.class, selected::hasMatchArtifacts);
         } finally {
             acoustics.discardStaging(binding);
         }
@@ -226,15 +245,17 @@ final class H2PublicationArtifactReceiptTest {
                 }
                 MapDefinitionPublication.install(repo, previous.intent(), map);
                 repo.publish(previous.intent());
-                var plan = ImmutableMapPublication.planReuse(repo, source, candidate, navigation).orElseThrow();
-                assertEquals(ImmutableMapPublication.ArtifactDecision.REBUILD, plan.artifacts().get(ArtifactKind.MAP_DEFINITION));
-                assertEquals(ImmutableMapPublication.ArtifactDecision.VERIFIED_REUSE, plan.artifacts().get(ArtifactKind.NAVIGATION));
+                var plan = PublicationPlanner.plan(repo, source, candidate, navigation).orElseThrow();
+                assertInstanceOf(PublicationPlanner.ProductDecision.Rebuild.class, plan.products().get(ArtifactKind.MAP_DEFINITION));
+                assertInstanceOf(PublicationPlanner.ProductDecision.Reuse.class, plan.products().get(ArtifactKind.NAVIGATION));
+                assertFalse(plan.rebuildsNavigation());
                 assertEquals(map.artifactRevision(), plan.definition().artifactRevision());
                 assertEquals(previous.intent().worldSnapshot(), plan.worldSnapshot());
-                assertTrue(ImmutableMapPublication.planReuse(repo, source, candidate.withArtifactRevision(candidate.revision()), navigation).isEmpty());
+                assertTrue(PublicationPlanner.plan(repo, source, candidate.withArtifactRevision(candidate.revision()), navigation).isEmpty());
                 var changed = new net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity(navigation.pathDigest(),
-                    navigation.destinationDigest(), PublicationReceiptBinding.digest("changed boundary").hex(), navigation.hasAuthoredIntent());
-                assertTrue(ImmutableMapPublication.planReuse(repo, source, candidate, changed).isEmpty());
+                    navigation.destinationDigest(), PublicationReceiptBinding.digest("changed boundary").hex(),
+                    navigation.hasAuthoredIntent(), navigation.formatVersion());
+                assertTrue(PublicationPlanner.plan(repo, source, candidate, changed).isEmpty());
             }
         }
     }
@@ -253,6 +274,13 @@ final class H2PublicationArtifactReceiptTest {
         var floor = Blocks.STONE.defaultBlockState();
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) palette.set(x, 4, z, floor);
+        }
+        for (int x = 6; x <= 10; x++) {
+            for (int z = 6; z <= 10; z++) {
+                palette.set(x, 8, z, floor);
+                if (x != 6 && x != 10 && z != 6 && z != 10) continue;
+                for (int y = 5; y < 8; y++) palette.set(x, y, z, floor);
+            }
         }
         var marker = new PositionRegion(8, 5, 8, 0, 0, 1);
         var area = new PositionRegion(8, 5, 8, 0, 0, 4);

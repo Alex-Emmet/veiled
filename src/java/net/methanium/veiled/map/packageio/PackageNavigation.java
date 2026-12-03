@@ -56,13 +56,12 @@ public final class PackageNavigation {
         if (pin == null) throw new IOException("Playable export requires the publication's pinned navigation source");
 
         var intent = publication.intent();
-        var origin = new PathSourcePackage.Origin(PathSourcePackage.FORMAT, intent.source(), intent.id());
         var file = root.resolve(PackageManifest.PINNED_SOURCE_PATH);
         Files.createDirectories(file.getParent());
         PathSourcePackage.Manifest source;
         try (var view = pin.apply(intent.source());
                 var output = new BufferedOutputStream(scratch.open(file, limits.maximumFileBytes()))) {
-            source = PathSourcePackage.encode(output, view, origin, cancellation);
+            source = PathSourcePackage.encode(output, view, PathSourcePackage.origin(view, intent.id()), cancellation);
         }
         var portable = new PortableReceipt(RECEIPT_FORMAT, source, intent.worldSnapshot(), receipt);
         scratch.write(root.resolve(PackageManifest.NAVIGATION_RECEIPT_PATH),
@@ -70,12 +69,17 @@ public final class PackageNavigation {
         return true;
     }
 
-    public static PublishedNavigationInput validate(Path root, MapDefinition map, int format, String movement,
+    public static PublishedNavigationInput validate(Path root, MapDefinition map, long navigationRevision, int format, String movement,
             NavigationArtifactStore store, IoCancellation cancellation) throws IOException {
-        return validate(root, map, format, movement, store, cancellation, null);
+        return validate(root, map, navigationRevision, format, movement, store, cancellation, null);
     }
 
     public static PublishedNavigationInput validate(Path root, MapDefinition map, int format, String movement,
+            NavigationArtifactStore store, IoCancellation cancellation, UUID publication) throws IOException {
+        return validate(root, map, map.artifactRevision(), format, movement, store, cancellation, publication);
+    }
+
+    private static PublishedNavigationInput validate(Path root, MapDefinition map, long navigationRevision, int format, String movement,
             NavigationArtifactStore store, IoCancellation cancellation, UUID publication) throws IOException {
         var receiptFile = root.resolve(PackageManifest.NAVIGATION_RECEIPT_PATH);
         byte[] receiptBytes = readReceipt(receiptFile);
@@ -91,7 +95,7 @@ public final class PackageNavigation {
             throw new IOException("Unsupported playable navigation receipt contract");
         }
         var result = PublicationReceiptBinding.digest(NavigationMetadata.compilationSemantics(format),
-            Long.toString(map.artifactRevision()));
+            Long.toString(navigationRevision));
         var rebound = PublicationReceiptBinding.receipt(origin.publicationOperation(), origin.revision(), portable.worldSnapshot(),
             ArtifactKind.NAVIGATION, new ValidatedArtifact(receipt.blob(), receipt.compatibility(), result));
         if (!rebound.equals(receipt)) throw new IOException("Playable navigation publication receipt binding differs");
@@ -108,7 +112,7 @@ public final class PackageNavigation {
                 throw new IOException("Playable navigation receipt differs from the pinned source");
             }
             var pinned = new PublishedNavigationInput(identity, (check, read) -> read.read(view), receipt);
-            try (var opened = store.loadPublishedSource(map.worldTemplateId(), map.artifactRevision(), pinned,
+            try (var opened = store.loadPublishedSource(map.worldTemplateId(), navigationRevision, pinned,
                     cancellation::check, null)) {
                 if (!opened.metadata().movementProfile().equals(movement)) throw new IOException("Incompatible movement profile");
             }

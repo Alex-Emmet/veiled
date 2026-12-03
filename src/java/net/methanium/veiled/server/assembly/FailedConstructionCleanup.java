@@ -12,7 +12,7 @@ public final class FailedConstructionCleanup {
     private static final Map<MinecraftServer, Deque<Chain>> PENDING = java.util.Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer, CompletableFuture<Void>> STORAGE = new IdentityHashMap<>();
 
-    static synchronized void retainStorage(MinecraftServer server, CompletableFuture<Void> settled) {
+    public static synchronized void retainStorage(MinecraftServer server, CompletableFuture<Void> settled) {
         STORAGE.merge(server, settled, CompletableFuture::allOf);
     }
 

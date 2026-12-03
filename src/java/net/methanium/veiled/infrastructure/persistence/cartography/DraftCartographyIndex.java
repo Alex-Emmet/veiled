@@ -1,4 +1,4 @@
-package net.methanium.veiled.infrastructure.persistence.h2;
+package net.methanium.veiled.infrastructure.persistence.cartography;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -15,45 +15,12 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.infrastructure.persistence.h2.Jdbc;
 import net.methanium.veiled.map.cartography.model.CartographyRows;
 import net.methanium.veiled.map.cartography.raster.PixelTile;
 import net.methanium.veiled.map.cartography.validation.CartographyLimits;
 
 final class DraftCartographyIndex {
-    static final String BLOCK_TABLE = """
-        CREATE CACHED TABLE IF NOT EXISTS map_storage.cartography_block (
-            map_id UUID NOT NULL,
-            block_hash CHAR(64) NOT NULL,
-            content BLOB NOT NULL,
-            CONSTRAINT cartography_block_key PRIMARY KEY (map_id, block_hash),
-            CONSTRAINT cartography_block_map FOREIGN KEY (map_id) REFERENCES public.map_catalog(map_id)
-        )
-        """;
-    static final String SLOT_TABLE = slotTable("cartography_slot", "slot INTEGER NOT NULL,", "slot");
-    static final String INDEXED_SLOT_TABLE = slotTable("cartography_slot_indexed", """
-        kind INTEGER NOT NULL,
-        row_index BIGINT NOT NULL,
-        column_index BIGINT NOT NULL,
-        """, "kind, row_index, column_index");
-
-    private static String slotTable(String table, String coordinates, String key) {
-        return """
-            CREATE CACHED TABLE IF NOT EXISTS map_storage.%1$s (
-                map_id UUID NOT NULL,
-                page_id VARCHAR(80) NOT NULL,
-                %2$s
-                block_hash CHAR(64) NOT NULL,
-                byte_count INTEGER NOT NULL,
-                record_count INTEGER NOT NULL,
-                tile_mask INTEGER NOT NULL,
-                tile_bytes INTEGER NOT NULL,
-                CONSTRAINT %1$s_key PRIMARY KEY (map_id, page_id, %3$s),
-                CONSTRAINT %1$s_block FOREIGN KEY (map_id, block_hash)
-                    REFERENCES map_storage.cartography_block(map_id, block_hash)
-            )
-            """.formatted(table, coordinates, key);
-    }
-
     static final int STRIPE_TILES = 16;
     static final int HISTORICAL = 0;
     static final int SPARSE = 1;

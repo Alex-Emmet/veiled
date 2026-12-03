@@ -214,16 +214,49 @@ final class CatalogueSnapshot {
     }
 
     private static IndexedMapRelease recommendation(Connection db, long id, MapCompatibility compatibility) throws SQLException, IOException {
-        try (var statement = query(db, """
-                SELECT * FROM releases USE INDEX (family_recommendation) WHERE family_id = ? AND compatibility_base = ?
-                ORDER BY family_id, compatibility_base, preferred DESC, sequence_no DESC LIMIT 1
-                """, id, CatalogueDatabase.recommendationKey(compatibility)); var row = statement.executeQuery()) {
-            if (row.next()) return CatalogueDatabase.indexed(row);
+        var supported = recommendationForNavigation(db, id, compatibility);
+        if (supported != null) return supported;
+        if (compatibility.navigationFormat() == MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT) {
+            for (int format = MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT; format >= 8; format--) {
+                var legacy = recommendationForNavigation(db, id, compatibility.withNavigationFormat(format));
+                if (legacy != null) return legacy;
+            }
         }
+
         try (var statement = query(db, "SELECT * FROM releases USE INDEX (family_sequence) WHERE family_id = ? ORDER BY family_id DESC, sequence_no DESC LIMIT 1", id);
                 var row = statement.executeQuery()) {
             if (!row.next()) throw new IOException("Empty catalogue family");
             return CatalogueDatabase.indexed(row);
+        }
+    }
+
+    private static IndexedMapRelease recommendationForNavigation(Connection db, long id, MapCompatibility compatibility)
+            throws SQLException, IOException {
+        var exact = recommendationForProfile(db, id, compatibility);
+        if (exact != null) return exact;
+        if (compatibility.runtimePreparationFormat() != null) {
+            var legacy = recommendationForProfile(db, id, compatibility.withRuntimePreparationFormat(null));
+            if (legacy != null) return legacy;
+        }
+        if (compatibility.productRevisionFormat() != null) {
+            var sharedRevision = compatibility.withProductRevisionFormat(null);
+            var shared = recommendationForProfile(db, id, sharedRevision);
+            if (shared != null) return shared;
+            if (compatibility.runtimePreparationFormat() != null) {
+                var legacy = recommendationForProfile(db, id, sharedRevision.withRuntimePreparationFormat(null));
+                if (legacy != null) return legacy;
+            }
+        }
+
+        return null;
+    }
+
+    private static IndexedMapRelease recommendationForProfile(Connection db, long id, MapCompatibility compatibility) throws SQLException, IOException {
+        try (var statement = query(db, """
+                SELECT * FROM releases USE INDEX (family_recommendation) WHERE family_id = ? AND compatibility_base = ?
+                ORDER BY family_id, compatibility_base, preferred DESC, sequence_no DESC LIMIT 1
+                """, id, CatalogueDatabase.recommendationKey(compatibility)); var row = statement.executeQuery()) {
+            return row.next() ? CatalogueDatabase.indexed(row) : null;
         }
     }
 

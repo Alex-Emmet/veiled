@@ -6,6 +6,7 @@ import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationRe
 import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
 import net.methanium.veiled.infrastructure.world.preparation.MatchPreparationProgress;
@@ -24,6 +25,14 @@ public interface EditorInspectionWorlds {
             AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source) {
         if (source == null) return compileEditorAcoustics(runtime, definition, key, trace);
         return CompletableFuture.failedFuture(new UnsupportedOperationException("Pinned navigation source is unavailable"));
+    }
+    default CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Sealed editor capture is unavailable"));
+    }
+    default CompletableFuture<MapCompilationResult> compileEditorNavigation(RuntimeMap runtime, MapDefinition definition,
+            AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException("Navigation capture is unavailable"));
     }
     Optional<MatchPreparationProgress> editorAcousticProgress(AcousticCompilationKey key);
     PreparationTimeouts preparationTimeouts();

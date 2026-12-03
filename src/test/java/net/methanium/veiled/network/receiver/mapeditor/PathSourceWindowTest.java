@@ -3,6 +3,7 @@ package net.methanium.veiled.network.receiver.mapeditor;
 import static net.methanium.veiled.map.persistence.PathSourceRepository.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.netty.buffer.Unpooled;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -15,12 +16,16 @@ import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.*;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
 import net.methanium.veiled.network.codec.cartography.PathSourceRows;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Kind;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Request;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Status;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,6 +35,50 @@ final class PathSourceWindowTest {
     private static final UUID ACTOR = id(-3);
 
     @TempDir Path directory;
+
+    @Test
+    void encodesVisibleSectionsAndPagesOnlyTheRequestedCorridorControls() throws Exception {
+        try (var database = H2SourceDatabase.create(directory, 1)) {
+            var repository = database.repository();
+            var initial = repository.createAuthoredMap(MAP, id(100), ACTOR);
+            var road = new PathLink(id(10), id(1), id(2), PathLink.Direction.BOTH);
+            var corridor = new Corridor(id(11), new Owner(OwnerKind.LINK, road.id()), new Envelope(1, 0, 3),
+                java.util.Set.of(Traversal.WALK));
+            var changes = new ArrayList<Change>(List.of(new Put(new Point(new PathPoint(id(1), 0, 64, 0))),
+                new Put(new Point(new PathPoint(id(2), 64, 64, 0))), new Put(new Link(road)), new Put(corridor)));
+            for (int i = 0; i < 13; i++) {
+                changes.add(new Put(new Control(id(20 + i), corridor.id(), i, new Position(i + 8, 64, 68), ControlRole.WAYPOINT)));
+            }
+            var head = apply(repository, initial, changes);
+            try (var view = repository.pin(head)) {
+                var cell = Cell.containing(10, 64, 68);
+                var sectionRequest = new AuthoredPathWindowProtocol.Request(SESSION, head.ordinal(),
+                    AuthoredPathWindowProtocol.Query.SECTIONS, cell, null, -1);
+                var sections = PathSourceWindow.read(view, sectionRequest);
+                assertEquals(AuthoredPathWindowProtocol.ROWS, sections.rows().size());
+                assertFalse(sections.exhausted());
+                var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+                try {
+                    AuthoredPathWindowProtocol.Page.CODEC.encode(buffer, sections);
+                    assertEquals(sections, AuthoredPathWindowProtocol.Page.CODEC.decode(buffer));
+                    assertFalse(buffer.isReadable());
+                } finally {
+                    buffer.release();
+                }
+
+                var controls = PathSourceWindow.read(view, new AuthoredPathWindowProtocol.Request(SESSION, head.ordinal(),
+                    AuthoredPathWindowProtocol.Query.CONTROLS, null, corridor.id(), -1));
+                assertEquals(12, controls.rows().size());
+                var rest = PathSourceWindow.read(view, new AuthoredPathWindowProtocol.Request(SESSION, head.ordinal(),
+                    AuthoredPathWindowProtocol.Query.CONTROLS, null, corridor.id(), controls.through()));
+                assertEquals(1, rest.rows().size());
+                assertTrue(rest.exhausted());
+                var stale = PathSourceWindow.read(view, new AuthoredPathWindowProtocol.Request(SESSION, initial.ordinal(),
+                    AuthoredPathWindowProtocol.Query.CONTROLS, null, corridor.id(), controls.through()));
+                assertEquals(Status.STALE, stale.status());
+            }
+        }
+    }
 
     @Test
     void readsCellContinuationsAndKeepsRelatedEndpointsAcrossCells() throws Exception {

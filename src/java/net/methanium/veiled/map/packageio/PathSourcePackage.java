@@ -29,19 +29,22 @@ import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.persistence.AuthoredNavigation;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.*;
 import net.methanium.veiled.map.persistence.MapJson;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
 import net.methanium.veiled.map.persistence.PathSourceScan;
 
 public final class PathSourcePackage {
     public static final String FORMAT = "veiled-path-source-v1";
+    public static final String AUTHORED_FORMAT = "veiled-path-source-v2";
     public static final Allowance PAGE = new Allowance(128, 128 * 1_024, 256);
     private static final int MAX_RECORD_BYTES = 4_096;
     private static final Gson JSON = MapJson.geometryV1().disableHtmlEscaping().create();
 
     public record Origin(String format, Revision revision, UUID publicationOperation) {
         public Origin {
-            if (!FORMAT.equals(format)) throw new IllegalArgumentException("Unsupported path source package format: " + format);
+            if (!FORMAT.equals(format) && !AUTHORED_FORMAT.equals(format)) throw new IllegalArgumentException("Unsupported path source package format: " + format);
             Objects.requireNonNull(revision);
         }
     }
@@ -53,7 +56,10 @@ public final class PathSourcePackage {
 
     private enum Section {
         TOMBSTONE(Tombstone.class), POINT(Point.class), LINK(Link.class), DESTINATION(DestinationRow.class),
-        POLICY(Policy.class), APPROACH(Approach.class);
+        POLICY(Policy.class), APPROACH(Approach.class),
+        ROUTING(RoutingSettings.class), CORRIDOR(Corridor.class), CONTROL(Control.class), GATE(Gate.class),
+        ENTRY_REGION(EntryRegion.class), ENTRY_BINDING(EntryBinding.class), ORIGIN_DOMAIN(OriginDomain.class),
+        ORIGIN_MEMBER(OriginMember.class), REQUIRED_ROUTE(RequiredRoute.class);
 
         private final Class<?> payload;
 
@@ -67,6 +73,14 @@ public final class PathSourcePackage {
     }
 
     private PathSourcePackage() {}
+
+    public static Origin origin(View source, UUID publicationOperation) {
+        return new Origin(source.routingSettings().isPresent() ? AUTHORED_FORMAT : FORMAT, source.revision(), publicationOperation);
+    }
+
+    public static byte[] authoredRow(AuthoredNavigation.Row value) throws IOException {
+        return bytes(row(Section.valueOf(value.kind().name()), value));
+    }
 
     public static Manifest export(Path output, PathSourceRepository repository, Origin origin, IoCancellation cancellation)
             throws IOException {
@@ -103,6 +117,8 @@ public final class PathSourcePackage {
     static Manifest encode(OutputStream output, View source, Origin origin, IoCancellation cancellation)
             throws IOException {
         if (!source.revision().equals(origin.revision())) throw new IOException("Path source revision differs from manifest");
+        boolean authored = AUTHORED_FORMAT.equals(origin.format());
+        if (authored != source.routingSettings().isPresent()) throw new IOException("Package format differs from source semantics");
         var writer = new Writer(output);
         writer.append(JSON.toJsonTree(origin).getAsJsonObject());
         scan(source, source::tombstones, cancellation, deleted -> writer.append(row(Section.TOMBSTONE, deleted)));
@@ -115,6 +131,15 @@ public final class PathSourcePackage {
         });
         scan(source, source::destinations, cancellation, destination -> writer.policy(source.policy(destination.id())));
         scan(source, source::approaches, cancellation, approach -> writer.append(row(Section.APPROACH, approach)));
+
+        if (authored) {
+            for (Kind kind : Kind.values()) {
+                if (!kind.authoredNavigation()) continue;
+                var type = Section.valueOf(kind.name());
+                scan(source, (after, allowance) -> source.authored(kind, after, allowance), cancellation,
+                    value -> writer.append(row(type, value)));
+            }
+        }
 
         var seal = new Seal(writer.lines - 1, hex(writer.digest));
         output.write(bytes(JSON.toJsonTree(seal).getAsJsonObject()));
@@ -132,7 +157,8 @@ public final class PathSourcePackage {
             byte[] header = line(stream, limit);
             var document = StrictJson.parse(header);
             var format = document.get("format");
-            if (format == null || !format.isJsonPrimitive() || !FORMAT.equals(format.getAsString())) {
+            if (format == null || !format.isJsonPrimitive()
+                    || (!FORMAT.equals(format.getAsString()) && !AUTHORED_FORMAT.equals(format.getAsString()))) {
                 throw new IOException("Unsupported path source package format");
             }
             var origin = decode(header, document, Origin.class);
@@ -141,6 +167,8 @@ public final class PathSourcePackage {
             long remaining = limit - header.length;
             long rows = 0;
             var section = Section.TOMBSTONE;
+            boolean authored = AUTHORED_FORMAT.equals(origin.format());
+            boolean settings = false;
             while (true) {
                 cancellation.check();
                 byte[] bytes = line(stream, remaining);
@@ -148,12 +176,15 @@ public final class PathSourcePackage {
                 var record = StrictJson.parse(bytes);
                 if (!record.has("type")) {
                     var seal = decode(bytes, record, Seal.class);
-                    if (seal.rows() != rows || !hex(digest).equals(seal.sha256()) || stream.read() != -1) {
+                    if (authored != settings || seal.rows() != rows || !hex(digest).equals(seal.sha256()) || stream.read() != -1) {
                         throw new IOException("Path source package manifest does not match its rows");
                     }
                     return new Manifest(origin, rows, seal.sha256());
                 }
-                section = readRow(bytes, record, visitor, section);
+                var next = readRow(bytes, record, visitor, section, authored, origin.revision().mapId());
+                if (next == Section.ROUTING && settings) throw new IOException("Duplicate routing settings");
+                settings |= next == Section.ROUTING;
+                section = next;
                 digest.update(bytes);
                 rows++;
             }
@@ -164,14 +195,26 @@ public final class PathSourcePackage {
         }
     }
 
-    private static Section readRow(byte[] bytes, JsonObject document, Visitor visitor, Section section) throws IOException {
+    private static Section readRow(byte[] bytes, JsonObject document, Visitor visitor, Section section, boolean authored,
+            UUID map) throws IOException {
         var next = Section.valueOf(document.get("type").getAsString());
         var value = JSON.fromJson(document.get("value"), next.payload);
         if (value == null || next.compareTo(section) < 0 || !Arrays.equals(bytes, bytes(row(next, value)))) {
             throw new IOException("Path source package row is out of order or noncanonical");
         }
         switch (value) {
-            case Tombstone deleted -> visitor.tombstone(deleted);
+            case Tombstone deleted -> {
+                if (deleted.kind().authoredNavigation() && !authored) throw new IOException("Authored tombstone in legacy source");
+                visitor.tombstone(deleted);
+            }
+            case RoutingSettings settings -> {
+                if (!authored || !map.equals(settings.id())) throw new IOException("Invalid package routing settings");
+                visitor.value(settings);
+            }
+            case AuthoredNavigation.Row row -> {
+                if (!authored) throw new IOException("Authored row in legacy source");
+                visitor.value(row);
+            }
             case DestinationRow destination -> visitor.value(new Destination(destination.id(), destination.destinationKind(),
                 destination.target(), Optional.ofNullable(destination.presentation())));
             case Value live -> visitor.value(live);

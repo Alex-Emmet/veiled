@@ -11,6 +11,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationCoordinator;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -35,6 +36,8 @@ final class EditorAcousticInspections {
         final java.util.List<CompletableFuture<Void>> cleanups = new java.util.ArrayList<>();
         CompletableFuture<Void> compiler = CompletableFuture.completedFuture(null);
         ChunkPreparationHandle loading;
+        CompletableFuture<Void> sealing = CompletableFuture.completedFuture(null);
+        boolean captureProtected = true;
         boolean cancelled;
 
         void cancel() {
@@ -63,6 +66,17 @@ final class EditorAcousticInspections {
 
     CompletableFuture<MapCompilationResult> compile(RuntimeMap runtime, MapDefinition definition, AcousticCompilationKey key,
             PreparationTrace trace, NavigationCompileSource source) {
+        return compile(runtime, definition, key, trace, source, null);
+    }
+
+    CompletableFuture<MapCompilationResult> compile(RuntimeMap runtime, MapDefinition definition, AcousticCompilationKey key,
+            PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor) {
+        return compile(runtime, definition, key, trace, source, sealEditor, true);
+    }
+
+    CompletableFuture<MapCompilationResult> compile(RuntimeMap runtime, MapDefinition definition, AcousticCompilationKey key,
+            PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor,
+            boolean buildAcoustics) {
         validate.accept(runtime);
         runtimeWork.requireAccepting(runtime.runtimeId());
         boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
@@ -105,16 +119,27 @@ final class EditorAcousticInspections {
         });
         CompletableFuture<MapCompilationResult> work;
         try {
-            var compilation = acoustics.submitOwned(key, runtime.level(), definition, trace, source, columns);
+            Supplier<CompletableFuture<Void>> beforeCompile = sealEditor == null ? null : () -> {
+                loading.cancel();
+                inspection.sealing = columns.retirement().thenComposeAsync(ignored -> {
+                    if (inspection.cancelled) throw new CancellationException("Inspection cancelled before world capture");
+                    EditorWorldMutationTracker.unprotect(runtime.level());
+                    inspection.captureProtected = false;
+                    return sealEditor.get();
+                }, server);
+                return inspection.sealing;
+            };
+            var compilation = acoustics.submitOwned(key, runtime.level(), definition, trace, source, columns, beforeCompile, buildAcoustics);
             inspection.compiler = compilation.ownershipSettled();
-            var settled = compilation.workerFinished().handle((ignored, failure) -> failure);
+            var settled = compilation.workerFinished().handleAsync((ignored, failure) -> inspection.sealing
+                .handle((sealed, sealingFailure) -> failure == null ? sealingFailure : failure), server).thenCompose(Function.identity());
             work = compilation.completion().handle(CompilationDelivery::new)
                 .thenCombineAsync(settled, (delivery, settlementFailure) -> {
                     try {
                         if (delivery.failure() != null) throw new CompletionException(delivery.failure());
                         if (settlementFailure != null) throw new CompletionException(settlementFailure);
                         if (inspection.cancelled) throw new CancellationException("Inspection cancelled before delivery");
-                        validate.accept(runtime);
+                        if (sealEditor == null) validate.accept(runtime);
                         return delivery.products();
                     } catch (RuntimeException | Error failure) {
                         if (publication && delivery.products() != null) discard(inspection, delivery.products());
@@ -142,7 +167,7 @@ final class EditorAcousticInspections {
         boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
         if (publication) inspections.remove(key, inspection);
         try {
-            EditorWorldMutationTracker.unprotect(runtime.level());
+            if (inspection.captureProtected) EditorWorldMutationTracker.unprotect(runtime.level());
             if (failure == null && inspection.cancelled)
                 failure = new CancellationException("Inspection cancelled before delivery");
             if (publication) {
@@ -200,7 +225,9 @@ final class EditorAcousticInspections {
     private record CompilationDelivery(MapCompilationResult products, Throwable failure) {}
 
     Optional<MatchPreparationProgress> progress(AcousticCompilationKey key) {
-        return acoustics.progress(key).map(value -> new MatchPreparationProgress(
+        return acoustics.progress(key)
+            .filter(value -> value.phase() != net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationJob.Phase.SEALED)
+            .map(value -> new MatchPreparationProgress(
             value.phase() == net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationJob.Phase.BUILDING_ROOMS
                 ? MatchPreparationStage.BUILDING_ROOMS : MatchPreparationStage.SCANNING_ACOUSTICS,
             value.totalSections() != 0 ? value.processedSections() : value.scannedCells(),
@@ -211,7 +238,7 @@ final class EditorAcousticInspections {
     }
 
     void invalidate(String runtimeId, java.util.function.Supplier<ServerLevel> currentLevel) {
-        acoustics.invalidateRuntime(runtimeId);
+        acoustics.invalidateRuntimeGeometry(runtimeId);
         var level = currentLevel.get();
         var geometry = level == null ? null : net.methanium.veiled.map.runtime.EditorWorldMutationTracker.geometry(level);
         if (geometry != null) geometry.dirty.invalidateAll();

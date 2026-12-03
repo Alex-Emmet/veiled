@@ -25,6 +25,7 @@ public final class MapEditorWorkspace {
     private RuntimeMap runtime;
     private Actor lastActor;
     private boolean retainedForCheckpoint;
+    private boolean publicationPending;
     private State state = State.LOADING;
     private EditorSaveState saveState = EditorSaveState.IDLE;
     private long stageStarted;
@@ -203,8 +204,11 @@ public final class MapEditorWorkspace {
             || evidence != net.methanium.veiled.map.runtime.EditorContentEvidence.TRACKED;
     }
 
+    public void retainForPublication() { publicationPending = true; }
+    public void releasePublicationRetention() { publicationPending = false; }
+
     boolean canForget() {
-        return participants.isEmpty() && state != State.SAVING && !retainedForCheckpoint && !requiresReconciliation();
+        return participants.isEmpty() && state != State.SAVING && !retainedForCheckpoint && !publicationPending && !requiresReconciliation();
     }
 
     boolean requiresReconciliation() {

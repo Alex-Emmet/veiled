@@ -13,7 +13,7 @@ import net.methanium.veiled.map.persistence.PathLinkCell;
 
 final class SourceLinkCells {
     private static final int[] SHIFTS = {0, 2, 4, 6, 8, 12, 20, 40, 64};
-    private static final int LEVELS = SHIFTS.length;
+    static final int LEVELS = SHIFTS.length;
     private static final int WORK_PER_CANDIDATE = LEVELS + 3;
     private static final long BYTES_PER_CANDIDATE = LEVELS * 128L + 512;
 
@@ -40,6 +40,21 @@ final class SourceLinkCells {
             lower(first.y(), last.y(), Math.min(from.y(), to.y())),
             lower(first.z(), last.z(), Math.min(from.z(), to.z())));
         var upper = new Cell(Math.max(first.x(), last.x()), Math.max(first.y(), last.y()), Math.max(first.z(), last.z()));
+        visitTiles(lower, upper, (level, x, y, z) -> {
+            Jdbc.update(connection, "INSERT INTO source_link_cell_current VALUES (?, ?, ?, ?, ?, ?, ?)",
+                map, level, x, y, z, order, link.id());
+            Jdbc.update(connection, "MERGE INTO source_link_cell_history "
+                + "KEY (map_id, tile_level, cell_x, cell_y, cell_z, identity_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                map, level, x, y, z, order, link.id());
+        });
+    }
+
+    @FunctionalInterface
+    interface TileVisitor {
+        void visit(int level, long x, long y, long z) throws SQLException;
+    }
+
+    static void visitTiles(Cell lower, Cell upper, TileVisitor visitor) throws SQLException {
         var min = lower;
         var max = upper;
         int level = 0;
@@ -53,11 +68,7 @@ final class SourceLinkCells {
         for (long x = min.x(); ; x++) {
             for (long y = min.y(); ; y++) {
                 for (long z = min.z(); ; z++) {
-                    Jdbc.update(connection, "INSERT INTO source_link_cell_current VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        map, level, x, y, z, order, link.id());
-                    Jdbc.update(connection, "MERGE INTO source_link_cell_history "
-                        + "KEY (map_id, tile_level, cell_x, cell_y, cell_z, identity_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        map, level, x, y, z, order, link.id());
+                    visitor.visit(level, x, y, z);
                     if (z == max.z()) break;
                 }
                 if (y == max.y()) break;
@@ -66,7 +77,7 @@ final class SourceLinkCells {
         }
     }
 
-    private static long lower(long first, long last, double coordinate) {
+    static long lower(long first, long last, double coordinate) {
         long min = Math.min(first, last);
         return min != Long.MIN_VALUE && coordinate == (double) min * Cell.SIZE ? min - 1 : min;
     }
@@ -75,7 +86,7 @@ final class SourceLinkCells {
         return min == max || min + 1 == max;
     }
 
-    private static Cell tile(int level, Cell cell) {
+    static Cell tile(int level, Cell cell) {
         int shift = SHIFTS[level];
         if (shift == Long.SIZE) return new Cell(0, 0, 0);
         return new Cell(cell.x() >> shift, cell.y() >> shift, cell.z() >> shift);

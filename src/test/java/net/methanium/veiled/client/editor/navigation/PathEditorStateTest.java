@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.client.editor.EditorOperationTracker;
 import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.minecraft.world.phys.Vec3;
@@ -31,11 +32,30 @@ class PathEditorStateTest {
             click(tool, new PathEditorHit.Point(b), true, false));
         assertEquals(a, command.fromId());
         assertEquals(b, command.toId());
+        assertEquals(PathLink.Direction.BOTH, command.direction());
         assertEquals(new PathEditorHit.Point(a), tool.source());
         assertNull(click(tool, new PathEditorHit.Point(b), false, true));
 
         tool.accepted(command, tool.generation());
         assertNull(tool.source());
+    }
+
+    @Test
+    void oneWayLinkStartsAtTheFirstSelectedPoint() {
+        var tool = new PathEditorState();
+        tool.setEnabled(true);
+        var first = UUID.randomUUID();
+        var second = UUID.randomUUID();
+        click(tool, new PathEditorHit.Point(second), true, false);
+
+        tool.setDirection(PathLink.Direction.FORWARD);
+        assertNull(tool.source());
+        assertNull(click(tool, new PathEditorHit.Point(first), true, false));
+        var link = assertInstanceOf(MapEditorAction.ConnectPathPoints.class,
+            click(tool, new PathEditorHit.Point(second), true, false));
+        assertEquals(first, link.fromId());
+        assertEquals(second, link.toId());
+        assertEquals(PathLink.Direction.FORWARD, link.direction());
     }
 
     @Test

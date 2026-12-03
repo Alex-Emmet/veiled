@@ -21,7 +21,7 @@ import net.methanium.veiled.map.validation.MapCompilationException;
 import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
 
 public final class MapCompilationResult implements AutoCloseable {
-    private final AcousticTopology topology;
+    private final Optional<AcousticTopology> topology;
     private final NavigationProduct navigation;
     private MapOpticalPaletteValidator.Report opticalReport;
     private final net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal disposal;
@@ -40,10 +40,18 @@ public final class MapCompilationResult implements AutoCloseable {
     }
 
     MapCompilationResult(AcousticTopology topology, NavigationProduct navigation) {
-        this.topology = Objects.requireNonNull(topology);
+        this(Optional.of(topology), navigation);
+    }
+
+    static MapCompilationResult reusingAcoustics(NavigationProduct navigation) {
+        return new MapCompilationResult(Optional.empty(), navigation);
+    }
+
+    private MapCompilationResult(Optional<AcousticTopology> topology, NavigationProduct navigation) {
+        this.topology = topology;
         this.navigation = navigation;
         var resources = new java.util.ArrayList<AutoCloseable>();
-        resources.add(topology);
+        topology.ifPresent(resources::add);
         navigation.staged().ifPresent(resources::add);
         disposal = new net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal(resources);
     }
@@ -119,7 +127,9 @@ public final class MapCompilationResult implements AutoCloseable {
 
     public MapOpticalPaletteValidator.Report opticalReport() { return opticalReport; }
 
-    public AcousticTopology topology() { return topology; }
+    public AcousticTopology topology() {
+        return topology.orElseThrow(() -> new IllegalStateException("Publication reused the acoustic topology"));
+    }
     public Optional<NavigationGraph> navigation() { return navigation.graph(); }
     public Optional<StagedNavigationArtifact> stagedNavigation() { return navigation.staged(); }
     Optional<NavigationCompilationStats> navigationStats() { return navigation.stats(); }

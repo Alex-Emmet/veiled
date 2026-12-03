@@ -13,11 +13,22 @@ record BoundaryIndexedPolygon(BoundaryShape envelope, BoundarySolidIndex outside
 
     static BoundaryIndexedPolygon compile(PolygonArea source, double skin) {
         var polygon = BoundaryShape.localPolygon(source, skin);
+        var bounds = bounds(polygon);
+        return new BoundaryIndexedPolygon(envelope(polygon, bounds), new BoundarySolidIndex(decompose(polygon.contour(), bounds)));
+    }
+
+    static BoundaryIndexedPolygon restore(BoundaryShape.LocalPolygon polygon, List<BoundaryBox> orderedSolids) {
+        return new BoundaryIndexedPolygon(envelope(polygon, bounds(polygon)), BoundarySolidIndex.fromOrderedLeaves(orderedSolids));
+    }
+
+    private static BoundaryBox bounds(BoundaryShape.LocalPolygon polygon) {
         var xs = polygon.xs();
         var zs = polygon.zs();
-        var bounds = new BoundaryBox(xs[0], zs[0], xs[xs.length - 1], zs[zs.length - 1]);
-        var envelope = new BoundaryShape(polygon.origin(), polygon.contour(), BoundaryShape.rectanglePlanes(bounds), List.of(), 0);
-        return new BoundaryIndexedPolygon(envelope, new BoundarySolidIndex(decompose(polygon.contour(), bounds)));
+        return new BoundaryBox(xs[0], zs[0], xs[xs.length - 1], zs[zs.length - 1]);
+    }
+
+    private static BoundaryShape envelope(BoundaryShape.LocalPolygon polygon, BoundaryBox bounds) {
+        return new BoundaryShape(polygon.origin(), polygon.contour(), BoundaryShape.rectanglePlanes(bounds), List.of(), 0);
     }
 
     private static List<BoundaryBox> decompose(List<BoundaryVector> contour, BoundaryBox bounds) {

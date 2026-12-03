@@ -2,7 +2,11 @@ package net.methanium.veiled.server.assembly;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import net.minecraft.server.MinecraftServer;
 
 /** Owns construction resources until a completed runtime takes them over. */
@@ -13,7 +17,7 @@ public final class AssemblyRollback {
     }
 
     private record StorageCleanup(String resource,
-            java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> release) implements Cleanup {
+            Supplier<CompletableFuture<Void>> release) implements Cleanup {
         @Override public boolean advance(MinecraftServer server) {
             FailedConstructionCleanup.retainStorage(server, release.get());
             return true;
@@ -33,8 +37,15 @@ public final class AssemblyRollback {
         return registration;
     }
 
-    public void ownStorage(String resource, java.util.function.Supplier<java.util.concurrent.CompletableFuture<Void>> release) {
+    public void ownStorage(String resource, Supplier<CompletableFuture<Void>> release) {
         add(new StorageCleanup(resource, release));
+    }
+
+    public <T> T acquireStorage(String resource, Supplier<T> acquire, Function<T, CompletableFuture<Void>> release) {
+        if (transferred) throw new IllegalStateException("Construction ownership already transferred");
+        var value = Objects.requireNonNull(acquire.get());
+        ownStorage(resource, () -> release.apply(value));
+        return value;
     }
 
     private void add(Cleanup cleanup) {

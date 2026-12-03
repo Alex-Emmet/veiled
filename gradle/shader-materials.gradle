@@ -1,5 +1,10 @@
 apply from: 'gradle/shader-surfaces.gradle'
 
+def lightSupport = [emitterRange: 6.0, cutoutOverhang: 0.201, receiverOffset: 0.045, directFadeStart: 1.0, directFadeEnd: 4.0]
+lightSupport.supportGuard = Math.ceil(lightSupport.emitterRange + lightSupport.cutoutOverhang + lightSupport.receiverOffset) as int
+lightSupport.fullWeightInset = lightSupport.supportGuard + (Math.ceil(lightSupport.directFadeEnd) as int)
+ext.veiledLightSupport = lightSupport
+
 ext.generateVeiledMaterials = { File source, File shaders ->
     Map<Integer, Map> records = [:]
     def air = [shape: 'air', transmission: [1.0, 1.0, 1.0], emissionColor: [0.0, 0.0, 0.0],
@@ -205,7 +210,7 @@ ext.generateVeiledMaterials = { File source, File shaders ->
         }
     }
     int schemaVersion = 4
-    double emitterRange = 6.0
+    double emitterRange = lightSupport.emitterRange
     double emitterMaximum = Math.ceil(palettes.flatten().max().doubleValue() * 3.6 * 1000.0) / 1000.0 + 0.001
     def manifest = [schemaVersion: schemaVersion, surfaceFingerprint: surfaces.fingerprint, fields: fields,
         emitterRange: emitterRange, emitterMaximum: emitterMaximum, descriptors: descriptors.collect { index, descriptor ->
@@ -245,6 +250,17 @@ ${branches}
         } }.join('\n')
     int emissionShift = fields.EmissionLevel[0]
     int priorityShift = fields.Priority[0]
+    File support = new File(shaders, 'lib/lpv/generated_support.glsl')
+    support.parentFile.mkdirs()
+    support.setText("""#ifndef VEILED_GENERATED_LIGHT_SUPPORT_GLSL
+#define VEILED_GENERATED_LIGHT_SUPPORT_GLSL
+const float cutoutOverhang = ${lightSupport.cutoutOverhang};
+const float lightReceiverOffset = ${lightSupport.receiverOffset};
+const float directGuard = ${lightSupport.supportGuard}.0;
+const float directFadeStart = ${lightSupport.directFadeStart};
+const float directFadeEnd = ${lightSupport.directFadeEnd};
+#endif
+""", 'UTF-8')
     File catalogue = new File(shaders, 'lib/lpv/catalogue.glsl')
     catalogue.parentFile.mkdirs()
     catalogue.setText("""#ifndef VEILED_MATERIAL_CATALOGUE_GLSL

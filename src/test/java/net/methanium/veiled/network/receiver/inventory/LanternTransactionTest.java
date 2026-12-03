@@ -15,14 +15,12 @@ import net.methanium.veiled.game.items.item.model.ItemOperationResult;
 import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureException;
 import net.methanium.veiled.game.items.item.transaction.ItemCustodyService;
 import net.methanium.veiled.game.items.item.transaction.ItemService;
-import net.minecraft.SharedConstants;
-import net.minecraft.server.Bootstrap;
+import net.methanium.veiled.MinecraftTestBootstrap;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-class LanternTransactionTest {
+class LanternTransactionTest extends MinecraftTestBootstrap {
     private final UUID match = UUID.randomUUID();
     private final UUID player = UUID.randomUUID();
     private final ItemLocation.Held hand = new ItemLocation.Held(player, 0);
@@ -30,12 +28,6 @@ class LanternTransactionTest {
     private final ItemCustodyService custody = new ItemCustodyService();
     private final ItemService items = new ItemService(match, custody);
     private final ItemApplicationService operations = new ItemApplicationService(items);
-
-    @BeforeAll
-    static void bootstrap() {
-        SharedConstants.tryDetectVersion();
-        Bootstrap.bootStrap();
-    }
 
     @Test
     void rejectedPlacementKeepsTheItemRevisionAndReplaysRejection() {

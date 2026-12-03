@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "rendererAbi": 6,
+  "rendererAbi": 8,
   "booleanDefaults": {
     "VEILED_LPV": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,
@@ -15,6 +15,7 @@
     "VEILED_WATER_REFRACTION": false,
     "VEILED_ROUND_SUN": false,
     "VEILED_ROUND_MOON": false,
+    "VEILED_DIRECT_MATERIALS": false,
     "VEILED_REFLECTIONS": false,
     "VEILED_REFLECTION_DENOISE": false,
     "VEILED_CELESTIAL_SHADOWS": true,
@@ -52,7 +53,7 @@
       "VEILED_FOG_SHADOWS",
       "VEILED_VOLUMETRIC_CLOUDS"
     ],
-    "appearance": ["VEILED_ROUND_SUN", "VEILED_ROUND_MOON"]
+    "appearance": ["VEILED_ROUND_SUN", "VEILED_ROUND_MOON", "VEILED_DIRECT_MATERIALS"]
   },
   "profileBase": {
     "VEILED_LPV": true,

@@ -259,6 +259,39 @@ class FileInformationCandidateStoreTest {
         }
     }
 
+    @Test
+    void shutdownRetriesTheOwnedSpillAfterATransientDeletionFailure() throws Exception {
+        store = new FileInformationCandidateStore(temporaryRoot);
+        try (var unique = store.openUniqueValues()) {
+            unique.beginFilter(List.of(spillInputs().enumerate().getFirst())).finish();
+            Path spill;
+            try (var entries = Files.list(temporaryRoot)) {
+                spill = entries.findFirst().orElseThrow();
+            }
+            try (var files = Files.list(spill)) {
+                assertTrue(files.findAny().isPresent());
+            }
+            var blocker = Files.createFile(spill.resolve("test-blocker"));
+            try {
+                var shutdown = store.shutdownAfter(CompletableFuture.completedFuture(null));
+                assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+                    while (true) {
+                        try (var files = Files.list(spill)) {
+                            if (files.allMatch(blocker::equals)) break;
+                        }
+                        Thread.sleep(10);
+                    }
+                });
+                assertFalse(shutdown.isDone());
+                Files.delete(blocker);
+                shutdown.get(10, TimeUnit.SECONDS);
+                assertFalse(Files.exists(spill));
+            } finally {
+                Files.deleteIfExists(blocker);
+            }
+        }
+    }
+
     private static LookoutInputs spillInputs() {
         var roles = IntStream.range(0, 13).mapToObj(index -> new LookoutInputs.RoleIdentity(
             "test_" + index, index % 2 == 0 ? Team.GOOD : Team.BAD)).toList();

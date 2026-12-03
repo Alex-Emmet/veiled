@@ -7,6 +7,8 @@ import java.nio.file.LinkOption;
 import java.sql.SQLException;
 import java.util.List;
 import net.methanium.veiled.map.validation.ValidationIssue;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 import net.methanium.veiled.map.publication.PublicationRepository;
@@ -65,6 +67,9 @@ public final class StagedNavigationArtifact implements AutoCloseable {
 
     public void installPublication(PublicationRepository repository, PublicationRepository.Intent intent,
             long expectedArtifactRevision) throws IOException, SQLException {
+        int format = metadata.formatVersion();
+        if (MapCompatibility.authoredProofFormat(format) && format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+            throw new IOException("Obsolete corridor proof navigation requires republication");
         var compatibility = receipt.publicationCompatibility(metadata.formatVersion());
         if (revision != expectedArtifactRevision || !compatibility.equals(intent.compatibility(ArtifactKind.NAVIGATION))) {
             throw new IllegalArgumentException("Navigation receipt differs from the captured publication");
@@ -77,6 +82,8 @@ public final class StagedNavigationArtifact implements AutoCloseable {
     }
 
     long promote(Path target, long expectedRevision) throws IOException {
+        if (MapCompatibility.authoredProofFormat(metadata.formatVersion()))
+            throw new IOException("Proof-bearing navigation requires a pinned publication receipt");
         if (revision != expectedRevision) throw new IllegalArgumentException("Navigation revision mismatch");
         DurableFiles.createDirectories(target.getParent());
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Navigation revision already exists: " + target);

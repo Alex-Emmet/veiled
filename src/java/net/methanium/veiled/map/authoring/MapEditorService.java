@@ -209,7 +209,6 @@ public final class MapEditorService {
     public synchronized void acknowledgeCheckpoint(UUID workspaceId, MapRepository.PersistedDefinition receipt, MapDraftState savedState, long worldRevision) {
         MapEditorWorkspace workspace = workspace(workspaceId);
         if (!workspace.mapId().equals(receipt.definition().id())) throw new IllegalStateException("Checkpoint owner changed");
-        maps.installPersisted(receipt);
         workspace.markSaved(receipt.definition().revision(), worldRevision, savedState);
         publishWorkspaceChanged(workspace);
     }
@@ -252,8 +251,7 @@ public final class MapEditorService {
         var validation = validationProjection.validation(definition, session.workspace());
         var evidence = validation.evidence();
         var source = maps.pathSourceHead(definition.id()).orElse(null);
-        var publishedSource = maps.sourcePublication(definition.id()).map(net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.Publication::source)
-            .orElse(null);
+        var publishedSource = maps.sourceCatalogueEntry(definition.id()).map(entry -> entry.identity().source()).orElse(null);
         return new MapEditorStatus(administrator, session.sessionId(), document.draftRevision(), document.viewRevision(),
             session.workspace().hasUnsavedChanges(editorWorlds.worldRevision(session.workspace().runtime())),
             document.canUndo(), document.canRedo(), definition, validation.report(),
@@ -622,7 +620,10 @@ public final class MapEditorService {
     }
 
     private void notifyOpened(UUID administrator, MapEditorStatus status) {
+        var progress = sessions.get(administrator).workspace().progress();
         notifySafely("opened", administrator, () -> listener.opened(administrator, status));
+        if (progress != null && progress.outcome() == net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Outcome.RUNNING)
+            notifySafely("progress", administrator, () -> listener.progress(administrator, status.sessionId(), progress));
     }
 
     private void notifyChanged(UUID administrator, MapEditorStatus status) {

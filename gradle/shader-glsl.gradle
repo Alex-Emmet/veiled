@@ -161,6 +161,10 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         withOverrides("reflection/gl460/depth${depth}/work${work}", legacyOptics,
             [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true, REFLECTION_DEPTH: depth, REFLECTION_WORK: work], full, [:])
     }
+    withOverrides('direct-materials/gl330/no-images',
+        [VEILED_DIRECT_MATERIALS: true], [:], noImages, [:])
+    withOverrides('direct-materials-and-local-lights/gl460', legacyOptics,
+        [VEILED_DIRECT_MATERIALS: true, VEILED_DIRECT_BLOCK_LIGHTS: true], full, [:])
     withOverrides('actor-shadows/gl460', legacyOptics,
         [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_ACTOR_SHADOWS: true], full, [:])
     withOverrides('actor-shadows-and-reflections/gl460', legacyOptics,

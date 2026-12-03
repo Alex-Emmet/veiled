@@ -1,4 +1,5 @@
 import groovy.json.JsonSlurper
+import net.methanium.veiled.gradle.renderer.CapabilityPredicate
 
 def contractFile = file('shaderpacks/veiled-low-light/renderer-contract.json')
 def contract = new JsonSlurper().parse(contractFile)
@@ -146,24 +147,11 @@ ext.veiledOptionHeader = { Map values, Map numeric ->
     }.join('\n') + '\n\n#endif\n'
 }
 
-ext.veiledOption = { String name -> [
-    expression: "defined(${name})".toString(), test: { it.containsKey(name) },
-    java: "option(\"${name}\")".toString()
-] }
+ext.veiledOption = { String name -> CapabilityPredicate.option(name) }
 ext.veiledFeature = { String name -> veiledOption("IRIS_FEATURE_${name}") }
-ext.veiledMinimum = { String name, int minimum ->
-    [expression: "${name} >= ${minimum}".toString(), test: { (it[name] ?: 0) >= minimum },
-        java: "minimum(\"${name}\", ${minimum})".toString()]
-}
-ext.veiledAll = { Object... conditions ->
-    [expression: conditions*.expression.join(' && '), test: { env -> conditions.every { it.test(env) } },
-        java: "all(${conditions*.java.join(', ')})".toString()]
-}
-ext.veiledAny = { Object... conditions ->
-    [expression: '(' + conditions*.expression.join(' || ') + ')', test: { env -> conditions.any { it.test(env) } },
-        java: "any(${conditions*.java.join(', ')})".toString()]
-}
-ext.veiledNot = { condition, String reason = 'conflicting shader options' ->
-    [expression: "!(${condition.expression})".toString(), test: { !condition.test(it) },
-        java: "not(${condition.java}, \"${reason}\")".toString()]
+ext.veiledMinimum = { String name, int minimum -> CapabilityPredicate.minimum(name, minimum) }
+ext.veiledAll = { CapabilityPredicate... conditions -> CapabilityPredicate.all(conditions) }
+ext.veiledAny = { CapabilityPredicate... conditions -> CapabilityPredicate.any(conditions) }
+ext.veiledNot = { CapabilityPredicate condition, String reason = 'conflicting shader options' ->
+    condition.negate(reason)
 }

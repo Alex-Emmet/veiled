@@ -1,5 +1,6 @@
 /* RENDERTARGETS: 0,25 */
 #include "/lib/temporal/jitter.glsl"
+#include "/lib/reflection/sample_flags.glsl"
 
 layout(location = 0) out vec4 scene;
 layout(location = 1) out vec4 carried;
@@ -16,10 +17,13 @@ void main() {
     if (!veiledReflectionTargetsReady || !taaActiveView()) return;
 
     vec4 raw = texelFetch(colortex25, pixel, 0);
+    uint flags = veiledReflectionSampleFlags(raw.a);
+    if ((flags & VEILED_REFLECTION_SAMPLE_COMPLETE) == 0u || any(isnan(raw.rgb)) || any(isinf(raw.rgb))) return;
+
     carried.rgb = raw.rgb;
-    if (raw.a > 0.5) {
+    if ((flags & VEILED_REFLECTION_HISTORY_ELIGIBLE) != 0u) {
         vec4 estimate = texelFetch(colortex28, pixel, 0);
-        if (estimate.a >= 1.0) carried.rgb = estimate.rgb;
+        if (estimate.a >= 1.0 && !any(isnan(estimate)) && !any(isinf(estimate))) carried.rgb = estimate.rgb;
     }
     scene.rgb += carried.rgb;
 }

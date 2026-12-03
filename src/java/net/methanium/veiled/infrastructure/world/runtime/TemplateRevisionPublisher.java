@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.world.runtime;
 
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 
@@ -54,23 +55,32 @@ final class TemplateRevisionPublisher {
 
     CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId, WorldTemplateStore destination,
             net.methanium.veiled.map.publication.PublicationProgress progress, Runnable finalized) {
+        return publishTemplateRevisionAsync(targetId, revision, sourceId, destination, progress, finalized, new IoCancellation());
+    }
+
+    CompletableFuture<Void> publishTemplateRevisionAsync(String targetId, long revision, String sourceId, WorldTemplateStore destination,
+            net.methanium.veiled.map.publication.PublicationProgress progress, Runnable finalized, IoCancellation cancellation) {
         RuntimeServerThread.require(server);
+        cancellation.check();
         var source = runtimes.requireRuntime(sourceId);
         progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.SAVING_WORLD);
-        var preparation = runtimes.beginSourceSnapshot(source);
+        var preparation = runtimes.beginSourceSnapshot(source, cancellation);
         var result = new CompletableFuture<Void>();
         result.whenComplete((ignored, failure) -> {
-            if (result.isCancelled()) serverTasks.execute(preparation::cancel);
+            if (result.isCancelled()) {
+                cancellation.request();
+                serverTasks.execute(preparation::cancel);
+            }
         });
 
         preparation.ready().thenComposeAsync(ignored -> {
-            if (result.isCancelled()) throw new java.util.concurrent.CancellationException("Template copy cancelled before submission");
+            cancellation.check();
             Path dimension = source.storage().getDimensionPath(source.key());
             String stemId = source.stemSourceId();
             progress.entered(net.methanium.veiled.map.authoring.progress.EditorSaveProgress.Phase.COPYING_WORLD);
             var copy = io.<Void>submitTimed(PerformanceStage.TEMPLATE_COPY, () -> {
                 long start = System.nanoTime();
-                destination.publish(targetId, revision, dimension, stemId);
+                destination.publish(targetId, revision, dimension, stemId, cancellation::requested);
                 Veiled.LOGGER.info("Template {} copying completed in {} ms", targetId, (System.nanoTime() - start) / 1_000_000.0);
                 return null;
             });

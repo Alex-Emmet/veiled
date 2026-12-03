@@ -47,6 +47,8 @@ final class MapIdSpatialContractTest {
         assertTrue(new MapValidationService().validateDefinition(map).valid());
         var view = spatialView(map);
         roundTrip(SpatialContextPayload.CODEC, new SpatialContextPayload(new SpatialContextUpdate(1, Optional.of(view))));
+        var mixed = new SpatialContextView(view.id(), view.kind(), view.dimension(), view.mapId(), 7, 6, 3);
+        roundTrip(SpatialContextPayload.CODEC, new SpatialContextPayload(new SpatialContextUpdate(2, Optional.of(mixed))));
         roundTrip(LobbyDestinationsPayload.CODEC, new LobbyDestinationsPayload(view.id().value(), 1, map.id(), map.revision(),
             List.of(new LobbyDestinationView("arrival", "lobby.destination.arrival"))));
     }

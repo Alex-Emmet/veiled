@@ -1,3 +1,10 @@
+import net.methanium.veiled.gradle.renderer.PassSpec
+import net.methanium.veiled.gradle.renderer.ResourceUse
+import net.methanium.veiled.gradle.renderer.ResourceUse.Access
+import net.methanium.veiled.gradle.renderer.ResourceUse.Frame
+import net.methanium.veiled.gradle.renderer.ResourceUse.Side
+import net.methanium.veiled.gradle.renderer.ResourceUse.Target
+
 apply from: 'gradle/shader-materials.gradle'
 
 apply from: 'gradle/shader-contract.gradle'
@@ -17,6 +24,7 @@ def capabilityLpv = veiledAll(host, veiledOption('VEILED_LPV'), veiledFeature('C
     veiledFeature('COMPUTE_SHADERS'), veiledMinimum('MC_GLSL_VERSION', 430))
 def capabilityBlockShadows = veiledAll(capabilityLpv, veiledOption('VEILED_DIRECT_BLOCK_LIGHTS'))
 def reflections = veiledAll(capabilityBlockShadows, veiledOption('VEILED_REFLECTIONS'), veiledMinimum('REFLECTION_DEPTH', 1))
+def directMaterials = veiledAll(host, veiledOption('VEILED_DIRECT_MATERIALS'))
 def actorShadows = veiledAll(capabilityBlockShadows, veiledOption('VEILED_ACTOR_SHADOWS'))
 def capabilityTaa = veiledAll(host, veiledOption('VEILED_TAA'), blending)
 def capabilityContact = veiledAll(veiledOption('VEILED_CONTACT_SHADOWS'), blending, directional)
@@ -33,6 +41,7 @@ def reflectionDenoise = veiledAll(reflections, capabilityTaa, temporalMotion, ve
 def waterRefraction = veiledAll(reflections, layeredAtmosphere, veiledOption('VEILED_WATER_REFRACTION'),
     veiledNot(coloredCelestial, 'colored celestial shadows use the remaining Iris custom-image slot'))
 int waterRefractionSamplers = 1
+int directMaterialSamplers = 1
 def forwardPrograms = veiledAny(layeredAtmosphere, reflectionDenoise)
 def handGuide = veiledAny(capabilityContact, actorOcclusion, capabilityTaa, layeredAtmosphere, persistenceGuide)
 def bloomSizes = [18: '512 256', 19: '256 128', 20: '128 64', 21: '64 32', 22: '32 16', 23: '16 8']
@@ -42,6 +51,7 @@ def predicates = [
     VEILED_LPV_ACTIVE: ['VEILED_LPV', capabilityLpv],
     VEILED_BLOCK_SHADOWS_ACTIVE: ['VEILED_DIRECT_BLOCK_LIGHTS', capabilityBlockShadows],
     VEILED_ACTOR_SHADOWS_ACTIVE: ['VEILED_ACTOR_SHADOWS', actorShadows],
+    VEILED_DIRECT_MATERIALS_ACTIVE: ['VEILED_DIRECT_MATERIALS', directMaterials],
     VEILED_REFLECTIONS_ACTIVE: ['VEILED_REFLECTIONS', reflections],
     VEILED_REFLECTION_DENOISE_ACTIVE: ['VEILED_REFLECTION_DENOISE', reflectionDenoise],
     VEILED_TAA_ACTIVE: ['VEILED_TAA', capabilityTaa],
@@ -56,6 +66,7 @@ def predicates = [
     VEILED_FOG_VOLUME_ACTIVE: ['VEILED_FOG_VOLUME', fogVolume]
 ]
 def derivedPredicates = [
+    VEILED_SURFACE_RESPONSE_ACTIVE: 'defined(VEILED_REFLECTIONS_ACTIVE) || defined(VEILED_DIRECT_MATERIALS_ACTIVE)',
     VEILED_ACTOR_SCENE_ACTIVE: 'defined(VEILED_ACTOR_SHADOWS_ACTIVE) || defined(VEILED_REFLECTIONS_ACTIVE)',
     VEILED_TEMPORAL_MOTION_ACTIVE: temporalMotion.expression
 ]
@@ -68,6 +79,10 @@ def resourceLimits = { Map macros ->
     Map limits = requirements.base
     if (capabilityLpv.test(macros)) limits = limits + requirements.lpv
     if (capabilityBlockShadows.test(macros)) limits = limits + requirements.direct
+    if (directMaterials.test(macros) && !capabilityBlockShadows.test(macros)) {
+        limits = limits + [fragmentSamplers: limits.fragmentSamplers + directMaterialSamplers,
+            combinedSamplers: limits.combinedSamplers + directMaterialSamplers]
+    }
     if (coloredCelestial.test(macros)) {
         limits = limits + [fragmentImages: limits.fragmentImages + requirements.coloredCelestial.fragmentImages,
             combinedImages: Math.max(limits.combinedImages as int, requirements.coloredCelestial.combinedImages as int)]
@@ -99,10 +114,21 @@ def opticalCodec = [
     LANTERN_SOURCE_CAPACITY: contract.lanternSourceCapacity,
     LANTERN_SOURCE_TEXELS: 3,
     LPV_DIRECT_STATUS_WIDTH: 24,
+    LPV_DIRECT_FULL_WEIGHT_INSET: veiledLightSupport.fullWeightInset,
     LPV_BRICK_EDGE: 4, LPV_BRICK_FIELDS: 13,
     LPV_LIGHT_SOURCE_OCCUPANCY_WORDS: sourceOccupancyWords,
     LPV_LIGHT_SOURCE_MASK_START: 1 + sourceOccupancyWords,
-    LPV_LIGHT_SOURCE_ROW_WIDTH: 1 + sourceOccupancyWords + sourceWords,
+    LPV_LIGHT_SOURCE_WORDS: sourceWords,
+    LPV_LIGHT_SOURCE_UNCERTAINTY_OFFSET: sourceOccupancyWords + sourceWords,
+    LPV_LIGHT_SOURCE_ROW_WIDTH: 1 + 2 * (sourceOccupancyWords + sourceWords),
+    LPV_RECEIVER_REGION_EDGE: 4, LPV_RECEIVER_HEADER_WORDS: 11, LPV_RECEIVER_REGION_CAPACITY: 64, LPV_RECEIVER_LAYOUT: 1,
+    DIRECT_MATERIAL_EXTRA_SAMPLERS: directMaterialSamplers,
+    RECEIVER_MATTE: 0, RECEIVER_MATERIAL_VALID: 1, RECEIVER_MAP_UNAVAILABLE: 2,
+    REFLECTION_SAMPLE_COMPLETE: 1, REFLECTION_HISTORY_ELIGIBLE: 2, REFLECTION_HAS_FIRST_HIT: 4,
+    REFLECTION_PLANAR_VALID: 8, REFLECTION_ENVIRONMENT: 16, REFLECTION_TERMINAL_APPROXIMATION: 32, REFLECTION_FLAG_MASK: 63,
+    WATER_TRANSMISSION_INACTIVE: 0, WATER_TRANSMISSION_HIT: 1, WATER_TRANSMISSION_UNKNOWN: 2,
+    WATER_TEXT_RECTS: 4,
+    WATER_TRANSMISSION_NO_SCREEN_HIT: 3, WATER_TRANSMISSION_DISABLED: 4,
     TRACE_CLEAR_SEGMENT: 0, TRACE_HIT: 1, TRACE_UNKNOWN: 2, TRACE_BUDGET: 3, TRACE_ENVIRONMENT_ESCAPE: 4,
     SCENE_CUBE_FACES: 6, SCENE_CUBE_CORNERS: 4, SCENE_CUBE_CAPACITY: 256,
     SCENE_TERRAIN_HEADER: 24, SCENE_TERRAIN_MAX_QUADS: 24,
@@ -125,7 +151,36 @@ int terrainQuadEnd = opticalCodec.SCENE_TERRAIN_HEADER + 1 +
     opticalCodec.SCENE_TERRAIN_MAX_QUADS * opticalCodec.SCENE_TERRAIN_QUAD_TEXELS
 opticalCodec.SCENE_TERRAIN_BOUNDS_MIN = terrainQuadEnd
 opticalCodec.SCENE_TERRAIN_BOUNDS_MAX = terrainQuadEnd + 1
-opticalCodec.SCENE_TERRAIN_WIDTH = terrainQuadEnd + 2
+opticalCodec.SCENE_TERRAIN_ALBEDO = terrainQuadEnd + 2
+opticalCodec.SCENE_TERRAIN_PATCH = opticalCodec.SCENE_TERRAIN_ALBEDO + opticalCodec.SCENE_CUBE_FACES
+opticalCodec.SCENE_TERRAIN_WIDTH = opticalCodec.SCENE_TERRAIN_PATCH + 4
+opticalCodec.SCENE_ACTOR_TRIANGLE_START = 1 + opticalCodec.SCENE_ACTOR_BOUNDS
+opticalCodec.SCENE_ACTOR_RIGID_COLUMN = opticalCodec.SCENE_ACTOR_ROW_WIDTH
+opticalCodec.SCENE_ACTOR_PART_COLUMN = 2 * opticalCodec.SCENE_ACTOR_ROW_WIDTH
+opticalCodec.SCENE_ACTOR_INDEX_COLUMN = opticalCodec.SCENE_ACTOR_PART_COLUMN + opticalCodec.SCENE_ACTOR_RIGID_ROW_WIDTH
+opticalCodec.SCENE_ACTOR_INDEX_WIDTH = 2
+opticalCodec.SCENE_ACTOR_INDEX_CAPACITY = 2 * opticalCodec.SCENE_ACTOR_BOUNDS - 1
+opticalCodec.SCENE_ACTOR_JOURNAL_START = opticalCodec.SCENE_ACTOR_INDEX_CAPACITY
+opticalCodec.SCENE_ACTOR_JOURNAL_CAPACITY = 4 * opticalCodec.SCENE_ACTOR_BOUNDS
+opticalCodec.SCENE_ACTOR_JOURNAL_WORK = 64
+opticalCodec.SCENE_ACTOR_MESH_WIDTH = opticalCodec.SCENE_ACTOR_INDEX_COLUMN + opticalCodec.SCENE_ACTOR_INDEX_WIDTH
+opticalCodec.SCENE_ACTOR_MESH_HEIGHT = [opticalCodec.SCENE_ACTOR_TRIANGLE_START + opticalCodec.SCENE_ACTOR_TRIANGLES,
+    opticalCodec.SCENE_ACTOR_PARTS, opticalCodec.SCENE_ACTOR_JOURNAL_START + 1 + opticalCodec.SCENE_ACTOR_JOURNAL_CAPACITY].max()
+opticalCodec.REFLECTION_EXACT_INTEGER = (1 << 24) - 1
+opticalCodec.REFLECTION_WORLD_CELL_LIMIT = 1 << 25
+opticalCodec.REFLECTION_DEPENDENCY_AXIS_BITS = 8
+opticalCodec.REFLECTION_DEPENDENCY_AXIS_MASK = (1 << opticalCodec.REFLECTION_DEPENDENCY_AXIS_BITS) - 1
+opticalCodec.REFLECTION_DEPENDENCY_MASK = (1 << (3 * opticalCodec.REFLECTION_DEPENDENCY_AXIS_BITS)) - 1
+opticalCodec.REFLECTION_GUIDE_ROUGH = opticalCodec.SCENE_ID_MASK + 1
+opticalCodec.REFLECTION_GUIDE_PLANAR = 2 * opticalCodec.REFLECTION_GUIDE_ROUGH
+opticalCodec.REFLECTION_GUIDE_HAS_HIT = 4 * opticalCodec.REFLECTION_GUIDE_ROUGH
+opticalCodec.REFLECTION_GUIDE_MODE_MASK = opticalCodec.REFLECTION_GUIDE_ROUGH | opticalCodec.REFLECTION_GUIDE_PLANAR
+opticalCodec.REFLECTION_GUIDE_MASK = opticalCodec.SCENE_ID_MASK | opticalCodec.REFLECTION_GUIDE_MODE_MASK |
+    opticalCodec.REFLECTION_GUIDE_HAS_HIT
+if (opticalCodec.REFLECTION_DEPENDENCY_MASK > opticalCodec.REFLECTION_EXACT_INTEGER ||
+        opticalCodec.REFLECTION_GUIDE_MASK > opticalCodec.REFLECTION_EXACT_INTEGER) {
+    throw new GradleException('Reflection history metadata must fit in exact FP32 integers')
+}
 def shaderCodec = opticalCodec + [
     TEMPORAL_ACTOR_FIRST_OWNER: 1 << 22, TEMPORAL_ACTOR_LAST_OWNER: (1 << 24) - 1,
     TEMPORAL_ACTOR_VERTEX_TAG: 0x8000, TEMPORAL_ACTOR_CAPACITY: 4096
@@ -141,13 +196,18 @@ image.veiledLight${parity}=veiledLight${parity}Tex rgba rgba16f half_float false
 image.veiledLpvState${parity}=veiledLpvState${parity}Tex rgba_integer rgba32ui unsigned_int false false 2 1"""
     }.join('\n')
 }
-def blockShadowImages = { int size ->
+def lightSourceRows = { int size ->
     int bins = size.intdiv(opticalCodec.LPV_LIGHT_BIN_SIZE) + 1
+    int regions = size.intdiv(opticalCodec.LPV_RECEIVER_REGION_EDGE) ** 3
+    long listWords = regions * (opticalCodec.LPV_RECEIVER_HEADER_WORDS + (long) opticalCodec.LPV_RECEIVER_REGION_CAPACITY)
+    (bins * bins * bins + Math.ceilDiv(listWords, (long) opticalCodec.LPV_LIGHT_SOURCE_ROW_WIDTH)) as int
+}
+def blockShadowImages = { int size ->
     int sceneSize = size + opticalCodec.SCENE_TILE_SIZE
     int bricks = size.intdiv(opticalCodec.LPV_BRICK_EDGE) + 1
     int statusWidth = Math.max(opticalCodec.LPV_DIRECT_STATUS_WIDTH, bricks * opticalCodec.LPV_BRICK_FIELDS)
     int statusHeight = 1 + 2 * bricks * bricks
-    """image.veiledLightSources=veiledLightSourcesTex red_integer r32ui unsigned_int false false ${opticalCodec.LPV_LIGHT_SOURCE_ROW_WIDTH} ${bins * bins * bins}
+    """image.veiledLightSources=veiledLightSourcesTex red_integer r32ui unsigned_int false false ${opticalCodec.LPV_LIGHT_SOURCE_ROW_WIDTH} ${lightSourceRows(size)}
 image.veiledCutouts=veiledCutoutsTex rgba_integer rgba32ui unsigned_int false false ${size} ${size} ${size}
 image.veiledOpticalBaseline=veiledOpticalBaselineTex rg_integer rg32ui unsigned_int false false ${sceneSize} ${sceneSize} ${sceneSize}
 image.veiledOpticalValidity=veiledOpticalValidityTex red_integer r32ui unsigned_int false false ${sceneSize} ${sceneSize} ${sceneSize}
@@ -178,16 +238,56 @@ def forwardShaftPacking = fragment('composite1', 'post_translucent', veiledAny(f
     [0, 1, 9, 11, 14, 15, 25, 'currentLight', 'opticalValidity'], [[0], [0, 11], [0, 11, 25]])
 forwardShaftPacking.bodies = ['program/fog_composite.glsl', 'program/shaft_pack.glsl']
 forwardShaftPacking.sceneAlpha = [layered: 'opacity to shaft luminance', legacy: 'opacity to shaft luminance in air']
+def reflectionTargets = [
+    scene: new Target(0, 'RGBA16F', 'scene radiance and opacity'),
+    lastReceiver: new Target(3, 'RGBA32F', 'retained TAA receiver'),
+    receiver: new Target(9, 'RGBA32F', 'current receiver guide'),
+    taaState: new Target(16, 'RGBA32F', 'TAA descriptor'),
+    raw: new Target(25, 'RGBA16F', 'weighted reflected radiance and sample flags'),
+    carried: new Target(25, 'RGBA16F', 'carried reflected radiance'),
+    guide: new Target(26, 'RGBA32F', 'reflection guide'),
+    path: new Target(27, 'RGBA32F', 'reflection path correspondence'),
+    estimate: new Target(28, 'RGBA16F', 'reflection estimate and age'),
+    moments: new Target(29, 'RGBA32F', 'reflection moments, actor sequence and scene serial'),
+    retainedGuide: new Target(30, 'RGBA32F', 'retained reflection guide'),
+    retainedPath: new Target(31, 'RGBA32F', 'retained reflection path'),
+    depth: new Target('depthtex1', 'depth', 'opaque depth'),
+    actorJournal: new Target('actorJournal', 'RGBA32UI', 'actor mesh texture change journal'),
+    snapshot: new Target('opaqueSnapshot', 'RGBA32F', 'opaque radiance and depth')
+]
+def opticalReads = { List targets, List previous = [] ->
+    targets.collect { name ->
+        new ResourceUse(reflectionTargets[name], Access.SAMPLE,
+            name in previous ? Frame.PREVIOUS : Frame.CURRENT, Side.READABLE)
+    }
+}
+def opticalWrites = { List targets ->
+    targets.collect { new ResourceUse(reflectionTargets[it], Access.FRAMEBUFFER_WRITE, Frame.CURRENT, Side.FLIPPED) }
+}
+def reflectionPass = { String program, String body, List reads, List writes, Map defines = [:] ->
+    new PassSpec(program, [vsh: 'lib/screen.vsh', fsh: "program/${body}.glsl".toString()],
+        reflectionDenoise, reads, opticalWrites(writes), defines)
+}
+def spatialReads = opticalReads(['depth', 'receiver', 'raw', 'guide', 'estimate', 'moments',
+    'retainedGuide', 'retainedPath', 'actorJournal'])
+def spatialWrites = ['estimate', 'retainedGuide', 'retainedPath']
+def opticalPasses = [
+    reflectionPass('deferred1', 'reflection_temporal',
+        opticalReads(['depth', 'lastReceiver', 'receiver', 'taaState', 'raw', 'guide', 'path',
+            'estimate', 'moments', 'retainedGuide', 'retainedPath', 'actorJournal'],
+            ['lastReceiver', 'taaState', 'estimate', 'moments', 'retainedGuide', 'retainedPath']),
+        ['estimate', 'moments', 'retainedGuide', 'retainedPath']),
+    reflectionPass('deferred2', 'reflection_spatial', spatialReads, spatialWrites, [REFLECTION_STEP: '1']),
+    reflectionPass('deferred3', 'reflection_spatial', spatialReads, spatialWrites, [REFLECTION_STEP: '2']),
+    reflectionPass('deferred4', 'reflection_composite', opticalReads(['scene', 'raw', 'estimate']), ['scene', 'carried']),
+    new PassSpec('deferred5', [csh: 'program/opaque_snapshot.glsl'], waterRefraction,
+        opticalReads(['scene', 'depth']), [new ResourceUse(reflectionTargets.snapshot, Access.IMAGE_WRITE, Frame.CURRENT, Side.IMAGE)],
+        [:])
+]
 def deferredPasses = [
     fragment(null, 'contact_composite', veiledAny(capabilityContact, actorOcclusion),
         [0, 1, 9, 'depthtex0', 'depthtex2'], [[0]]),
-    fragment(null, 'reflection_temporal', reflectionDenoise, ['depthtex1', 3, 9, 16, 25, 26, 27, 28, 29, 30, 31],
-        [[28, 29, 30, 31]]),
-    fragment(null, 'reflection_spatial', reflectionDenoise, ['depthtex1', 9, 25, 26, 28, 29], [[28]]) + [bindings: [REFLECTION_STEP: '1']],
-    fragment(null, 'reflection_spatial', reflectionDenoise, ['depthtex1', 9, 25, 26, 28, 29], [[28]]) + [bindings: [REFLECTION_STEP: '2']],
-    fragment(null, 'reflection_composite', reflectionDenoise, [0, 25, 28], [[0, 25]]),
-    compute(null, 'program/opaque_snapshot.glsl', [0, 'depthtex1'], ['opaqueSnapshot'], false) +
-        [enabled: waterRefraction],
+    *opticalPasses.collect { it.legacyMap() },
     fragment(null, 'cloud_integrate', visibleClouds, [9, 10, 12, 13, 16], [[12, 13]]),
     fragment(null, 'cloud_composite', veiledAll(visibleClouds, veiledNot(layeredAtmosphere)), [0, 10, 11, 12, 13, 25],
         [[0], [0, 11], [0, 11, 25]]),
@@ -209,14 +309,19 @@ def passes = [
         ['currentLight']) + [bindings: [LPV_TINT_PASS: '2']],
     compute('shadowcomp3', 'program/lpv_publish.glsl', ['currentLight'], ['currentLpvState'], false),
     directCompute('shadowcomp4', 'lpv_sources', ['opticalBaseline', 'opticalValidity', 'sceneCubeFaces', 'directStatus'], ['lightSources', 'directStatus']),
-    directCompute('shadowcomp5', 'secondary_seed', ['opticalBaseline', 'opticalValidity', 'sceneCubeFaces', 'cutouts', 'blockAtlas', 'lightSources', 'directStatus', 'secondarySeed'],
-        ['secondarySeed', 'directStatus']),
-    directCompute('shadowcomp6', 'secondary_reproject',
-        ['opticalValidity', 'secondaryA', 'directStatus'], ['secondaryB']),
+    directCompute('shadowcomp5', 'lpv_receiver_count', ['opticalBaseline', 'opticalValidity', 'lightSources', 'directStatus'], ['lightSources'], false) +
+        [regionGrid: true],
+    directCompute('shadowcomp6', 'lpv_receiver_prefix', ['opticalBaseline', 'opticalValidity', 'lightSources', 'directStatus'], ['lightSources'], false),
+    directCompute('shadowcomp7', 'lpv_receiver_fill', ['opticalBaseline', 'opticalValidity', 'lightSources', 'directStatus'], ['lightSources'], false) +
+        [regionGrid: true],
+    directCompute('shadowcomp8', 'lpv_receiver_publish', ['opticalBaseline', 'opticalValidity', 'lightSources', 'directStatus'], ['lightSources'], false) +
+        [regionGrid: true],
     fragment('prepare', 'cloud_shape', clouds, [7, 10, 17], [[10]]),
     fragment('prepare1', 'cloud_transmission', cloudShadows, [10], [[8]]),
     fragment('prepare2', 'cloud_shape_state', clouds, [10], [[17]]),
-    *deferredPasses.withIndex().collect { pass, index -> pass + [name: index == 0 ? 'deferred' : "deferred${index}".toString()] },
+    *deferredPasses.withIndex().collect { pass, index -> def program = index == 0 ? 'deferred' : "deferred${index}".toString()
+        if (pass.name && pass.name != program) throw new GradleException("Unexpected Iris slot for ${pass.name}")
+        pass + [name: program] },
     fragment('composite', 'fog_integrate', legacyFog, ['depthtex0', 8, 9, 'currentLight', 'opticalValidity'], [[14, 15]]),
     forwardShaftPacking,
     fragment('composite2', 'taa_resolve', capabilityTaa, [0, 2, 3, 9, 11, 16, 24, 25], [[0, 2, 3]]),
@@ -225,19 +330,25 @@ def passes = [
     fragment('composite5', 'bloom_extract', filteredBloom, [0], [[18]])
 ]
 
-def secondaryPasses = (7..9).collect { index ->
+// Seeding reads the current cloud-transmission field, so the secondary chain runs after prepare1.
+def secondaryPasses = [
+    directCompute('prepare3', 'secondary_seed', ['opticalBaseline', 'opticalValidity', 'sceneCubeFaces', 'cutouts', 'blockAtlas',
+        'lightSources', 'directStatus', 'secondarySeed', 8], ['secondarySeed', 'directStatus']),
+    directCompute('prepare4', 'secondary_reproject', ['opticalValidity', 'secondaryA', 'directStatus'], ['secondaryB'])
+]
+secondaryPasses.addAll((5..7).collect { index ->
     String from = index % 2 == 1 ? 'B' : 'A'
     String to = index % 2 == 1 ? 'A' : 'B'
-    directCompute("shadowcomp${index}", 'secondary_step', ['opticalBaseline', 'opticalValidity', 'secondarySeed', 'directStatus', "secondary${from}".toString()],
+    directCompute("prepare${index}", 'secondary_step', ['opticalBaseline', 'opticalValidity', 'secondarySeed', 'directStatus', "secondary${from}".toString()],
         ["secondary${to}".toString()]) + [bindings: [SECONDARY_INPUT: "veiledSecondary${from}Tex", SECONDARY_OUTPUT: "veiledSecondary${to}"]]
-}
+})
 secondaryPasses.addAll([
-    directCompute('shadowcomp10', 'secondary_validate', ['opticalBaseline', 'opticalValidity', 'secondarySeed', 'secondaryA', 'directStatus'], ['directStatus']),
-    directCompute('shadowcomp11', 'secondary_publish', ['directStatus'], ['directStatus'], false),
-    directCompute('shadowcomp12', 'secondary_certify', ['opticalBaseline', 'opticalValidity', 'secondaryA', 'directStatus'],
+    directCompute('prepare8', 'secondary_validate', ['opticalBaseline', 'opticalValidity', 'secondarySeed', 'secondaryA', 'directStatus'], ['directStatus']),
+    directCompute('prepare9', 'secondary_publish', ['directStatus'], ['directStatus'], false),
+    directCompute('prepare10', 'secondary_certify', ['opticalBaseline', 'opticalValidity', 'secondaryA', 'directStatus'],
         ['directStatus']) + [gridPadding: 1]
 ])
-passes.addAll(passes.findIndexOf { it.name == 'prepare' }, secondaryPasses)
+passes.addAll(passes.findIndexOf { it.name == 'prepare2' } + 1, secondaryPasses)
 
 (19..23).each { target ->
     def pass = fragment("composite${target - 13}", 'bloom_reduce', filteredBloom, [target - 1], [[target]])
@@ -257,6 +368,7 @@ passes.addAll([
 ])
 
 def resourceReads = [
+    'program/secondary_seed.glsl': [(8): cloudShadows],
     begin1: [opticalBaseline: capabilityBlockShadows, opticalValidity: capabilityBlockShadows, directStatus: capabilityBlockShadows],
     'program/cloud_integrate.glsl': [(9): handGuide, (12): capabilityTaa, (13): capabilityTaa, (16): capabilityTaa],
     'program/cloud_composite.glsl': [(11): capabilityTaa, (25): reflectionDenoise],
@@ -304,6 +416,7 @@ def resourceInputs = [
     previousLpvState: 'setup-initialized LPV frame descriptor',
     opticalBaseline: 'external baseline with origin, schema and frame validation',
     opticalValidity: 'external baseline coverage',
+    actorJournal: 'external actor mesh publication and retained change interval',
     directStatus: 'prior direct status guarded by optical scene and frame stamps',
     blockAtlas: 'engine block texture atlas',
     sceneCubeFaces: 'Iris optical scene baked block atlas coordinates',
@@ -311,8 +424,13 @@ def resourceInputs = [
     secondarySeed: 'prior exact seeds guarded by direct publication and changed tile bounds',
     previousMaterial: 'previous material volume guarded by direct publication'
 ]
+def typedPasses = opticalPasses.collectEntries { [(it.program()): it] }
+def deferredInputs = ['scene', 'lastReceiver', 'receiver', 'taaState', 'raw', 'guide', 'path', 'depth', 'actorJournal']
+def retainedInputs = ['lastReceiver', 'taaState', 'estimate', 'moments', 'retainedGuide', 'retainedPath']
 def resolvePasses = { Map macros, String properties ->
     Set available = resourceInputs.keySet().toSet()
+    Map currentOptical = deferredInputs.collectEntries { [(reflectionTargets[it].name()): reflectionTargets[it]] }
+    Set previousOptical = retainedInputs.collect { reflectionTargets[it] }.toSet()
     passes.findAll { !it.enabled || it.enabled.test(macros) }.collect { pass ->
         Map reads = resourceReads[pass.name] ?: resourceReads[pass.stages.fsh ?: pass.stages.csh] ?: [:]
         def activeReads = pass.reads.findAll { !reads[it] || reads[it].test(macros) }
@@ -332,6 +450,23 @@ def resolvePasses = { Map macros, String properties ->
         }
         if (pass.fogColumns && writes.any { properties.contains("flip.${pass.name}.colortex${it}=") }) {
             throw new GradleException("The fog prefix writer uses the current Iris target side")
+        }
+        PassSpec typed = typedPasses[pass.name]
+        if (typed) {
+            typed.reads().each { use ->
+                Target target = use.target()
+                boolean produced = use.frame() == Frame.PREVIOUS
+                    ? previousOptical.contains(target)
+                    : currentOptical[target.name()] == target
+                if (!produced) throw new GradleException("${pass.name} has no ${use.frame()} producer for ${target}")
+            }
+            typed.writes().each { use ->
+                Target target = use.target()
+                if (use.side() == Side.FLIPPED && !properties.contains("blend.${pass.name}=off\n")) {
+                    throw new GradleException("${pass.name} requires nonblended framebuffer writes")
+                }
+                currentOptical[target.name()] = target
+            }
         }
         available.addAll(writes)
         [name: pass.name, reads: activeReads, writes: writes, sceneAlpha: pass.sceneAlpha] +
@@ -404,6 +539,7 @@ def profileLines = contract.profiles.collect { name, options ->
     }.join(' ')
 }
 def sourceProperties = new File(packSource, 'shaders/shaders.properties')
+def sourceLang = new File(packSource, 'shaders/lang/en_us.lang')
 def optionScreens = sourceProperties.readLines('UTF-8').findAll { it ==~ /^screen(?:\.\w+)?\s*=.*/ }
     .collectEntries { line ->
         def (screen, contents) = line.split('=', 2)
@@ -420,6 +556,7 @@ def generate = tasks.register('generateVeiledShaderEntries') {
     inputs.property('rendererFlavor', contract.flavor)
     inputs.dir(new File(packSource, 'materials'))
     inputs.file(sourceProperties)
+    inputs.file(sourceLang)
     inputs.files((forwardAlphaFallbacks + forwardAdditiveFallbacks).values().collectMany { program ->
         ['vsh', 'fsh'].collect { extension -> new File(packSource, "shaders/gbuffers_${program}.${extension}") }
     })
@@ -431,6 +568,13 @@ def generate = tasks.register('generateVeiledShaderEntries') {
         File shaders = new File(root, 'shaders')
         shaders.mkdirs()
         generateVeiledMaterials(new File(packSource, 'materials'), shaders)
+
+        File lang = new File(shaders, 'lang/en_us.lang')
+        lang.parentFile.mkdirs()
+        lang.setText(sourceLang.getText('UTF-8') + sizes.collect { size ->
+            int fullWeight = Math.max(0, size - 2 * veiledLightSupport.fullWeightInset)
+            "value.LPV_SIZE.${size}=${size} blocks, ${fullWeight} at full traced light\n"
+        }.join(''), 'UTF-8')
 
         new File(shaders, optionPath).parentFile.mkdirs()
         new File(shaders, optionPath).setText(veiledOptionHeader(contract.defaults, contract.numericOptions), 'UTF-8')
@@ -485,6 +629,13 @@ public final class RendererContract {
     public static final Set<Integer> LPV_SIZES = Set.of(${sizes.join(', ')});
     public static final Set<String> MENU_OPTIONS = Set.of(${optionSet(optionScreens.values().flatten().toSet())});
     public static final Set<String> DIAGNOSTIC_OPTIONS = Set.of(${optionSet(optionScreens['screen.RENDER_DEBUG'])});
+
+    public static int lightSourceRows(int size) {
+        return switch (size) {
+            ${sizes.collect { size -> "case ${size} -> ${lightSourceRows(size)};" }.join('\n            ')}
+            default -> 0;
+        };
+    }
 
     private RendererContract() {
     }
@@ -574,6 +725,12 @@ public record RendererResourceRequirements(${requirements.base.keySet().collect 
                         "const ivec3 workGroups = ivec3(${groups}, ${groups}, ${groups});"
                     } + '\n'
                 }
+                if (pass.regionGrid) {
+                    source += sizeBranches { int size ->
+                        int groups = (size.intdiv(opticalCodec.LPV_RECEIVER_REGION_EDGE) + 3).intdiv(4)
+                        "const ivec3 workGroups = ivec3(${groups}, ${groups}, ${groups});"
+                    } + '\n'
+                }
                 if (pass.fogColumns) {
                     source += fogLayoutBranches { layout ->
                         "const ivec3 workGroups = ivec3(${(layout.columns[0] + 7).intdiv(8)}, " +
@@ -637,7 +794,7 @@ def stage = tasks.register('stageVeiledShaderpack', Sync) {
     dependsOn generate
     into staged
     from(packSource) {
-        exclude 'materials/**', 'renderer-contract.json', 'shaders/shaders.properties'
+        exclude 'materials/**', 'renderer-contract.json', 'shaders/shaders.properties', 'shaders/lang/en_us.lang'
         exclude { element -> element.path ==~ generatedEntry }
     }
     from generated
@@ -744,6 +901,18 @@ def verify = tasks.register('verifyVeiledShaderpack') {
                     if (!properties.contains(rule + '\n')) {
                         throw new GradleException("Missing metadata blend for ${program}/${target}")
                     }
+                }
+            }
+            String targetResources = read('shaders/lib/pipeline/resources.glsl')
+            reflectionTargets.values().findAll { it.name() instanceof Integer }.each { target ->
+                if (!targetResources.contains("const int colortex${target.name()}Format = ${target.format()};")) {
+                    throw new GradleException("Unexpected format for ${target}")
+                }
+            }
+            retainedInputs.each { name ->
+                int target = reflectionTargets[name].name()
+                if (!targetResources.contains("const bool colortex${target}Clear = false;")) {
+                    throw new GradleException("History colortex${target} must survive the frame clear")
                 }
             }
             passes.each { pass ->

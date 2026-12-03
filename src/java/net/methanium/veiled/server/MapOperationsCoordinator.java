@@ -12,6 +12,7 @@ import net.methanium.veiled.config.model.GameConfigResolver;
 import net.methanium.veiled.config.validation.GameConfigValidator;
 import net.methanium.veiled.config.settings.GameSettingKey;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.persistence.DeletionRecoveryReport.Blocker;
 import net.minecraft.server.level.ServerPlayer;
 
 
@@ -242,16 +243,19 @@ public final class MapOperationsCoordinator {
     }
 
     public boolean canDeleteMapNow() {
-        return deletionIdle() && ports.storage().maps().editableMaps().stream().anyMatch(map -> canDeleteMap(map.id()));
+        var maps = ports.storage().maps();
+        return deletionIdle() && (!maps.sourceCatalogueEntries().isEmpty()
+            || maps.editableMaps().stream().anyMatch(map -> canDeleteMap(map.id())));
     }
 
     public boolean canDeleteMap(String id) {
         var maps = ports.storage().maps();
+        if (maps.pathSourceHead(id).isPresent()) return true;
+
         var map = maps.getEditable(id);
-        return map != null && (maps.pathSourceHead(id).isPresent()
-            || !id.equals(ports.context().configuration().waitingConfig().mapId())
-                && !maps.deletionJournalUnavailable() && !maps.hasUnresolvedDeletion(id, map.worldTemplateId())
-                && !maps.templateUsedByOtherMap(map.worldTemplateId(), id));
+        return map != null && !id.equals(ports.context().configuration().waitingConfig().mapId())
+            && !maps.deletionJournalUnavailable() && !maps.hasUnresolvedDeletion(id, map.worldTemplateId())
+            && maps.templateDeletionBlocker(map.worldTemplateId(), id) == null;
     }
 
     private boolean deletionIdle() {
@@ -264,15 +268,21 @@ public final class MapOperationsCoordinator {
     public java.util.concurrent.CompletableFuture<Void> deleteMap(String id) {
         ports.context().requireEditable();
         ports.context().requireWaiting();
-        MapDefinition map = ports.storage().maps().requireEditable(id);
         if (!deletionIdle()) {
             throw VeiledOperationException.translated("error.veiled.map.close_editors_before_delete");
         }
         if (ports.storage().maps().pathSourceHead(id).isPresent()) return retireMap(id);
 
+        MapDefinition map = ports.storage().maps().requireEditable(id);
         if (ports.storage().worlds().artifactPins().references(map.worldTemplateId())) throw new IllegalStateException("Map artifacts are retained by a lobby release");
         if (id.equals(ports.context().configuration().waitingConfig().mapId())) throw VeiledOperationException.translated("error.veiled.map.select_other_before_delete");
-        if (ports.storage().maps().templateUsedByOtherMap(map.worldTemplateId(), id)) throw VeiledOperationException.translated("error.veiled.map.template_shared");
+        var templateBlocker = ports.storage().maps().templateDeletionBlocker(map.worldTemplateId(), id);
+        if (templateBlocker == Blocker.TEMPLATE_REFERENCE) {
+            throw VeiledOperationException.translated("error.veiled.map.template_shared");
+        }
+        if (templateBlocker != null) {
+            throw new IllegalStateException("Verify published map definitions before deleting template artifacts");
+        }
         if (!ports.storage().maps().loadProblems().isEmpty()) {
             throw new IllegalStateException("Resolve map-loading problems before deleting artifacts");
         }

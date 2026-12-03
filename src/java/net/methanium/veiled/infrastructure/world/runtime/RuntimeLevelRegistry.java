@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -67,6 +69,8 @@ final class RuntimeLevelRegistry {
         final RuntimeStorageRelease storage;
         final CompletableFuture<Void> settled = new CompletableFuture<>();
         RuntimeException failure;
+        long retryAt;
+        int failures;
         WorldIoExecutor.Submission<RuntimeStorageRelease.Quarantine> cleanup;
 
         ReleasingRuntime(long generation, ServerLevel previousLevel, RuntimeStorageRelease storage) {
@@ -178,13 +182,14 @@ final class RuntimeLevelRegistry {
         }
     }
 
-    RuntimeFlushPreparation beginSourceSnapshot(RuntimeLevel source) {
+    RuntimeFlushPreparation beginSourceSnapshot(RuntimeLevel source,
+            net.methanium.veiled.infrastructure.world.storage.IoCancellation cancellation) {
         var level = source.level();
         if (hasSourceSnapshot(level) || source.closePreparation != null)
             throw new IllegalStateException("Another storage operation owns " + level.dimension().identifier());
 
         var preparation = new RuntimeFlushPreparation(level, RuntimeFlushPreparation.Purpose.SOURCE_SNAPSHOT,
-            () -> flushWorld(source, PerformanceStage.RUNTIME_SNAPSHOT_SAVE));
+            () -> flushWorld(source, PerformanceStage.RUNTIME_SNAPSHOT_SAVE), cancellation);
         snapshotPreparation.put(level, preparation);
         return preparation;
     }
@@ -306,8 +311,16 @@ final class RuntimeLevelRegistry {
             if (!runtime.closePreparation.isReady()) {
                 if (!runtime.closePreparation.isPreparing()) {
                     var failed = runtime.closePreparation;
-                    runtime.closePreparation = null;
-                    failed.ready().join();
+                    try {
+                        failed.ready().join();
+                    } catch (CompletionException | CancellationException failure) {
+                        if (failed.canRetry()) {
+                            runtime.closePreparation = null;
+                            throw new DynamicDimensionBackend.RetryableRetirementFailure(
+                                "Runtime changed during flush preparation for " + id, failure);
+                        }
+                        throw new IllegalStateException("Runtime flush failed and still owns " + id, failure);
+                    }
                 }
                 return false;
             }
@@ -323,9 +336,12 @@ final class RuntimeLevelRegistry {
                 lifecycle.close(runtime.level());
             }
             runtime.releaseState = RuntimeReleaseState.LEVEL_CLOSED;
+            return false;
+        }
+        if (runtime.closePreparation != null) {
+            runtime.closePreparation.requireChunkWritesSucceeded();
             runtime.closePreparation.release();
             runtime.closePreparation = null;
-            return false;
         }
         Path expected = runtimeDirectory(id).toAbsolutePath().normalize();
         if (!runtime.root().toAbsolutePath().normalize().equals(expected)) {
@@ -345,10 +361,31 @@ final class RuntimeLevelRegistry {
     }
 
     private boolean advanceStorageRelease(String id, ReleasingRuntime detached, WorldWorkBudget budget) {
+        if (detached.failure != null) {
+            if (!(detached.failure instanceof DynamicDimensionBackend.RetryableRetirementFailure)) throw detached.failure;
+            if (System.nanoTime() - detached.retryAt < 0) return false;
+        }
+        try {
+            return advanceStorageAttempt(id, detached, budget);
+        } catch (RuntimeException failure) {
+            detached.failure = failure;
+            detached.retryAt = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(
+                50 * net.methanium.veiled.server.runtime.RetryPolicy.ancillaryDelay(detached.failures++));
+            throw failure;
+        }
+    }
+
+    private boolean advanceStorageAttempt(String id, ReleasingRuntime detached, WorldWorkBudget budget) {
         if (detached.cleanup == null) {
             if (!budget.tryAction()) return false;
             var work = detached.storage.submit(io);
-            if (!work.admitted()) work.completion().join();
+            if (!work.admitted()) {
+                var cause = work.completion().exceptionNow();
+                if (cause instanceof java.util.concurrent.RejectedExecutionException) {
+                    throw new DynamicDimensionBackend.RetryableRetirementFailure("Runtime storage worker rejected " + id, cause);
+                }
+                throw new IllegalStateException("Runtime storage close is unresolved for " + id, cause);
+            }
             detached.cleanup = work;
             return false;
         }
@@ -359,6 +396,9 @@ final class RuntimeLevelRegistry {
         } catch (java.util.concurrent.CompletionException | java.util.concurrent.CancellationException failure) {
             detached.cleanup = null;
             var cause = failure.getCause() == null ? failure : failure.getCause();
+            if (cause instanceof RuntimeStorageRelease.QuarantineFailure) {
+                throw new DynamicDimensionBackend.RetryableRetirementFailure("Runtime quarantine failed for " + id, cause);
+            }
             throw new IllegalStateException("Runtime storage cleanup failed for " + id
                 + " at release generation " + detached.generation, cause);
         }
@@ -384,12 +424,13 @@ final class RuntimeLevelRegistry {
         }
         var runtimes = new java.util.ArrayList<>(active.entrySet().stream().map(entry -> {
             RuntimeLevel runtime = entry.getValue();
+            var flush = runtime.closePreparation == null ? snapshotPreparation.get(runtime.level()) : runtime.closePreparation;
             return new DynamicWorldDiagnostics.RuntimeDiagnostic(entry.getKey(), runtime.releaseState.name(),
                 runtime.level().players().size(), runtime.level().getChunkSource().getLoadedChunksCount(),
-                runtime.level().getChunkSource().hasActiveTickets());
+                runtime.level().getChunkSource().hasActiveTickets(), flush == null ? null : flush.stage().name());
         }).toList());
         releasing.keySet().forEach(id -> runtimes.add(new DynamicWorldDiagnostics.RuntimeDiagnostic(
-            id, "STORAGE_RELEASE", 0, 0, false)));
+            id, "STORAGE_RELEASE", 0, 0, false, null)));
         return new DynamicWorldDiagnostics(active.size() + releasing.size(), preparing, sourceSnapshots.size() + snapshotPreparation.size(), registered,
             TRACK_RELEASED_LEVELS ? releasedLevels.size() : 0, runtimes, state);
     }
@@ -427,14 +468,14 @@ final class RuntimeLevelRegistry {
             String id = abandonedStorage.removeFirst();
             var detached = releasing.get(id);
             if (detached == null) continue;
+            int failures = detached.failures;
             try {
                 if (advanceStorageRelease(id, detached, budget)) continue;
             } catch (RuntimeException failure) {
-                if (detached.failure == null || detached.failure.getClass() != failure.getClass()
-                        || !java.util.Objects.equals(detached.failure.getMessage(), failure.getMessage())) {
-                    Veiled.LOGGER.warn("Abandoned runtime {} storage cleanup will retry", id, failure);
+                if (failures != detached.failures && net.methanium.veiled.server.runtime.RetryPolicy.shouldLog(
+                        detached.failures, 0, 0)) {
+                    Veiled.LOGGER.warn("Abandoned runtime {} storage cleanup failed", id, failure);
                 }
-                detached.failure = failure;
             }
             abandonedStorage.addLast(id);
         }

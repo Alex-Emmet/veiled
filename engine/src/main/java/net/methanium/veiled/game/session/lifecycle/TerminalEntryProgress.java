@@ -24,6 +24,4 @@ final class TerminalEntryProgress {
     boolean factsSettled() {
         return accepted.containsAll(EnumSet.range(Step.DEATHS, Step.LOCKS));
     }
-
-    boolean complete() { return accepted.contains(Step.VIEWS); }
 }

@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.RandomAccessFile;
-import java.io.UncheckedIOException;
 import java.lang.ref.Cleaner;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -32,6 +31,7 @@ import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 public final class FileInformationCandidateStore implements InformationCandidateStore {
     private static final int PAGE_BYTES = 4 * 1024 * 1024;
@@ -103,11 +103,7 @@ public final class FileInformationCandidateStore implements InformationCandidate
     public synchronized CompletableFuture<Void> shutdownAfter(CompletableFuture<?> readers) {
         if (shutdown == null) {
             var drained = readers.handle((ignored, failure) -> io.drain()).thenCompose(completion -> completion);
-            // Keep cleanup alive after the server thread returns. A forced JVM exit can leave spills in the temp directory.
-            shutdown = CompletableFuture.runAsync(() -> {
-                drained.join();
-                deleteRemaining();
-            }, task -> Thread.ofPlatform().name("Veiled-Information-Cleanup").daemon(false).start(task));
+            shutdown = DetachedStorageDrain.releaseAfterRetrying("information candidate spills", drained, this::deleteRemaining).settled();
         }
         return shutdown.copy();
     }
@@ -121,7 +117,7 @@ public final class FileInformationCandidateStore implements InformationCandidate
         }
     }
 
-    private void deleteRemaining() {
+    private void deleteRemaining() throws IOException {
         List<TemporaryFiles> remaining;
         synchronized (this) {
             remaining = List.copyOf(owned);
@@ -136,7 +132,7 @@ public final class FileInformationCandidateStore implements InformationCandidate
                 failed.addSuppressed(failure);
             }
         }
-        if (failed != null) throw new UncheckedIOException(failed);
+        if (failed != null) throw failed;
     }
 
     private synchronized void release(TemporaryFiles files) {

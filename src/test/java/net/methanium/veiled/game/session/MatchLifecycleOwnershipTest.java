@@ -165,7 +165,7 @@ class MatchLifecycleOwnershipTest {
     }
 
     @Test
-    void revealRetryReusesTheBatchWithPlayersInSeatOrder() {
+    void failedTerminalDeathNoticeStillSealsOneAnnouncementInSeatOrder() {
         var base = TestSessionFactory.createConfiguredRoles("chef", "soldier", "monk", "imp");
         var attempts = new java.util.ArrayList<MatchNotice>();
         var host = new net.methanium.veiled.game.fixtures.EngineTestHost() {
@@ -189,9 +189,9 @@ class MatchLifecycleOwnershipTest {
         session.deaths().resolve(seats.get(1), net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
         session.deaths().resolve(seats.getFirst(), net.methanium.veiled.game.mechanics.death.model.DeathCause.NIGHT_KILL);
 
-        assertThrows(IllegalStateException.class, session::beginGameEnd);
+        session.beginGameEnd();
         assertEquals(MatchPhase.GAME_END, session.phase());
-        assertFalse(session.historySealed());
+        assertTrue(session.historySealed());
         var retained = session.publicDeathAnnouncements();
         assertEquals(1, retained.size());
         assertEquals(seats.subList(0, 2), retained.getFirst().players());
@@ -200,7 +200,7 @@ class MatchLifecycleOwnershipTest {
         session.advanceTerminalPreparation(2);
 
         assertEquals(retained, session.publicDeathAnnouncements());
-        assertEquals(java.util.List.of(attempts.getFirst(), attempts.getFirst()), attempts);
+        assertEquals(1, attempts.size());
         assertEquals(retained, session.historySnapshot().publicHistory().deathAnnouncements());
     }
 
@@ -307,10 +307,14 @@ class MatchLifecycleOwnershipTest {
             }
         };
         var session = copySession(base, host);
+        reachWinningOutcome(session);
+        return session;
+    }
+
+    private static void reachWinningOutcome(GameSession session) {
         SessionTestAccess.beginInitialNight(session, 0);
         assertTrue(session.executePlayerRecord(session.players().getFirst().id()).died());
         assertTrue(session.checkWinConditions());
-        return session;
     }
 
     @Test
@@ -411,6 +415,36 @@ class MatchLifecycleOwnershipTest {
         assertEquals(2, attempts.get(base.players().getFirst().id()));
         assertEquals(1, attempts.get(base.players().get(1).id()));
         session.detachedShutdownCleanup().start().join();
+    }
+
+    @Test
+    void persistentTerminalViewFailureDoesNotPreventWorldRelease() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var host = new net.methanium.veiled.game.fixtures.EngineTestHost() {
+            @Override public MatchViews views(GameSession session) {
+                return new MatchViews() {
+                    public void publish(UUID id) {}
+                    public void publishAll() {
+                        if (session.phase() != MatchPhase.GAME_END) return;
+                        attempts.incrementAndGet();
+                        throw new IllegalStateException("Terminal view send failed");
+                    }
+                    public void sessionEnded(UUID id) {}
+                };
+            }
+        };
+        var session = copySession(TestSessionFactory.createConfiguredRoles("imp", "chef", "soldier", "monk"), host);
+        reachWinningOutcome(session);
+
+        assertTrue(session.prepareRelease(1, () -> true));
+        assertTrue(session.historySealed());
+        assertTrue(attempts.get() > 0);
+        assertTrue(session.attemptShutdown().worldReleaseReady());
+
+        int terminalAttempts = attempts.get();
+        session.views().publishAll();
+        session.views().retryPendingPublications();
+        assertEquals(terminalAttempts, attempts.get());
     }
 
     @Test

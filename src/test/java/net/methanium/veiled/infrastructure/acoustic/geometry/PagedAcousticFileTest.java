@@ -120,6 +120,9 @@ class PagedAcousticFileTest {
         var file = directory.resolve("topology");
         var pages = connectedPages();
         PagedAcousticFile.write(file, descriptor(), pages.iterator(), () -> {});
+        PagedAcousticFile.requireEncodedIdentity(file, "map", 7);
+        assertThrows(IOException.class, () -> PagedAcousticFile.requireEncodedIdentity(file, "other", 7));
+        assertThrows(IOException.class, () -> PagedAcousticFile.requireEncodedIdentity(file, "map", 8));
         assertThrows(IOException.class, () -> PagedAcousticFile.open(file, "other", 7, () -> {}));
         assertThrows(IOException.class, () -> PagedAcousticFile.open(file, "map", 8, () -> {}));
 

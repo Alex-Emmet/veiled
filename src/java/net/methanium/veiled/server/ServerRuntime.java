@@ -273,18 +273,23 @@ public final class ServerRuntime {
             var manager = MANAGERS.get(key);
             var budget = java.time.Duration.ofMillis(manager == null ? 5_000 : manager.shutdownBudgetMillis());
             return new net.methanium.veiled.server.lifecycle.ServerStopOperation(server,
-                net.methanium.veiled.server.lifecycle.ShutdownDeadline.after(budget, System::nanoTime));
+                net.methanium.veiled.server.lifecycle.ShutdownDeadline.after(budget, System::nanoTime), primaryStorage(key));
         });
     }
 
     private static void requireReleasedPrimarySave(MinecraftServer server) {
-        var storage = ((net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess) server).veiled$storageAccess();
-        var path = storage.getDimensionPath(net.minecraft.world.level.Level.OVERWORLD).toAbsolutePath().normalize();
+        var path = net.methanium.veiled.server.lifecycle.ServerStopOperation.primarySavePath(primaryStorage(server));
         synchronized (STOPS) {
-            if (STOPS.values().stream().anyMatch(stop -> stop.ownsPrimarySave(path))) {
-                throw new IllegalStateException("Primary save release remains unresolved: " + path);
+            var owner = STOPS.values().stream().filter(stop -> stop.ownsPrimarySave(path)).findFirst();
+            if (owner.isPresent()) {
+                throw new IllegalStateException("Primary save release remains unresolved: " + path
+                    + " (" + owner.get().report() + ")");
             }
         }
+    }
+
+    private static net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess primaryStorage(MinecraftServer server) {
+        return ((net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess) server).veiled$storageAccess();
     }
 
     public static void finishOwnerThreadStop(MinecraftServer server) {
@@ -315,7 +320,7 @@ public final class ServerRuntime {
             net.methanium.veiled.server.lifecycle.ServerStopOperation stop) {
         var context = net.methanium.veiled.server.hosting.HostedServerContexts.get(server);
         var released = stop.releaseFinalResources(() -> {
-            var dependencies = CompletableFuture.allOf(stop.settled(), closeInformationCandidates(server, manager));
+            var dependencies = CompletableFuture.allOf(stop.settled(), stop.playerData(), closeInformationCandidates(server, manager));
             return HostedAdmissions.releaseAfter(server, context, dependencies).thenRun(() -> {
                 synchronized (MANAGERS) {
                     if (MANAGERS.get(server) != manager || !HostedAdmissions.finishRelease(server, context)) {
@@ -331,19 +336,21 @@ public final class ServerRuntime {
                 net.methanium.veiled.Veiled.LOGGER.error("Server shutdown retained save ownership", failure);
             }
         });
-        if (server.isDedicatedServer()) server.managedBlock(released::isDone);
+        if (server.isDedicatedServer()) {
+            server.managedBlock(() -> released.isDone() || stop.phase() == net.methanium.veiled.server.lifecycle.ServerStopOperation.Phase.BLOCKED);
+        }
     }
 
     private static CompletableFuture<Void> closeInformationCandidates(MinecraftServer server, GameManager manager) {
-        var candidates = INFORMATION_CANDIDATES.remove(server);
-        if (candidates == null) return CompletableFuture.completedFuture(null);
+        var candidates = INFORMATION_CANDIDATES.get(server);
+        var readers = manager == null ? CompletableFuture.<Void>completedFuture(null) : manager.recaps().drain();
+        if (candidates == null) return readers;
 
-        // Recap archive serialization can still read sealed pages after the match stops.
-        var readers = manager == null ? CompletableFuture.completedFuture(null) : manager.recaps().drain();
-        return candidates.shutdownAfter(readers).handle((ignored, failure) -> {
-            if (failure != null) net.methanium.veiled.Veiled.LOGGER.error("Could not clean up candidate spills", failure);
-            return null;
+        var closed = candidates.shutdownAfter(readers).whenComplete((ignored, failure) -> {
+            if (failure == null) INFORMATION_CANDIDATES.remove(server, candidates);
+            else net.methanium.veiled.Veiled.LOGGER.error("Candidate spill shutdown remains unresolved", failure);
         });
+        return CompletableFuture.allOf(readers, closed);
     }
 
     private static void telemetryEvent(String category) {

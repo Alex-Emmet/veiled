@@ -9,11 +9,15 @@ import net.methanium.veiled.config.settings.GameSettingKey;
 import net.methanium.veiled.connection.JoinState;
 import net.methanium.veiled.game.content.role.roster.model.RosterConfiguration;
 import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
+import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.network.view.setup.room.ReadyState;
 import net.methanium.veiled.network.view.setup.room.ReadyToken;
 import net.methanium.veiled.network.view.setup.roster.RosterSetupView;
-import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.server.assembly.ServerStorageServices;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -259,21 +263,13 @@ public final class SetupApplicationGameTests {
             command(manager, UUID.randomUUID(), missingPatch), 3)).resultNow();
         helper.assertTrue(absent.errorKey().equals("error.veiled.map.unknown_id"), "Missing map lost its error envelope");
         var emptyPatch = SetupPatch.settings(List.of());
-        var retainedCommand = command(manager, UUID.randomUUID(), emptyPatch);
         manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(missing, roster, GameConfigOverrides.none()));
-        try {
-            manager.setupApplications().preview(actor, new SetupPreviewProtocol.Request(retainedCommand, 4));
-            throw new AssertionError("Retained missing map unexpectedly produced a preview");
-        } catch (VeiledOperationException expected) {
-            helper.assertTrue(expected.translationKey().orElseThrow().equals(absent.errorKey()), "Retained missing map changed its error");
-        }
+        var retained = manager.setupApplications().preview(actor, new SetupPreviewProtocol.Request(
+            command(manager, UUID.randomUUID(), emptyPatch), 4)).resultNow();
+        helper.assertTrue(retained.errorKey().equals(absent.errorKey()), "Retained missing map changed its error");
         helper.assertTrue(manager.configuration.rosterSetupView() != null, "Missing map prevented live roster publication");
-        try {
-            manager.configuration.bookReferenceView();
-            throw new AssertionError("Missing map should fail live reference projection for publication retry");
-        } catch (VeiledOperationException expected) {
-            helper.assertTrue(expected.translationKey().orElseThrow().equals(absent.errorKey()), "Live reference lost the missing-map error");
-        }
+        helper.assertTrue(manager.configuration.bookReferenceView().publicRoleRules().stream()
+            .anyMatch(rule -> rule.ruleId().equals("configuration_invalid")), "Live reference omitted unresolved rules for a missing map");
 
         var invalidOverrides = GameConfigOverridesEditor.set(GameConfigOverrides.none(), GameSettingKey.VOTER_TURN_MIN_TICKS, "10s");
         manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(mapId, roster, invalidOverrides));
@@ -337,23 +333,64 @@ public final class SetupApplicationGameTests {
 
     public static final class ClientFixture {
         private final GameManager manager;
-        private final WaitingConfig previous;
         private final MatchPacketSender sender;
         private final SetupPersistenceTestFixture.WaitingSnapshot saved;
-        private final String map;
+        private final List<String> mapIds;
         private final AtomicReference<SetupApplyResultPayload> first = new AtomicReference<>();
         private final AtomicReference<SetupApplyResultPayload> replay = new AtomicReference<>();
 
         public ClientFixture(MinecraftServer server) {
-            manager = ServerRuntime.get(server);
-            previous = manager.configuration.waitingConfig();
-            sender = manager.packetSender.get();
-            try { saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager); }
-            catch (java.io.IOException failure) { throw new AssertionError(failure); }
+            this(server, List.of("setup_client_" + UUID.randomUUID().toString().replace("-", "")));
+            manager.configuration.replaceWaitingConfigForTest(selection());
+        }
 
-            map = "setup_client_" + UUID.randomUUID().toString().replace("-", "");
-            SetupPersistenceTestFixture.publishMap(manager, map, map, 1, GameConfigs.standard());
-            manager.configuration.replaceWaitingConfigForTest(new WaitingConfig(map, previous.roster(), GameConfigOverrides.none()));
+        public ClientFixture(MinecraftServer server, List<String> mapIds) {
+            manager = ServerRuntime.get(server);
+            sender = manager.packetSender.get();
+            this.mapIds = List.copyOf(mapIds);
+            try { saved = SetupPersistenceTestFixture.WaitingSnapshot.capture(manager); }
+            catch (IOException failure) { throw new AssertionError(failure); }
+
+            for (var map : mapIds) SetupPersistenceTestFixture.publishMap(manager, map, map, 1, GameConfigs.standard());
+        }
+
+        private WaitingConfig selection() {
+            return new WaitingConfig(mapIds.getFirst(), saved.config().roster(), GameConfigOverrides.none());
+        }
+
+        public void persistSelection() {
+            var committed = manager.configuration.commitWaitingConfig(selection());
+            SetupPersistenceTestFixture.await(manager, committed::isDone);
+            committed.join();
+            requirePersistedMap(mapIds.getFirst());
+        }
+
+        public void requirePersistedMap(String id) {
+            try {
+                if (!id.equals(SetupPersistenceTestFixture.persistedWaiting().mapId())) {
+                    throw new AssertionError("Server did not persist map selection " + id);
+                }
+            } catch (IOException failure) {
+                throw new AssertionError(failure);
+            }
+        }
+
+        public void removeSelectedPublicationDefinition() {
+            var maps = manager.maps();
+            var identity = maps.sourceCatalogueEntry(mapIds.getFirst()).orElseThrow().identity();
+            try {
+                var manifest = maps.publications().orElseThrow().committedManifest(identity.operationId()).orElseThrow();
+                var digest = manifest.artifacts().get(ArtifactKind.MAP_DEFINITION).blob().digest().hex();
+                var source = ServerStorageServices.paths(null).standalonePathSourceDirectory();
+                Files.delete(source.resolve("database/publication-blobs/objects").resolve(digest));
+                var failure = maps.verifyPublication(identity);
+                if (failure.publication() != null || !maps.settlePublicationVerification(identity, failure)) {
+                    throw new AssertionError("Missing definition did not make the committed native head unavailable");
+                }
+            } catch (IOException | SQLException failure) {
+                throw new AssertionError(failure);
+            }
+            manager.configuration.invalidateSetupProjection();
         }
 
         public void holdMutationSnapshots() {
@@ -378,9 +415,8 @@ public final class SetupApplicationGameTests {
 
         public void restore() {
             manager.packetSender.set(sender);
-            try { saved.restore(manager); }
-            catch (java.io.IOException failure) { throw new AssertionError(failure); }
-            manager.maps().delete(map);
+            try { saved.restoreAndDeleteMaps(manager, mapIds.toArray(String[]::new)); }
+            catch (IOException failure) { throw new AssertionError(failure); }
         }
     }
 }

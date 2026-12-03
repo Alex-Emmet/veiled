@@ -11,11 +11,13 @@ import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.methanium.veiled.client.editor.navigation.PathEditorGeometry.DestinationStatus;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Destination;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.network.view.cartography.MapEditorView;
 import net.methanium.veiled.network.view.cartography.PathSourceRef;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 
 public final class ClientPathSource {
     private static final long RETRY_NANOS = TimeUnit.SECONDS.toNanos(4);
@@ -129,9 +131,12 @@ public final class ClientPathSource {
         if (window != null) {
             var view = ClientMapEditorState.view();
             if (client.player == null || client.level == null || view == null
-                    || !client.level.dimension().identifier().toString().equals(view.levelId())) return;
+                    || !client.level.dimension().identifier().toString().equals(view.levelId())) {
+                window.clearAuthored();
+                return;
+            }
             window.tick(client.player.position(), selectedPoint != null ? selectedPoint : inspectedPoint,
-                inspectedDestination != null ? inspectedDestination : selectedDestination, destinations);
+                inspectedDestination != null ? inspectedDestination : selectedDestination, destinations, PathEditorTool.active(client));
             var result = window.takeProjection();
             if (result != null) publish(expected, result, new PathEditorGeometry(result));
             if (window.failed()) {
@@ -155,6 +160,14 @@ public final class ClientPathSource {
 
     public static void accept(PathSourceWindowProtocol.Page page) {
         if (window != null) window.accept(page);
+    }
+
+    public static void accept(AuthoredPathWindowProtocol.Page page) {
+        if (window != null) window.accept(page);
+    }
+
+    static List<ClientAuthoredPathWindow.Bounds> authoredBounds(Vec3 position) {
+        return window == null ? List.of() : window.authoredBounds(position);
     }
 
     public static void accept(PathSourceProtocol.Page page) {

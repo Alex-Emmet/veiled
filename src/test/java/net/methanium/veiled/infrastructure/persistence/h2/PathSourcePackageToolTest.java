@@ -13,10 +13,12 @@ import java.util.Optional;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.packageio.PathSourcePackage;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.*;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.validation.PathSourceValidation;
@@ -39,6 +41,48 @@ final class PathSourcePackageToolTest {
     private static final Policy DELETED_POLICY = new Policy(DELETED, Configuration.EXPLICIT);
 
     @TempDir Path directory;
+
+    @Test
+    void roundTripsAuthoredGeometryEntriesAndRequiredCoverage() throws Exception {
+        Path database = Files.createDirectory(directory.resolve("authored"));
+        var first = id(100);
+        var second = id(101);
+        var road = new PathLink(id(102), first, second, PathLink.Direction.BOTH);
+        var corridor = new Corridor(id(103), new Owner(OwnerKind.LINK, road.id()), new Envelope(2, 1, 3),
+            java.util.Set.of(Traversal.CLIMB, Traversal.WALK));
+        var control = new Control(id(104), corridor.id(), 300, new Position(8, 64, 70), ControlRole.WAYPOINT);
+        var region = new EntryRegion(id(105), new Position(0, 60, 0), new Position(9, 68, 11));
+        var binding = new EntryBinding(id(106), region.id(), corridor.id(), Direction.REVERSE,
+            new ShapeLocation(first, control.id(), 0.7), new ShapeLocation(first, control.id(), 0.1));
+        var domain = new OriginDomain(id(107));
+        var member = new OriginMember(id(108), domain.id(), OriginKind.ENTRY_REGION, region.id());
+        var required = new RequiredRoute(id(109), domain.id(), LOCATION.id(), "0".repeat(64));
+        Revision revision;
+        try (var owner = H2SourceDatabase.create(database, 1)) {
+            var repository = owner.repository();
+            var head = repository.createAuthoredMap(MAP, id(17), ACTOR);
+            revision = edit(repository, head, new Put(new Point(new PathPoint(first, 0, 64, 0))),
+                new Put(new Point(new PathPoint(second, 16, 64, 0))), new Put(new Link(road)), new Put(LOCATION),
+                new Put(corridor), new Put(control), new Put(region), new Put(binding), new Put(domain), new Put(member), new Put(required));
+            Path invalid = directory.resolve("legacy.ndjson");
+            assertThrows(IOException.class, () -> PathSourcePackage.export(invalid, repository,
+                new PathSourcePackage.Origin(PathSourcePackage.FORMAT, revision, null), new IoCancellation()));
+        }
+
+        Path exported = directory.resolve("authored.ndjson");
+        var manifest = run("export", database.toString(), MAP.toString(), Long.toString(revision.ordinal()), exported.toString());
+        assertEquals(PathSourcePackage.AUTHORED_FORMAT, manifest.origin().format());
+        try (var source = PathSourcePackageImport.openTemporary(exported, new IoCancellation()); var view = source.pin()) {
+            assertEquals(manifest, source.manifest());
+            assertEquals(NavigationRoutingPolicy.AUTHORED_REQUIRED, view.routingPolicy());
+            assertEquals(member, view.authored(Kind.ORIGIN_MEMBER, member.id()).orElseThrow());
+            assertEquals(required, view.authored(Kind.REQUIRED_ROUTE, required.id()).orElseThrow());
+            assertEquals(binding, view.authored(Kind.ENTRY_BINDING, binding.id()).orElseThrow());
+            var allowance = new Allowance(4, 8_192, 64);
+            assertEquals(2, view.sections(Cell.containing(8, 64, 70), -1, allowance).values().size());
+            assertEquals(List.of(region), view.entries(Cell.containing(8, 64, 1), -1, allowance).values());
+        }
+    }
 
     @Test
     void roundTripsPublishedHistoricalSourceAboveLegacyCapacityThroughTheOfflineTool() throws Exception {
@@ -105,10 +149,7 @@ final class PathSourcePackageToolTest {
     @Test
     void rejectsTamperedManifestWithoutLeavingAnImportGeneration() throws Exception {
         Path database = Files.createDirectory(directory.resolve("database"));
-        try (var owner = H2SourceDatabase.create(database, 1)) {
-            var repository = owner.repository();
-            edit(repository, repository.createMap(MAP), new Put(new Point(new PathPoint(id(100), 3, 4, 5))));
-        }
+        editNewMap(database, new Put(new Point(new PathPoint(id(100), 3, 4, 5))));
         Path exported = directory.resolve("navigation-source.ndjson");
         run("export", database.toString(), MAP.toString(), "1", exported.toString());
         var canonical = Files.readString(exported, StandardCharsets.UTF_8);
@@ -130,11 +171,7 @@ final class PathSourcePackageToolTest {
         var from = new PathPoint(id(1), -200, 4, 4);
         var to = new PathPoint(id(2), 200, 4, 4);
         var link = new PathLink(id(3), from.id(), to.id(), PathLink.Direction.BOTH);
-        Revision revision;
-        try (var owner = H2SourceDatabase.create(database, 1)) {
-            var repository = owner.repository();
-            revision = edit(repository, repository.createMap(MAP), new Put(new Point(from)), new Put(new Point(to)), new Put(new Link(link)));
-        }
+        var revision = editNewMap(database, new Put(new Point(from)), new Put(new Point(to)), new Put(new Link(link)));
         var exported = directory.resolve("crossing.ndjson");
         var target = directory.resolve("imported");
         run("export", database.toString(), MAP.toString(), Long.toString(revision.ordinal()), exported.toString());
@@ -173,6 +210,13 @@ final class PathSourcePackageToolTest {
             }
         }
         return edit(repository, head, rows.toArray(Change[]::new));
+    }
+
+    private static Revision editNewMap(Path database, Change... changes) throws Exception {
+        try (var owner = H2SourceDatabase.create(database, 1)) {
+            var repository = owner.repository();
+            return edit(repository, repository.createMap(MAP), changes);
+        }
     }
 
     private static Revision edit(PathSourceRepository repository, Revision head, Change... changes) {

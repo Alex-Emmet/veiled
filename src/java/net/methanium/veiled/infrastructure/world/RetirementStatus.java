@@ -1,7 +1,9 @@
 package net.methanium.veiled.infrastructure.world;
 
+import net.methanium.veiled.infrastructure.lifecycle.ReleaseStatus;
+
 public record RetirementStatus(String runtimeId, Stage stage, Blocker blocker,
-        long firstBlockedTick, long lastProgressTick, String failureType) {
+        long firstBlockedTick, long lastProgressTick, String failureType, ReleaseStatus release) {
     public enum Stage {
         EVACUATING, RELEASING_PREPARATION, WAITING_FOR_WORK, RELEASING_SOURCE,
         PREPARING_LEVEL_FLUSH, UNREGISTERING_LEVEL, CLOSING_LEVEL, RELEASING_STORAGE

@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.atmosphere;
 
 import com.mojang.logging.LogUtils;
+import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL15C;
 import org.lwjgl.opengl.GL33C;
@@ -8,12 +9,16 @@ import org.lwjgl.opengl.GL33C;
 public final class ShaderGpuTimings implements AutoCloseable {
     private static final int CAPACITY = 24;
     private static final int SAMPLE_INTERVAL = 30;
+    private static long nextPipeline;
 
     private final Thread owner = Thread.currentThread();
-    private final QueryRing world = new QueryRing(CAPACITY);
-    private final QueryRing details = new QueryRing(CAPACITY);
-    private final QueryRing passes = new QueryRing(128);
+    private final long pipeline = ++nextPipeline;
+    private final QueryRing world = new QueryRing("world", CAPACITY);
+    private final QueryRing details = new QueryRing("group", CAPACITY);
+    private final QueryRing passes = new QueryRing("pass", 128);
     private long frame;
+    private long view;
+    private int opticalEpoch;
     private boolean inWorld, closed;
 
     public static ShaderGpuTimings create() {
@@ -34,7 +39,11 @@ public final class ShaderGpuTimings implements AutoCloseable {
         world.poll();
         details.poll();
         passes.poll();
-        if (sampleFrame()) world.begin("world", frame);
+        if (sampleFrame()) {
+            view = ClientRenderView.serial();
+            opticalEpoch = ClientShaderHistory.opticalEpoch();
+            world.begin("world");
+        }
         return true;
     }
 
@@ -53,7 +62,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
 
     public void beginDetail(String stage) {
         checkThread();
-        if (sampleFrame()) details.begin(stage, frame);
+        if (sampleFrame()) details.begin(stage);
     }
 
     public void endDetail() {
@@ -71,7 +80,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
 
     private void measure(QueryRing ring, String stage, Runnable render) {
         checkThread();
-        boolean started = sampleFrame() && ring.begin(stage, frame);
+        boolean started = sampleFrame() && ring.begin(stage);
         boolean complete = false;
         try {
             render.run();
@@ -82,7 +91,22 @@ public final class ShaderGpuTimings implements AutoCloseable {
     }
 
     public void recordCpu(String stage, long elapsed) {
+        record("cpu", stage, elapsed, frame, view, opticalEpoch);
         LogUtils.getLogger().info("Veiled shader CPU frame {} stage {} time {} ns", frame, stage, elapsed);
+    }
+
+    private void record(String scope, String stage, long elapsed, long sampledFrame, long sampledView, int sampledEpoch) {
+        var event = new ShaderTimingEvent();
+        if (!event.isEnabled()) return;
+
+        event.pipeline = pipeline;
+        event.frame = sampledFrame;
+        event.view = sampledView;
+        event.opticalEpoch = sampledEpoch;
+        event.scope = scope;
+        event.stage = stage;
+        event.elapsedNanos = elapsed;
+        event.commit();
     }
 
     private void checkThread() {
@@ -100,21 +124,27 @@ public final class ShaderGpuTimings implements AutoCloseable {
         passes.close();
     }
 
-    private static final class QueryRing {
+    private final class QueryRing {
+        private final String scope;
         private final int[] queries;
         private final String[] stages;
         private final long[] frames;
+        private final long[] views;
+        private final int[] epochs;
         private int head, pending, skipped, aborted;
         private int open = -1;
 
-        QueryRing(int capacity) {
+        QueryRing(String scope, int capacity) {
+            this.scope = scope;
             queries = new int[capacity * 2];
             stages = new String[capacity];
             frames = new long[capacity];
+            views = new long[capacity];
+            epochs = new int[capacity];
             GL15C.glGenQueries(queries);
         }
 
-        boolean begin(String stage, long frame) {
+        boolean begin(String stage) {
             if (open >= 0 || pending == stages.length) {
                 skipped++;
                 return false;
@@ -122,6 +152,8 @@ public final class ShaderGpuTimings implements AutoCloseable {
             open = (head + pending++) % stages.length;
             stages[open] = stage;
             frames[open] = frame;
+            views[open] = view;
+            epochs[open] = opticalEpoch;
             GL33C.glQueryCounter(queries[open * 2], GL33C.GL_TIMESTAMP);
             return true;
         }
@@ -142,18 +174,41 @@ public final class ShaderGpuTimings implements AutoCloseable {
                 if (stages[head] != null) {
                     long start = GL33C.glGetQueryObjectui64(queries[head * 2], GL15C.GL_QUERY_RESULT);
                     long end = GL33C.glGetQueryObjectui64(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT);
-                    LogUtils.getLogger().info("Veiled shader GPU frame {} stage {} time {} ns", frames[head], stages[head], end - start);
+                    long elapsed = end - start;
+                    record(scope, stages[head], elapsed, frames[head], views[head], epochs[head]);
+                    LogUtils.getLogger().info("Veiled shader GPU frame {} stage {} time {} ns", frames[head], stages[head], elapsed);
                 }
                 head = (head + 1) % stages.length;
                 pending--;
             }
-            if (skipped != 0 || aborted != 0) {
-                LogUtils.getLogger().info("Veiled shader GPU timing samples skipped {}, aborted {}", skipped, aborted);
-                skipped = aborted = 0;
+            reportLoss(0);
+        }
+
+        private void reportLoss(int unread) {
+            if (skipped == 0 && aborted == 0 && unread == 0) return;
+
+            var event = new ShaderTimingLossEvent();
+            if (event.isEnabled()) {
+                event.pipeline = pipeline;
+                event.frame = frame;
+                event.scope = scope;
+                event.skipped = skipped;
+                event.aborted = aborted;
+                event.unread = unread;
+                event.commit();
             }
+            LogUtils.getLogger().info("Veiled shader GPU {} timing samples skipped {}, aborted {}, unread {}",
+                scope, skipped, aborted, unread);
+            skipped = aborted = 0;
         }
 
         void close() {
+            poll();
+            int unread = 0;
+            for (int i = 0; i < pending; i++) {
+                if (stages[(head + i) % stages.length] != null) unread++;
+            }
+            reportLoss(unread);
             GL15C.glDeleteQueries(queries);
         }
     }

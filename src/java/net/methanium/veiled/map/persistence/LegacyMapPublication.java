@@ -51,7 +51,7 @@ public final class LegacyMapPublication {
             var navContract = nav == null ? null
                 : NavigationValidationReceipt.publicationCompatibility(nav.formatVersion(), nav.movementProfile(), navInput);
             var artifacts = MapPublicationArtifacts.forMap(definition, worldContract,
-                AcousticArtifactStore.publicationCompatibility(acoustic.format(), binding), navRequired, navContract);
+                AcousticArtifactStore.publicationCompatibility(acoustic.format(), binding), navRequired, navContract, null);
             var intent = new Intent(operation, actor, source, worldDigest, Optional.empty(), Policy.HISTORICAL,
                 artifacts.required(), artifacts.optional());
             if (repository.begin(intent).state() == State.PENDING) {

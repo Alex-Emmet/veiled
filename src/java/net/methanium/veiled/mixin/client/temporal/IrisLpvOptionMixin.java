@@ -86,6 +86,8 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         String directFailure = bridgeFailure == null && lpvFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"))
                 && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS"))
             ? veiled$directFailure(parsed) : null;
+        String materialFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_MATERIALS"))
+            ? veiled$directMaterialFailure() : null;
         boolean actorsRequested = Boolean.TRUE.equals(requested.get("VEILED_ACTOR_SHADOWS"))
             || Boolean.TRUE.equals(requested.get("VEILED_REFLECTIONS"));
         String actorFailure = bridgeFailure == null && actorsRequested ? veiled$actorFailure() : null;
@@ -118,6 +120,7 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         veiled$addFailure(failures, "VEILED_LPV", lpvFailure);
         veiled$addFailure(failures, "VEILED_DIRECT_BLOCK_LIGHTS", directFailure);
         veiled$addFailure(failures, "VEILED_ACTOR_SHADOWS", actorFailure);
+        veiled$addFailure(failures, "VEILED_DIRECT_MATERIALS", materialFailure);
         veiled$addFailure(failures, "VEILED_REFLECTIONS", actorFailure);
         veiled$addFailure(failures, "VEILED_COLORED_CELESTIAL_SHADOWS", coloredCelestialFailure);
         veiled$addFailure(failures, "VEILED_REFLECTION_DENOISE", denoiseFailure);
@@ -127,8 +130,8 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         veiled$optionFailures = decision.disabled();
         boolean diagnostics = RendererContract.DIAGNOSTIC_OPTIONS.stream()
             .anyMatch(name -> Boolean.TRUE.equals(requested.get(name)) || !"0".equals(stringOptions.getOrDefault(name, "0")));
-        LogUtils.getLogger().info("Veiled shader pack {} requested {} values {}, compile options {}, unavailable {}, diagnostics {}",
-            identity, veiled$enabledOptions(decision.requested()), stringOptions,
+        LogUtils.getLogger().info("Veiled shader pack {} ABI {} requested {} values {}, compile options {}, unavailable {}, diagnostics {}",
+            identity, RendererContract.ABI, veiled$enabledOptions(decision.requested()), stringOptions,
             veiled$enabledOptions(decision.effective()), veiled$optionFailures, diagnostics);
         if (!veiled$optionFailures.isEmpty()) {
             veiled$requestedOptions = parsed;
@@ -190,10 +193,20 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
     }
 
     @Unique
+    private static String veiled$directMaterialFailure() {
+        var limits = RendererResourceRequirements.BASE;
+        int extra = RendererContract.DIRECT_MATERIAL_EXTRA_SAMPLERS;
+        return veiled$firstLimitFailure(
+            new OpenGlResourceLimit("fragment samplers", GL43C.GL_MAX_TEXTURE_IMAGE_UNITS, limits.fragmentSamplers() + extra),
+            new OpenGlResourceLimit("combined samplers", GL43C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
+                limits.combinedSamplers() + extra));
+    }
+
+    @Unique
     private static String veiled$actorFailure() {
-        int meshHeight = 1 + RendererContract.SCENE_ACTOR_BOUNDS + RendererContract.SCENE_ACTOR_TRIANGLES;
         int maximum = GL43C.glGetInteger(GL43C.GL_MAX_TEXTURE_SIZE);
-        return maximum < Math.max(meshHeight, RendererContract.SCENE_ACTOR_ATLAS_SIZE)
+        return maximum < RendererContract.SCENE_ACTOR_MESH_WIDTH || maximum < RendererContract.SCENE_ACTOR_MESH_HEIGHT
+                || maximum < RendererContract.SCENE_ACTOR_ATLAS_SIZE
             ? "insufficient OpenGL texture size for the actor scene" : null;
     }
 

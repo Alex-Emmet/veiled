@@ -269,8 +269,9 @@ public final class PagedCataloguePreviewClientGameTest implements FabricClientGa
             byte[] descriptor = CartographyPreviewPages.encode(root);
             var file = new PackageFile(CartographyPreviewPages.ROOT_PATH, descriptor.length, PackageHashes.sha256(descriptor));
             var selection = new InstalledMapSelection("a".repeat(64), MAP_ID, 1, MAP_ID, 1);
+            var compatibility = HostCompatibility.current(List.of("minecraft:overworld")).withRuntimePreparationFormat(null);
             var release = new MapRelease(MAP_ID, "Breakwater", "Harbour and town map", 12, selection, 1,
-                HostCompatibility.current(List.of("minecraft:overworld")), file, null, 3);
+                compatibility, file, null, 3);
             var indexed = new IndexedMapRelease(release, "1", 1, true, 1);
             var family = new MapFamily(new MapFamilyKey(new UUID(0, 1), "fixture", MAP_ID), release.displayName(), List.of(indexed));
             byte[] families = MapFamilyJson.encode(List.of(family)).toString().getBytes(StandardCharsets.UTF_8);

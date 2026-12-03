@@ -61,7 +61,7 @@ void main() {
     FogResult fog = clearFog();
     bool ambientKnown = true;
     imageStore(colorimg14, fogPrefixPixel(column, 0), vec4(0.0, 0.0, 0.0, 1.0));
-    imageStore(colorimg15, fogPrefixPixel(column, 0), vec4(guide, 1.0, 1.0));
+    imageStore(colorimg15, fogPrefixPixel(column, 0), vec4(guide, float(endpoint.hand), 1.0));
 
     float previousDistance = 0.0;
     float previousTau = 0.0;

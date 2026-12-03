@@ -37,6 +37,7 @@ import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Cell;
 import net.methanium.veiled.map.persistence.PathSourceRepository.HeadConflict;
 import net.methanium.veiled.network.payload.cartography.PathSourceProtocol;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
@@ -62,7 +63,7 @@ public final class MapEditorViewPublisher implements MapEditorListener {
     private static final java.util.Map<ServerPlayer, Report> reports = new java.util.WeakHashMap<>();
     private static final java.util.Map<ServerPlayer, PathSourceDelivery> pathTransfers = new java.util.WeakHashMap<>();
     private static final java.util.Map<ServerPlayer, Integer> lastPathPageTick = new java.util.WeakHashMap<>();
-    private static final java.util.Map<ServerPlayer, PathSourceWindowProtocol.Request> windowRequests = new java.util.WeakHashMap<>();
+    private static final java.util.Map<ServerPlayer, PathSourceWindowProtocol.Window> windowRequests = new java.util.WeakHashMap<>();
 
     static void requestPathSource(ServerPlayer player, PathSourceProtocol.Request request) {
         var report = reports.get(player);
@@ -84,8 +85,26 @@ public final class MapEditorViewPublisher implements MapEditorListener {
     }
 
     static void requestPathWindow(ServerPlayer player, PathSourceWindowProtocol.Request request) {
+        requestPathWindow(player, request, PathSourceWindowProtocol.Page.TYPE, view -> PathSourceWindow.read(view, request),
+            status -> PathSourceWindowProtocol.Page.failed(request, status));
+    }
+
+    static void requestPathWindow(ServerPlayer player, AuthoredPathWindowProtocol.Request request) {
+        requestPathWindow(player, request, AuthoredPathWindowProtocol.Page.TYPE, view -> PathSourceWindow.read(view, request),
+            status -> AuthoredPathWindowProtocol.Page.failed(request, status));
+    }
+
+    @FunctionalInterface
+    private interface WindowRead<P> {
+        P read(net.methanium.veiled.map.persistence.PathSourceRepository.View source) throws java.io.IOException;
+    }
+
+    private static <P extends net.minecraft.network.protocol.common.custom.CustomPacketPayload> void requestPathWindow(
+            ServerPlayer player, PathSourceWindowProtocol.Window request,
+            net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<P> responseType, WindowRead<P> read,
+            java.util.function.Function<PathSourceWindowProtocol.Status, P> failed) {
         if (windowRequests.containsKey(player) || !VeiledPermissions.canAdminister(player.createCommandSourceStack())
-                || !ServerPlayNetworking.canSend(player, PathSourceWindowProtocol.Page.TYPE)) return;
+                || !ServerPlayNetworking.canSend(player, responseType)) return;
         var report = reports.get(player);
         if (!matchesWindow(report, request)) return;
 
@@ -103,16 +122,16 @@ public final class MapEditorViewPublisher implements MapEditorListener {
         var workspace = editor.workspace();
         var revision = maps.pathSourceHead(workspace.mapId()).orElse(null);
         if (revision == null || revision.ordinal() != request.revision()) {
-            ServerPlayNetworking.send(player, PathSourceWindowProtocol.Page.failed(request, PathSourceWindowProtocol.Status.STALE));
+            ServerPlayNetworking.send(player, failed.apply(PathSourceWindowProtocol.Status.STALE));
             return;
         }
 
         windowRequests.put(player, request);
         report.worker().submitArtifact(PerformanceStage.NAVIGATION_ARTIFACT_READ, () -> {
             try (var current = maps.currentPathSource(revision)) {
-                return PathSourceWindow.read(current, request);
+                return read.read(current);
             } catch (HeadConflict conflict) {
-                return PathSourceWindowProtocol.Page.failed(request, PathSourceWindowProtocol.Status.STALE);
+                return failed.apply(PathSourceWindowProtocol.Status.STALE);
             }
         }).whenCompleteAsync((page, failure) -> {
             if (!windowRequests.remove(player, request) || workspace.runtime() == null || player.level() != workspace.runtime().level()
@@ -121,15 +140,15 @@ public final class MapEditorViewPublisher implements MapEditorListener {
 
             var result = page;
             if (maps.pathSourceHead(workspace.mapId()).filter(revision::equals).isEmpty()) {
-                result = PathSourceWindowProtocol.Page.failed(request, PathSourceWindowProtocol.Status.STALE);
+                result = failed.apply(PathSourceWindowProtocol.Status.STALE);
             } else if (failure != null) {
-                result = PathSourceWindowProtocol.Page.failed(request, PathSourceWindowProtocol.Status.UNAVAILABLE);
+                result = failed.apply(PathSourceWindowProtocol.Status.UNAVAILABLE);
             }
             ServerPlayNetworking.send(player, result);
         }, editor.server());
     }
 
-    private static boolean matchesWindow(Report report, PathSourceWindowProtocol.Request request) {
+    private static boolean matchesWindow(Report report, PathSourceWindowProtocol.Window request) {
         return report != null && report.view().sessionId().equals(request.session())
             && report.view().pathSource().repositoryRevision() == request.revision();
     }

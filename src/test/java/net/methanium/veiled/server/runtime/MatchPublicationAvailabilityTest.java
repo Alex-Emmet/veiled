@@ -1,47 +1,90 @@
 package net.methanium.veiled.server.runtime;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
-import net.methanium.veiled.infrastructure.world.WorldState;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.Availability;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.CatalogueEntry;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.Publication;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.PublicationIdentity;
+import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage.Verification;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor.Submission;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
+import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 import org.junit.jupiter.api.Test;
 
 final class MatchPublicationAvailabilityTest {
     @Test
-    void retiresACompletedProbeWhenTheSameMapSelectsANewPublication() {
-        var first = UUID.randomUUID();
-        var second = UUID.randomUUID();
-        var current = new AtomicReference<>(first);
-        var work = new ArrayList<Submission<WorldState>>();
-        var availability = new MatchPublicationAvailability(id -> current.get(), check -> {
-            var probe = new Submission<WorldState>(true, new CompletableFuture<>(), new CompletableFuture<>());
+    void prioritizesSelectionAndSettlesOnlyAfterWorkerReturn() {
+        var other = identity("other");
+        var selected = identity("selected");
+        var catalogue = new TestCatalogue(other, selected);
+        var work = new ArrayList<Submission<Verification>>();
+        var availability = new MatchPublicationAvailability(catalogue, check -> {
+            var probe = new Submission<Verification>(true, new CompletableFuture<>(), new CompletableFuture<>());
             work.add(probe);
             return probe;
         });
 
-        assertEquals(WorldState.PENDING, availability.state("map", first, () -> WorldState.AVAILABLE));
-        assertFalse(availability.advance(1, "map"));
-        var stale = work.getFirst();
-        stale.completion().complete(WorldState.AVAILABLE);
-        assertFalse(availability.advance(1, "map"));
-        assertEquals(WorldState.PENDING, availability.state("map", first, () -> WorldState.AVAILABLE));
+        assertTrue(availability.advance(1, selected.name()));
+        assertEquals(List.of(selected), catalogue.started);
+        var first = work.getFirst();
+        first.completion().complete(new Verification(null, "unavailable"));
+        assertFalse(availability.advance(2, selected.name()));
+        assertTrue(catalogue.settled.isEmpty());
 
-        current.set(second);
-        assertEquals(WorldState.PENDING, availability.state("map", second, () -> WorldState.UNAVAILABLE));
-        stale.workerFinished().complete(null);
-        assertFalse(availability.advance(1, "map"));
-        assertEquals(WorldState.PENDING, availability.state("map", second, () -> WorldState.UNAVAILABLE));
+        first.workerFinished().complete(null);
+        assertTrue(availability.advance(3, selected.name()));
+        assertEquals(List.of(selected), catalogue.settled);
+        assertEquals(List.of(selected, other), catalogue.started);
+    }
 
-        var selected = work.getLast();
-        selected.completion().complete(WorldState.UNAVAILABLE);
-        selected.workerFinished().complete(null);
-        assertTrue(availability.advance(1, "map"));
-        assertEquals(WorldState.UNAVAILABLE, availability.state("map", second, () -> WorldState.UNAVAILABLE));
+    @Test
+    void shutdownDiscardsTheOpenAndWaitsForItsCleanupReceipt() {
+        var selected = identity("selected");
+        var catalogue = new TestCatalogue(selected);
+        var worker = new Submission<Verification>(true, new CompletableFuture<>(), new CompletableFuture<>());
+        var availability = new MatchPublicationAvailability(catalogue, check -> worker);
+        assertTrue(availability.advance(1, selected.name()));
+
+        var cleanup = new CompletableFuture<Void>();
+        var definition = net.methanium.veiled.map.fixtures.MapFixtures.map("selected", 1)
+            .withCartography(net.methanium.veiled.map.fixtures.MapFixtures.largeCartography());
+        var backing = CartographyReadLease.owned(definition.cartography(), () -> cleanup);
+        var publication = new Publication(definition, selected.operationId(), selected.source(), backing, true);
+        worker.completion().complete(new Verification(publication, null));
+
+        var stopped = availability.close();
+        assertFalse(stopped.isDone());
+        assertFalse(availability.advance(2, selected.name()));
+        worker.workerFinished().complete(null);
+        assertFalse(stopped.isDone());
+        cleanup.complete(null);
+        stopped.join();
+        assertTrue(catalogue.settled.isEmpty());
+        assertThrows(IllegalStateException.class, backing::retain);
+    }
+
+    private static PublicationIdentity identity(String name) {
+        return new PublicationIdentity(name, UUID.randomUUID(), new Revision(UUID.randomUUID(), 1));
+    }
+
+    private static final class TestCatalogue implements MatchPublicationAvailability.Catalogue {
+        private final List<CatalogueEntry> entries;
+        private final List<PublicationIdentity> started = new ArrayList<>();
+        private final List<PublicationIdentity> settled = new ArrayList<>();
+
+        private TestCatalogue(PublicationIdentity... publications) {
+            entries = java.util.Arrays.stream(publications).map(identity -> new CatalogueEntry(identity, Availability.UNVERIFIED, null)).toList();
+        }
+
+        @Override public Collection<CatalogueEntry> entries() { return entries; }
+        @Override public Verification verify(PublicationIdentity identity) { throw new AssertionError("Future controlled by test"); }
+        @Override public boolean markVerifying(PublicationIdentity identity) { return started.add(identity); }
+        @Override public boolean settle(PublicationIdentity identity, Verification result) { return settled.add(identity); }
     }
 }

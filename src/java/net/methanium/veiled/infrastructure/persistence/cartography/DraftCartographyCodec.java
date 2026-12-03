@@ -1,4 +1,4 @@
-package net.methanium.veiled.infrastructure.persistence.h2;
+package net.methanium.veiled.infrastructure.persistence.cartography;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;

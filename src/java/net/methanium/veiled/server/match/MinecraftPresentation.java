@@ -53,6 +53,7 @@ public final class MinecraftPresentation implements MatchPresentation {
     private final GameSession session;
     private MatchEndPlan matchEndPlan;
     private FinalHistorySnapshot finalHistory;
+    private net.methanium.veiled.server.recap.ServerRecapDelivery.AcceptedRecap recapAcceptance;
     private boolean historyAccepted;
     private FinalMatchProjection projection;
     private CompletableFuture<FinalMatchProjection.Compact> compactPreparation;
@@ -94,17 +95,13 @@ public final class MinecraftPresentation implements MatchPresentation {
             projection = new FinalMatchProjection(identity, history, session.content());
             finalHistory = history;
         }
-        if (compactPreparation == null) {
-            compactPreparation = manager == null
-                ? CompletableFuture.failedFuture(new IllegalStateException("Match output owner is unavailable"))
-                : manager.recaps().prepareCompact(projection);
-        }
-        if (manager != null) manager.recaps().captureFrozen(session, projection);
+        if (manager != null) recapAcceptance = manager.recaps().captureFrozen(session, projection);
         historyAccepted = true;
     }
 
     @Override public boolean historySealed() { return historyAccepted; }
     public FinalMatchProjection projection() { return projection; }
+    public net.methanium.veiled.server.recap.ServerRecapDelivery.AcceptedRecap recapAcceptance() { return recapAcceptance; }
 
     @Override
     public boolean finalHistoryAvailable() {
@@ -122,6 +119,11 @@ public final class MinecraftPresentation implements MatchPresentation {
         if (!historyAccepted || finalHistory != history)
             throw new IllegalArgumentException("Live result requires accepted frozen history");
         if (livePreparationStarted) return;
+
+        var manager = ServerRuntime.find(server);
+        compactPreparation = manager == null
+            ? CompletableFuture.failedFuture(new IllegalStateException("Match output owner is unavailable"))
+            : manager.recaps().prepareCompact(projection);
         preparationDeadline = System.nanoTime() + RESULT_PREPARATION_NANOS;
         livePreparationStarted = true;
     }
@@ -194,7 +196,12 @@ public final class MinecraftPresentation implements MatchPresentation {
             publicLife.reveal(player.id(), player.alive());
         }
         for (GamePlayer gamePlayer : session.players()) {
-            restoreParticipant(gamePlayer.id());
+            try {
+                restoreParticipant(gamePlayer.id());
+            } catch (RuntimeException failure) {
+                if (session.phase() != MatchPhase.GAME_END) throw failure;
+                Veiled.LOGGER.warn("Could not publish terminal life state for {}", gamePlayer.id(), failure);
+            }
         }
     }
 

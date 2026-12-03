@@ -19,57 +19,85 @@ import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 final class MapDefinitionEnvelope {
     private static final int MAGIC = 0x564D4446;
     static final int FORMAT = 1;
+    static final int BOUND_FORMAT = 2;
+    private static final int MAX_BINDING_BYTES = 4096;
 
-    private record Root(byte[] bytes, JsonObject json, CartographyArchiveRef reference) {}
+    private record Root(byte[] bytes, JsonObject json, CartographyArchiveRef reference, byte[] bindings) {}
 
-    record Opened(MapDefinition definition, CartographyArchive.Opened cartography) implements AutoCloseable {
-        @Override public void close() { cartography.close(); }
+    record Opened(MapDefinition definition, CartographyArchive.Opened cartography, byte[] bindings) implements AutoCloseable {
+        @Override public void close() { if (cartography != null) cartography.close(); }
     }
 
     private MapDefinitionEnvelope() {}
 
-    static void write(Path file, MapDefinition definition) throws IOException {
-        var archive = Files.createTempFile(file.getParent(), ".map-cartography-", ".tmp");
+    static void write(Path file, MapDefinition definition, byte[] bindings) throws IOException {
+        var archive = definition.hasCartography()
+            ? Files.createTempFile(file.getParent(), ".map-cartography-", ".tmp") : null;
         try {
-            CartographyArchive.write(archive, definition.cartography());
-            var reference = MapCartographyFiles.inspect(archive);
-            byte[] json = StrictJson.GSON.toJson(MapCartographyFiles.metadata(definition, reference)).getBytes(StandardCharsets.UTF_8);
+            JsonObject metadata;
+            if (archive != null) {
+                CartographyArchive.write(archive, definition.cartography());
+                metadata = MapCartographyFiles.metadata(definition, MapCartographyFiles.inspect(archive));
+            } else {
+                metadata = MapJson.create().toJsonTree(definition).getAsJsonObject();
+            }
+            byte[] json = StrictJson.GSON.toJson(metadata).getBytes(StandardCharsets.UTF_8);
             if (json.length > MapStore.MAX_DOCUMENT_BYTES) throw new IOException("Published map metadata exceeds its byte limit");
+            if (bindings != null && bindings.length > MAX_BINDING_BYTES) throw new IOException("Publication product bindings exceed their byte limit");
             try (var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(file)))) {
                 output.writeInt(MAGIC);
-                output.writeInt(FORMAT);
+                output.writeInt(bindings == null ? FORMAT : BOUND_FORMAT);
                 output.writeInt(json.length);
                 output.write(json);
-                Files.copy(archive, output);
+                if (bindings != null) {
+                    output.writeInt(bindings.length);
+                    output.write(bindings);
+                }
+                if (archive != null) Files.copy(archive, output);
             }
         } finally {
-            Files.deleteIfExists(archive);
+            if (archive != null) Files.deleteIfExists(archive);
         }
     }
 
     static Opened open(DataInputStream input, long length, String mapId) throws IOException {
         var root = root(input, length, MapStore.MAX_DOCUMENT_BYTES);
         var definition = MapStore.decodeMetadata(root.json(), mapId, true);
+        if (root.reference() == null) return new Opened(definition, null, root.bindings());
         var book = CartographyArchive.openVerified(input, root.reference());
-        return new Opened(definition.withCartography(book.document()), book);
+        return new Opened(definition.withCartography(book.document()), book, root.bindings());
     }
 
-    static void materialize(DataInputStream input, long length, Path metadata, PackageScratch scratch,
+    static Opened readMetadata(DataInputStream input, long length, String mapId) throws IOException {
+        var root = root(input, length, MapStore.MAX_DOCUMENT_BYTES);
+        if (root.reference() != null
+                && input.transferTo(java.io.OutputStream.nullOutputStream()) != root.reference().bytes()) {
+            throw new IOException("Published map cartography length differs");
+        }
+        return new Opened(MapStore.decodeMetadata(root.json(), mapId, true), null, root.bindings());
+    }
+
+    static byte[] materialize(DataInputStream input, long length, Path metadata, PackageScratch scratch,
             IoCancellation cancellation, int maximumJsonBytes, long maximumArchiveBytes) throws IOException {
         var root = root(input, length, maximumJsonBytes);
         var reference = root.reference();
-        if (reference.bytes() > maximumArchiveBytes) throw new IOException("Map cartography exceeds the materialization byte limit");
-        var archive = reference.path(metadata.getParent());
-        Files.createDirectories(archive.getParent());
-        try (var output = scratch.open(archive, reference.bytes())) {
-            FileTreeOps.copyBytes(input, output, new byte[64 * 1024], cancellation);
+        if (reference != null) {
+            if (reference.bytes() > maximumArchiveBytes) throw new IOException("Map cartography exceeds the materialization byte limit");
+            var archive = reference.path(metadata.getParent());
+            Files.createDirectories(archive.getParent());
+            try (var output = scratch.open(archive, reference.bytes())) {
+                FileTreeOps.copyBytes(input, output, new byte[64 * 1024], cancellation);
+            }
+            MapCartographyFiles.verify(reference, archive);
         }
-        MapCartographyFiles.verify(reference, archive);
         scratch.write(metadata, root.bytes());
+        return root.bindings();
     }
 
     private static Root root(DataInputStream input, long length, int maximumJsonBytes) throws IOException {
-        if (input.readInt() != MAGIC || input.readInt() != FORMAT) throw new IOException("Unsupported map definition envelope");
+        if (input.readInt() != MAGIC) throw new IOException("Unsupported map definition envelope");
+        int format = input.readInt();
+        if (format != FORMAT && format != BOUND_FORMAT) throw new IOException("Unsupported map definition envelope");
         int jsonLength = input.readInt();
         if (jsonLength <= 0 || jsonLength > maximumJsonBytes || jsonLength >= length - 3 * Integer.BYTES) {
             throw new IOException("Invalid map definition envelope metadata length");
@@ -78,9 +106,21 @@ final class MapDefinitionEnvelope {
         if (jsonBytes.length != jsonLength) throw new IOException("Incomplete map definition metadata");
         var json = StrictJson.parse(jsonBytes);
         var reference = MapCartographyFiles.reference(json);
-        if (reference == null || reference.bytes() != length - 3 * Integer.BYTES - jsonLength) {
+        long remaining = length - 3 * Integer.BYTES - jsonLength;
+        byte[] bindings = null;
+        if (format == BOUND_FORMAT) {
+            int bindingLength = input.readInt();
+            if (bindingLength < Integer.BYTES || bindingLength > MAX_BINDING_BYTES || bindingLength > remaining - Integer.BYTES) {
+                throw new IOException("Invalid publication product binding length");
+            }
+            bindings = input.readNBytes(bindingLength);
+            if (bindings.length != bindingLength) throw new IOException("Incomplete publication product bindings");
+            remaining -= Integer.BYTES + (long) bindingLength;
+        }
+        if (reference == null ? format == FORMAT || remaining != 0 : reference.bytes() != remaining) {
             throw new IOException("Incomplete map definition cartography reference");
         }
-        return new Root(jsonBytes, json, reference);
+        if (reference == null && input.read() != -1) throw new IOException("Trailing map definition data");
+        return new Root(jsonBytes, json, reference, bindings);
     }
 }

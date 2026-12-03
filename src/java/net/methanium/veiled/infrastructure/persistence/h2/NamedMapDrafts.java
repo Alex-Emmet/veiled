@@ -15,15 +15,17 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
-import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.infrastructure.persistence.cartography.NamedDraftCartography;
 import net.methanium.veiled.map.cartography.model.CartographyReadLease;
+import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapIds;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.MapCartographyFiles;
-import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
@@ -63,6 +65,13 @@ final class NamedMapDrafts {
         return readDrafts(db, (connection, opened) -> Jdbc.rows(connection, ENTRY, row -> entry(connection, row, opened)));
     }
 
+    static Map<String, Revision> heads(H2SourceDatabase db) throws SQLException {
+        return db.read(connection -> Jdbc.rows(connection,
+            "SELECT n.name, n.map_id, m.draft_ordinal " + NAMED_MAPS,
+            row -> Map.entry(row.getString("name"), revision(row))).stream()
+            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+    }
+
     static Entry entry(H2SourceDatabase db, String name) throws SQLException {
         return readDrafts(db, (connection, opened) ->
             Jdbc.one(connection, ENTRY + " WHERE n.name = ?", row -> entry(connection, row, opened), name));
@@ -93,14 +102,19 @@ final class NamedMapDrafts {
         }
     }
 
-    private static final String ENTRY = """
-        SELECT n.name, n.map_id, m.draft_ordinal, n.draft_json, n.draft_revision, n.cartography
+    private static final String NAMED_MAPS = """
         FROM map_storage.named_map n JOIN map_catalog m ON m.map_id = n.map_id
         """;
+    private static final String ENTRY = "SELECT n.name, n.map_id, m.draft_ordinal, n.draft_json, n.draft_revision, n.cartography "
+        + NAMED_MAPS;
 
     private static Entry entry(Connection connection, ResultSet row, List<OpenedDraft> opened) throws SQLException {
         String name = row.getString("name");
-        return new Entry(name, new Revision(row.getObject("map_id", UUID.class), row.getLong("draft_ordinal")), decode(connection, row, name, opened));
+        return new Entry(name, revision(row), decode(connection, row, name, opened));
+    }
+
+    private static Revision revision(ResultSet row) throws SQLException {
+        return new Revision(row.getObject("map_id", UUID.class), row.getLong("draft_ordinal"));
     }
 
     private static OpenedDraft decode(Connection connection, ResultSet row, String name, List<OpenedDraft> openedDrafts)
@@ -150,7 +164,7 @@ final class NamedMapDrafts {
         try {
             if (archive != null) CartographyArchive.write(archive, draft.cartography(), format);
             var reference = archive == null ? null : MapCartographyFiles.inspect(archive);
-            return new Draft(encodeMetadata(MapCartographyFiles.metadata(draft, reference), draft.id()), archive);
+            return new Draft(NamedDraftCartography.encodeMetadata(MapCartographyFiles.metadata(draft, reference), draft.id()), archive);
         } catch (IOException | RuntimeException failure) {
             if (archive != null) {
                 try { Files.deleteIfExists(archive); }
@@ -158,16 +172,6 @@ final class NamedMapDrafts {
             }
             throw failure;
         }
-    }
-
-    static String encodeMetadata(JsonObject metadata, String mapId) throws IOException {
-        String json = StrictJson.GSON.toJson(metadata);
-        if (json.getBytes(StandardCharsets.UTF_8).length > MapDefinitionPublication.MAX_DOCUMENT_BYTES) {
-            throw new IOException("Draft exceeds map metadata limit");
-        }
-        NamedDraftCartography.root(metadata);
-        MapStore.decodeMetadata(NamedDraftCartography.mapMetadata(metadata), mapId, true);
-        return json;
     }
 
     static Revision create(H2SourceDatabase db, MapDefinition initial, boolean checkpoint) throws IOException, SQLException {

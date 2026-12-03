@@ -34,14 +34,44 @@ final class MatchShutdownPorts {
     }
     interface Presentation {
         void releasePause(GameSession session);
-        void completeLive(GameSession session);
-        void capture(GameSession session);
+        void publishTerminalResult(GameSession session);
+        net.methanium.veiled.server.recap.ServerRecapDelivery.CaptureReceipt capture(GameSession session);
         void refreshVoice();
         void captureReference(GameSession session);
         void recordEnded(UUID match);
         void publishWaiting();
         void verifyWaiting();
     }
+    static final class TerminationAdmission {
+        private boolean pauseReleased;
+        private boolean routingRetired;
+        private boolean voiceRefreshed;
+        private boolean terminalOutputAttempted;
+
+        void advance(Presentation presentation, ActiveMatch active) {
+            if (!routingRetired) {
+                active.runtime().acoustics().retireRouting();
+                routingRetired = true;
+            }
+            if (!pauseReleased) {
+                presentation.releasePause(active.session());
+                pauseReleased = true;
+            }
+            if (!voiceRefreshed) {
+                presentation.refreshVoice();
+                voiceRefreshed = true;
+            }
+            if (!terminalOutputAttempted) {
+                terminalOutputAttempted = true;
+                try {
+                    presentation.publishTerminalResult(active.session());
+                } catch (RuntimeException failure) {
+                    net.methanium.veiled.Veiled.LOGGER.warn("Could not publish terminal result for {}", active.session().matchId(), failure);
+                }
+            }
+        }
+    }
+
     record Ports(Runtime runtime, Worlds worlds, Presentation presentation) {}
     private MatchShutdownPorts() {}
     static Ports assemble(net.methanium.veiled.server.lifecycle.MatchRuntimeOwner runtime,
@@ -84,8 +114,10 @@ final class MatchShutdownPorts {
                 session.leavePauseForGameEnd();
                 administration.clearPauseGuard();
             }
-            public void completeLive(GameSession session) { recaps.completeLivePresentation(session); }
-            public void capture(GameSession session) { recaps.capture(session, true); }
+            public void publishTerminalResult(GameSession session) { recaps.publishTerminalResult(session); }
+            public net.methanium.veiled.server.recap.ServerRecapDelivery.CaptureReceipt capture(GameSession session) {
+                return recaps.capture(session);
+            }
             public void refreshVoice() { voice.refresh(); }
             public void captureReference(GameSession session) { configuration.captureMatchReference(session); }
             public void recordEnded(UUID match) { lifecycle.recordEndedMatch(match); }

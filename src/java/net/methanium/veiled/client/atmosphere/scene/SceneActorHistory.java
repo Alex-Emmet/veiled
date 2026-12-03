@@ -8,10 +8,7 @@ import org.joml.Matrix4fc;
 final class SceneActorHistory {
     private long[] previous = new long[128];
     private long[] current = new long[128];
-    private int previousSize;
     private int size;
-    private boolean complete;
-    private boolean changed;
     private Map<Integer, Integer> previousActors = new HashMap<>();
     private Map<Integer, Integer> currentActors = new HashMap<>();
 
@@ -61,25 +58,13 @@ final class SceneActorHistory {
             && Arrays.equals(current, offset, size, previous, old, old + size - offset);
     }
 
-    void finish(boolean complete) {
-        changed = complete != this.complete || complete
-            && !Arrays.equals(current, 0, size, previous, 0, previousSize);
-        this.complete = complete;
+    void commit() {
         var old = previous;
         previous = current;
         current = old;
-        previousSize = size;
         var oldActors = previousActors;
         previousActors = currentActors;
         currentActors = oldActors;
-    }
-
-    boolean blocked() {
-        return !complete;
-    }
-
-    boolean changed() {
-        return changed;
     }
 
     private void reserve(int count) {

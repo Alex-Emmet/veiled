@@ -126,7 +126,8 @@ public final class MapDeletionRecovery {
         if (!journal.problems().isEmpty()) return Blocker.UNREADABLE_JOURNAL;
         if (!maps.loadProblems().isEmpty()) return Blocker.MAP_METADATA;
         if (pins.references(templateId)) return Blocker.ARTIFACT_PIN;
-        if (maps.referencesTemplate(templateId)) return Blocker.TEMPLATE_REFERENCE;
+        var templateBlocker = maps.templateDeletionBlocker(templateId, null);
+        if (templateBlocker != null) return templateBlocker;
 
         var saves = saveTransactions.loadIdentities();
         if (!saves.problems().isEmpty() || saves.transactions().stream().anyMatch(save -> save.templateId().equals(templateId))) {

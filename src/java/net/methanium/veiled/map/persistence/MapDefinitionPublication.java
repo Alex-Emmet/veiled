@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.sql.SQLException;
 import java.util.HexFormat;
+import java.util.Map;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
@@ -21,6 +22,7 @@ import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 import net.methanium.veiled.map.publication.PublicationRepository;
+import net.methanium.veiled.map.publication.PublicationProducts;
 
 public final class MapDefinitionPublication {
     public static final String MEDIA_KIND = "application/vnd.veiled.map-definition+json";
@@ -28,37 +30,58 @@ public final class MapDefinitionPublication {
     public static final int MAX_DOCUMENT_BYTES = MapStore.MAX_DOCUMENT_BYTES;
 
     public static Compatibility compatibility(MapDefinition definition) {
-        return compatibility(definition, definition.hasCartography());
+        return compatibility(definition, definition.hasCartography() ? MapDefinitionEnvelope.FORMAT : 0);
     }
 
-    private static Compatibility compatibility(MapDefinition definition, boolean archive) {
+    static Compatibility compatibility(MapDefinition definition, int envelopeFormat) {
         var dependencies = PublicationReceiptBinding.digest(definition.id(), definition.worldTemplateId(),
             Long.toString(definition.revision()), Long.toString(definition.artifactRevision()));
-        return archive
-            ? new Compatibility(MapDefinitionEnvelope.FORMAT, "veiled-map-envelope", dependencies, "veiled-installed-map-v2")
-            : new Compatibility(definition.schemaVersion(), "veiled-map-json", dependencies, "veiled-installed-map-v1");
+        return switch (envelopeFormat) {
+            case 0 -> new Compatibility(definition.schemaVersion(), "veiled-map-json", dependencies, "veiled-installed-map-v1");
+            case MapDefinitionEnvelope.FORMAT ->
+                new Compatibility(envelopeFormat, "veiled-map-envelope", dependencies, "veiled-installed-map-v2");
+            case MapDefinitionEnvelope.BOUND_FORMAT ->
+                new Compatibility(envelopeFormat, "veiled-map-envelope", dependencies, "veiled-installed-map-v3");
+            default -> throw new IllegalArgumentException("Unregistered map definition envelope format");
+        };
     }
 
     public static void install(PublicationRepository repository, Intent intent, MapDefinition definition)
             throws IOException, SQLException {
-        boolean archive = definition.hasCartography();
+        install(repository, intent, definition, null, Map.of());
+    }
+
+    static void install(PublicationRepository repository, Intent intent, MapDefinition definition,
+            Map<ArtifactKind, Receipt> receipts, Map<ArtifactKind, PublicationProducts.ProductRef> products)
+            throws IOException, SQLException {
+        int format = receipts != null ? MapDefinitionEnvelope.BOUND_FORMAT
+            : definition.hasCartography() ? MapDefinitionEnvelope.FORMAT : 0;
+        var expected = compatibility(definition, format);
+        boolean archive = format != 0;
+        byte[] bindings = receipts == null ? null : PublicationProducts.bind(receipts, products);
         repository.install(intent, ArtifactKind.MAP_DEFINITION, owned -> {
-            if (archive) MapDefinitionEnvelope.write(owned, definition);
+            if (archive) MapDefinitionEnvelope.write(owned, definition, bindings);
             else try (var output = Files.newBufferedWriter(owned, StandardCharsets.UTF_8)) {
                 MapJson.create().toJson(definition, output);
             }
         }, persisted -> {
             long length = Files.size(persisted);
             MapDefinition decoded;
+            byte[] writtenBindings = null;
             if (archive) {
                 try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(persisted)));
                         var opened = MapDefinitionEnvelope.open(input, length, definition.id())) {
                     decoded = validate(opened.definition(), definition.id());
+                    writtenBindings = opened.bindings();
+                    if (receipts != null) {
+                        if (writtenBindings == null) throw new IOException("Missing publication product bindings");
+                        PublicationProducts.resolve(decoded, receipts, writtenBindings).requireIdentities(products);
+                    }
                 }
             } else decoded = decode(persisted, definition.id());
 
-            var contract = compatibility(decoded, archive);
-            if (!compatibility(definition).equals(contract)) {
+            var contract = compatibility(decoded, envelopeFormat(archive, writtenBindings));
+            if (!expected.equals(contract)) {
                 throw new IOException("Published definition does not match the captured map identity");
             }
             var digest = new Digest(PackageHashes.sha256(persisted));
@@ -72,53 +95,78 @@ public final class MapDefinitionPublication {
         return validate(MapStore.decodeSource(json, mapId, true, input.getParent()), mapId);
     }
 
-    public record Opened(MapDefinition definition, CartographyReadLease cartography) implements AutoCloseable {
+    public record Opened(MapDefinition definition, CartographyReadLease cartography, PublicationProducts products) implements AutoCloseable {
         @Override public void close() { cartography.retire(); }
     }
+
+    public record Materialized(MapDefinition definition, PublicationProducts products) {}
 
     public static Opened open(PublicationRepository repository, CheckedManifest checked, String mapId)
             throws IOException, SQLException {
         if (checked.unavailableReason().isPresent()) throw new IOException(checked.unavailableReason().orElseThrow());
-        var receipt = checked.manifest().artifacts().get(ArtifactKind.MAP_DEFINITION);
-        if (receipt == null) throw new IOException("Missing published definition " + mapId);
+        return open(checked.manifest(), mapId, receipt -> repository.open(receipt.blob()), true);
+    }
+
+    public static Opened open(PublicationLease lease, String mapId) throws IOException, SQLException {
+        return open(lease.checked().manifest(), mapId, receipt -> lease.open(ArtifactKind.MAP_DEFINITION), true);
+    }
+
+    public static String readTemplateReference(PublicationRepository repository, Manifest manifest, String mapId)
+            throws IOException, SQLException {
+        try (var opened = open(manifest, mapId, receipt -> repository.open(receipt.blob()), false)) {
+            return opened.definition().worldTemplateId();
+        }
+    }
+
+    @FunctionalInterface
+    private interface DefinitionInput {
+        java.io.InputStream open(Receipt receipt) throws IOException, SQLException;
+    }
+
+    private static Opened open(Manifest manifest, String mapId, DefinitionInput source, boolean resolveCartography)
+            throws IOException, SQLException {
+        var receipt = definitionReceipt(manifest, mapId);
         boolean archive = archiveMedia(receipt.blob());
         var digest = PackageHashes.sha256Digest();
         CartographyReadLease backing = null;
-        try (var input = new DataInputStream(new BufferedInputStream(new DigestInputStream(repository.open(receipt.blob()), digest)))) {
+        try (var input = new DataInputStream(new BufferedInputStream(new DigestInputStream(source.open(receipt), digest)))) {
             MapDefinition definition;
+            byte[] bindings = null;
             if (archive) {
-                var opened = MapDefinitionEnvelope.open(input, receipt.blob().byteLength(), mapId);
-                backing = MapCartographyFiles.own(mapId, opened.cartography());
+                var opened = resolveCartography ? MapDefinitionEnvelope.open(input, receipt.blob().byteLength(), mapId)
+                    : MapDefinitionEnvelope.readMetadata(input, receipt.blob().byteLength(), mapId);
+                backing = opened.cartography() == null ? CartographyReadLease.resident(opened.definition().cartography())
+                    : MapCartographyFiles.own(mapId, opened.cartography());
                 definition = opened.definition();
+                bindings = opened.bindings();
             } else {
                 definition = decodeJson(input, receipt.blob().byteLength(), mapId);
                 backing = CartographyReadLease.resident(definition.cartography());
             }
             verifyDigest(receipt, digest);
-            return new Opened(verifyDefinition(receipt, definition, archive, mapId), backing);
+            definition = verifyDefinition(receipt, definition, envelopeFormat(archive, bindings), mapId);
+            var products = resolveCartography ? PublicationProducts.resolve(manifest, definition, bindings) : null;
+            return new Opened(definition, backing, products);
         } catch (IOException | SQLException | RuntimeException | Error failure) {
             if (backing != null) backing.retire();
             throw failure;
         }
     }
 
-    public static MapDefinition materialize(PublicationRepository repository, Receipt receipt, String mapId, Path metadata,
-            PackageScratch scratch, IoCancellation cancellation, int jsonLimit, long archiveLimit) throws IOException, SQLException {
-        return materialize(repository, receipt, mapId, metadata, scratch, cancellation, jsonLimit, archiveLimit, true);
-    }
-
-    public static MapDefinition materialize(PublicationRepository repository, Receipt receipt, String mapId, Path metadata,
+    public static Materialized materialize(PublicationRepository repository, Manifest manifest, String mapId, Path metadata,
             PackageScratch scratch, IoCancellation cancellation, int jsonLimit, long archiveLimit, boolean resolveCartography)
             throws IOException, SQLException {
-        boolean archive = archiveMedia(receipt.blob());
+        var receipt = definitionReceipt(manifest, mapId);
         long length = receipt.blob().byteLength();
+        boolean archive = archiveMedia(receipt.blob());
         if (!archive && length > jsonLimit) throw new IOException("Published definition exceeds its byte limit");
 
         Files.createDirectories(metadata.getParent());
         var digest = PackageHashes.sha256Digest();
+        byte[] bindings = null;
         try (var input = new DataInputStream(new BufferedInputStream(new DigestInputStream(repository.open(receipt.blob()), digest)))) {
             if (archive) {
-                MapDefinitionEnvelope.materialize(input, length, metadata, scratch, cancellation, jsonLimit, archiveLimit);
+                bindings = MapDefinitionEnvelope.materialize(input, length, metadata, scratch, cancellation, jsonLimit, archiveLimit);
             } else {
                 byte[] json = input.readNBytes(Math.toIntExact(length));
                 if (json.length != length || input.read() != -1) throw new IOException("Published definition length differs");
@@ -129,7 +177,19 @@ public final class MapDefinitionPublication {
         var json = StrictJson.read(metadata, jsonLimit);
         var definition = resolveCartography ? MapStore.decodeSource(json, mapId, true, metadata.getParent())
             : MapStore.decodeMetadata(json, mapId, true);
-        return verifyDefinition(receipt, definition, archive, mapId);
+        definition = verifyDefinition(receipt, definition, envelopeFormat(archive, bindings), mapId);
+        return new Materialized(definition, PublicationProducts.resolve(manifest, definition, bindings));
+    }
+
+    private static Receipt definitionReceipt(Manifest manifest, String mapId) throws IOException {
+        var receipt = manifest.artifacts().get(ArtifactKind.MAP_DEFINITION);
+        if (receipt == null) throw new IOException("Missing published definition " + mapId);
+        return receipt;
+    }
+
+    private static int envelopeFormat(boolean archive, byte[] bindings) {
+        if (!archive) return 0;
+        return bindings == null ? MapDefinitionEnvelope.FORMAT : MapDefinitionEnvelope.BOUND_FORMAT;
     }
 
     private static boolean archiveMedia(Blob blob) throws IOException {
@@ -150,9 +210,9 @@ public final class MapDefinitionPublication {
         }
     }
 
-    private static MapDefinition verifyDefinition(Receipt receipt, MapDefinition definition, boolean archive, String mapId)
+    private static MapDefinition verifyDefinition(Receipt receipt, MapDefinition definition, int envelopeFormat, String mapId)
             throws IOException {
-        if (!compatibility(definition, archive).equals(receipt.compatibility())) {
+        if (!compatibility(definition, envelopeFormat).equals(receipt.compatibility())) {
             throw new IOException("Published map definition identity differs " + mapId);
         }
         return validate(definition, mapId);

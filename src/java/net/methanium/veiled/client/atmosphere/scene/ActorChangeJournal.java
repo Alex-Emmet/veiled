@@ -1,7 +1,8 @@
 package net.methanium.veiled.client.atmosphere.scene;
 
-import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 final class ActorChangeJournal {
@@ -26,14 +27,19 @@ final class ActorChangeJournal {
         }
     }
 
-    private record Change(long revision, Bounds bounds) {}
+    record ChangedRegion(long revision, Bounds bounds) {}
+
+    record Snapshot(long revision, long oldestRetained, boolean complete, List<ChangedRegion> regions) {
+        Snapshot {
+            regions = List.copyOf(regions);
+        }
+    }
 
     private final int capacity;
-    private final ArrayDeque<Change> changes = new ArrayDeque<>();
+    private final List<Bounds> pendingChanges = new ArrayList<>();
     private Map<Integer, Bounds> publishedBounds = new HashMap<>();
     private Map<Integer, Bounds> pendingBounds = new HashMap<>();
-    private long revision, oldest;
-    private boolean complete;
+    private Snapshot published = new Snapshot(0, 0, false, List.of());
 
     ActorChangeJournal(int capacity) {
         if (capacity < 1) throw new IllegalArgumentException("Empty actor history");
@@ -41,43 +47,54 @@ final class ActorChangeJournal {
     }
 
     void begin() {
-        revision = Math.incrementExact(revision);
         pendingBounds.clear();
+        pendingChanges.clear();
     }
 
     void add(int actor, Bounds bounds, boolean unchanged) {
-        var old = publishedBounds.remove(actor);
+        var old = publishedBounds.get(actor);
         pendingBounds.put(actor, bounds);
-        if (old == null || !unchanged || !old.equals(bounds)) append(old == null ? bounds : old.union(bounds));
-    }
-
-    private void append(Bounds bounds) {
-        if (changes.size() == capacity) oldest = changes.removeFirst().revision();
-        changes.addLast(new Change(revision, bounds));
+        if (old == null || !unchanged || !old.equals(bounds)) {
+            pendingChanges.add(old == null ? bounds : old.union(bounds));
+        }
     }
 
     void finish(boolean complete) {
-        if (complete) {
-            publishedBounds.values().forEach(this::append);
-        } else {
-            changes.clear();
-            oldest = revision;
+        commit(propose(complete));
+    }
+
+    Snapshot propose(boolean complete) {
+        long revision = Math.incrementExact(published.revision());
+        if (!complete) return new Snapshot(revision, revision, false, List.of());
+
+        var regions = new ArrayList<>(published.regions());
+        for (var bounds : pendingChanges) {
+            regions.add(new ChangedRegion(revision, bounds));
         }
+        for (var entry : publishedBounds.entrySet()) {
+            if (!pendingBounds.containsKey(entry.getKey())) regions.add(new ChangedRegion(revision, entry.getValue()));
+        }
+        int dropped = Math.max(0, regions.size() - capacity);
+        long oldest = dropped == 0 ? published.oldestRetained() : regions.get(dropped - 1).revision();
+        return new Snapshot(revision, oldest, true, regions.subList(dropped, regions.size()));
+    }
+
+    void commit(Snapshot publication) {
         var old = publishedBounds;
         publishedBounds = pendingBounds;
         pendingBounds = old;
-        this.complete = complete;
+        published = publication;
     }
 
     boolean unchangedSince(long validated, Bounds bounds) {
-        if (!complete || validated < oldest || validated > revision) return false;
-        for (var change : changes) {
+        if (!published.complete() || validated < published.oldestRetained() || validated > published.revision()) return false;
+        for (var change : published.regions()) {
             if (change.revision() > validated && change.bounds().intersects(bounds)) return false;
         }
         return true;
     }
 
-    long revision() { return revision; }
+    long revision() { return published.revision(); }
 
-    int retainedChanges() { return changes.size(); }
+    int retainedChanges() { return published.regions().size(); }
 }

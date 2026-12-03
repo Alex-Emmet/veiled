@@ -124,9 +124,13 @@ final class NativeGenerationMigration {
         var receipt = new Receipt(intent.operation(), intent.target(), intentSha, hashFile(database.resolve(SOURCE_DATA)),
             hashFile(staging.resolve(BLOB_INVENTORY)), NativeGenerationSchema.IMPLEMENTATION, predecessor.engine());
         writeAtomic(staging.resolve(RECEIPT), receipt);
+        commitStagedGeneration(staging, target);
+    }
+
+    static void commitStagedGeneration(Path staging, Path target) throws IOException {
         DurableFiles.forceTree(staging);
         Files.move(staging, target, ATOMIC_MOVE);
-        DurableFiles.forceDirectory(generations);
+        DurableFiles.forceDirectory(target.getParent());
     }
 
     static void discardStaging(Path root, NativeMigrationPreparation.Intent intent, Path pending) throws IOException {
@@ -159,7 +163,7 @@ final class NativeGenerationMigration {
         return marker;
     }
 
-    private static void copyDatabaseTree(Path source, Path target) throws IOException {
+    static void copyDatabaseTree(Path source, Path target) throws IOException {
         Files.walkFileTree(source, new SimpleFileVisitor<>() {
             @Override public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
                 checkInterrupted();
@@ -264,7 +268,7 @@ final class NativeGenerationMigration {
         }
     }
 
-    private static String hashFile(Path path) throws IOException {
+    static String hashFile(Path path) throws IOException {
         if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) throw new IOException("Missing native migration file " + path);
         try (var input = Files.newInputStream(path, NOFOLLOW_LINKS)) {
             return PackageHashes.inspect(input, NativeGenerationMigration::checkInterrupted).sha256();

@@ -21,11 +21,25 @@ final class BoundarySolidIndex {
     private final int solids;
 
     BoundarySolidIndex(List<BoundaryBox> boxes) {
-        root = build(boxes.toArray(BoundaryBox[]::new), 0, boxes.size(), X_ORDER);
+        this(boxes, X_ORDER);
+    }
+
+    static BoundarySolidIndex fromOrderedLeaves(List<BoundaryBox> boxes) {
+        return new BoundarySolidIndex(boxes, null);
+    }
+
+    private BoundarySolidIndex(List<BoundaryBox> boxes, Comparator<BoundaryBox> order) {
+        root = build(boxes.toArray(BoundaryBox[]::new), 0, boxes.size(), order);
         solids = boxes.size();
     }
 
     long estimatedBytes() { return 160L * solids; }
+
+    List<BoundaryBox> orderedLeaves() {
+        var boxes = new ArrayList<BoundaryBox>(solids);
+        appendLeaves(root, boxes);
+        return boxes;
+    }
 
     List<BoundaryBox> query(double minX, double minZ, double maxX, double maxZ) {
         var matches = new ArrayList<BoundaryBox>();
@@ -42,8 +56,11 @@ final class BoundarySolidIndex {
     private static Node build(BoundaryBox[] boxes, int start, int end, Comparator<BoundaryBox> order) {
         if (start == end) return null;
         if (end - start == 1) return new Node(boxes[start], null, null);
-        Arrays.sort(boxes, start, end, order);
-        Comparator<BoundaryBox> next = order == X_ORDER ? Z_ORDER : X_ORDER;
+        Comparator<BoundaryBox> next = null;
+        if (order != null) {
+            Arrays.sort(boxes, start, end, order);
+            next = order == X_ORDER ? Z_ORDER : X_ORDER;
+        }
         int middle = start + (end - start) / 2;
         var left = build(boxes, start, middle, next);
         var right = build(boxes, middle, end, next);
@@ -51,6 +68,16 @@ final class BoundarySolidIndex {
         var b = right.bounds();
         return new Node(new BoundaryBox(Math.min(a.minX(), b.minX()), Math.min(a.minZ(), b.minZ()),
             Math.max(a.maxX(), b.maxX()), Math.max(a.maxZ(), b.maxZ())), left, right);
+    }
+
+    private static void appendLeaves(Node node, List<BoundaryBox> boxes) {
+        if (node == null) return;
+        if (node.left() == null) {
+            boxes.add(node.bounds());
+            return;
+        }
+        appendLeaves(node.left(), boxes);
+        appendLeaves(node.right(), boxes);
     }
 
     private static int collect(Node node, double minX, double minZ, double maxX, double maxZ,

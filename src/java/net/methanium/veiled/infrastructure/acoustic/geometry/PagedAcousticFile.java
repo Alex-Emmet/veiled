@@ -21,7 +21,8 @@ public final class PagedAcousticFile implements AutoCloseable {
     private static final long MAGIC = 0x5645494c41435047L;
     private static final int DIGEST_BYTES = 32;
     private static final int ENTRY_BYTES = 3 * Integer.BYTES + Long.BYTES + Integer.BYTES + DIGEST_BYTES;
-    private static final int ROOT_BYTES = 8 + 4 + 4 + 32 + 8 + 6 * 4 + 8 + 8 + DIGEST_BYTES;
+    private static final int IDENTITY_BYTES = Long.BYTES + 2 * Integer.BYTES + DIGEST_BYTES + Long.BYTES;
+    private static final int ROOT_BYTES = IDENTITY_BYTES + 6 * Integer.BYTES + 2 * Long.BYTES + DIGEST_BYTES;
     private static final int NAVIGATION_REQUIRED = 1;
     private static final int MATCH_TEMPLATE_REQUIRED = 2;
 
@@ -132,18 +133,29 @@ public final class PagedAcousticFile implements AutoCloseable {
         file.force(true);
     }
 
+    public static void requireEncodedIdentity(Path path, String templateId, long revision) throws IOException {
+        try (var file = FileChannel.open(path, StandardOpenOption.READ)) {
+            readIdentity(readFully(file, 0, IDENTITY_BYTES), templateId, revision);
+        }
+    }
+
+    private static int readIdentity(ByteBuffer root, String templateId, long revision) throws IOException {
+        if (root.getLong() != MAGIC || root.getInt() != FORMAT_VERSION) throw invalid("Unsupported paged acoustic artifact");
+        int flags = root.getInt();
+        if ((flags & ~(NAVIGATION_REQUIRED | MATCH_TEMPLATE_REQUIRED)) != 0) throw invalid("Unknown acoustic publication flags");
+        var identity = new byte[DIGEST_BYTES];
+        root.get(identity);
+        if (!MessageDigest.isEqual(identity, templateDigest(templateId)) || root.getLong() != revision)
+            throw invalid("Acoustic artifact identity differs from its revision");
+        return flags;
+    }
+
     public static PagedAcousticFile open(Path path, String templateId, long revision, Runnable checkpoint) throws IOException {
         var file = FileChannel.open(path, StandardOpenOption.READ);
         try {
             checkpoint.run();
             var root = readFully(file, 0, ROOT_BYTES);
-            if (root.getLong() != MAGIC || root.getInt() != FORMAT_VERSION) throw invalid("Unsupported paged acoustic artifact");
-            int flags = root.getInt();
-            if ((flags & ~(NAVIGATION_REQUIRED | MATCH_TEMPLATE_REQUIRED)) != 0) throw invalid("Unknown acoustic publication flags");
-            var identity = new byte[DIGEST_BYTES];
-            root.get(identity);
-            if (!MessageDigest.isEqual(identity, templateDigest(templateId)) || root.getLong() != revision)
-                throw invalid("Acoustic artifact identity differs from its revision");
+            int flags = readIdentity(root, templateId, revision);
             var bounds = new AcousticBounds(root.getInt(), root.getInt(), root.getInt(), root.getInt(), root.getInt(), root.getInt());
             var descriptor = new Descriptor(templateId, revision, bounds, root.getLong(), root.getLong(),
                 (flags & NAVIGATION_REQUIRED) != 0, (flags & MATCH_TEMPLATE_REQUIRED) != 0);

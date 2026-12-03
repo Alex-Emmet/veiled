@@ -63,7 +63,7 @@ public final class ClientNavigationService {
     private static int nextWaypoint, tick, retryAt;
     private static boolean accessDirty;
     private ClientNavigationService() {}
-    public enum Status { NONE, FINDING, LOADING, REROUTING, CONTINUING, UNREACHABLE, UNAVAILABLE, ASCEND, DESCEND }
+    public enum Status { NONE, FINDING, LOADING, REROUTING, CONTINUING, NO_LEGAL_JOIN, BLOCKED, UNREACHABLE, UNAVAILABLE, ASCEND, DESCEND }
 
     public static Status status() {
         if (paged != null) return paged.status();
@@ -154,6 +154,10 @@ public final class ClientNavigationService {
             if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Client navigation shutdown has unresolved disposal", failure);
         });
         return shutdown.copy();
+    }
+
+    public static void positionCorrected() {
+        if (paged != null) paged.motionDiscontinuity();
     }
 
     public static void boundaryChanged() {
@@ -345,7 +349,7 @@ public final class ClientNavigationService {
                 progress.update(route, currentPosition);
                 nextWaypoint = progress.segmentIndex();
                 NavigationPathRenderer.update(new GuidanceRoute(requestDestination.sequence(), requestDestination.dimension(), target,
-                    route, nextRouteGeneration(), 0, 0));
+                    route, nextRouteGeneration(), 0, 0, false));
                 NavigationPathRenderer.progress(nextWaypoint, progress.fraction());
                 searchCache.remember(key, position, new NavigationSearchResult.Found(plan));
             } else {

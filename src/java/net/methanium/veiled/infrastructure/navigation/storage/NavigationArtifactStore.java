@@ -16,6 +16,7 @@ import java.nio.channels.FileChannel;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
@@ -59,6 +60,25 @@ public final class NavigationArtifactStore {
         try (var file = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             return format(file);
         }
+    }
+
+    public static void requireEncodedIdentity(Path path, long revision, int expectedFormat, Runnable checkpoint) throws IOException {
+        checkpoint.run();
+        int actualFormat = format(path);
+        if (actualFormat != expectedFormat) {
+            throw new InvalidNavigationArtifactException("Navigation format differs from the publication receipt");
+        }
+        long encodedRevision;
+        if (actualFormat == NavigationArtifactCodec.FORMAT_VERSION) {
+            try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                encodedRevision = NavigationArtifactCodec.encodedRevision(input);
+            }
+        } else {
+            try (var artifact = PagedNavigationFile.open(path, checkpoint)) {
+                encodedRevision = artifact.revision();
+            }
+        }
+        if (encodedRevision != revision) throw new InvalidNavigationArtifactException("Navigation revision mismatch");
     }
 
     private static int format(FileChannel file) throws IOException {
@@ -169,6 +189,8 @@ public final class NavigationArtifactStore {
             }
             var paged = PagedNavigationFile.open(file, checkpoint);
             int format = paged.identity().formatVersion();
+            if (MapCompatibility.authoredProofFormat(format) && format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+                throw new InvalidNavigationArtifactException("Obsolete corridor proof navigation requires republication");
             if (paged.revision() != revision || !PagedNavigationFile.shardedPaths(format)
                     || format != expected.receipt().compatibility().formatVersion()) {
                 throw new InvalidNavigationArtifactException("Published navigation format or artifact revision differs from its receipt");
@@ -176,6 +198,12 @@ public final class NavigationArtifactStore {
 
             var scratch = Path.of(System.getProperty("java.io.tmpdir"));
             var identity = expected.identity();
+            if (format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT
+                    && (identity.formatVersion() != format
+                        || !expected.receipt().compatibility().equals(NavigationValidationReceipt.publicationCompatibility(
+                            format, paged.identity().movementProfile(), identity)))) {
+                throw new InvalidNavigationArtifactException("Published corridor navigation receipt differs from its pinned source");
+            }
             expected.source().read(checkpoint, pinned -> {
                 paged.validate(pinned, scratch, checkpoint);
                 paged.validatePaths(pinned, identity.pathDigest(), identity.compilationFingerprint(), scratch, checkpoint);
@@ -255,9 +283,14 @@ public final class NavigationArtifactStore {
         var staging = stagingDirectory();
         var pinned = source.open();
         try {
-            var identity = source.legacyIdentity() ? null : PinnedNavigationIdentity.capture(pinned, geometry.definition(), checkpoint);
+            boolean strict = !pinned.routingPolicy().permitsPhysicalFallback();
+            if (strict && source.legacyIdentity())
+                throw new InvalidNavigationArtifactException("Authored-required navigation needs a native pinned source");
+            int format = source.legacyIdentity() ? PagedNavigationFile.SHARDED_ROUTED_FORMAT
+                : PinnedNavigationIdentity.compilationFormat(pinned);
+            var identity = source.legacyIdentity() ? null : PinnedNavigationIdentity.capture(pinned, geometry.definition(), format, checkpoint);
             var anchors = PinnedSamplingAnchors.open(staging, pinned, geometry.definition(), checkpoint);
-            return new IndexedSource(geometry, pinned, anchors, identity);
+            return new IndexedSource(geometry, pinned, anchors, identity, format);
         } catch (IOException | RuntimeException | Error failure) {
             ResourceCleanup.closeAfterFailure(pinned, failure);
             throw failure;
@@ -317,7 +350,10 @@ public final class NavigationArtifactStore {
         StagedNavigationArtifact sealed = null;
         try (var physical = StagedShardedPhysicalNavigation.prepare(staging, geometry,
                 indexed == null ? null : indexed.anchors, compilationFormat(indexed), checkpoint)) {
-            sealed = seal(staging, indexed, physical, null, checkpoint);
+            try (var witnesses = MapCompatibility.authoredProofFormat(compilationFormat(indexed))
+                    ? compileWitnesses(indexed, physical, checkpoint) : null) {
+                sealed = seal(staging, indexed, physical, witnesses, checkpoint);
+            }
             return sealed;
         } catch (IOException | RuntimeException | Error failure) {
             if (sealed != null) ResourceCleanup.closeAfterFailure(sealed, failure);
@@ -326,7 +362,7 @@ public final class NavigationArtifactStore {
     }
 
     private static int compilationFormat(IndexedSource indexed) {
-        return indexed == null || indexed.identity == null ? PagedNavigationFile.SHARDED_ROUTED_FORMAT : PagedNavigationFile.FORMAT_VERSION;
+        return indexed == null ? PagedNavigationFile.SHARDED_ROUTED_FORMAT : indexed.format;
     }
 
     private StagedNavigationArtifact seal(Path staging, IndexedSource indexed, StagedShardedPhysicalNavigation physical,
@@ -347,13 +383,16 @@ public final class NavigationArtifactStore {
         private final View pinned;
         private final PinnedSamplingAnchors anchors;
         private final PinnedNavigationIdentity identity;
+        private final int format;
         private boolean anchorsClosed, pinClosed;
 
-        private IndexedSource(CapturedMapGeometry geometry, View pinned, PinnedSamplingAnchors anchors, PinnedNavigationIdentity identity) {
+        private IndexedSource(CapturedMapGeometry geometry, View pinned, PinnedSamplingAnchors anchors, PinnedNavigationIdentity identity,
+                int format) {
             this.geometry = geometry;
             this.pinned = pinned;
             this.anchors = anchors;
             this.identity = identity;
+            this.format = format;
         }
 
         @Override public synchronized void close() throws IOException {

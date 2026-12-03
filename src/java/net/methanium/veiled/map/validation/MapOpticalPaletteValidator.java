@@ -5,6 +5,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -20,12 +21,26 @@ public final class MapOpticalPaletteValidator {
     private static final String CATALOGUE = "/veiled-presentation/optical-catalogue.json";
     private static final int MAX_WARNINGS = 24;
 
-    public record Report(String fingerprint, List<ValidationIssue> warnings) {
-        public Report { warnings = List.copyOf(warnings); }
+    public enum Path {
+        DIRECT_VISIBILITY, LOCAL_EMISSION, SECONDARY_TRANSPORT, SECONDARY_SURFACE,
+        CELESTIAL_TRANSMISSION, REFLECTION_GEOMETRY, MATERIAL_RESPONSE
+    }
+
+    public enum Evidence { DECLARED, BOUNDED, UNKNOWN, REQUIRES_CLIENT }
+
+    public record PaletteEntry(String stateKey, long occurrences, IssueLocation example, Map<Path, Evidence> paths) {
+        public PaletteEntry { paths = Map.copyOf(paths); }
+    }
+
+    public record Report(String fingerprint, List<PaletteEntry> inventory, List<ValidationIssue> warnings) {
+        public Report {
+            inventory = List.copyOf(inventory);
+            warnings = List.copyOf(warnings);
+        }
     }
 
     private record Rule(Map<String, String> properties, String visibility, String transport,
-            boolean reflectanceKnown, String emitter) {}
+            boolean reflectanceKnown, String emitter, String emitterGeometry, String shape, boolean celestialThinSheet) {}
 
     private record Catalogue(String fingerprint, Map<String, List<Rule>> byBlock) {}
 
@@ -79,18 +94,18 @@ public final class MapOpticalPaletteValidator {
         var catalogue = Packaged.CATALOGUE_DATA;
         if (catalogue == null) return null;
         var gaps = new ArrayList<ValidationIssue>();
-        states.entrySet().stream().sorted(Comparator
+        var inventory = states.entrySet().stream().sorted(Comparator
                 .<Map.Entry<BlockState, Occurrence>>comparingLong(entry -> entry.getValue().count).reversed()
                 .thenComparing(entry -> entry.getKey().toString()))
-            .forEach(entry -> inspect(catalogue, entry.getKey(), entry.getValue(), gaps));
-        if (gaps.size() <= MAX_WARNINGS) return new Report(catalogue.fingerprint(), gaps);
+            .map(entry -> inspect(catalogue, entry.getKey(), entry.getValue(), gaps)).toList();
+        if (gaps.size() <= MAX_WARNINGS) return new Report(catalogue.fingerprint(), inventory, gaps);
         var shown = new ArrayList<>(gaps.subList(0, MAX_WARNINGS));
         shown.add(new ValidationIssue(IssueSeverity.WARNING, "map.optical.catalogue_omitted", "optical.palette",
             List.of(Integer.toString(gaps.size() - MAX_WARNINGS))));
-        return new Report(catalogue.fingerprint(), shown);
+        return new Report(catalogue.fingerprint(), inventory, shown);
     }
 
-    private static void inspect(Catalogue catalogue, BlockState state, Occurrence occurrence, List<ValidationIssue> gaps) {
+    private static PaletteEntry inspect(Catalogue catalogue, BlockState state, Occurrence occurrence, List<ValidationIssue> gaps) {
         var block = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
         var properties = new TreeMap<String, String>();
         for (var property : state.getProperties()) properties.put(property.getName(), valueName(state, property));
@@ -103,14 +118,43 @@ public final class MapOpticalPaletteValidator {
             .filter(candidate -> properties.entrySet().containsAll(candidate.properties().entrySet())).findFirst().orElse(null);
         if (rule == null) {
             gaps.add(issue(stateKey, "unmapped", occurrence));
-            return;
+        } else {
+            if (rule.visibility().equals("unknown")) gaps.add(issue(stateKey, "visibility", occurrence));
+            if (!rule.transport().equals("exact")) gaps.add(issue(stateKey, "transport", occurrence));
+            if (state.canOcclude() && !rule.reflectanceKnown()) gaps.add(issue(stateKey, "reflectance", occurrence));
+            if (state.getLightEmission() > 0 && !rule.emitter().equals("quadrature")) {
+                gaps.add(issue(stateKey, "emission", occurrence));
+            }
         }
-        if (rule.visibility().equals("unknown")) gaps.add(issue(stateKey, "visibility", occurrence));
-        if (!rule.transport().equals("exact")) gaps.add(issue(stateKey, "transport", occurrence));
-        if (state.canOcclude() && !rule.reflectanceKnown()) gaps.add(issue(stateKey, "reflectance", occurrence));
-        if (state.getLightEmission() > 0 && !rule.emitter().equals("quadrature")) {
-            gaps.add(issue(stateKey, "emission", occurrence));
+        return new PaletteEntry(stateKey, occurrence.count, occurrence.example, capabilities(rule, state.getLightEmission() > 0));
+    }
+
+    private static Map<Path, Evidence> capabilities(Rule rule, boolean emits) {
+        var paths = new EnumMap<Path, Evidence>(Path.class);
+        for (var path : Path.values()) paths.put(path, Evidence.UNKNOWN);
+        if (!emits) paths.put(Path.LOCAL_EMISSION, Evidence.DECLARED);
+        if (rule == null) return paths;
+
+        var geometry = switch (rule.visibility()) {
+            case "voxel" -> Evidence.DECLARED;
+            case "bounded" -> Evidence.BOUNDED;
+            case "baked", "cutout", "volume" -> Evidence.REQUIRES_CLIENT;
+            default -> Evidence.UNKNOWN;
+        };
+        paths.put(Path.DIRECT_VISIBILITY, geometry);
+        paths.put(Path.REFLECTION_GEOMETRY, geometry);
+        paths.put(Path.CELESTIAL_TRANSMISSION, rule.celestialThinSheet() ? Evidence.REQUIRES_CLIENT : geometry);
+        if (emits && rule.emitter().equals("quadrature")) {
+            paths.put(Path.LOCAL_EMISSION, rule.emitterGeometry().equals("bakedBounds") ? Evidence.REQUIRES_CLIENT : Evidence.DECLARED);
         }
+        paths.put(Path.SECONDARY_TRANSPORT, switch (rule.transport()) {
+            case "exact" -> Evidence.DECLARED;
+            case "bounded" -> Evidence.BOUNDED;
+            default -> Evidence.UNKNOWN;
+        });
+        if (rule.shape().equals("opaqueCube")) paths.put(Path.SECONDARY_SURFACE, Evidence.REQUIRES_CLIENT);
+        if (rule.reflectanceKnown()) paths.put(Path.MATERIAL_RESPONSE, Evidence.REQUIRES_CLIENT);
+        return paths;
     }
 
     private static <T extends Comparable<T>> String valueName(BlockState state, Property<T> property) {
@@ -134,6 +178,9 @@ public final class MapOpticalPaletteValidator {
                 String transport = descriptor.get("transportKind").getAsString();
                 boolean reflectance = descriptor.get("reflectanceKnown").getAsBoolean();
                 String emitter = descriptor.get("emitterKind").getAsString();
+                String emitterGeometry = descriptor.get("emitterGeometry").getAsString();
+                String shape = descriptor.get("shape").getAsString();
+                boolean thinSheet = descriptor.get("celestialThinSheet").getAsBoolean();
                 for (var entry : descriptor.getAsJsonArray("blocks")) {
                     var selector = entry.getAsString().split(":");
                     var properties = new HashMap<String, String>();
@@ -142,7 +189,7 @@ public final class MapOpticalPaletteValidator {
                         properties.put(property[0], property[1]);
                     }
                     rules.computeIfAbsent(selector[0] + ":" + selector[1], ignored -> new ArrayList<>())
-                        .add(new Rule(Map.copyOf(properties), visibility, transport, reflectance, emitter));
+                        .add(new Rule(Map.copyOf(properties), visibility, transport, reflectance, emitter, emitterGeometry, shape, thinSheet));
                 }
             }
             rules.replaceAll((id, options) -> options.stream()

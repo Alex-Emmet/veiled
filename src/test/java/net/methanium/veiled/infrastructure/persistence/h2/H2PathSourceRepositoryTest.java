@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.persistence.h2;
 
 import static net.methanium.veiled.map.persistence.PathSourceRepository.*;
+import static net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind.RUNTIME_PREP;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
@@ -21,6 +22,7 @@ import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.map.navigation.DestinationKey;
+import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 import org.junit.jupiter.api.Tag;
@@ -41,6 +43,90 @@ final class H2PathSourceRepositoryTest {
     private static final Allowance PAGE = new Allowance(20, 8_192, 40);
 
     @TempDir Path directory;
+
+    @Test
+    void migratesRegisteredPredecessorWithHistoryAndReceipts() throws Exception {
+        Path predecessor = Files.createDirectory(directory.resolve("database"));
+        Edit edit;
+        Revision revision;
+        try (var db = H2SourceDatabase.create(predecessor, 2, 1)) {
+            var repo = db.repository();
+            var original = repo.createMap(MAP);
+            edit = initial(original);
+            revision = apply(repo, edit);
+            repo.retain(revision, H2PathSourceRepository.RetentionKind.UNDO, ACTOR);
+            apply(repo, edit(revision, 40, new Put(new Point(new PathPoint(FIRST.id(), 40, 0, 0)))));
+        }
+
+        var operation = id(90);
+        var selected = SourceSchemaMigration.activate(directory, operation, 2);
+        assertEquals(selected, SourceSchemaMigration.activate(directory, operation));
+        PathSourceStorage.open(directory, 2, 1).close().get(10, TimeUnit.SECONDS);
+        try (var old = H2SourceDatabase.open(predecessor, 1);
+                var successor = H2SourceDatabase.open(directory.resolve("generations").resolve(selected.generation()).resolve("database"), 1);
+                var history = successor.repository().pin(revision)) {
+            assertEquals(1, old.sourceSchemaVersion());
+            assertEquals(2, successor.sourceSchemaVersion());
+            assertEquals(NavigationRoutingPolicy.LEGACY_PREFERRED, history.routingPolicy());
+            assertEquals(FIRST, history.point(FIRST.id()).orElseThrow());
+            assertEquals(revision, successor.repository().outcome(edit).orElseThrow().committed().orElseThrow());
+            assertFalse(successor.repository().retire(revision));
+        }
+
+        var selector = directory.resolve("selected.json");
+        var authoredSelection = Files.readString(selector);
+        var runtimeOperation = id(91);
+        var migrated = SourceSchemaMigration.activate(directory, runtimeOperation, 3);
+        // Recreate the state after the target was forced and before the selector was replaced.
+        Files.writeString(selector, authoredSelection);
+        assertEquals(migrated, SourceSchemaMigration.activate(directory, runtimeOperation));
+        assertEquals(migrated, SourceSchemaMigration.activate(directory, runtimeOperation));
+        var storage = PathSourceStorage.open(directory, 2, 1);
+        try {
+            assertTrue(storage.publications().supports(RUNTIME_PREP));
+        } finally {
+            storage.close().get(10, TimeUnit.SECONDS);
+        }
+
+        var aged = SourceSchemaMigration.activate(directory, id(92));
+        try (var successor = H2SourceDatabase.open(directory.resolve("generations").resolve(aged.generation()).resolve("database"), 1)) {
+            assertEquals(4, successor.sourceSchemaVersion());
+            assertNull(successor.read(connection -> Jdbc.one(connection, """
+                SELECT created_at FROM source_revision WHERE map_id = ? AND ordinal = ?
+                """, row -> row.getObject(1, java.time.OffsetDateTime.class), MAP, revision.ordinal())));
+            var next = apply(successor.repository(), edit(successor.repository().draftHead(MAP), 43,
+                new Put(new Point(new PathPoint(id(100), 0, 0, 30)))));
+            assertNotNull(successor.read(connection -> Jdbc.one(connection, """
+                SELECT created_at FROM source_revision WHERE map_id = ? AND ordinal = ?
+                """, row -> row.getObject(1, java.time.OffsetDateTime.class), MAP, next.ordinal())));
+        }
+    }
+
+    @Test
+    void observesOnlySourceRevisionsOlderThanThirtyDaysOutsideTheMostRecentTen() throws Exception {
+        withSeededDatabase((db, seeded) -> {
+            var repo = db.repository();
+            var head = seeded;
+            for (int i = 0; i < 10; i++) {
+                head = apply(repo, edit(head, 40 + i, new Put(new Point(new PathPoint(id(100), i, 0, 30)))));
+            }
+            db.read(connection -> Jdbc.update(connection, """
+                UPDATE source_revision SET created_at = DATEADD('DAY', -31, CURRENT_TIMESTAMP)
+                WHERE map_id = ? AND ordinal IN (1, 2)
+                """, MAP));
+
+            var observations = db.retention().observe().observations();
+            var revisions = observations.stream().filter(row -> row.phase() == SourceRetentionService.Phase.REVISIONS).toList();
+            assertFalse(revisions.get(0).historicalCandidate());
+            assertTrue(revisions.get(0).blockedReasons().contains("source_revision_at_most_thirty_days_old"));
+            assertTrue(revisions.get(1).historicalCandidate());
+            assertFalse(revisions.get(2).historicalCandidate());
+            assertTrue(revisions.get(2).blockedReasons().contains("last_ten_source_revisions"));
+            try (var retained = repo.pin(seeded)) {
+                assertEquals(seeded, retained.revision());
+            }
+        });
+    }
 
     @Test
     void checksOwnershipAndRecoversOriginalReceiptFromDisk() throws Exception {
@@ -216,6 +302,14 @@ final class H2PathSourceRepositoryTest {
             var restored = apply(repo, edit(deleted, 42, new Put(new Point(FIRST))));
             var recoveryRoot = H2PathSourceRepository.RetentionKind.RECOVERY;
             repo.retain(seeded, recoveryRoot, id(45));
+            try (var pin = repo.pin(seeded)) {
+                var observed = db.retention().observe().observations().stream()
+                    .filter(row -> row.phase() == SourceRetentionService.Phase.REVISIONS
+                        && row.identity().equals(MAP + "/" + seeded.ordinal())).findFirst().orElseThrow();
+                assertFalse(observed.historicalCandidate());
+                assertTrue(observed.blockedReasons().containsAll(java.util.Set.of(
+                    "source_root:RECOVERY/" + id(45), "active_source_reader")));
+            }
             assertFalse(repo.retire(seeded));
             assertTrue(repo.release(MAP, recoveryRoot, id(45)));
             assertTrue(repo.retire(seeded));

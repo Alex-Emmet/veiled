@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 const staged = process.env.VEILED_SHADER_DIRECTORY ?? 'build/staged/veiled-shaderpack/shaders';
 const read = name => readFileSync(join(staged, name), 'utf8');
-const { fields, descriptors } = JSON.parse(read('optical-catalogue.json'));
+const { fields, descriptors, emitterMaximum, emitterRange } = JSON.parse(read('optical-catalogue.json'));
 const blockProperties = new Map(read('block.properties').trim().split('\n').map(line => {
     const [material, ...selectors] = line.replace('=', ' ').split(' ');
     return [Number(material.slice('block.'.length)), selectors];
@@ -15,6 +15,33 @@ const unpack = (word, field) => {
     const [shift, bits] = fields[field];
     return (word >>> shift) & ((1 << bits) - 1);
 };
+
+test('reflection targets share the generated raw flags and consume them before forward blending', () => {
+    const flags = [...read('lib/pipeline/generated_contract.glsl').matchAll(
+        /^#define VEILED_REFLECTION_(SAMPLE_COMPLETE|HISTORY_ELIGIBLE|HAS_FIRST_HIT|PLANAR_VALID|ENVIRONMENT|TERMINAL_APPROXIMATION) (\d+)u$/gm
+    )].map(match => Number(match[2]));
+    assert.deepEqual(flags, [1, 2, 4, 8, 16, 32]);
+    assert.ok(flags.reduce((all, bit) => all | bit, 0) <= 2048);
+    const geometry = read('lib/geometry.fsh');
+    assert.ok(geometry.indexOf('radiance * retainedDiffuse + terms.emission + terms.directSpecular')
+        < geometry.indexOf('reflectiveReceiver = veiledReceiverReflection('));
+    assert.match(geometry, /reflection\.hasFirstHit \? length/);
+    assert.match(read('program/reflection_temporal.glsl'), /veiledReflectionHistoryEligible\(raw.a\)/);
+    assert.match(read('lib/reflection/reconstruction.glsl'), /veiledReflectionHistoryEligible\(raw.a\)/);
+    assert.match(read('program/reflection_spatial.glsl'), /veiledReflectionHistoryEligible\(texelFetch\(colortex25/);
+    assert.match(read('program/reflection_composite.glsl'), /flags & VEILED_REFLECTION_SAMPLE_COMPLETE/);
+    assert.doesNotMatch(read('program/taa_resolve.glsl'), /veiledReflectionSampleFlags/);
+});
+
+test('direct material variants leave the public presets and scene sampler requirements alone', () => {
+    const properties = read('shaders.properties');
+    assert.match(properties, /^screen\.LIGHTING = .*\bVEILED_DIRECT_MATERIALS\b/m);
+    assert.doesNotMatch(properties, /^profile\..*VEILED_DIRECT_MATERIALS/m);
+    const features = read('lib/pipeline/generated_features.glsl');
+    assert.match(features, /defined\(VEILED_REFLECTIONS_ACTIVE\) \|\| defined\(VEILED_DIRECT_MATERIALS_ACTIVE\)/);
+    assert.doesNotMatch(read('lib/reflection/surface.glsl'), /lib\/scene\//);
+    assert.match(read('lib/reflection/surface.glsl'), /all\(equal\(texelFetch\(veiledSurfaceControls, ivec2\(0\), 0\), veiledSurfaceCatalogueStamp\)\)/);
+});
 
 test('generated GLSL, selectors and packed words identify the same descriptors', () => {
     const glsl = read('lib/lpv/catalogue.glsl');
@@ -120,49 +147,255 @@ test('only illuminated nonemissive reflecting faces seed the secondary field', (
     assert.ok(injection(select('minecraft:stone'), 3).every(channel => channel > 0));
 });
 
-test('packed source bins retain every source across a negative world origin', () => {
+test('packed source bins keep admitted and uncertain sources disjoint across origin changes', () => {
     const contract = read('lib/pipeline/generated_contract.glsl');
     const size = Number(contract.match(/#define VEILED_LPV_LIGHT_BIN_SIZE (\d+)u/)[1]);
     const occupancyWords = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_OCCUPANCY_WORDS (\d+)u/)[1]);
     const maskStart = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_MASK_START (\d+)u/)[1]);
+    const sourceWords = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_WORDS (\d+)u/)[1]);
+    const uncertaintyOffset = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_UNCERTAINTY_OFFSET (\d+)u/)[1]);
     const rowWidth = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_ROW_WIDTH (\d+)u/)[1]);
     assert.equal(maskStart, 1 + occupancyWords);
-    assert.equal((rowWidth - maskStart) * 32, size ** 3);
+    assert.equal(sourceWords * 32, size ** 3);
+    assert.equal(uncertaintyOffset, occupancyWords + sourceWords);
+    assert.equal(rowWidth, 1 + 2 * uncertaintyOffset);
 
-    const offset = [-9, -17, -33].map(coordinate => coordinate & (size - 1));
-    const bin = [2, 1, 3];
-    const toCell = index => [
-        index % size,
-        Math.floor(index / size) % size,
-        Math.floor(index / (size * size))
-    ].map((axis, i) => bin[i] * size + axis - offset[i]);
+    for (const origin of [[-9, -17, -33], [-8, -15, -29], [17, 7, 9]]) {
+        const offset = origin.map(coordinate => coordinate & (size - 1));
+        const bin = [2, 1, 3];
+        const toCell = index => [
+            index % size,
+            Math.floor(index / size) % size,
+            Math.floor(index / (size * size))
+        ].map((axis, i) => bin[i] * size + axis - offset[i]);
 
-    for (const stride of [1, 97]) {
-        const row = new Uint32Array(rowWidth);
-        const expected = new Set();
-        row[0] = 4;
-        for (let index = 0; index < size ** 3; index += stride) {
-            const cell = toCell(index);
-            const [x, y, z] = cell.map((axis, i) => (axis + offset[i]) & (size - 1));
-            const bit = x + size * (y + size * z);
-            assert.equal(bit, index);
-            const word = bit >>> 5;
-            row[maskStart + word] |= 1 << (bit & 31);
-            row[1 + (word >>> 5)] |= 1 << (word & 31);
-            expected.add(cell.join(','));
-        }
-        const decoded = new Set();
-        for (let word = 0; word < rowWidth - maskStart; word++) {
-            if (!(row[1 + (word >>> 5)] & (1 << (word & 31)))) continue;
-            for (let bit = 0; bit < 32; bit++) {
-                if (row[maskStart + word] & (1 << bit)) {
-                    decoded.add(toCell(word * 32 + bit).join(','));
+        for (const stride of [1, 97]) {
+            const row = new Uint32Array(rowWidth);
+            row[0] = 4;
+            const expected = [new Set(), new Set()];
+            for (let index = 0; index < size ** 3; index += stride) {
+                const cell = toCell(index);
+                const [x, y, z] = cell.map((axis, i) => (axis + offset[i]) & (size - 1));
+                const bit = x + size * (y + size * z);
+                assert.equal(bit, index);
+                const word = bit >>> 5;
+                const reason = index & 1;
+                const base = reason * uncertaintyOffset;
+                row[base + maskStart + word] |= 1 << (bit & 31);
+                row[base + 1 + (word >>> 5)] |= 1 << (word & 31);
+                expected[reason].add(cell.join(','));
+            }
+            for (let reason = 0; reason < expected.length; reason++) {
+                const base = reason * uncertaintyOffset;
+                const decoded = new Set();
+                for (let word = 0; word < sourceWords; word++) {
+                    if (!(row[base + 1 + (word >>> 5)] & (1 << (word & 31)))) continue;
+                    for (let bit = 0; bit < 32; bit++) {
+                        if (row[base + maskStart + word] & (1 << bit)) {
+                            decoded.add(toCell(word * 32 + bit).join(','));
+                        }
+                    }
                 }
+                assert.deepEqual(decoded, expected[reason]);
+            }
+            assert.equal(row[0], 4);
+        }
+    }
+});
+
+test('uncertain emitter support remains conservative at FP32 influence boundaries', () => {
+    const f32 = Math.fround;
+    const bits = new Uint32Array(1);
+    const value = new Float32Array(bits.buffer);
+    const adjacent = (number, direction) => {
+        value[0] = number;
+        bits[0] += direction;
+        return value[0];
+    };
+    const sum = values => f32(f32(values[0] + values[1]) + values[2]);
+    const excluded = (lower, upper, origin, normal) => {
+        const nearest = origin.map((axis, i) => f32(Math.max(lower[i], Math.min(axis, upper[i])) - axis));
+        const distance = sum(nearest.map(axis => f32(axis * axis)));
+        const radiusSquared = 36;
+        const radiusAllowance = f32((16 / 16777216) * radiusSquared);
+        const low = lower.map((axis, i) => f32(axis - origin[i]));
+        const high = upper.map((axis, i) => f32(axis - origin[i]));
+        const projection = sum(normal.map((axis, i) => f32(axis * (axis >= 0 ? high[i] : low[i]))));
+        const magnitude = sum(normal.map((axis, i) => f32(Math.abs(axis) * Math.max(Math.abs(low[i]), Math.abs(high[i])))));
+        const tolerance = 2 * f32(f32((16 / 16777216) * magnitude) + 1e-36);
+        return distance > f32(radiusSquared + radiusAllowance) || projection < -tolerance;
+    };
+    const query = (point, normal) => excluded(point, point, [0, 0, 0], normal);
+    assert.equal(query([adjacent(6, -1), 0, 0], [1, 0, 0]), false);
+    assert.equal(query([adjacent(6, 1), 0, 0], [1, 0, 0]), false);
+    assert.equal(query([6.001, 0, 0], [1, 0, 0]), true);
+    assert.equal(query([1, adjacent(1, -1), 0], [1, -1, 0]), false);
+    assert.equal(query([1, adjacent(1, 1), 0], [1, -1, 0]), false);
+    assert.equal(query([1, 1.001, 0], [1, -1, 0]), true);
+
+    const admitted = directIrradiance([openRay]);
+    assert.deepEqual(directIrradiance([openRay], !query([6.001, 0, 0], [1, 0, 0])), admitted);
+    assert.equal(directIrradiance([openRay], !query([adjacent(6, -1), 0, 0], [1, 0, 0])).complete, false);
+});
+
+test('bounded source uncertainty requires current geometry and retains the secondary gate', () => {
+    const registration = read('program/lpv_sources.glsl');
+    const support = read('lib/lpv/emitter_bounds.glsl');
+    const receiver = read('lib/lpv/block_shadow.glsl');
+    assert.match(registration, /boundedUncertainty = flags == 0u && !bakedEmitterHasVolume/);
+    assert.match(registration, /if \(boundedUncertainty\) \{\s*registerLpvLightSource\(cell, true\);\s*countDirectPossibleEmitter\(\);\s*\} else if \(flags != 0u\) \{\s*flagLpvLightBin\(lpvLightBin\(cell\), flags\);\s*flagDirectSourceStatus\(flags\);/);
+    assert.match(support, /if \(record\.b != generation\) return directGenerationMismatch/);
+    assert.match(receiver, /if \(!opticalCellKnown\(cell\)\) return directGenerationMismatch/);
+    assert.match(receiver, /#ifdef DIRECT_STATUS_WRITE\s*\/\/[^\n]+\s*return directIncompleteRay;/);
+    assert.match(read('lib/lpv/secondary_domain.glsl'), /readDirectStatus\(directSourceFlags\) == 0u/);
+});
+
+test('bounded unknown emitters fit the secondary seed and transport intervals', () => {
+    const tolerance = 1e-10;
+    const sky = 0.6;
+    const knownEmitters = 1;
+    const uncertainEmitters = 2;
+    const possibleCount = knownEmitters + uncertainEmitters;
+    const seedBound = Math.ceil(possibleCount * emitterMaximum + sky);
+    const fieldBound = Math.ceil(seedBound / 0.14899);
+    const coefficient = 0.85 / 6;
+
+    for (const selector of ['minecraft:wall_torch', 'minecraft:soul_wall_torch', 'minecraft:redstone_wall_torch:lit=true']) {
+        assert.ok(select(selector).emissionColor.every(channel => 3.6 * channel <= emitterMaximum));
+    }
+
+    let lower = [0, 0, 0];
+    let upper = [fieldBound, fieldBound, fieldBound];
+    const intervalStep = (field, seed) => [
+        seed[0] + coefficient * field[1],
+        seed[1] + coefficient * field[0],
+        seed[2]
+    ];
+    for (let step = 0; step < 32; step++) {
+        lower = intervalStep(lower, [0, 0, 0.25]);
+        upper = intervalStep(upper, [seedBound, seedBound, 0.25]);
+    }
+    const contributions = [0, 0.5 * emitterMaximum, emitterMaximum];
+    for (const admitted of contributions) {
+        for (const first of contributions) {
+            for (const second of contributions) {
+                const seed = [admitted + first + second + sky, 0, 0.25];
+                assert.ok(seed[0] <= seedBound);
+                const exact = [seed[0] / (1 - coefficient ** 2),
+                    coefficient * seed[0] / (1 - coefficient ** 2), seed[2]];
+                assert.ok(exact.every((value, i) => value >= lower[i] - tolerance && value <= upper[i] + tolerance));
             }
         }
-        assert.deepEqual(decoded, expected);
-        assert.equal(row[0], 4);
     }
+    assert.ok(emitterMaximum * possibleCount + sky > Math.ceil(emitterMaximum * knownEmitters + sky));
+    assert.equal(lower[2], upper[2]);
+    assert.match(read('lib/lpv/secondary_domain.glsl'), /directPossibleEmitterCount\)\) \* opticalEmitterMaximum/);
+    assert.match(read('program/lpv_direct_clear.glsl'),
+        /if \(\(reuse & directReuseSources\) == 0u\) \{[^}]*writeDirectStatus\(directPossibleEmitterCount, 0u\)/);
+});
+
+test('generated light support derives the guard, fade and described full-weight width once', () => {
+    const support = read('lib/lpv/generated_support.glsl');
+    const value = name => Number(support.match(new RegExp(`const float ${name} = ([.\\d]+);`))[1]);
+    const guard = Math.ceil(emitterRange + value('cutoutOverhang') + value('lightReceiverOffset'));
+    assert.equal(value('directGuard'), guard);
+    assert.equal(guard, 7);
+    assert.doesNotMatch(read('lib/lpv/secondary_domain.glsl'), /const float directGuard/);
+    assert.match(read('lib/lpv/secondary_sample.glsl'), /smoothstep\(directFadeStart, directFadeEnd, directCoverageMargin/);
+    const inset = guard + value('directFadeEnd');
+    const lang = read('lang/en_us.lang');
+    const sizes = [...lang.matchAll(/^value\.LPV_SIZE\.(\d+)=\1 blocks, (\d+) at full traced light$/gm)];
+    assert.ok(sizes.length > 0);
+    for (const [, size, width] of sizes) assert.equal(Number(width), Math.max(0, Number(size) - 2 * inset));
+    assert.ok(sizes.some(([, size, width]) => Number(size) - Number(width) === 22));
+});
+
+test('receiver source lists keep the reference candidates and order for every receiver in a region', () => {
+    const contract = read('lib/pipeline/generated_contract.glsl');
+    const codec = name => Number(contract.match(new RegExp(`^#define VEILED_${name} (\\d+)u$`, 'm'))[1]);
+    const edge = codec('LPV_RECEIVER_REGION_EDGE'), binSize = codec('LPV_LIGHT_BIN_SIZE');
+    const support = read('lib/lpv/generated_support.glsl');
+    const value = name => Number(support.match(new RegExp(`const float ${name} = ([.\\d]+);`))[1]);
+    const discovery = emitterRange + value('cutoutOverhang') + value('lightReceiverOffset');
+    const size = 48, offset = [3, 5, 6];
+    const bin = cell => cell.map((v, i) => Math.floor((v + offset[i]) / binSize));
+    let seed = 11;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const sources = [];
+    for (let i = 0; i < 400; i++) sources.push([0, 1, 2].map(() => Math.floor(random() * size)));
+    // Reference order: bins in z, y, x order, then the in-bin index order.
+    const key = s => { const b = bin(s); const l = s.map((v, i) => (v + offset[i]) & (binSize - 1));
+        return [b[2], b[1], b[0], l[2], l[1], l[0]]; };
+    const ordered = [...new Map(sources.map(s => [s.join(), s])).values()].sort((a, b) => {
+        const ka = key(a), kb = key(b);
+        for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+        return 0;
+    });
+    const passes = (origin, s) => {
+        const nearest = s.map((v, i) => Math.fround(Math.min(Math.max(origin[i], v), v + 1) - origin[i]));
+        return Math.fround(nearest.reduce((sum, v) => sum + Math.fround(v * v), 0)) < emitterRange ** 2;
+    };
+    let compared = 0;
+    for (let region = 0; region < 200; region++) {
+        const lower = [0, 1, 2].map(() => edge * Math.floor(random() * (size / edge)));
+        const upper = lower.map(v => v + edge);
+        if (lower.some(v => Math.floor(v - discovery) < 0) || upper.some(v => Math.floor(v + discovery) >= size)) continue;
+        const list = ordered.filter(s => {
+            const gap = s.map((v, i) => Math.max(lower[i] - v - 1, v - upper[i], 0));
+            return gap.reduce((sum, v) => sum + v * v, 0) < emitterRange ** 2;
+        });
+        for (let sample = 0; sample < 20; sample++) {
+            const origin = lower.map(v => Math.fround(v + random() * edge * 0.999999));
+            const first = bin(origin.map(v => Math.floor(v - discovery)));
+            const last = bin(origin.map(v => Math.floor(v + discovery)));
+            const reference = ordered.filter(s => bin(s).every((b, i) => b >= first[i] && b <= last[i]) && passes(origin, s));
+            assert.deepEqual(list.filter(s => passes(origin, s)), reference);
+            compared++;
+        }
+    }
+    assert.ok(compared > 100);
+    const computePasses = [...read('shaders.properties').matchAll(/^program\.((?:shadowcomp|prepare)\d*)\.enabled=/gm)]
+        .map(match => match[1]).filter(name => existsSync(join(staged, `${name}.csh`)));
+    const slot = body => {
+        const name = computePasses.find(pass => read(`${pass}.csh`).includes(`program/${body}.glsl`));
+        assert.ok(name, body);
+        const index = Number(name.replace(/^\D+/, '') || 0);
+        return name.startsWith('prepare') ? 100 + index : index;
+    };
+    const order = ['lpv_sources', 'lpv_receiver_count', 'lpv_receiver_prefix', 'lpv_receiver_fill',
+        'lpv_receiver_publish', 'secondary_seed', 'secondary_certify'].map(slot);
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.ok(slot('secondary_seed') > 101, 'seeding follows the prepare1 cloud-transmission pass');
+    const shadow = read('lib/lpv/block_shadow.glsl');
+    assert.match(shadow, /else if \(!nextDirectBinSource\(bins, origin, surface\.geometricNormal, uncertaintyWork, source\)\)/);
+    assert.equal(shadow.match(/accumulateDirectCandidate\(origin, surface, cell, material, source/g)?.length, 1);
+});
+
+test('dirty seed reuse excludes every cell that can receive an affected baked emitter', () => {
+    const source = read('lib/lpv/emitter_bounds.glsl');
+    const padding = 2 * Number(source.match(/const float bakedEmitterFaceOffset = ([.\d]+);/)[1]);
+    const support = read('lib/lpv/generated_support.glsl');
+    const overhang = Number(support.match(/const float cutoutOverhang = ([.\d]+);/)[1]);
+    const receiverOffset = Number(support.match(/const float lightReceiverOffset = ([.\d]+);/)[1]);
+    const seedGuard = Math.ceil(emitterRange + overhang + receiverOffset) + 2;
+    const radiusAllowance = (16 / 16777216) * emitterRange ** 2;
+    const conservativeRadius = Math.sqrt(emitterRange ** 2 + radiusAllowance);
+    const seed = read('program/secondary_seed.glsl');
+    assert.match(seed, /const int seedGuard = int\(directGuard\) \+ 2;/);
+    assert.match(seed, /vec3 offset = vec3\(0\.5\) \+ 0\.5 \* normal;/);
+    assert.match(seed, /vec3\(solid\) \+ offset \+ lightReceiverOffset \* normal/);
+    for (const worldOrigin of [-29_999_998, -7, 0, 29_999_997]) {
+        for (const offset of [-seedGuard - 1, seedGuard + 1]) {
+            const lower = worldOrigin + offset - padding;
+            const upper = worldOrigin + offset + 1 + padding;
+            const receiverLow = worldOrigin + receiverOffset;
+            const receiverHigh = worldOrigin + 1 - receiverOffset;
+            const gap = Math.max(lower - receiverHigh, receiverLow - upper, 0);
+            assert.ok(gap > conservativeRadius);
+        }
+    }
+    assert.match(read('program/lpv_direct_clear.glsl'), /previousGeneration == generation/);
+    assert.match(seed, /reuse & directReuseCleanSeeds\) != 0u && \(unchanged \|\| outsideChanges\)/);
 });
 
 function halfPositive(value) {
@@ -300,30 +533,55 @@ test('wall torches register bounded quadrature without admitting transport or mi
     ]) assert.equal(select(selector).emitterKind, 'unknown');
 });
 
-test('baked emitter quadrature preserves weight and stays outside the mesh for rotated bounds', () => {
-    function quadrature(lower, upper, axis, sign) {
+test('softened box emitter samples stay on clear receiver segments across face boundaries', () => {
+    const source = read('lib/lpv/block_shadow.glsl');
+    assert.match(source, /vec3 softenedBoxEmitterPoint\(/);
+    assert.match(source, /0\.25 \* materialEmission\(emitter\)/);
+    const signs = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];
+    function quadrature(lower, upper, toReceiver, offset = 1e-4) {
         const center = lower.map((value, i) => (value + upper[i]) / 2);
-        center[axis] = sign < 0 ? lower[axis] - 1e-4 : upper[axis] + 1e-4;
-        const u = (axis + 1) % 3, v = (axis + 2) % 3;
-        return Array.from({ length: 4 }, (_, index) => {
-            const point = [...center];
-            point[u] += (index & 1 ? -1 : 1) * (upper[u] - lower[u]) / (2 * Math.sqrt(3));
-            point[v] += (index & 2 ? -1 : 1) * (upper[v] - lower[v]) / (2 * Math.sqrt(3));
-            return point;
+        const half = lower.map((value, i) => (upper[i] - value) / 2);
+        return signs.map(sign => {
+            const start = center.map((value, i) => value + sign[i] * half[i] / Math.sqrt(3));
+            const segment = center.map((value, i) => value + toReceiver[i] - start[i]);
+            const bound = center.map((value, i) => value + (segment[i] >= 0 ? half[i] : -half[i]));
+            const exit = Math.min(...segment.map((value, i) => value === 0 ? Infinity : (bound[i] - start[i]) / value));
+            const time = exit + Math.min(offset / Math.hypot(...segment), (1 - exit) / 2);
+            assert.ok(time > exit && time < 1);
+            return start.map((value, i) => value + segment[i] * time);
         });
     }
     const lower = [0.2, 0.3, 0.4], upper = [0.6, 0.75, 0.65];
     for (const axis of [0, 1, 2]) {
         for (const sign of [-1, 1]) {
-            const points = quadrature(lower, upper, axis, sign);
-            assert.equal(points.reduce(weight => weight + 0.25, 0), 1);
+            const direction = [0, 0, 0];
+            direction[axis] = sign;
+            const points = quadrature(lower, upper, direction);
+            const u = (axis + 1) % 3, v = (axis + 2) % 3;
+            const corners = new Set(points.map(point => [u, v].map(i => Math.sign(point[i] - (lower[i] + upper[i]) / 2)).join()));
+            assert.equal(corners.size, 4);
             for (const point of points) {
                 assert.ok(point.every(value => value > 0 && value < 1));
                 assert.ok(sign < 0 ? point[axis] < lower[axis] : point[axis] > upper[axis]);
             }
         }
     }
-    assert.ok(quadrature(lower, [1, ...upper.slice(1)], 0, 1).some(point => point[0] > 1));
+    let previous = null;
+    for (let step = 0; step <= 40000; step++) {
+        const angle = step / 40000 * 2 * Math.PI;
+        const points = quadrature(lower, upper, [Math.cos(angle), 0.3 * Math.sin(3 * angle), Math.sin(angle)]);
+        for (const point of points) {
+            const inside = point.every((value, i) => value > lower[i] && value < upper[i]);
+            assert.ok(!inside);
+        }
+        if (previous) {
+            for (let i = 0; i < 4; i++) {
+                const jump = Math.hypot(...points[i].map((value, axis) => value - previous[i][axis]));
+                assert.ok(jump < 6e-4, `sample ${i} jumps ${jump} at step ${step}`);
+            }
+        }
+        previous = points;
+    }
 });
 
 test('receiver hemisphere culling preserves every possibly facing sample', () => {

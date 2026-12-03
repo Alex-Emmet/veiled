@@ -29,7 +29,7 @@ bool readFogColumn(ivec2 column, int slice, float fraction, vec2 expectedGuide,
     vec4 guide = texelFetch(colortex15, fogPrefixPixel(column, 0), 0);
     reason = atmosphereSupportRejected;
     if (!fogPrefixFinite(guide) || guide.w != 1.0) return false;
-    if (guide.y != expectedGuide.y
+    if (guide.z != 0.0 || guide.y != expectedGuide.y
             || (guide.y < 0.5 && abs(guide.x - expectedGuide.x) > 0.015)) {
         reason = atmosphereDepthRejected;
         return false;
@@ -67,17 +67,24 @@ bool sampleFogVolume(AtmosphereEndpoint endpoint, float cloudDistance, out Joint
     vec2 distance = vec2(endpoint.distanceAlongRay, cloudDistance);
     if (any(isnan(distance)) || any(isinf(distance)) || any(lessThan(distance, vec2(0.0)))
             || any(greaterThan(distance, vec2(fogSliceDistance(fogVolumeSlices - 1, logLimit))))) return false;
+    AtmosphereEndpoint opaque = atmosphereEndpoint(depthtex1, endpoint.pixel);
+    if (opaque.hand || isnan(opaque.distanceAlongRay) || isinf(opaque.distanceAlongRay)
+            || endpoint.distanceAlongRay > opaque.distanceAlongRay || cloudDistance > endpoint.distanceAlongRay) {
+        reason = atmosphereDepthRejected;
+        return false;
+    }
     ivec2 slice = min(ivec2(log2(1.0 + distance) / logLimit * float(fogVolumeSlices - 1)), ivec2(fogVolumeSlices - 2));
     vec2 nearDistance = vec2(fogSliceDistance(slice.x, logLimit), fogSliceDistance(slice.y, logLimit));
     vec2 farDistance = vec2(fogSliceDistance(slice.x + 1, logLimit), fogSliceDistance(slice.y + 1, logLimit));
     vec2 fraction = clamp((distance - nearDistance) / (farDistance - nearDistance), 0.0, 1.0);
 
-    vec2 guide = atmosphereEndpoint(depthtex1, endpoint.pixel).guide;
+    vec2 guide = opaque.guide;
     AtmosphereAxis ax = atmosphereAxis(endpoint.pixel.x, fullExtent.x, fogVolumeColumns.x);
     AtmosphereAxis ay = atmosphereAxis(endpoint.pixel.y, fullExtent.y, fogVolumeColumns.y);
     fog.toEnd = FogResult(vec3(0.0), 0.0, 0.0);
     fog.toCloud = cloudDistance > 0.0 ? fog.toEnd : clearFog();
     bool first = true;
+    bool cloudAmbientKnown = false;
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
             float weight = (x == 0 ? 1.0 - ax.fraction : ax.fraction)
@@ -92,7 +99,6 @@ bool sampleFogVolume(AtmosphereEndpoint endpoint, float cloudDistance, out Joint
                 return false;
             }
             ambientKnown = endKnown;
-            first = false;
             fog.toEnd.radiance += end.radiance * weight;
             fog.toEnd.transmittance += end.transmittance * weight;
             fog.toEnd.signedShaft += end.signedShaft * weight;
@@ -100,10 +106,16 @@ bool sampleFogVolume(AtmosphereEndpoint endpoint, float cloudDistance, out Joint
                 FogResult cloud;
                 bool cloudKnown;
                 if (!readFogColumn(column, slice.y, fraction.y, guide, cloud, cloudKnown, reason)) return false;
+                if (!first && cloudAmbientKnown != cloudKnown) {
+                    reason = atmosphereMediumUnavailable;
+                    return false;
+                }
+                cloudAmbientKnown = cloudKnown;
                 fog.toCloud.radiance += cloud.radiance * weight;
                 fog.toCloud.transmittance += cloud.transmittance * weight;
                 fog.toCloud.signedShaft += cloud.signedShaft * weight;
             }
+            first = false;
         }
     }
     reason = first ? atmosphereSupportRejected : ambientKnown ? atmosphereAccepted : atmosphereMediumUnavailable;

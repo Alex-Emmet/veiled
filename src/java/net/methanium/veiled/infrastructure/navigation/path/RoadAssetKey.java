@@ -4,10 +4,22 @@ import java.util.Objects;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
 import net.methanium.veiled.map.navigation.DestinationKey;
+import net.minecraft.world.phys.Vec3;
 
 public sealed interface RoadAssetKey extends PathAssetKey {
     record Point(UUID id) implements RoadAssetKey {
         public Point { Objects.requireNonNull(id); }
+    }
+
+    record EntryJoin(UUID binding) implements RoadAssetKey {
+        public EntryJoin { Objects.requireNonNull(binding); }
+    }
+
+    record EntryOrigin(Vec3 origin, long ordinal) implements RoadAssetKey {
+        public EntryOrigin {
+            if (!CompiledPathPiece.validPosition(origin)) throw new IllegalArgumentException("Invalid road entry origin");
+            nonnegative(ordinal);
+        }
     }
 
     record Spatial(NavigationPageId coordinate, long ordinal) implements RoadAssetKey {
@@ -28,6 +40,13 @@ public sealed interface RoadAssetKey extends PathAssetKey {
         public Destination { Objects.requireNonNull(destination); }
     }
 
+    record Policy(DestinationKey destination, long page) implements RoadAssetKey {
+        public Policy {
+            Objects.requireNonNull(destination);
+            nonnegative(page);
+        }
+    }
+
     record Approach(UUID point, DestinationKey destination) implements RoadAssetKey {
         public Approach {
             Objects.requireNonNull(point);
@@ -44,6 +63,13 @@ public sealed interface RoadAssetKey extends PathAssetKey {
 
     record Geometry(long passage, long ordinal) implements RoadAssetKey {
         public Geometry {
+            nonnegative(passage);
+            nonnegative(ordinal);
+        }
+    }
+
+    record Suffix(long passage, long ordinal) implements RoadAssetKey {
+        public Suffix {
             nonnegative(passage);
             nonnegative(ordinal);
         }

@@ -37,7 +37,8 @@ public final class PerformanceCommands {
                     lines.add(report.detail() + "; next=" + report.next() + "; sweep-completed=" + report.sweepCompleted()
                         + "; deferred=" + report.deferred() + "; elapsed-ns=" + report.elapsedNanos());
                     report.observations().forEach(row -> lines.add(row.phase() + " " + row.identity()
-                        + "; historical-candidate=" + row.historicalCandidate() + "; blocked=" + row.blockedReasons()));
+                        + "; historical-candidate=" + row.historicalCandidate() + "; blocked=" + row.blockedReasons()
+                        + (row.estimatedReclaimableBytes() == null ? "" : "; estimated-bytes=" + row.estimatedReclaimableBytes())));
                     CommandOutput.sendDiagnostics(source, lines);
                 }
             }));

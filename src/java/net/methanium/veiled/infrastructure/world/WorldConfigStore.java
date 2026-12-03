@@ -51,7 +51,9 @@ public final class WorldConfigStore {
                 timeout(values, "preparationCreateWorld", defaults.createWorldMillis()),
                 timeout(values, "preparationChunkLoad", defaults.chunkLoadMillis()),
                 timeout(values, "preparationAcoustic", defaults.acousticMillis()),
-                timeout(values, "preparationSession", defaults.sessionMillis()));
+                timeout(values, "preparationSession", defaults.sessionMillis()),
+                PreparationTimeouts.ActivePhaseClientStallPolicy.valueOf(values.getProperty(
+                    "activePhaseClientStallPolicy", defaults.activePhaseClientStallPolicy().name())));
             var limits = new PreparationLimits(Integer.parseInt(values.getProperty("preparationOutstandingChunks", "8")),
                 Integer.parseInt(values.getProperty("preparationParticipantsPerTick", "2")),
                 Long.parseLong(values.getProperty("preparationParticipantNanosPerTick", "2000000")),
@@ -89,6 +91,7 @@ public final class WorldConfigStore {
                 values.setProperty("preparationChunkLoadMillis", Long.toString(timeouts.chunkLoadMillis()));
                 values.setProperty("preparationAcousticMillis", Long.toString(timeouts.acousticMillis()));
                 values.setProperty("preparationSessionMillis", Long.toString(timeouts.sessionMillis()));
+                values.setProperty("activePhaseClientStallPolicy", timeouts.activePhaseClientStallPolicy().name());
                 values.setProperty("preparationChunkPageSize", Integer.toString(limits.chunkPageSize()));
                 values.setProperty("preparationChunkCandidateBudget", Integer.toString(limits.chunkCandidateBudget()));
                 values.setProperty("preparationChunkAdmittedPages", Integer.toString(limits.chunkAdmittedPages()));

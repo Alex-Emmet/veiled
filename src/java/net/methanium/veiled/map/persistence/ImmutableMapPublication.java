@@ -20,6 +20,7 @@ import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace.St
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
+import net.methanium.veiled.map.publication.PublicationProducts;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationRequirements;
 
@@ -29,102 +30,55 @@ public final class ImmutableMapPublication {
     private final Intent intent;
     private final AcousticValidationReceipt.Binding acoustics;
     private final boolean authoredPaths;
-    private UUID reuseFrom;
-    private java.util.Set<ArtifactKind> reusedKinds = java.util.Set.of();
+    private final PublicationPlanner.Plan reuse;
 
-    public enum ArtifactDecision { REBUILD, VERIFIED_REUSE, OPTIONAL_ABSENT }
-
-    public record ReusePlan(Revision source, MapDefinition definition, UUID publicationId, Digest worldSnapshot,
-            java.util.Map<ArtifactKind, Compatibility> required, java.util.Map<ArtifactKind, Compatibility> optional,
-            java.util.Set<ArtifactKind> preserved) {
-        public ReusePlan {
-            required = java.util.Map.copyOf(required);
-            optional = java.util.Map.copyOf(optional);
-            preserved = java.util.Set.copyOf(preserved);
-        }
-
-        public java.util.Map<ArtifactKind, ArtifactDecision> artifacts() {
-            var decisions = new java.util.EnumMap<ArtifactKind, ArtifactDecision>(ArtifactKind.class);
-            decisions.put(ArtifactKind.MAP_DEFINITION, ArtifactDecision.REBUILD);
-            for (var kind : ArtifactKind.values()) {
-                if (kind != ArtifactKind.MAP_DEFINITION) decisions.put(kind,
-                    preserved.contains(kind) ? ArtifactDecision.VERIFIED_REUSE : ArtifactDecision.OPTIONAL_ABSENT);
-            }
-            return java.util.Map.copyOf(decisions);
-        }
-    }
-
-    public static java.util.Optional<ReusePlan> planReuse(PublicationRepository repository, Revision source,
-            MapDefinition candidate, PinnedNavigationIdentity navigation) throws IOException, SQLException {
-        var head = repository.headId(source.mapId());
-        if (head.isEmpty()) return java.util.Optional.empty();
-        try (var lease = repository.leasePublication(head.orElseThrow())) {
-            var checked = lease.checked();
-            var previous = checked.manifest();
-            if (!previous.intent().source().equals(source)) return java.util.Optional.empty();
-            try (var opened = MapDefinitionPublication.open(repository, checked, candidate.id())) {
-                var definition = opened.definition();
-                if (!candidate.sameGeometryAs(definition) || candidate.artifactRevision() != definition.artifactRevision())
-                    return java.util.Optional.empty();
-            }
-            var world = previous.intent().worldSnapshot();
-            boolean navigationRequired = candidate.kind() == MapKind.LOBBY || navigation.hasAuthoredIntent();
-            var binding = MapSaveTransaction.acousticBinding(candidate, previous.intent().id(), source.ordinal(),
-                new PublicationRequirements(true, navigationRequired, true));
-            var previousNavigation = previous.artifacts().get(ArtifactKind.NAVIGATION);
-            int navigationFormat = previousNavigation != null
-                    && PagedNavigationFile.stableDestinations(previousNavigation.compatibility().formatVersion())
-                ? previousNavigation.compatibility().formatVersion() : PagedNavigationFile.FORMAT_VERSION;
-            var artifacts = MapPublicationArtifacts.forMap(candidate,
-                net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot.compatibility(
-                    candidate.worldTemplateId(), candidate.artifactRevision(), world),
-                AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, binding), navigationRequired,
-                NavigationValidationReceipt.publicationCompatibility(navigationFormat,
-                    PagedNavigationFile.movement(navigationFormat).id(), navigation));
-            var preserved = java.util.EnumSet.noneOf(ArtifactKind.class);
-            for (var kind : ArtifactKind.values()) {
-                if (kind == ArtifactKind.MAP_DEFINITION) continue;
-                var receipt = previous.artifacts().get(kind);
-                var expected = artifacts.required().getOrDefault(kind, artifacts.optional().get(kind));
-                if (receipt == null) {
-                    if (artifacts.required().containsKey(kind)) return java.util.Optional.empty();
-                } else {
-                    if (!receipt.compatibility().equals(expected)) return java.util.Optional.empty();
-                    preserved.add(kind);
-                }
-            }
-            return java.util.Optional.of(new ReusePlan(source, candidate, previous.intent().id(), world,
-                artifacts.required(), artifacts.optional(), preserved));
-        }
-    }
-
-    public static ImmutableMapPublication beginReuse(PublicationRepository repository, ReusePlan plan,
+    public static ImmutableMapPublication beginReuse(PublicationRepository repository, PublicationPlanner.Plan plan,
             UUID operation, UUID actor) throws IOException, SQLException {
-        var intent = new Intent(operation, actor, plan.source(), plan.worldSnapshot(), java.util.Optional.of(plan.publicationId()),
+        var intent = new Intent(operation, actor, plan.source(), plan.worldSnapshot(), java.util.Optional.of(plan.previousPublication()),
             Policy.CURRENT_DRAFT, plan.required(), plan.optional());
         if (repository.begin(intent).state() != State.PENDING) throw new SQLException("Publication reuse admission failed");
-        var publication = new ImmutableMapPublication(repository, plan.definition(), intent, null,
-            intent.required().containsKey(ArtifactKind.NAVIGATION));
-        publication.reuseFrom = plan.publicationId();
-        publication.reusedKinds = plan.preserved();
-        return publication;
+        return new ImmutableMapPublication(repository, plan.definition(), intent, null,
+            intent.required().containsKey(ArtifactKind.NAVIGATION), plan);
     }
 
-    public boolean reusesArtifacts() { return reuseFrom != null; }
+    public boolean reusesArtifacts() { return reuse != null; }
+
+    public boolean requiresCompilation() { return reuse == null || reuse.rebuildsNavigation(); }
+
+    public MapDefinition compilationDefinition() {
+        return reuse != null && reuse.rebuildsNavigation() ? definition.withArtifactRevision(definition.revision()) : definition;
+    }
 
     void installReused() throws IOException, SQLException {
-        if (reuseFrom == null) throw new IllegalStateException("Publication has no reuse plan");
-        repository.reuse(intent, reusedKinds, reuseFrom);
-        MapDefinitionPublication.install(repository, intent, definition);
+        if (reuse == null) throw new IllegalStateException("Publication has no reuse plan");
+        repository.reuse(intent, reuse.reused(), reuse.previousPublication());
+    }
+
+    private void installBoundDefinition() throws IOException, SQLException {
+        var receipts = repository.installedArtifacts(intent);
+        var products = new java.util.EnumMap<ArtifactKind, PublicationProducts.ProductRef>(ArtifactKind.class);
+        reuse.products().forEach((kind, decision) -> {
+            if (decision instanceof PublicationPlanner.ProductDecision.Reuse reused && reused.product() != null)
+                products.put(kind, reused.product());
+        });
+        if (reuse.rebuildsNavigation()) {
+            var kind = ArtifactKind.NAVIGATION;
+            var receipt = receipts.get(kind);
+            if (receipt == null) throw new IOException("Missing rebuilt navigation receipt");
+            products.put(kind, new PublicationProducts.ProductRef(kind, receipt, definition.worldTemplateId(),
+                compilationDefinition().artifactRevision()));
+        }
+        MapDefinitionPublication.install(repository, intent, definition, receipts, products);
     }
 
     private ImmutableMapPublication(PublicationRepository repository, MapDefinition definition, Intent intent,
-            AcousticValidationReceipt.Binding acoustics, boolean authoredPaths) {
+            AcousticValidationReceipt.Binding acoustics, boolean authoredPaths, PublicationPlanner.Plan reuse) {
         this.repository = repository;
         this.definition = definition;
         this.intent = intent;
         this.acoustics = acoustics;
         this.authoredPaths = authoredPaths;
+        this.reuse = reuse;
     }
 
     public static ImmutableMapPublication begin(PublicationRepository repository, Revision source, MapDefinition definition,
@@ -138,9 +92,9 @@ public final class ImmutableMapPublication {
     public static ImmutableMapPublication begin(PublicationRepository repository, Revision source, MapDefinition definition,
             UUID operation, UUID actor, Digest worldSnapshot, Compatibility worldContract, PinnedNavigationIdentity navigation)
             throws IOException, SQLException {
+        int format = navigation.formatVersion();
         return begin(repository, source, definition, operation, actor, worldSnapshot, worldContract, navigation.hasAuthoredIntent(),
-            NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.FORMAT_VERSION,
-                PagedNavigationFile.movement(PagedNavigationFile.FORMAT_VERSION).id(), navigation));
+            NavigationValidationReceipt.publicationCompatibility(format, PagedNavigationFile.movement(format).id(), navigation));
     }
 
     private static ImmutableMapPublication begin(PublicationRepository repository, Revision source, MapDefinition definition,
@@ -151,13 +105,17 @@ public final class ImmutableMapPublication {
             new PublicationRequirements(true, navigationRequired, true));
         var artifacts = MapPublicationArtifacts.forMap(definition, worldContract,
             AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, acoustics),
-            navigationRequired, navigation);
-        var head = repository.head(source.mapId()).map(current -> current.manifest().intent().id());
+            navigationRequired, navigation, preparationSnapshot(repository, definition, worldSnapshot));
+        var head = repository.headId(source.mapId());
         var intent = new Intent(operation, actor, source, worldSnapshot, head, Policy.CURRENT_DRAFT,
             artifacts.required(), artifacts.optional());
         var outcome = repository.begin(intent);
         if (outcome.state() != State.PENDING) throw new SQLException("Publication admission " + outcome.state());
-        return new ImmutableMapPublication(repository, definition, intent, acoustics, authoredPaths);
+        return new ImmutableMapPublication(repository, definition, intent, acoustics, authoredPaths, null);
+    }
+
+    static Digest preparationSnapshot(PublicationRepository repository, MapDefinition map, Digest snapshot) {
+        return map.kind() == MapKind.MATCH && repository.supports(ArtifactKind.RUNTIME_PREP) ? snapshot : null;
     }
 
     public PublicationRepository repository() { return repository; }
@@ -179,7 +137,7 @@ public final class ImmutableMapPublication {
         var staged = products.stagedNavigation().orElse(null);
         if (staged != null) {
             try (var span = trace.enter(Stage.NAVIGATION_PUBLICATION, queued, Stage.COMPILE_ADOPTION)) {
-                staged.installPublication(repository, intent, definition.artifactRevision());
+                staged.installPublication(repository, intent, compilationDefinition().artifactRevision());
                 span.complete(1, staged.encodedBytes());
             }
         } else if (products.hasNavigationOutput() || intent.required().containsKey(ArtifactKind.NAVIGATION)) {
@@ -189,7 +147,8 @@ public final class ImmutableMapPublication {
 
     void installDefinition(PreparationTrace trace, long queued) throws IOException, SQLException {
         try (var span = trace.enter(Stage.RECEIPT_VERIFICATION, queued, Stage.MEDIA_VALIDATION)) {
-            MapDefinitionPublication.install(repository, intent, definition);
+            if (reuse == null) MapDefinitionPublication.install(repository, intent, definition);
+            else installBoundDefinition();
             span.complete(1, 0);
         }
     }

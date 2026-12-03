@@ -21,8 +21,10 @@ import net.methanium.veiled.network.payload.observer.RequestObserverResynchroniz
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.match.MinecraftMatchHost;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
 public final class ParticipantNetworkRuntime {
     public enum Traffic {
@@ -108,6 +110,14 @@ public final class ParticipantNetworkRuntime {
             scopes.remove(playerId);
             recovery.remove(scope);
         }
+    }
+
+    public boolean disconnectStalledPhaseClient(MinecraftServer server, ServerPlayer player, ServerGamePacketListenerImpl expected) {
+        if (!server.isSameThread()) throw new IllegalStateException("Participant disconnection requires the server thread");
+        if (player.connection != expected || !current(server, player, scopes.get(player.getUUID()))) return false;
+
+        expected.disconnect(Component.translatable("disconnect.veiled.phase_readiness"));
+        return true;
     }
 
     public AdmissionDecision tryAdmit(MinecraftServer server, ServerPlayer player, Traffic traffic) {

@@ -54,6 +54,7 @@ public final class LanternLightManager {
     private final ItemStackAdapter stacks = new ItemStackAdapter();
     private final Map<UUID, ActiveLight> byItem = new HashMap<>();
     private final Map<BlockPos, ManagedLight> byPosition = new HashMap<>();
+    private final Map<UUID, UUID> observationHandles = new HashMap<>();
     private final Map<UUID, Observation> observations = new HashMap<>();
     private final Set<BlockPos> pendingRestoration = new HashSet<>();
     private long observationRevision;
@@ -111,6 +112,8 @@ public final class LanternLightManager {
             if (!seen.contains(itemId)) remove(itemId);
         }
         observations.keySet().retainAll(seen);
+        observationHandles.keySet().removeIf(itemId -> !seen.contains(itemId)
+            && session.items().require(itemId).location() instanceof ItemLocation.Consumed);
         restoreReleased(level);
         var proxyOwners = new HashMap<BlockPos, Set<UUID>>();
         byPosition.forEach((position, light) -> {
@@ -123,7 +126,8 @@ public final class LanternLightManager {
         var observation = observations.get(item.id());
         if (observation == null || !observation.item().equals(item) || observation.entity() != entity
                 || observation.hand() != hand) {
-            observation = new Observation(item, entity, hand, new LanternObservation(UUID.randomUUID(), ++observationRevision));
+            var handle = observationHandles.computeIfAbsent(item.id(), ignored -> UUID.randomUUID());
+            observation = new Observation(item, entity, hand, new LanternObservation(handle, ++observationRevision));
             observations.put(item.id(), observation);
         }
         return observation;
@@ -159,6 +163,7 @@ public final class LanternLightManager {
 
     public void clear(ServerLevel level) {
         closed = true;
+        observationHandles.clear();
         observations.clear();
         for (UUID itemId : List.copyOf(byItem.keySet())) remove(itemId);
         restoreReleased(level);

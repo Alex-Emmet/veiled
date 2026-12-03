@@ -52,12 +52,20 @@ public final class SpatialCodecs {
         });
         buf.writeUtf(view.dimension(), 256);
         buf.writeUtf(view.mapId(), MapIds.MAX_LENGTH); buf.writeVarLong(view.metadataRevision()); buf.writeVarLong(view.artifactRevision());
+        if (view.navigationRevision() != view.artifactRevision()) buf.writeVarLong(view.navigationRevision());
     }
     public static SpatialContextUpdate context(RegistryFriendlyByteBuf buf) {
         long sequence = buf.readVarLong();
-        return new SpatialContextUpdate(sequence, buf.readBoolean() ? Optional.of(new SpatialContextView(
-            new SpatialContextId(buf.readUUID()), contextKind(buf), buf.readUtf(256), buf.readUtf(MapIds.MAX_LENGTH),
-            buf.readVarLong(), buf.readVarLong())) : Optional.empty());
+        if (!buf.readBoolean()) return new SpatialContextUpdate(sequence, Optional.empty());
+        var id = new SpatialContextId(buf.readUUID());
+        var kind = contextKind(buf);
+        String dimension = buf.readUtf(256);
+        String map = buf.readUtf(MapIds.MAX_LENGTH);
+        long metadataRevision = buf.readVarLong();
+        long artifactRevision = buf.readVarLong();
+        long navigationRevision = buf.isReadable() ? buf.readVarLong() : artifactRevision;
+        return new SpatialContextUpdate(sequence, Optional.of(new SpatialContextView(id, kind, dimension, map,
+            metadataRevision, artifactRevision, navigationRevision)));
     }
 
     private static SpatialContextKind contextKind(RegistryFriendlyByteBuf buf) {

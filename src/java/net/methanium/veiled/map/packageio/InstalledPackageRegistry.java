@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationCompiler;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
@@ -277,6 +278,8 @@ public final class InstalledPackageRegistry {
         public MapRelease release() { return release; }
         public net.methanium.veiled.map.model.MapDefinition definition() { return source.definition(); }
         public PublishedNavigationInput navigation() { return source.navigation(); }
+        public long navigationRevision() { return source.navigationRevision(); }
+        public RuntimePreparationCompiler.Plan runtimePreparation() { return source.runtimePreparation(); }
         /** Retain an already validated immutable source without filesystem work. */
         public Lease retain() {
             synchronized (InstalledPackageRegistry.this) {

@@ -9,6 +9,7 @@ import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
+import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveRecovery;
@@ -20,6 +21,8 @@ import net.methanium.veiled.map.publication.MapValidationService;
 import net.methanium.veiled.map.publication.PublicationCheckpoint;
 import net.methanium.veiled.map.publication.PublicationOutcome;
 import net.methanium.veiled.map.publication.PublicationProgress;
+import net.methanium.veiled.map.publication.PublicationRepository;
+import net.methanium.veiled.server.runtime.MatchMapSourceAccess;
 
 import net.methanium.veiled.infrastructure.persistence.h2.PathSourceStorage;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
@@ -49,6 +52,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -183,6 +187,81 @@ public final class PublicationRestartGameTests {
             }));
     }
 
+    @GameTest(maxTicks = 1000)
+    public void catalogueVerificationAfterRestart(GameTestHelper helper) throws Exception {
+        if (System.getProperty("veiled.test.recoveryCheckpoint") != null) {
+            helper.succeed();
+            return;
+        }
+
+        Path root = FabricLoader.getInstance().getGameDir().resolve("catalogue-restart");
+        Path sourceRoot = root.resolve("path-source");
+        var healthy = definition("catalogue_healthy", 1);
+        var broken = definition("catalogue_broken", 1);
+        var repair = definition("catalogue_broken", 2);
+        UUID brokenId;
+        var writer = PathSourceStorage.openCatalogue(sourceRoot, 2, 4);
+        try {
+            publishDefinition(writer, healthy);
+            brokenId = publishDefinition(writer, broken);
+            var maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService(), writer);
+            maps.saveDraft(repair);
+            var manifest = writer.publications().committedManifest(brokenId).orElseThrow();
+            var digest = manifest.artifacts().get(PublicationRepository.ArtifactKind.MAP_DEFINITION).blob().digest().hex();
+            Files.delete(sourceRoot.resolve("database/publication-blobs/objects").resolve(digest));
+        } finally {
+            writer.close().join();
+        }
+
+        var source = PathSourceStorage.openCatalogue(sourceRoot, 2, 4);
+        var maps = new MapRepository(new MapStore(root.resolve("maps")), new MapValidationService(), source);
+        var io = new WorldIoExecutor("Veiled-Catalogue-Restart-Probe", 1);
+        var worlds = (WorldHost) Proxy.newProxyInstance(WorldHost.class.getClassLoader(), new Class<?>[]{WorldHost.class},
+            (proxy, method, arguments) -> {
+                if (!method.getName().equals("submitArtifactJob")) throw new AssertionError(method.getName());
+                return io.submit((java.util.concurrent.Callable<?>) arguments[1]);
+            });
+        var access = new MatchMapSourceAccess(maps, false, () -> null, () -> null, () -> worlds, () -> null, () -> null);
+        long limit = helper.getTick() + 500;
+        helper.onEachTick(() -> {
+            try {
+                long tick = helper.getTick();
+                access.advancePublicationAvailability(tick, broken.id());
+                var entry = maps.sourceCatalogueEntry(broken.id()).orElseThrow();
+                if (entry.availability() != PathSourceStorage.Availability.UNAVAILABLE || maps.get(healthy.id()) == null) {
+                    if (tick >= limit) throw new AssertionError("Catalogue verification did not settle");
+                    return;
+                }
+                if (!helper.getLevel().getServer().isSameThread() || !healthy.equals(maps.get(healthy.id()))
+                        || maps.get(broken.id()) != null || !entry.identity().operationId().equals(brokenId)
+                        || entry.diagnostic().isBlank() || !repair.equals(maps.getEditable(broken.id()))) {
+                    throw new AssertionError("Catalogue discovery, ownership or repair data differs after restart");
+                }
+            } catch (RuntimeException | AssertionError failure) {
+                access.closePublicationAvailability().thenCompose(ignored -> io.drain()).thenCompose(ignored -> source.close());
+                throw failure;
+            }
+            access.closePublicationAvailability().thenCompose(ignored -> io.drain()).thenCompose(ignored -> source.close()).join();
+            helper.succeed();
+        });
+    }
+
+    private static UUID publishDefinition(PathSourceStorage storage, MapDefinition map) throws Exception {
+        var repository = storage.publications();
+        var intent = new PublicationRepository.Intent(UUID.randomUUID(), UUID.randomUUID(), storage.ensureSource(map),
+            new PublicationRepository.Digest("a".repeat(64)), Optional.empty(), PublicationRepository.Policy.CURRENT_DRAFT,
+            Map.of(PublicationRepository.ArtifactKind.MAP_DEFINITION, MapDefinitionPublication.compatibility(map)));
+        if (repository.begin(intent).state() != PublicationRepository.State.PENDING) {
+            throw new AssertionError("Test publication was not admitted");
+        }
+        MapDefinitionPublication.install(repository, intent, map);
+        if (!(repository.publish(intent) instanceof PublicationRepository.Confirmed receipt)
+                || receipt.outcome().state() != PublicationRepository.State.COMMITTED) {
+            throw new AssertionError("Test publication did not commit");
+        }
+        return intent.id();
+    }
+
     private static CompletableFuture<PublicationOutcome> commitNativeDraft(
             MapRevisionCommitter committer, MapRepository maps, MapDefinition target,
             Consumer<MapRepository.PersistedDefinition> install, Path root, boolean beforeCommit) {
@@ -231,9 +310,13 @@ public final class PublicationRestartGameTests {
     }
 
     private static MapDefinition definition(long revision) {
+        return definition("recovery_probe", revision);
+    }
+
+    private static MapDefinition definition(String id, long revision) {
         var position = new PositionRegion(8.5, 80, 8.5, 0, 0, 1);
-        var draft = MapDraft.from(new MapDefinition(MapDefinition.CURRENT_SCHEMA, "recovery_probe", "Recovery probe",
-            "recovery_probe", new CircularPlayArea(8.5, 8.5, 4), position,
+        var draft = MapDraft.from(new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, "Recovery probe",
+            id, new CircularPlayArea(8.5, 8.5, 4), position,
             List.of(new PlayerSlot(position, position)), List.of(position),
             net.methanium.veiled.config.model.GameConfigs.standard(), revision, position));
         if (revision == 2) {

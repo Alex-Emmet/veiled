@@ -21,10 +21,15 @@ final class RoadDestinationHints {
     private final Map<UUID, List<Incoming>> incoming = new HashMap<>();
     private final Map<DestinationKey, List<RoadIndex.DestinationHint>> approaches = new HashMap<>();
     private int points, roads, terminals;
+    private final boolean paged;
     private boolean enabled = true;
 
+    RoadDestinationHints(boolean paged) {
+        this.paged = paged;
+    }
+
     void point() {
-        if (enabled && ++points > RoadIndex.MAX_DESTINATION_HINTS) disable();
+        if (enabled && ++points > (paged ? MAX_ROADS : RoadIndex.MAX_DESTINATION_HINTS)) disable();
     }
 
     void road(RoadIndex.Descriptor route, long page) {
@@ -49,6 +54,22 @@ final class RoadDestinationHints {
     }
 
     Iterable<DestinationKey> destinations() { return approaches.keySet(); }
+
+    List<RoadIndex.Policy> policy(DestinationKey destination, Runnable checkpoint) {
+        var hints = forDestination(destination, checkpoint);
+        if (hints.isEmpty()) return List.of();
+
+        int pages = Math.ceilDiv(points, RoadIndex.RECORDS_PER_PAGE);
+        var buckets = new ArrayList<List<RoadIndex.DestinationHint>>(pages);
+        for (int page = 0; page < pages; page++) buckets.add(new ArrayList<>());
+        for (var hint : hints) {
+            checkpoint.run();
+            var bucket = buckets.get((int) RoadIndex.policyPage(hint.point(), pages));
+            if (bucket.size() == RoadIndex.POLICY_RECORDS_PER_PAGE) return List.of();
+            bucket.add(hint);
+        }
+        return buckets.stream().map(bucket -> new RoadIndex.Policy(pages, bucket)).toList();
+    }
 
     List<RoadIndex.DestinationHint> forDestination(DestinationKey destination, Runnable checkpoint) {
         var seeds = approaches.get(destination);

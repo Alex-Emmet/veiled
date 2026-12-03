@@ -2,6 +2,7 @@ package net.methanium.veiled.client.screen;
 
 import static net.methanium.veiled.client.screen.MatchSetupClientGameTest.button;
 import static net.methanium.veiled.client.screen.MatchSetupClientGameTest.escape;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.methanium.veiled.client.setup.ClientSetupRecovery;
 import net.methanium.veiled.client.setup.ClientSetupDelivery;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
@@ -27,6 +28,7 @@ import net.minecraft.network.chat.Component;
 
 final class SetupRecoveryClientScenario {
     static void commandsAndMutation(ClientGameTestContext context, TestServerContext serverContext) {
+        publicationAvailability(context, serverContext);
         context.runOnClient(client -> ClientSetupSnapshotState.clear());
         serverContext.runOnServer(server -> server.getCommands().performPrefixedCommand(
             server.getPlayerList().getPlayers().getFirst().createCommandSourceStack(), "veiled match setup"));
@@ -72,6 +74,85 @@ final class SetupRecoveryClientScenario {
             serverContext.runOnServer(server -> {
                 if (fixture.get() != null) fixture.get().restore();
             });
+        }
+    }
+
+    private static void publicationAvailability(ClientGameTestContext context, TestServerContext server) {
+        var fixture = server.computeOnServer(instance -> new ClientFixture(instance, List.of("harbor", "orchard")));
+        int scale = context.computeOnClient(client -> client.options.guiScale().get());
+        try {
+            server.runOnServer(instance -> fixture.persistSelection());
+            context.runOnClient(client -> {
+                MatchSetupClientGameTest.setGuiScale(client, 1);
+                client.gui.setScreen(new SetupDashboardScreen());
+            });
+            context.waitFor(client -> ClientSetupSnapshotState.available() != null
+                && "harbor".equals(ClientSetupSnapshotState.match().selectedMapId())
+                && ClientSetupSnapshotState.match().selectedMap() != null
+                && ClientSetupSnapshotState.match().selectedMap().publicationIssue().isEmpty()
+                && ClientSetupSnapshotState.revisionsCurrent());
+            capturePublication(context, "setup-saved-selection", 0);
+
+            server.runOnServer(instance -> fixture.removeSelectedPublicationDefinition());
+            context.waitFor(client -> ClientSetupSnapshotState.available() != null
+                && ClientSetupSnapshotState.match().issues().stream().anyMatch(issue -> issue.code().equals("map.publication.unavailable")));
+            context.runOnClient(client -> {
+                var match = ClientSetupSnapshotState.match();
+                if (!"harbor".equals(match.selectedMapId()) || match.selectedMap() == null
+                        || match.selectedMap().publicationIssue().isEmpty()
+                        || button(client.gui.screen(), Component.translatable("screen.veiled.match_setup.start").getString()).active) {
+                    throw new AssertionError("Unavailable native publication lost its saved selection or failed to block Start");
+                }
+            });
+            server.runOnServer(instance -> fixture.requirePersistedMap("harbor"));
+            capturePublication(context, "setup-unavailable-selection", 8);
+
+            context.clickScreenButton("screen.veiled.dashboard.map");
+            context.runOnClient(client -> {
+                var unavailable = button(client.gui.screen(), "harbor ✓");
+                var alternative = button(client.gui.screen(), "orchard");
+                if (!unavailable.visible || unavailable.active || !alternative.visible || !alternative.active) {
+                    throw new AssertionError("The map page did not keep the unavailable selection visible and offer the alternative");
+                }
+            });
+            var cursor = context.computeOnClient(client -> {
+                var screen = client.gui.screen();
+                var alternative = button(screen, "orchard");
+                return new double[] {
+                    (alternative.getX() + alternative.getWidth() / 2.0) * client.getWindow().getScreenWidth() / screen.width,
+                    (alternative.getY() + alternative.getHeight() / 2.0) * client.getWindow().getScreenHeight() / screen.height
+                };
+            });
+            context.getInput().setCursorPos(cursor[0], cursor[1]);
+            capturePublication(context, "setup-map-choices", 16);
+            context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+            context.waitFor(client -> SetupDashboardModel.get().preview() != null);
+            context.runOnClient(client -> {
+                var model = SetupDashboardModel.get();
+                if (!model.canApply()) throw new AssertionError("Replacement map preview blocked Apply: " + model.preview().errorKey());
+            });
+            capturePublication(context, "setup-previewed-selection", 24);
+            context.clickScreenButton("screen.veiled.game_settings.apply");
+            context.waitFor(client -> ClientSetupSnapshotState.available() != null
+                && "orchard".equals(ClientSetupSnapshotState.match().selectedMapId()) && !ClientSetupOperations.pending());
+            server.runOnServer(instance -> fixture.requirePersistedMap("orchard"));
+            capturePublication(context, "setup-recovered-selection", 32);
+        } finally {
+            context.runOnClient(client -> {
+                client.gui.setScreen(null);
+                MatchSetupClientGameTest.setGuiScale(client, scale);
+            });
+            server.runOnServer(instance -> fixture.restore());
+        }
+    }
+
+    private static void capturePublication(ClientGameTestContext context, String name, int firstFrame) {
+        if (!Boolean.getBoolean("veiled.captureSetupPublication")) return;
+        context.waitTick();
+        context.takeScreenshot(name);
+        for (int frame = firstFrame; frame < firstFrame + 8; frame++) {
+            context.waitTick();
+            context.takeScreenshot("setup-publication-frame-%04d".formatted(frame));
         }
     }
 

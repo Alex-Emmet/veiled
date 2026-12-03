@@ -5,9 +5,12 @@
 #include "/lib/lpv/cutout_data.glsl"
 #include "/lib/shadow/coverage.glsl"
 #include "/lib/skylight.glsl"
+#include "/lib/options.glsl"
+#ifdef DIRECTIONAL_LIGHTING
+#include "/lib/lighting/celestial_direct.glsl"
+#endif
 
 const float directRadius = opticalEmitterRange;
-const float directGuard = ceil(directRadius + cutoutOverhang + lightReceiverOffset);
 const float secondaryRetention = 0.85;
 const float secondaryContractionUpper = 0.851;
 const float secondaryRadianceBudget = 0.0002;
@@ -57,10 +60,24 @@ bool secondaryUsesIntervals() {
         && readDirectStatus(directSourceFlags) == 0u && opticalBaselineDescriptorMatches();
 }
 
-// The bound includes every registered source at its maximum plus unattenuated sky.
+// True when patch seeds receive a celestial term that changes with time, weather and shadow casters.
+bool secondaryCelestialActive() {
+#ifdef DIRECTIONAL_LIGHTING
+    return veiledCelestialDirectBound() > 0.0;
+#else
+    return false;
+#endif
+}
+
+// The count covers admitted sources and bounded uncertain sources at maximum catalogue power.
 float secondarySeedBound() {
     vec3 sky = skyIrradiance();
-    return ceil(float(readDirectStatus(directEmitterCount)) * opticalEmitterMaximum + max(sky.r, max(sky.g, sky.b)));
+    float celestial = 0.0;
+#ifdef DIRECTIONAL_LIGHTING
+    celestial = veiledCelestialDirectBound();
+#endif
+    return ceil(float(readDirectStatus(directPossibleEmitterCount)) * opticalEmitterMaximum
+        + max(sky.r, max(sky.g, sky.b)) + celestial);
 }
 
 float secondaryFieldBound() {

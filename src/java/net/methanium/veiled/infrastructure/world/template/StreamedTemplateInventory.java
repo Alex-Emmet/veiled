@@ -63,7 +63,7 @@ final class StreamedTemplateInventory {
         }
     }
 
-    static void validate(Path root, String id, long revision, boolean hashes, IoCancellation cancellation) throws IOException {
+    static String validate(Path root, String id, long revision, boolean hashes, IoCancellation cancellation) throws IOException {
         try (var file = Files.newInputStream(root.resolve("manifest.json"), LinkOption.NOFOLLOW_LINKS);
                 var input = new BufferedInputStream(new CancellationInputStream(file, cancellation::check))) {
             if (!Arrays.equals(MAGIC, input.readNBytes(MAGIC.length))) throw invalid("Invalid template inventory magic");
@@ -89,6 +89,7 @@ final class StreamedTemplateInventory {
                         || !HexFormat.of().formatHex(digest.digest()).equals(header.inventorySha256()))
                     throw invalid("Template inventory count or digest mismatch");
             }
+            return header.inventorySha256();
         } catch (IllegalArgumentException | ArithmeticException malformed) {
             throw new TemplateManifest.InvalidManifest("Invalid streamed template inventory", malformed);
         }

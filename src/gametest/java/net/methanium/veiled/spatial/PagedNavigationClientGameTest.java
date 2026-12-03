@@ -73,8 +73,10 @@ import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
 import net.methanium.veiled.server.lobby.LobbyRelease;
 import net.methanium.veiled.server.lobby.PublicLobbyRuntime;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
@@ -180,15 +182,12 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                     });
 
                     if (!authored) {
+                        verifyCorrection(test);
                         long cacheHits = PerformanceRegistry.shared.snapshot().counters().get(PerformanceCounter.NAVIGATION_OBSTACLE_CACHE_HITS);
                         test.waitFor(client -> PerformanceRegistry.shared.snapshot().counters().get(PerformanceCounter.NAVIGATION_OBSTACLE_CACHE_HITS) > cacheHits);
                         var offset = fixture.start().add(0, 0, .9);
                         var before = PerformanceRegistry.shared.snapshot();
-                        world.runOnServer(server -> {
-                            var player = server.getPlayerList().getPlayer(id);
-                            MinecraftPlayerAdapter.teleport(player, player.level(),
-                                new PositionRegion(offset.x, offset.y, offset.z, -90, 42, .2));
-                        });
+                        test.runOnClient(client -> client.player.setPos(offset));
                         test.waitFor(client -> PerformanceRegistry.shared.snapshot().wall().get(PerformanceStage.NAVIGATION_REJOIN_DRAW).count()
                             > before.wall().get(PerformanceStage.NAVIGATION_REJOIN_DRAW).count());
                         var after = PerformanceRegistry.shared.snapshot();
@@ -207,11 +206,7 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                     if (longRoute) {
                         var initial = test.computeOnClient(client -> renderedGuidance());
                         for (var step : longRoad.steps()) {
-                            world.runOnServer(server -> {
-                                var player = server.getPlayerList().getPlayer(id);
-                                var pose = new PositionRegion(step.x, step.y, step.z, -90, 42, .2);
-                                MinecraftPlayerAdapter.teleport(player, player.level(), pose);
-                            });
+                            test.runOnClient(client -> client.player.setPos(step));
                             test.waitFor(client -> client.player.position().equals(step) && client.player.onGround());
                             test.waitTicks(20);
                         }
@@ -280,6 +275,21 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
+    }
+
+    private static void verifyCorrection(ClientGameTestContext test) {
+        long generation = test.computeOnClient(client -> {
+            long previous = renderedGuidance().generation();
+            var pose = PositionMoveRotation.of(client.player);
+            client.getConnection().handleMovePlayer(new ClientboundPlayerPositionPacket(-1, pose, Set.of()));
+            if (!client.player.position().equals(pose.position()) || renderedGuidance() != null)
+                throw new AssertionError("A position correction without displacement must clear guidance immediately");
+            return previous;
+        });
+        test.waitFor(client -> {
+            var guidance = renderedGuidance();
+            return guidance != null && guidance.generation() > generation;
+        });
     }
 
     private static void verifyAccessReplacement(ClientGameTestContext test, Consumer<Boolean> publishAccess) {

@@ -19,6 +19,7 @@ import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 import net.methanium.veiled.map.persistence.PathSourceRepository.View;
+import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublishedMapFiles;
 
@@ -38,17 +39,18 @@ public record PublishedMatchSource(MapDefinition definition, UUID sourceMap, UUI
             Path staging = Files.createTempDirectory(Files.createDirectories(root), "match-");
             Path worlds = staging.resolve("worlds");
             try {
-                MapDefinition decoded;
+                MapDefinitionPublication.Materialized materialized;
                 try (var scratch = PackageScratch.track(staging)) {
-                    decoded = PublishedMapFiles.materializeMatch(repository, manifest, definition.id(),
+                    materialized = PublishedMapFiles.materializeMatchWithProducts(repository, manifest, definition.id(),
                         staging.resolve("map.json"), worlds, scratch, cancellation);
                 }
+                var decoded = materialized.definition();
                 if (!decoded.equals(definition)) throw new IOException("Selected match metadata differs from the published definition");
                 var receipt = manifest.artifacts().get(PublicationRepository.ArtifactKind.NAVIGATION);
                 var navigation = receipt == null ? null
                     : PublishedNavigationInput.capture(decoded, manifest.intent().source(), receipt, pin, cancellation::check);
                 cancellation.check();
-                var resolved = new ResolvedMatchSource(publicationId, decoded, worlds, navigation, () -> {
+                var resolved = new ResolvedMatchSource(publicationId, decoded, worlds, navigation, lease, materialized.products(), () -> {
                     try {
                         FileTreeOps.deleteTree(staging);
                         lease.close();

@@ -102,8 +102,7 @@ public final class RuntimeWorldGameTests {
                 "Unloaded chunk remained accessible");
             net.methanium.veiled.Veiled.LOGGER.info("Acoustic callback test saw the old chunk during demotion in {}", unloadEarly);
             observedServer.clear();
-            backend.deleteWorld(fixture.id());
-            backend.shutdown();
+            RuntimeBackendGameTestFixture.deleteRuntimesAndShutdown(backend, fixture.id());
         }).thenSucceed();
     }
 
@@ -416,9 +415,7 @@ public final class RuntimeWorldGameTests {
             }
             @Override public void shutdown() { delegate.shutdown(); }
         };
-        var origin = new PositionRegion(0.5, 80, 0.5, 0, 0, 1);
-        var host = new MinecraftWorldHost(server, backend,
-            new VeiledWorldConfig("minecraft:overworld", origin, "minecraft:overworld"));
+        var host = RuntimeBackendGameTestFixture.host(server, backend);
         ServerLevel source = backend.cloneWorld(new WorldSource.Generated("minecraft:overworld"), id + "-source");
         String templateId = "rollback-template-" + UUID.randomUUID();
         completeOnTick(helper,

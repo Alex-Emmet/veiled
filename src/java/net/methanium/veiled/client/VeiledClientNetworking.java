@@ -299,6 +299,8 @@ public final class VeiledClientNetworking {
             (payload, context) -> context.client().execute(() -> net.methanium.veiled.client.editor.navigation.PathEditorTool.acknowledge(payload)));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol.Page.TYPE,
             (payload, context) -> net.methanium.veiled.client.editor.navigation.ClientPathSource.accept(payload));
+        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol.Page.TYPE,
+            (payload, context) -> net.methanium.veiled.client.editor.navigation.ClientPathSource.accept(payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.PathPreviewProtocol.Page.TYPE,
             (payload, context) -> net.methanium.veiled.client.editor.navigation.PathEditorTool.installPreviewPage(payload));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.cartography.MapEditorPathPreviewPayload.TYPE,

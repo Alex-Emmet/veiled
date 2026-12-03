@@ -54,12 +54,14 @@ final class ParallelMapCompilation {
         this.cleanupAdmission = cleanupAdmission;
         long queuedAt = trace.now();
         var geometry = new CapturedMapGeometry(definition, sections);
-        acoustic = partitions == null ? new Task<>() : null;
+        boolean buildsAcoustics = acousticStore != null;
+        acoustic = buildsAcoustics && partitions == null ? new Task<>() : null;
         boolean buildsNavigation = mode != NavigationPublicationMode.DISABLED;
         navigationInput = buildsNavigation && (source != null || partitions != null) ? new Task<>() : null;
         navigation = new Task<>();
-        trace.beginCompilation(1 + (acoustic == null ? sections.sectionCount() : 0)
-            + (buildsNavigation ? 1 : 0) + (navigationInput != null ? sections.sectionCount() : 0));
+        long acousticUnits = buildsAcoustics ? 1 + (partitions == null ? 0 : sections.sectionCount()) : 0;
+        trace.beginCompilation(acousticUnits + (buildsNavigation ? 1 : 0)
+            + (navigationInput != null ? sections.sectionCount() : 0));
         var acousticResult = acoustic == null ? new CompletableFuture<Outcome<Acoustics>>() : acoustic.result;
         var navigationResult = navigationInput == null ? navigation.result : navigationInput.result.thenCompose(indexed -> {
             if (indexed.failure() != null) {
@@ -90,7 +92,7 @@ final class ParallelMapCompilation {
         });
         result = new CompletableFuture<>();
         var acousticsDone = acousticResult.thenApply(outcome -> {
-            if (outcome.failure() == null) trace.compiled(1);
+            if (buildsAcoustics && outcome.failure() == null) trace.compiled(1);
             return outcome;
         });
         var navigationDone = navigationResult.thenApply(outcome -> {
@@ -105,7 +107,9 @@ final class ParallelMapCompilation {
                 if (failure == null) failure = retirementFailure;
                 if (cancelled.get() && failure == null) failure = new CancellationException("Map compilation cancelled");
                 if (failure == null) {
-                    var products = new MapCompilationResult(acousticOutput.topology(), navigationOutput).cleanupAdmission(cleanupAdmission);
+                    var products = acousticOutput == null ? MapCompilationResult.reusingAcoustics(navigationOutput)
+                        : new MapCompilationResult(acousticOutput.topology(), navigationOutput);
+                    products.cleanupAdmission(cleanupAdmission);
                     products.opticalReport(spool.opticalReport());
                     var report = new PublicationReport(definition.id(), definition.revision(), captureWall,
                         Math.max(pair.acoustic().queueNanos(), pair.navigation().queueNanos()), pair.acoustic().wallNanos(),
@@ -118,7 +122,9 @@ final class ParallelMapCompilation {
                 }
                 return null;
             }));
-        if (acoustic == null) {
+        if (acoustic != null) {
+            acoustic.submit(worker, () -> compileAcoustics(acousticStore, definition, bounds, sections, trace, queuedAt));
+        } else if (buildsAcoustics) {
             try {
                 acousticStore.compilePagedAsync(definition, bounds, sections, partitions, trace, this::checkpoint,
                     topology -> validate(definition, topology, trace, Stage.ACOUSTIC_RECONCILIATION)).whenComplete((output, failure) -> {
@@ -129,7 +135,9 @@ final class ParallelMapCompilation {
             } catch (RuntimeException failure) {
                 acousticResult.complete(new Outcome<>(null, failure, 0, trace.now() - queuedAt));
             }
-        } else acoustic.submit(worker, () -> compileAcoustics(acousticStore, definition, bounds, sections, trace, queuedAt));
+        } else {
+            acousticResult.complete(new Outcome<>(null, null, 0, 0));
+        }
         if (mode == NavigationPublicationMode.DISABLED) {
             navigation.result.complete(new Outcome<>(MapCompilationResult.NavigationProduct.absent(), null, 0, 0));
         } else if (navigationInput != null) {
@@ -253,7 +261,8 @@ final class ParallelMapCompilation {
             return failure instanceof MapCompilationException rejected ? rejected.withCoverage(ValidationPass.NAVIGATION, completed) : failure;
 
         if (pair.navigation().value().present()) completed.add(ValidationPass.NAVIGATION);
-        var invalid = pair.acoustic().value().invalid();
+        var acoustics = pair.acoustic().value();
+        var invalid = acoustics == null ? null : acoustics.invalid();
         return invalid == null ? null : invalid.withCoverage(ValidationPass.ACOUSTIC_VALIDATION, completed);
     }
 

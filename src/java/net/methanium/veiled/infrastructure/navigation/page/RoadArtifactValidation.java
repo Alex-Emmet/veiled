@@ -7,6 +7,9 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.infrastructure.navigation.compilation.AuthoredCorridorInputs;
+import net.methanium.veiled.infrastructure.navigation.compilation.CorridorProofValidation;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
@@ -18,6 +21,7 @@ import net.methanium.veiled.infrastructure.navigation.storage.NavigationScratchI
 import net.methanium.veiled.map.persistence.PathSourceRepository.Allowance;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Configuration;
 import net.methanium.veiled.map.persistence.PathSourceRepository.View;
+import net.methanium.veiled.map.persistence.AuthoredNavigation.Direction;
 import net.methanium.veiled.map.persistence.PathSourceScan;
 import org.h2.mvstore.MVMap;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -43,6 +47,8 @@ final class RoadArtifactValidation {
     private final int format;
     private final boolean stableDestinations;
     private final RoadDestinationHints destinationHints;
+    private final boolean pagedPolicies;
+    private View proofSource;
     private NavigationScratchIndex index;
     private MVMap<String, byte[]> expectedPoints;
     private MVMap<String, byte[]> indexedSpatially;
@@ -57,7 +63,7 @@ final class RoadArtifactValidation {
     private NavigationPageId spatialOwner;
     private long outgoingOrdinal, spatialOrdinal;
     private boolean outgoingMore, spatialMore;
-    private long expectedPayloads, payloads, interiorPages;
+    private long expectedPayloads, payloads, interiorPages, entryOriginPages, policyPages, policyDestinations, passageCount, suffixedPassages;
     private int hintedDestinations;
 
     RoadArtifactValidation(RoadAssetDirectory.Reader reader, ShardedNavigationFile physical, Path scratch,
@@ -67,7 +73,9 @@ final class RoadArtifactValidation {
         this.scratch = scratch;
         this.format = format;
         stableDestinations = PagedNavigationFile.stableDestinations(format);
-        destinationHints = format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT ? new RoadDestinationHints() : null;
+        pagedPolicies = format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT;
+        destinationHints = format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT
+            ? new RoadDestinationHints(pagedPolicies) : null;
         this.checkpoint = checkpoint;
     }
 
@@ -91,6 +99,10 @@ final class RoadArtifactValidation {
     }
 
     void verify(View source) throws IOException {
+        boolean strict = !source.routingPolicy().permitsPhysicalFallback();
+        if (strict != MapCompatibility.authoredProofFormat(format))
+            throw invalid("Road archive proof format disagrees with source routing policy");
+        proofSource = strict ? source : null;
         verify(() -> {
             visit(source, source::points, this::expect);
             visit(source, source::links, this::expect);
@@ -109,7 +121,10 @@ final class RoadArtifactValidation {
                     while (!scan.exhausted()) {
                         checkpoint.run();
                         for (var approval : scan.nextPage()) {
-                            if (!add(approvals, approvalKey(target, approval.pointId()))) {
+                            var id = approval.id();
+                            var value = ByteBuffer.allocate(16).putLong(id.getMostSignificantBits())
+                                .putLong(id.getLeastSignificantBits()).array();
+                            if (!add(approvals, approvalKey(target, approval.pointId()), value)) {
                                 throw invalid("Repeated explicit road approval");
                             }
                             found = true;
@@ -134,15 +149,19 @@ final class RoadArtifactValidation {
     }
 
     private void expect(PathLink link) throws IOException {
-        if (!add(directions, directionKey(link.id(), link.fromId(), link.toId()))
+        if (!add(directions, directionKey(link.id(), link.fromId(), link.toId()), new byte[]{0})
                 || link.direction() == PathLink.Direction.BOTH
-                    && !add(directions, directionKey(link.id(), link.toId(), link.fromId()))) {
+                    && !add(directions, directionKey(link.id(), link.toId(), link.fromId()), new byte[]{1})) {
             throw invalid("Repeated source road connection");
         }
     }
 
     private boolean add(MVMap<String, byte[]> map, String key) {
-        if (map.putIfAbsent(key, PRESENT) != null) return false;
+        return add(map, key, PRESENT);
+    }
+
+    private boolean add(MVMap<String, byte[]> map, String key, byte[] value) {
+        if (map.putIfAbsent(key, value) != null) return false;
         index.changed();
         return true;
     }
@@ -184,12 +203,18 @@ final class RoadArtifactValidation {
 
     private void verifyRecords() throws IOException {
         try (var ids = new SortedRoadRecords(scratch, Long.BYTES, Arrays::compareUnsigned, checkpoint);
-                var entries = new RoadEntryPages(scratch, checkpoint)) {
-            reader.visit(scratch, (key, payload) -> verifyPage(key, payload, ids, entries));
+                var entries = new RoadEntryPages(scratch, checkpoint);
+                var origins = pagedPolicies ? new RoadEntryOriginPages(scratch, checkpoint) : null) {
+            reader.visit(scratch, (key, payload) -> verifyPage(key, payload, ids, entries, origins));
             entries.visit((key, page) -> {
                 if (!page.equals(RoadPageCodec.decode(key, reader.read(key), checkpoint)))
                     throw invalid("Road entry index differs from physical witnesses");
                 interiorPages--;
+            });
+            if (origins != null) origins.visit((key, page) -> {
+                if (!page.equals(RoadPageCodec.decode(key, reader.read(key), format, checkpoint)))
+                    throw invalid("Road entry origin index differs from its proofs");
+                entryOriginPages--;
             });
             var next = ByteBuffer.allocate(Long.BYTES);
             ids.visit(bytes -> {
@@ -200,26 +225,45 @@ final class RoadArtifactValidation {
         }
         if (!expectedPoints.isEmpty() || indexedSpatially.sizeAsLong() != pointCount || !directions.isEmpty()
                 || !unclaimed.isEmpty() || !approvals.isEmpty()
-                || spatialMore || outgoingMore || expectedPayloads != payloads || interiorPages != 0)
+                || spatialMore || outgoingMore || expectedPayloads != payloads || interiorPages != 0 || entryOriginPages != 0)
             throw invalid("Incomplete or unreferenced road index records");
+        if ((suffixedPassages != 0 || policyDestinations != 0) && suffixedPassages != passageCount)
+            throw invalid("Incomplete road suffix summary coverage");
 
         if (destinationHints != null) {
             for (var destination : destinationHints.destinations()) {
                 var key = new RoadAssetKey.Destination(destination);
-                var expected = destinationHints.forDestination(destination, checkpoint);
-                if (!(RoadPageCodec.decode(key, reader.read(key), format, checkpoint) instanceof RoadIndex.Destination marker)
-                        || !expected.equals(marker.hints())) {
-                    throw invalid("Road destination hints differ from directed passages");
+                if (!(RoadPageCodec.decode(key, reader.read(key), format, checkpoint) instanceof RoadIndex.Destination marker))
+                    throw invalid("Missing road destination");
+                if (marker.policyPages() > 0) {
+                    verifyPolicy(destination, marker.policyPages());
+                    policyDestinations--;
+                } else if (!pagedPolicies || !marker.hints().isEmpty()) {
+                    var expected = destinationHints.forDestination(destination, checkpoint);
+                    if (!expected.equals(marker.hints())) throw invalid("Road destination hints differ from directed passages");
+                    if (!expected.isEmpty()) hintedDestinations--;
                 }
-                if (!expected.isEmpty()) hintedDestinations--;
             }
-            if (hintedDestinations != 0) throw invalid("Unexpected road destination hints");
+            if (hintedDestinations != 0 || policyPages != 0 || policyDestinations != 0)
+                throw invalid("Unexpected road destination policies");
         }
     }
 
-    private void verifyPage(RoadAssetKey key, byte[] payload, SortedRoadRecords ids, RoadEntryPages entries)
+    private void verifyPolicy(DestinationKey destination, long count) throws IOException {
+        var expected = destinationHints.policy(destination, checkpoint);
+        if (expected.size() != count) throw invalid("Road destination policy coverage differs from directed passages");
+        for (int page = 0; page < expected.size(); page++) {
+            checkpoint.run();
+            var key = new RoadAssetKey.Policy(destination, page);
+            if (!expected.get(page).equals(RoadPageCodec.decode(key, reader.read(key), format, checkpoint)))
+                throw invalid("Road destination policy differs from directed passages");
+            policyPages--;
+        }
+    }
+
+    private void verifyPage(RoadAssetKey key, byte[] payload, SortedRoadRecords ids, RoadEntryPages entries, RoadEntryOriginPages origins)
             throws IOException {
-        if (key instanceof RoadAssetKey.Geometry || key instanceof RoadAssetKey.Dependencies) {
+        if (key instanceof RoadAssetKey.Geometry || key instanceof RoadAssetKey.Dependencies || key instanceof RoadAssetKey.Suffix) {
             payloads = Math.incrementExact(payloads);
             return;
         }
@@ -229,41 +273,75 @@ final class RoadArtifactValidation {
         }
         var decoded = RoadPageCodec.decodeBundle(key, payload, format, checkpoint);
         switch (decoded.page()) {
-            case RoadIndex.Point(var point) -> verifyPoint(point);
+            case RoadIndex.Point(var point, var gate) -> verifyPoint(point, gate);
             case RoadIndex.Spatial spatial -> verifySpatial((RoadAssetKey.Spatial) key, spatial);
+            case RoadIndex.EntryJoin join -> {
+                var binding = (RoadAssetKey.EntryJoin) key;
+                verifyEntryJoin(binding, join);
+                origins.add(join.origin(), binding.binding());
+            }
+            case RoadIndex.EntryOrigin ignored -> entryOriginPages = Math.incrementExact(entryOriginPages);
             case RoadIndex.Outgoing outgoing -> verifyOutgoing((RoadAssetKey.Outgoing) key, outgoing, ids, entries, decoded.assets());
             case RoadIndex.Destination marker -> {
                 var destination = ((RoadAssetKey.Destination) key).destination();
                 if (!destinations.containsKey(destination.digest())) throw invalid("Unexpected indexed road destination");
                 if (!marker.hints().isEmpty()) hintedDestinations = Math.incrementExact(hintedDestinations);
+                if (marker.policyPages() > 0) policyDestinations = Math.incrementExact(policyDestinations);
                 destinations.put(destination.digest(), RoadPageCodec.encode(new RoadIndex.Destination(marker.target())));
                 index.changed();
                 add(unclaimed, destination.digest());
             }
+            case RoadIndex.Policy ignored -> policyPages = Math.incrementExact(policyPages);
             case RoadIndex.Approach(var route) -> {
                 String destination = route.destination().digest();
                 boolean approved = explicit.containsKey(destination);
+                var approval = approved ? remove(approvals, approvalKey(route.destination(), route.fromId())) : null;
                 if (!destinations.containsKey(destination)
-                        || route.cost() > NavigationValidationInput.MAX_FINAL_APPROACH_COST
-                        || approved && remove(approvals, approvalKey(route.destination(), route.fromId())) == null
+                        || proofSource == null && route.cost() > NavigationValidationInput.MAX_FINAL_APPROACH_COST
+                        || approved && approval == null || proofSource != null && !approved
                         || !approved && !add(automatic, destination)
                         || !hasDestinationMarker(route))
                     throw invalid("Unexpected road destination approach");
                 remove(unclaimed, destination);
-                verifyPassage(route, ids, null, 0, 0, decoded.assets());
+                UUID approvalId = null;
+                if (proofSource != null) {
+                    var value = ByteBuffer.wrap(approval);
+                    approvalId = new UUID(value.getLong(), value.getLong());
+                }
+                verifyPassage(route, ids, null, 0, 0, decoded.assets(), Direction.FORWARD, approvalId);
                 if (destinationHints != null) destinationHints.approach(route);
             }
             default -> throw invalid("Unexpected road index page kind");
         }
     }
 
-    private void verifyPoint(CompiledPathNetwork.Point point) throws IOException {
+    private void verifyEntryJoin(RoadAssetKey.EntryJoin key, RoadIndex.EntryJoin join) throws IOException {
+        var outgoing = new RoadAssetKey.Outgoing(join.point(), join.outgoingPage());
+        var marker = point(join.point());
+        if (proofSource == null || marker == null
+                || !(RoadPageCodec.decode(outgoing, reader.read(outgoing), format, checkpoint) instanceof RoadIndex.Outgoing page))
+            throw invalid("Entry join is missing its directed road marker");
+        var road = page.routes().stream().filter(route -> route.id() == join.passage()).findFirst()
+            .orElseThrow(() -> invalid("Entry join names an unknown directed road"));
+        var geometry = new RoadAssetKey.Geometry(road.id(), 0);
+        if (!(RoadPageCodec.decode(geometry, reader.read(geometry), format, checkpoint) instanceof RoadIndex.Geometry first)
+                || first.corridor() == null)
+            throw invalid("Entry join lacks its authenticated corridor");
+        RoadEntryJoins.validate(proofSource, physical, key, join, road, first.corridor(), marker.binding(), checkpoint);
+    }
+
+    private void verifyPoint(CompiledPathNetwork.Point point, RoadIndex.NodeGate gate) throws IOException {
         var source = remove(expectedPoints, NavigationScratchIndex.key(point.id()));
         var node = physical.node(point.binding(), checkpoint).geometry();
         var position = source == null ? null : ByteBuffer.wrap(source);
         if (position == null || !point.position().equals(new Vec3(position.getDouble(), position.getDouble(), position.getDouble()))
                 || !node.position().equals(point.position()) || node.kind() != NavigationNodeKind.GROUND)
             throw invalid("Road point differs from source or physical binding");
+        if (PagedNavigationFile.nodeGateProofs(format)) {
+            var expected = AuthoredCorridorInputs.gate(proofSource, point.id());
+            if (expected == null || !new RoadIndex.NodeGate(expected.id(), expected.horizontal(), expected.vertical()).equals(gate))
+                throw invalid("Road node gate differs from pinned source");
+        }
         pointCount = Math.incrementExact(pointCount);
         if (destinationHints != null) destinationHints.point();
     }
@@ -292,9 +370,11 @@ final class RoadArtifactValidation {
         if (key.ordinal() != outgoingOrdinal++) throw invalid("Out-of-order road adjacency continuation");
         for (int offset = 0; offset < outgoing.routes().size(); offset++) {
             var route = outgoing.routes().get(offset);
-            if (remove(directions, directionKey(route.linkId(), route.fromId(), route.toId())) == null)
+            var direction = remove(directions, directionKey(route.linkId(), route.fromId(), route.toId()));
+            if (direction == null)
                 throw invalid("Unexpected directed road connection");
-            verifyPassage(route, ids, entries, key.ordinal(), offset, bundled);
+            verifyPassage(route, ids, entries, key.ordinal(), offset, bundled,
+                direction[0] == 0 ? Direction.FORWARD : Direction.REVERSE, null);
             if (destinationHints != null) destinationHints.road(route, key.ordinal());
         }
         outgoingMore = outgoing.more();
@@ -302,30 +382,43 @@ final class RoadArtifactValidation {
 
     private CompiledPathNetwork.Point point(UUID id) throws IOException {
         var key = new RoadAssetKey.Point(id);
-        return RoadPageCodec.decode(key, reader.read(key), checkpoint) instanceof RoadIndex.Point(var point) ? point : null;
+        return RoadPageCodec.decode(key, reader.read(key), format, checkpoint) instanceof RoadIndex.Point(var point, var ignored)
+            ? point : null;
     }
 
     private void verifyPassage(RoadIndex.Descriptor route, SortedRoadRecords ids, RoadEntryPages entries,
-            long outgoingPage, int outgoingOffset, Map<RoadAssetKey, byte[]> bundled) throws IOException {
+            long outgoingPage, int outgoingOffset, Map<RoadAssetKey, byte[]> bundled, Direction direction, UUID approval)
+            throws IOException {
         ids.add(ByteBuffer.allocate(Long.BYTES).putLong(route.id()).array());
+        passageCount = Math.incrementExact(passageCount);
         var start = point(route.fromId());
         var end = route.toId() == null ? null : point(route.toId());
         if (start == null || !start.position().equals(route.from()) || route.destination() == null
                 && (end == null || !end.position().equals(route.to())))
             throw invalid("Road passage endpoints disagree with marker bindings");
         var ref = start.binding();
+        var proof = proofChecker(route, start, end, direction, approval);
+        if (proof != null) proof.start(physical.node(ref, checkpoint).geometry());
         var position = route.from();
         double cost = 0;
         long remaining = route.pieces();
-        try (var portals = new SortedRoadRecords(scratch, Long.BYTES, RoadArtifactValidation::comparePortalRecords, checkpoint)) {
+        var suffixes = new SuffixCheck(route);
+        try (var portals = new SortedRoadRecords(scratch, portalRecordBytes(suffixes.present),
+                RoadArtifactValidation::comparePortalRecords, checkpoint)) {
             for (long ordinal = 0; ordinal < route.chunks(); ordinal++) {
                 var key = new RoadAssetKey.Geometry(route.id(), ordinal);
-                var chunk = PathAssetCodec.decodeChunk(required(key, bundled), true, true, checkpoint);
-                if (chunk.pieces().size() != Math.min(remaining, RoadIndex.PIECES_PER_PAGE))
+                var payload = required(key, bundled);
+                var geometry = proof == null ? null : (RoadIndex.Geometry) RoadPageCodec.decode(key, payload, format, checkpoint);
+                if (format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT && ordinal == 0)
+                    proof.verifyEnvelope(geometry.corridor());
+                var chunk = geometry == null ? PathAssetCodec.decodeChunk(payload, true, true, checkpoint) : null;
+                var pieces = geometry == null ? chunk.pieces() : geometry.pieces();
+                if (pieces.size() != Math.min(remaining, RoadIndex.PIECES_PER_PAGE))
                     throw invalid("Wrong road geometry continuation extent");
-                for (int i = 0; i < chunk.pieces().size(); i++) {
-                    var piece = chunk.pieces().get(i);
-                    var witness = chunk.witnesses().get(i);
+                for (int i = 0; i < pieces.size(); i++) {
+                    var piece = pieces.get(i);
+                    var corridorWitness = geometry == null ? null : geometry.corridorWitnesses().get(i);
+                    var witness = corridorWitness == null ? chunk.witnesses().get(i) : corridorWitness.physical();
                     if (!ref.equals(witness.from())) throw invalid("Road route leaves witnessed physical chain");
                     var resolved = physical.arc(witness, checkpoint);
                     var arc = resolved.geometry();
@@ -334,57 +427,129 @@ final class RoadArtifactValidation {
                             || !arc.passage().equals(piece.passage())
                             || !arc.portals().stream().distinct().sorted().toList().equals(piece.portals()))
                         throw invalid("Road geometry differs from witnessed physical arc");
+                    if (proof != null) proof.accept(resolved.source(), arc, corridorWitness.transition());
+                    suffixes.accept(piece.cost());
                     long firstPiece = ordinal * RoadIndex.PIECES_PER_PAGE + i;
                     if (entries != null && firstPiece > 0) {
                         entries.add(new RoadIndex.Entry(ref, position, route.fromId(), outgoingPage, outgoingOffset, firstPiece));
                     }
-                    for (var portal : piece.portals()) portals.add(ByteBuffer.allocate(Long.BYTES).putLong(portal.asLong()).array());
+                    for (var portal : piece.portals()) portals.add(portalRecord(portal, firstPiece, suffixes.present));
 
                     ref = arc.target();
                     position = piece.to();
                     cost += piece.cost();
                 }
-                remaining -= chunk.pieces().size();
+                remaining -= pieces.size();
             }
-            var dependencies = new DependencyCheck(route, bundled);
-            portals.visitUnique(dependencies::accept);
+            var dependencies = new DependencyCheck(route, bundled, suffixes.present);
+            portals.visitUnique(RoadArtifactValidation::comparePortalPositions, dependencies::accept);
             dependencies.finish();
         }
+        suffixes.finish();
         if (remaining != 0 || !position.equals(route.to()) || (end != null && !ref.equals(end.binding()))
                 || !RoutedCostChecks.matches(cost, route.cost(), route.pieces()))
             throw invalid("Road passage disagrees with descriptor");
         if (route.destination() != null && physical.node(ref, checkpoint).geometry().kind() != NavigationNodeKind.GROUND)
             throw invalid("Road approach ends without a ground witness");
+        if (proof != null) proof.finish(ref, physical.node(ref, checkpoint).geometry());
+    }
+
+    private final class SuffixCheck {
+        private final RoadIndex.Descriptor route;
+        private final boolean present;
+        private RoadIndex.Suffix page;
+        private long ordinal;
+        private int offset;
+        private double previous;
+
+        SuffixCheck(RoadIndex.Descriptor route) throws IOException {
+            this.route = route;
+            var key = new RoadAssetKey.Suffix(route.id(), 0);
+            byte[] first = pagedPolicies ? reader.read(key) : null;
+            present = first != null;
+            if (present) {
+                suffixedPassages = Math.incrementExact(suffixedPassages);
+                expectedPayloads = Math.incrementExact(expectedPayloads);
+                load(key, first);
+                previous = next();
+                if (previous != route.cost()) throw invalid("Road suffix cost disagrees with descriptor");
+            }
+        }
+
+        void accept(double pieceCost) throws IOException {
+            if (!present) return;
+            double suffix = next();
+            if (previous != pieceCost + suffix) throw invalid("Road suffix cost disagrees with witnessed piece");
+            previous = suffix;
+        }
+
+        private double next() throws IOException {
+            if (offset == page.costs().size()) {
+                var key = new RoadAssetKey.Suffix(route.id(), ++ordinal);
+                load(key, required(key, Map.of()));
+            }
+            return page.costs().get(offset++);
+        }
+
+        private void load(RoadAssetKey.Suffix key, byte[] payload) throws IOException {
+            if (!(RoadPageCodec.decode(key, payload, format, checkpoint) instanceof RoadIndex.Suffix suffix)
+                    || suffix.costs().size() != Math.min(RoadIndex.PIECES_PER_PAGE,
+                        route.pieces() - key.ordinal() * RoadIndex.PIECES_PER_PAGE + 1))
+                throw invalid("Wrong road suffix continuation extent");
+            page = suffix;
+            offset = 0;
+        }
+
+        void finish() throws IOException {
+            if (present && previous != 0) throw invalid("Road terminal suffix cost is nonzero");
+        }
+    }
+
+    private CorridorProofValidation proofChecker(RoadIndex.Descriptor route, CompiledPathNetwork.Point start,
+            CompiledPathNetwork.Point end, Direction direction, UUID approval) throws IOException {
+        if (proofSource == null) return null;
+
+        var profile = PagedNavigationFile.movement(format);
+        if (route.linkId() != null)
+            return CorridorProofValidation.connection(proofSource, route.linkId(), direction, start, end, profile);
+        var destination = proofSource.destination(route.target().objectId())
+            .orElseThrow(() -> invalid("Missing source road destination"));
+        return CorridorProofValidation.approach(proofSource, approval, destination, start, profile);
     }
 
     private final class DependencyCheck {
         private final RoadIndex.Descriptor route;
         private final Map<RoadAssetKey, byte[]> bundled;
+        private final boolean occurrences;
         private final java.security.MessageDigest digest = PackageHashes.sha256Digest();
         private RoadIndex.Dependencies page;
         private long count, ordinal;
         private int offset;
 
-        DependencyCheck(RoadIndex.Descriptor route, Map<RoadAssetKey, byte[]> bundled) {
+        DependencyCheck(RoadIndex.Descriptor route, Map<RoadAssetKey, byte[]> bundled, boolean occurrences) {
             this.route = route;
             this.bundled = bundled;
+            this.occurrences = occurrences;
         }
 
         void accept(byte[] bytes) throws IOException {
-            var position = BlockPos.of(ByteBuffer.wrap(bytes).getLong());
+            var record = ByteBuffer.wrap(bytes);
+            var position = BlockPos.of(record.getLong());
             if (count == route.dependencies()) throw invalid("Road is missing witnessed portal dependencies");
             if (offset == 0) {
                 var key = new RoadAssetKey.Dependencies(route.id(), ordinal++);
-                page = (RoadIndex.Dependencies) RoadPageCodec.decode(key, required(key, bundled), checkpoint);
+                page = (RoadIndex.Dependencies) RoadPageCodec.decode(key, required(key, bundled), format, checkpoint);
                 long left = route.dependencies() - count;
                 if (page.positions().size() != Math.min(left, RoadIndex.PORTALS_PER_PAGE)
-                        || page.more() != (left > RoadIndex.PORTALS_PER_PAGE))
+                        || page.more() != (left > RoadIndex.PORTALS_PER_PAGE)
+                        || page.lastPieces().size() != (occurrences ? page.positions().size() : 0))
                     throw invalid("Wrong road dependency continuation extent");
             }
-            if (!position.equals(page.positions().get(offset++))) throw invalid("Road dependency differs from physical witness");
-            if (offset == page.positions().size()) offset = 0;
+            if (!position.equals(page.positions().get(offset)) || occurrences && record.getLong() != page.lastPieces().get(offset))
+                throw invalid("Road dependency differs from physical witness");
+            if (++offset == page.positions().size()) offset = 0;
             count++;
-            digest.update(bytes);
+            digest.update(bytes, 0, Long.BYTES);
         }
 
         void finish() throws IOException {
@@ -402,7 +567,21 @@ final class RoadArtifactValidation {
         return bytes;
     }
 
+    static int portalRecordBytes(boolean occurrences) { return occurrences ? 2 * Long.BYTES : Long.BYTES; }
+
+    static byte[] portalRecord(BlockPos portal, long piece, boolean occurrences) {
+        var buffer = ByteBuffer.allocate(portalRecordBytes(occurrences)).putLong(portal.asLong());
+        if (occurrences) buffer.putLong(piece);
+        return buffer.array();
+    }
+
     static int comparePortalRecords(byte[] first, byte[] second) {
+        int order = comparePortalPositions(first, second);
+        return order == 0 && first.length > Long.BYTES
+            ? Long.compare(ByteBuffer.wrap(second).getLong(Long.BYTES), ByteBuffer.wrap(first).getLong(Long.BYTES)) : order;
+    }
+
+    static int comparePortalPositions(byte[] first, byte[] second) {
         return BlockPos.of(ByteBuffer.wrap(first).getLong()).compareTo(BlockPos.of(ByteBuffer.wrap(second).getLong()));
     }
 

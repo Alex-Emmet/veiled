@@ -192,8 +192,6 @@ public final class MatchRecapArchive implements AutoCloseable {
 
     public List<Entry> entries() { return draining ? List.of() : List.copyOf(entries.values()); }
 
-    boolean contains(RecapKey key) { return !draining && entries.containsKey(key); }
-
     public RetryResult retry(Entry entry) {
         if (draining || entries.get(entry.key) != entry) return RetryResult.NOT_RETRYABLE;
         if (entry.state == State.READY) return RetryResult.ALREADY_READY;

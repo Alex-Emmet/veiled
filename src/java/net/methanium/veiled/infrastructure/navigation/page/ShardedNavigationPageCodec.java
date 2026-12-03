@@ -55,7 +55,7 @@ final class ShardedNavigationPageCodec {
                     for (var arc : outgoing.entries()) {
                         checkpoint.run();
                         writeRef(out, arc.target());
-                        NavigationPageCodec.writeArcGeometry(out, arc);
+                        NavigationPageCodec.writeArcGeometry(out, arc, true);
                     }
                 }
                 case ShardedNavigationPage.Incoming incoming -> {
@@ -109,7 +109,7 @@ final class ShardedNavigationPageCodec {
         var arcs = new ArrayList<NavigationPage.Arc>(count);
         for (int offset = 0; offset < count; offset++) {
             checkpoint.run();
-            arcs.add(NavigationPageCodec.readArcGeometry(in, readRef(in)));
+            arcs.add(NavigationPageCodec.readArcGeometry(in, readRef(in), true));
         }
         return new ShardedNavigationPage.Outgoing(key, arcs);
     }

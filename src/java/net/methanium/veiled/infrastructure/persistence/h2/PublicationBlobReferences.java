@@ -12,14 +12,14 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 final class PublicationBlobReferences {
-    private static final String REACHABLE = """
+    static final String REACHABLE = """
         (EXISTS (SELECT 1 FROM publication_artifact a WHERE a.blob_digest = b.digest)
             OR EXISTS (SELECT 1 FROM publication_blob_root r WHERE r.blob_digest = b.digest)
             OR EXISTS (SELECT 1 FROM photograph_storage.photograph p WHERE p.blob_digest = b.digest))
@@ -27,7 +27,7 @@ final class PublicationBlobReferences {
 
     private final H2SourceDatabase database;
     private final PublicationFiles files;
-    private final Map<Digest, Integer> pins = new HashMap<>();
+    private final Map<Digest, Integer> pins = new ConcurrentHashMap<>();
 
     PublicationBlobReferences(H2SourceDatabase database, PublicationFiles files) {
         this.database = database;
@@ -218,6 +218,8 @@ final class PublicationBlobReferences {
         for (var blob : blobs) pins.merge(blob.digest(), 1, Math::addExact);
         return new Pin(blobs);
     }
+
+    boolean pinned(Digest digest) { return pins.containsKey(digest); }
 
     final class Pin implements AutoCloseable {
         private final Collection<Blob> blobs;

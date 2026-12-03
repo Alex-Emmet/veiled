@@ -152,7 +152,7 @@ public final class MapEditorGeometryRenderer {
         return new Vec3(region.x(), region.y() + 0.15, region.z());
     }
 
-    private static void cuboid(List<Line> lines, double minX, double minY, double minZ, double maxX, double maxY, double maxZ, int color) {
+    public static void cuboid(List<Line> lines, double minX, double minY, double minZ, double maxX, double maxY, double maxZ, int color) {
         var corners = new Vec3[] {new Vec3(minX, minY, minZ), new Vec3(maxX, minY, minZ), new Vec3(maxX, minY, maxZ), new Vec3(minX, minY, maxZ),
             new Vec3(minX, maxY, minZ), new Vec3(maxX, maxY, minZ), new Vec3(maxX, maxY, maxZ), new Vec3(minX, maxY, maxZ)};
         for (int i = 0; i < 4; i++) {

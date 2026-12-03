@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
+import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPlanCodec;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapContentProfile;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -24,7 +25,7 @@ public final class HostCompatibility {
     private HostCompatibility() {}
     public static MapCompatibility current(List<String> stems) {
         return new MapCompatibility(BASE.minecraftVersion(),BASE.mapSchema(),BASE.acousticFormat(),BASE.navigationFormat(),BASE.movementProfile(),
-            BASE.veiledBuildFingerprint(),BASE.registryProfileFingerprint(),stems);
+            BASE.veiledBuildFingerprint(),BASE.registryProfileFingerprint(),stems,BASE.runtimePreparationFormat(),BASE.productRevisionFormat());
     }
     private static MapCompatibility load() {
         try (var input = HostCompatibility.class.getResourceAsStream("/veiled-host-build.properties")) {
@@ -37,9 +38,10 @@ public final class HostCompatibility {
             String content=contentProfile();
             net.methanium.veiled.Veiled.LOGGER.info("Host compatibility: build={}, content={}, installed mods={}",build.getProperty("fingerprint"),content,registry);
             return new MapCompatibility(net.minecraft.SharedConstants.getCurrentVersion().name(), MapDefinition.CARTOGRAPHY_ARCHIVE_SCHEMA,
-                PagedAcousticFile.FORMAT_VERSION, PagedNavigationFile.FORMAT_VERSION,
-                PagedNavigationFile.movement(PagedNavigationFile.FORMAT_VERSION).id(),
-                Objects.requireNonNull(build.getProperty("fingerprint")), content, List.of("minecraft:overworld"));
+                PagedAcousticFile.FORMAT_VERSION, PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT,
+                PagedNavigationFile.movement(PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT).id(),
+                Objects.requireNonNull(build.getProperty("fingerprint")), content, List.of("minecraft:overworld"),
+                RuntimePreparationPlanCodec.FORMAT_VERSION, MapCompatibility.PRODUCT_REVISION_FORMAT);
         } catch (java.io.IOException | java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException("Cannot identify host profile", failure); }
     }
 

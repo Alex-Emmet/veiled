@@ -6,10 +6,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Function;
-import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticCompilationKey;
-import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.methanium.veiled.infrastructure.world.PublishedMatchSource;
 import net.methanium.veiled.infrastructure.world.VeiledWorldConfig;
 import net.methanium.veiled.infrastructure.world.WorldLease;
@@ -17,7 +13,6 @@ import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 import net.methanium.veiled.infrastructure.world.hosting.RuntimeLeaseRegistry;
-import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.runtime.RuntimeMap;
@@ -75,25 +70,6 @@ final class EditorWorldOwner {
             if (lease.purpose() == WorldPurpose.EDIT) invalidateEditorAcoustics(lease.id());
     }
 
-    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
-            AcousticCompilationKey key) {
-        return inspections.compile(runtime, definition, key);
-    }
-
-    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
-            AcousticCompilationKey key, PreparationTrace trace) {
-        return inspections.compile(runtime, definition, key, trace);
-    }
-
-    public CompletableFuture<MapCompilationResult> compileEditorAcoustics(RuntimeMap runtime, MapDefinition definition,
-            AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source) {
-        return inspections.compile(runtime, definition, key, trace, source);
-    }
-
-    public java.util.Optional<MatchPreparationProgress> editorAcousticProgress(AcousticCompilationKey key) {
-        return inspections.progress(key);
-    }
-
     RuntimeCreation openForkEditorWorld(MapDefinition source, String newId, UUID editor, PublishedMatchSource selected) {
         MapDefinition definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, newId, source.displayName(),
             newId, source.playArea(), source.verticalBounds(), source.daySpawn(), source.playerSlots(), source.executionPositions(),
@@ -107,10 +83,11 @@ final class EditorWorldOwner {
         String id = reserveEditorRuntime(map.worldTemplateId(), editor, prefix);
         Runnable rejected = () -> templateEditors.remove(map.worldTemplateId(), editor);
         try {
-            Function<WorldTemplateStore, WorldSource> source = store ->
-                new WorldSource.Template(template, revision, store == null, false, store);
-            if (selected == null) return creator.open(id, WorldPurpose.EDIT, editor, map, source.apply(null), rejected);
-            return creator.open(id, WorldPurpose.EDIT, editor, map, selected, publicationStaging, source, false, rejected);
+            if (selected == null) {
+                var source = new WorldSource.Template(template, revision, true, false, null);
+                return creator.open(id, WorldPurpose.EDIT, editor, map, source, rejected);
+            }
+            return creator.open(id, WorldPurpose.EDIT, editor, map, selected, publicationStaging, false, false, rejected);
         } catch (RuntimeException | Error failure) {
             rejected.run();
             throw failure;

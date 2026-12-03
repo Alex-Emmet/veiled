@@ -31,6 +31,40 @@ final class H2PublicationRepositoryTest {
     @TempDir Path directory;
 
     @Test
+    void migrationPreservesLegacyReceiptAndEnablesRuntimePreparation() throws Exception {
+        var storage = Files.createDirectory(directory.resolve("source"));
+        var predecessor = Files.createDirectory(storage.resolve("database"));
+        var bytes = Files.writeString(directory.resolve("artifact.bin"), "publication product");
+        Intent legacy;
+        try (var db = H2SourceDatabase.create(predecessor, 1, 2)) {
+            var repo = db.publications();
+            var source = db.repository().createMap(MAP);
+            assertFalse(repo.supports(ArtifactKind.RUNTIME_PREP));
+            legacy = new Intent(id(10), ACTOR, source, digest("world"), Optional.empty(), Policy.CURRENT_DRAFT,
+                Map.of(ArtifactKind.ACOUSTIC, COMPATIBILITY));
+            repo.begin(legacy);
+            install(repo, legacy, ArtifactKind.ACOUSTIC, bytes);
+            assertEquals(State.COMMITTED, confirmed(repo.publish(legacy)).state());
+        }
+
+        var selection = SourceSchemaMigration.activate(storage, id(20));
+        var selectedDatabase = storage.resolve("generations").resolve(selection.generation()).resolve("database");
+        try (var db = H2SourceDatabase.open(selectedDatabase, 1)) {
+            var repo = db.publications();
+            assertTrue(repo.supports(ArtifactKind.RUNTIME_PREP));
+            assertEquals(legacy, repo.head(MAP).orElseThrow().manifest().intent());
+            var intent = new Intent(id(11), ACTOR, legacy.source(), digest("world"), Optional.of(legacy.id()),
+                Policy.CURRENT_DRAFT, Map.of(ArtifactKind.RUNTIME_PREP, COMPATIBILITY));
+            repo.begin(intent);
+            install(repo, intent, ArtifactKind.RUNTIME_PREP, bytes);
+            assertEquals(State.COMMITTED, confirmed(repo.publish(intent)).state());
+            var published = repo.head(MAP).orElseThrow().manifest();
+            assertEquals(Map.of(ArtifactKind.RUNTIME_PREP, receipt(Files.readString(bytes), intent, ArtifactKind.RUNTIME_PREP)),
+                published.artifacts());
+        }
+    }
+
+    @Test
     void requiresEveryExactReceiptAndRejectsIdentityReuseOrStaleHead() throws Exception {
         try (var db = H2SourceDatabase.create(databasePath(), 3)) {
             var repo = db.publications();
@@ -99,6 +133,24 @@ final class H2PublicationRepositoryTest {
             assertEquals(State.COMMITTED, confirmed(repo.publish(historical)).state());
             assertFalse(db.repository().retire(source));
             assertEquals(source, repo.head(MAP).orElseThrow().manifest().intent().source());
+
+            try (var pinned = db.repository().pin(source); var lease = repo.leasePublication(historical.id());
+                    var stream = lease.open(ArtifactKind.ACOUSTIC)) {
+                var observed = new java.util.ArrayList<SourceRetentionService.Observation>();
+                for (int page = 0; page < 8; page++) {
+                    var report = db.retention().observe();
+                    assertFalse(report.deferred(), report.detail());
+                    observed.addAll(report.observations());
+                    if (report.sweepCompleted()) break;
+                }
+                assertTrue(observed.stream().anyMatch(row -> row.identity().equals(historical.id().toString())
+                    && row.blockedReasons().contains("active_publication_lease")));
+                assertTrue(observed.stream().anyMatch(row -> row.blockedReasons().contains("active_source_reader")
+                    && row.blockedReasons().contains("source_root:PUBLICATION/" + historical.id())));
+                assertTrue(observed.stream().anyMatch(row -> row.blockedReasons().contains("active_blob_pin")
+                    && row.estimatedReclaimableBytes() == null));
+                assertEquals('h', stream.read());
+            }
         }
     }
 
@@ -351,6 +403,10 @@ final class H2PublicationRepositoryTest {
             var blob = blob("acoustic bytes");
             var stored = new PublicationFiles(path.resolve("publication-blobs")).path(blob.digest());
             Files.writeString(stored, "incorrect byte");
+            assertEquals(intent, repo.committedManifest(intent.id()).orElseThrow().intent());
+            assertEquals(Optional.of(intent.id()), repo.retainedHeadId(MAP));
+            assertNull(db.read(connection -> Jdbc.one(connection,
+                "SELECT unavailable_reason FROM publication_manifest WHERE publication_id = ?", row -> row.getString(1), intent.id())));
             var head = repo.head(MAP).orElseThrow();
             assertEquals(intent, head.manifest().intent());
             assertTrue(head.unavailableReason().isPresent());

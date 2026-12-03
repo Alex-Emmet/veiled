@@ -7,7 +7,9 @@
 const int lpvLightBinSize = int(VEILED_LPV_LIGHT_BIN_SIZE);
 const int lpvLightBinsPerAxis = LPV_SIZE / lpvLightBinSize + 1;
 const int lpvLightSourceOccupancyWords = int(VEILED_LPV_LIGHT_SOURCE_OCCUPANCY_WORDS);
+const int lpvLightSourceWords = int(VEILED_LPV_LIGHT_SOURCE_WORDS);
 const int lpvLightSourceMaskStart = int(VEILED_LPV_LIGHT_SOURCE_MASK_START);
+const int lpvLightSourceUncertaintyOffset = int(VEILED_LPV_LIGHT_SOURCE_UNCERTAINTY_OFFSET);
 
 ivec3 lpvLightBinOffset() {
     return (cameraPositionInt - lpvSize / 2) & (lpvLightBinSize - 1);
@@ -36,27 +38,39 @@ void flagLpvLightBin(ivec3 bin, uint flags) {
     imageAtomicOr(veiledLightSources, ivec2(0, lpvLightBinRow(bin)), flags);
 }
 
-void registerLpvLightSource(ivec3 cell) {
+void registerLpvLightSource(ivec3 cell, bool uncertain) {
     ivec3 local = (cell + lpvLightBinOffset()) & (lpvLightBinSize - 1);
     int index = local.x + lpvLightBinSize * (local.y + lpvLightBinSize * local.z);
     int word = index / 32;
     int row = lpvLightBinRow(lpvLightBin(cell));
-    imageAtomicOr(veiledLightSources, ivec2(lpvLightSourceMaskStart + word, row), 1u << uint(index & 31));
-    imageAtomicOr(veiledLightSources, ivec2(1 + word / 32, row), 1u << uint(word & 31));
+    int offset = uncertain ? lpvLightSourceUncertaintyOffset : 0;
+    imageAtomicOr(veiledLightSources, ivec2(offset + lpvLightSourceMaskStart + word, row), 1u << uint(index & 31));
+    imageAtomicOr(veiledLightSources, ivec2(offset + 1 + word / 32, row), 1u << uint(word & 31));
+}
+
+uint lpvLightSourceWord(ivec2 texel) {
+    return imageLoad(veiledLightSources, texel).r;
 }
 #else
 uniform usampler2D veiledLightSourcesTex;
 
+uint lpvLightSourceWord(ivec2 texel) {
+    return texelFetch(veiledLightSourcesTex, texel, 0).r;
+}
+#endif
+
 uint lpvLightSourceFlags(int row) {
-    return texelFetch(veiledLightSourcesTex, ivec2(0, row), 0).r;
+    return lpvLightSourceWord(ivec2(0, row));
 }
 
-uint lpvLightSourceMask(int row, int word) {
-    return texelFetch(veiledLightSourcesTex, ivec2(lpvLightSourceMaskStart + word, row), 0).r;
+uint lpvLightSourceMask(int row, int word, bool uncertain) {
+    int offset = uncertain ? lpvLightSourceUncertaintyOffset : 0;
+    return lpvLightSourceWord(ivec2(offset + lpvLightSourceMaskStart + word, row));
 }
 
-uint lpvLightSourceOccupancy(int row, int word) {
-    return texelFetch(veiledLightSourcesTex, ivec2(1 + word, row), 0).r;
+uint lpvLightSourceOccupancy(int row, int word, bool uncertain) {
+    int offset = uncertain ? lpvLightSourceUncertaintyOffset : 0;
+    return lpvLightSourceWord(ivec2(offset + 1 + word, row));
 }
 
 int lpvFirstLightSourceBit(uint mask) {
@@ -75,7 +89,6 @@ ivec3 lpvLightSourceCell(ivec3 bin, int bit) {
         bit / (lpvLightBinSize * lpvLightBinSize));
     return bin * lpvLightBinSize + local - lpvLightBinOffset();
 }
-#endif
 #endif
 
 #endif

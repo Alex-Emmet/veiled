@@ -1,5 +1,6 @@
 package net.methanium.veiled.network.receiver.mapeditor;
 
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.PathEditProtocol;
 import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
@@ -74,6 +75,8 @@ public final class MapEditorNetworking {
 
     public static void registerTypes() {
         PayloadTypeRegistry.serverboundPlay().register(PathEditProtocol.Request.TYPE, PathEditProtocol.Request.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(AuthoredPathWindowProtocol.Request.TYPE, AuthoredPathWindowProtocol.Request.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(AuthoredPathWindowProtocol.Page.TYPE, AuthoredPathWindowProtocol.Page.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PathEditProtocol.Ack.TYPE, PathEditProtocol.Ack.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.TYPE,
             net.methanium.veiled.network.payload.cartography.PathSourceProtocol.Request.CODEC);
@@ -101,6 +104,8 @@ public final class MapEditorNetworking {
     }
 
     public static void registerServer() {
+        ServerPlayNetworking.registerGlobalReceiver(AuthoredPathWindowProtocol.Request.TYPE, (payload, context) ->
+            context.server().execute(() -> MapEditorViewPublisher.requestPathWindow(context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(PathEditProtocol.Request.TYPE, (payload, context) ->
             context.server().execute(() -> PathEditReceiver.receive(context.server(), context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(PathPreviewProtocol.Request.TYPE, (payload, context) ->

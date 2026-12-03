@@ -20,6 +20,7 @@ struct AtmosphereEndpoint {
     ivec2 pixel;
     vec2 fullUv;
     bool sky;
+    bool hand;
     vec3 pointView;
     vec3 directionView;
     float distanceAlongRay;
@@ -35,8 +36,8 @@ AtmosphereEndpoint atmosphereEndpoint(sampler2D depthBuffer, ivec2 pixel) {
     endpoint.fullUv = (vec2(pixel) + 0.5) / vec2(fullExtent);
     float rawDepth = texelFetch(depthBuffer, pixel, 0).r;
     vec4 hand = handDepthGuide(pixel);
-    bool hasHand = isHandDepth(hand);
-    endpoint.sky = rawDepth >= 1.0 && !hasHand;
+    endpoint.hand = isHandDepth(hand);
+    endpoint.sky = rawDepth >= 1.0 && !endpoint.hand;
     // A finite intermediate depth supplies a perspective ray
     // even if a future projection has an infinite far plane.
     endpoint.directionView = normalize(
@@ -48,10 +49,10 @@ AtmosphereEndpoint atmosphereEndpoint(sampler2D depthBuffer, ivec2 pixel) {
 #else
     float skyDistance = far;
 #endif
-    endpoint.pointView = hasHand ? hand.xyz : endpoint.sky
+    endpoint.pointView = endpoint.hand ? hand.xyz : endpoint.sky
         ? endpoint.directionView * skyDistance
         : viewPointAtDepth(endpoint.fullUv, rawDepth);
-    if (hasHand) endpoint.directionView = normalize(endpoint.pointView);
+    if (endpoint.hand) endpoint.directionView = normalize(endpoint.pointView);
     endpoint.distanceAlongRay = endpoint.sky ? skyDistance : length(endpoint.pointView);
 
     endpoint.guide = vec2(
@@ -77,6 +78,7 @@ AtmosphereEndpoint forwardAtmosphereEndpoint(vec3 pointView, vec2 fragment) {
     endpoint.pixel = ivec2(fragment);
     endpoint.fullUv = fragment / vec2(textureSize(depthtex1, 0));
     endpoint.sky = false;
+    endpoint.hand = false;
     endpoint.pointView = pointView;
     endpoint.distanceAlongRay = length(pointView);
     endpoint.directionView = endpoint.distanceAlongRay > 0.0

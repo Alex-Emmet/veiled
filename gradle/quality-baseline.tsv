@@ -446,12 +446,11 @@ clone	fbb0e504f061356ada5fb52f1bace0426886c4fab05f6743696ddc60c0570852	2	Termina
 clone	fc6b65b12d6c83289fda22956e6252c831e3b460c61f6927d73c85188561fb3e	2	Roster planner tests explicitly declare the same legal role pool before possibility versus determinism and validation checks; a fixture only packages values.
 clone	fcc5f60d8225225f9b455c496d3cf5ec891673bb1cda230952385820e1486b8c	2	Color picker synchronizes hex input after separate slider and text changes under the same reentrancy guard.
 clone	ffa667644561d965e4d49b10307ba3d2a182276713a1ea3ee3075f018f8de8fc	2	Distinct nomination scenarios assert the same defender after their separate hand and timing setup.
-clone	2175cc5de45a31b9f55a5aa7c8dfe4fc13b3d69d00f3350d77700ee84acf1c68	3	Editor checkpoint, preflight and cleanup independently bind their map service and receive the controller executor.
+clone	2175cc5de45a31b9f55a5aa7c8dfe4fc13b3d69d00f3350d77700ee84acf1c68	2	Editor checkpoint publication and cleanup independently bind their server, task executor and map service.
 clone	a968c6808b76c8cf3d2361a5bb728532712ed1634d0f7fb99f364653301bb220	2	Clone and publication owners each retain the registry, template stores and worker for their own operations.
 clone	aa946e87770cb6c5b527ad28ca0344a1fa0555f490d7ab5ddbacb67b1a0013b6	2	Editor preflight and cleanup retain their own dependencies for validation and resource release.
 clone	b70cebc00aeafa4213c1ca74583fe1e57c84b6a68b5fe81fc2a238d7dfd126c2	2	Clone and publication owners initialize their dependencies and receive the shared backend executor.
 clone	d2d54aebe65eeca2b0d6dcc45bb8ca8801afd72477940986846041b28038f536	2	Runtime acquisition and publication retain the backend and lease registry for different owner operations.
-clone	f3d85b974f92dfd5f3f8f237e7642286ff04e56b3aa5623464d2afd723353237	2	Editor checkpoint and preflight bind to the same world services for different operations.
 folder	src/gametest/java/net/methanium/veiled/server	38	Server integration tests that exercise private manager lifecycle hooks stay with their test-only fixtures; standalone adapter tests moved to their features.
 folder	src/test/java/net/methanium/veiled/map	24	Editor and publication tests cover separate ownership and migration gates.
 clone	980f38fd60937d3960e370538d6cc1d655682ff0ac065a9da92725179bc7e7bd	2	Flat persisted GameConfig fields repeat in typed construction inputs while the existing JSON schema stays unchanged.
@@ -506,7 +505,6 @@ clone	0eaf780acfcba7364c9dcf551713ad1bd24e6f93cfc1d07804537014ecda456c	2	RNG res
 clone	34306fe48b0998fabb5ac2e8536e79ef1c84e0856b51fbc3cf07d3b385658d0d	3	Scheduler cancellation releases disconnected or replaced peers, invalid byte estimates and closed channels. In particular the channel is read only after budget and fairness checks. Each branch records real loop progress after cancellation in its own control position.
 clone	36f79e4642313a9a2226a41c2f0668c3f56c187f7b463850f0002bd923d1adc9	2	Acoustic close clears membership queues and resets its generation snapshot. Fragment close detaches the pending spool and closes it if still owned.
 clone	43dfca2b74181a47aa6317376e7b50c5616141568495b7e4cef2f52da4059910	2	Source validation applies fixture edits with allowance 128 and verifies no cleanup failure. Window tests use the repository interface with allowance 64. Both require a committed fixture result and use consecutive UUID-shaped IDs.
-clone	4497f67cb7304be7473961ee59ba7790b6b3e7c6dee13b9a5925d5a564953acd	2	PathCommand validates a typed edit action. Edit validates and defensively copies a nonempty batch. Explicit constructor checks avoid changing the Operation record components and keep their separate payload invariants.
 clone	4594d13230b8bec262f960bd1a48af513e04d84405feb60462ea95ff1bc4acb9	2	The known-player tick requeues a failed batch with newer entries and sets retry timing. Shutdown waits for a final flush and logs on failure. Both read the same future at different lifecycle phases.
 clone	490338a370bbcf3af0f9e83aec66e48a41d113d1b00f32295e60670cf9225698	2	The native fixture reopens twice to verify the selected H2 receipt and digest. The legacy fixture checks first spawn, Overworld initialization and promotion.
 clone	56f45be5b48dd1de5e7071277c5d2ee0f8ca2864137d3d36a88048035dda8a44	2	Slot movement checks house and seat pairing. Slot deletion checks durable house identity survives reordering and changes on replacement. Both start with two explicit slots.
@@ -542,7 +540,6 @@ clone	37b484f466c55dd7a9ed729a7461e18293bd6c29a6de85cbb6d8c2bb9a60b6e7	2	Staged 
 clone	41873a30c26b1ab1e0303e38a1e7bbbc0aef5fbc538baf21b78555c9b2d0caf8	2	Arc and ordinary route spill each hold their independently addressed channels and temporary files.
 clone	529c120560e381a03ede9cc1b3b768349f6cef8c2017c95e1caa1f7e7da06f29	2	Reuse rejection cases each open an isolated H2 owner with their own captured source.
 clone	550c61ead2763e70e2b8e24374516b5850e873244ade47c994f55f993a8ead66	2	The route window fixtures append a bent passage and a sequence of ordinary passages separately.
-clone	58aa1d571c66968e953587a2befa8363770f8a7a709f6cc2525dd4aa5ec98fe6	3	The editor owners use the same server, map and runtime APIs for distinct lifecycle responsibilities.
 clone	65512bcddda9fd5c505f7f699a0a0a7a18c6c6f29e0df8e057ec3be6f43c7fd3	2	The coordinator overloads preserve the offline installer and live retirement admission choices.
 clone	71b241903e3547ea6f83f341b8c8342d7fc6c468c0a46a5784fc110cdacbd03a	2	Compilation timing and discard use separate scoped resources and exception evidence.
 clone	8bcb0f27c4d8ed30cd75208c88c0482b8cec0707b06dba05818a8ca6aecc1f60	3	Pair tests install independent projections before topology or permission changes.
@@ -574,7 +571,6 @@ clone	53482489e20b77521ad81908e39a568794c036ad52990ba7c638fb1cdd5043af	2	Room in
 clone	769b0e35d80d83c4c71cfc46c02069cda134ff4b0dec186f361c94770b740645	2	An absent commit suppresses marker cleanup failure on the original exception, while a confirmed commit reports cleanup failure separately.
 clone	7cedb2be51d6e39eceec37a9018d229bca24a84dc0a8e5687403d708841e9f1c	2	Profile and source transactions share JDBC commit syntax while preserving different outcome and cleanup contracts.
 clone	a05135d9a46ece691fb47d6ac68012d71c706ff1f209cdb863a3e1a993ff22a0	2	Participant and observer inventory openings own their separate requests and return a handled screen opening.
-clone	c218921d5a74a3f810474bd1f33b588e45e9d3092f3de957abb5ba28aaf7cc0b	2	Reuse preflight retains its source pin during artifact comparison, and admission retains a pin during intent registration.
 clone	22d44ae2fe71e429750abe54d40b79af4b32bd8588fe8bac07752c9c764a3c73	2	Editor page and overlay replies share request admission and decode different payloads.
 clone	a2c799d6b5a157226e77628782698ade6404cea8d3418b95fcba66f84eb36838	2	Editor history and save commands share the Brigadier permission and error handler. They report their separate asynchronous results.
 clone	a59f0fd1eb4d5ece7f1b65fc299f0cdf416dc1f60f781d7263decd0c0e9dc342	2	Both navigation owners preserve IO and runtime exceptions. The compiler transfers a released stage resource, while source disposal advances file and pin cleanup independently.

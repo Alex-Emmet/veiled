@@ -2,7 +2,9 @@ package net.methanium.veiled.client.editor.navigation;
 
 import java.util.List;
 import java.util.Set;
+import net.methanium.veiled.client.editor.MapEditorGeometryRenderer;
 import net.methanium.veiled.client.editor.MapEditorGeometryRenderer.Line;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol.Query;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.world.phys.Vec3;
@@ -15,12 +17,26 @@ public final class PathEditorRenderer {
     private static final int HOVERED = 0xFFFFBB66;
     private static final int SELECTED = 0xFFFAE99F;
     private static final int INVALID = 0xFFFF6868;
+    private static final int CORRIDOR_SECTION = 0xCDB899FF;
+    private static final int ENTRY_REGION = 0xE5FFC060;
+    private static final int AUTHORED_BOX_LIMIT = 96;
 
     private PathEditorRenderer() {}
 
     public static void addGeometry(Minecraft client, CameraRenderState camera, List<Line> lines) {
         var overlay = PathEditorTool.overlay(client, camera);
         if (overlay == null) return;
+        if (PathEditorTool.active(client)) {
+            int drawn = 0;
+            for (var bound : ClientPathSource.authoredBounds(client.player.position())) {
+                var box = bound.box();
+                if (!overlay.visible().test(box)) continue;
+                int color = bound.query() == Query.SECTIONS ? CORRIDOR_SECTION : ENTRY_REGION;
+                MapEditorGeometryRenderer.cuboid(lines, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ, color);
+                if (++drawn == AUTHORED_BOX_LIMIT) break;
+            }
+        }
+
         var geometry = overlay.geometry();
         var hoveredLinks = switch (overlay.hit()) {
             case PathEditorHit.Point point -> geometry.incident(point.id());

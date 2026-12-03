@@ -19,10 +19,54 @@ public final class PathSourceWindowProtocol {
     }
     public enum Status { READY, STALE, UNAVAILABLE }
 
+    public interface Window {
+        UUID session();
+        long revision();
+        Cell cell();
+    }
+
+    record RequestHeader(UUID session, long revision) {
+        static void write(RegistryFriendlyByteBuf buffer, Window request) {
+            buffer.writeUUID(request.session());
+            buffer.writeVarLong(request.revision());
+        }
+
+        static RequestHeader read(RegistryFriendlyByteBuf buffer) {
+            return new RequestHeader(buffer.readUUID(), buffer.readVarLong());
+        }
+    }
+
+    record RequestTarget(Cell cell, UUID object, long after) {
+        static void write(RegistryFriendlyByteBuf buffer, Cell cell, UUID object, long after) {
+            if (cell != null) {
+                buffer.writeVarLong(cell.x());
+                buffer.writeVarLong(cell.y());
+                buffer.writeVarLong(cell.z());
+            } else {
+                buffer.writeUUID(object);
+            }
+            buffer.writeVarLong(after);
+        }
+
+        static RequestTarget read(RegistryFriendlyByteBuf buffer, boolean usesCell) {
+            if (usesCell) {
+                var cell = new Cell(buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong());
+                return new RequestTarget(cell, null, buffer.readVarLong());
+            }
+            return new RequestTarget(null, buffer.readUUID(), buffer.readVarLong());
+        }
+    }
+
+    static boolean validProgress(long after, long through, boolean exhausted, Status status) {
+        Objects.requireNonNull(status);
+        return through >= after && (exhausted || through > after)
+            && (status == Status.READY || exhausted && through == after);
+    }
+
     private PathSourceWindowProtocol() {}
 
     public record Request(UUID session, long revision, Kind kind, Cell cell, UUID object, long after)
-            implements CustomPacketPayload {
+            implements CustomPacketPayload, Window {
         public static final Type<Request> TYPE = new Type<>(Veiled.id("map_editor_path_window_request_v3"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC = StreamCodec.of(Request::write, Request::read);
 
@@ -36,28 +80,16 @@ public final class PathSourceWindowProtocol {
         }
 
         private static void write(RegistryFriendlyByteBuf buffer, Request request) {
-            buffer.writeUUID(request.session);
-            buffer.writeVarLong(request.revision);
+            RequestHeader.write(buffer, request);
             buffer.writeEnum(request.kind);
-            if (request.kind.usesCell()) {
-                buffer.writeVarLong(request.cell.x());
-                buffer.writeVarLong(request.cell.y());
-                buffer.writeVarLong(request.cell.z());
-            } else {
-                buffer.writeUUID(request.object);
-            }
-            buffer.writeVarLong(request.after);
+            RequestTarget.write(buffer, request.cell, request.object, request.after);
         }
 
         private static Request read(RegistryFriendlyByteBuf buffer) {
-            UUID session = buffer.readUUID();
-            long revision = buffer.readVarLong();
-            Kind kind = buffer.readEnum(Kind.class);
-            if (kind.usesCell()) {
-                var cell = new Cell(buffer.readVarLong(), buffer.readVarLong(), buffer.readVarLong());
-                return new Request(session, revision, kind, cell, null, buffer.readVarLong());
-            }
-            return new Request(session, revision, kind, null, buffer.readUUID(), buffer.readVarLong());
+            var header = RequestHeader.read(buffer);
+            var kind = buffer.readEnum(Kind.class);
+            var target = RequestTarget.read(buffer, kind.usesCell());
+            return new Request(header.session(), header.revision(), kind, target.cell(), target.object(), target.after());
         }
 
         @Override public Type<Request> type() { return TYPE; }
@@ -69,10 +101,8 @@ public final class PathSourceWindowProtocol {
         public static final StreamCodec<RegistryFriendlyByteBuf, Page> CODEC = StreamCodec.of(Page::write, Page::read);
 
         public Page {
-            Objects.requireNonNull(request);
-            Objects.requireNonNull(status);
-            if (through < request.after || !exhausted && through == request.after
-                    || status != Status.READY && (!exhausted || through != request.after || bytes.length != 0)
+            if (!validProgress(request.after, through, exhausted, status)
+                    || status != Status.READY && bytes.length != 0
                     || status == Status.READY && bytes.length == 0 || bytes.length > PathSourceProtocol.CHUNK_BYTES) {
                 throw new IllegalArgumentException("Invalid path source window page");
             }

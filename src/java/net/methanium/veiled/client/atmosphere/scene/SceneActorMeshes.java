@@ -5,7 +5,6 @@ import static net.methanium.veiled.client.atmosphere.scene.SceneActorGeometry.st
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -47,8 +46,7 @@ import org.lwjgl.opengl.GL45C;
 
 final class SceneActorMeshes {
     private static final int WIDTH = SceneActorGeometry.WIDTH;
-    private static final int TRIANGLE_START = 1 + RendererContract.SCENE_ACTOR_BOUNDS;
-    private static final int HEIGHT = TRIANGLE_START + SceneActorGeometry.CAPACITY;
+    private static final int TRIANGLE_START = RendererContract.SCENE_ACTOR_TRIANGLE_START;
     private static final int ATLAS_SIZE = RendererContract.SCENE_ACTOR_ATLAS_SIZE;
     private static final int INTS_PER_ROW = SceneActorGeometry.STRIDE;
     private static final int PART_WIDTH = RendererContract.SCENE_ACTOR_RIGID_ROW_WIDTH;
@@ -59,12 +57,13 @@ final class SceneActorMeshes {
     private final ActorAtlas atlas;
     private final int[] rows = new int[INTS_PER_ROW * TRIANGLE_START];
     private final int[] parts = new int[PART_STRIDE * PART_CAPACITY];
+    private final ActorSceneIndex index = new ActorSceneIndex();
+    private final ActorJournalUpload journal = new ActorJournalUpload();
     private final SceneActorGeometry dynamic = new SceneActorGeometry();
     private final SceneActorAssets rigid = new SceneActorAssets();
     private final ActorEnvelopes envelopes = new ActorEnvelopes();
     private final ActorAppearanceRegistry identities = new ActorAppearanceRegistry();
     private final SceneActorHistory history = new SceneActorHistory();
-    private ActorChangeJournal changes = new ActorChangeJournal(RendererContract.SCENE_ACTOR_BOUNDS * 4);
     private final List<Appearance> appearance = new ArrayList<>();
     private boolean appearanceKnown;
     private final Matrix4f inverse = new Matrix4f();
@@ -89,8 +88,10 @@ final class SceneActorMeshes {
 
     static SceneActorMeshes allocate() {
         int capacity = GL45C.glGetInteger(GL45C.GL_MAX_TEXTURE_SIZE);
-        if (capacity < HEIGHT || capacity < ATLAS_SIZE) return null;
-        int mesh = ActorAtlas.texture(2 * WIDTH + PART_WIDTH, HEIGHT, GL45C.GL_RGBA32UI);
+        if (capacity < RendererContract.SCENE_ACTOR_MESH_WIDTH || capacity < RendererContract.SCENE_ACTOR_MESH_HEIGHT
+                || capacity < ATLAS_SIZE) return null;
+        int mesh = ActorAtlas.texture(RendererContract.SCENE_ACTOR_MESH_WIDTH, RendererContract.SCENE_ACTOR_MESH_HEIGHT,
+            GL45C.GL_RGBA32UI);
         int atlas = ActorAtlas.texture(ATLAS_SIZE, ATLAS_SIZE, GL45C.GL_RGBA8);
         if (mesh != 0 && atlas != 0) return new SceneActorMeshes(mesh, new ActorAtlas(atlas));
         GL45C.glDeleteTextures(mesh);
@@ -98,8 +99,8 @@ final class SceneActorMeshes {
         return null;
     }
 
-    boolean historyBlocked() { return history.blocked(); }
-    boolean historyChanged() { return history.changed(); }
+    boolean journalAvailable() { return journal.complete(); }
+    long journalEpoch() { return journal.epoch(); }
 
     int mesh() { return mesh; }
     int atlas() { return atlas.texture(); }
@@ -113,7 +114,7 @@ final class SceneActorMeshes {
         atlas.reset();
         rigid.clear();
         identities.clear();
-        changes = new ActorChangeJournal(RendererContract.SCENE_ACTOR_BOUNDS * 4);
+        journal.reset();
     }
 
     boolean capture(Minecraft client, CameraRenderState camera, int extent, int resourceEpoch, SceneCaptureBudget budget) {
@@ -122,8 +123,7 @@ final class SceneActorMeshes {
         extractionNanos = geometryNanos = 0;
         deferred = false;
         history.begin();
-        changes.begin();
-        boolean historyComplete = true;
+        journal.begin();
         boolean journalComplete = true;
         ActorChangeJournal.Bounds mergedBounds = null;
         dynamic.clear();
@@ -135,21 +135,22 @@ final class SceneActorMeshes {
         double radius = extent / 2.0 + 4.0;
         var level = client.level;
         var dispatcher = client.getEntityRenderDispatcher();
-        for (var entity : level.entitiesForRendering()) {
+        var plan = ActorCandidatePlanner.plan(level.entitiesForRendering(), entity -> visibleToViewer(client, entity),
+            camera.pos, radius, RendererContract.SCENE_ACTOR_BOUNDS, budget);
+        if (!plan.complete()) deferred = overflow = true;
+        for (var candidate : plan.candidates()) {
+            var entity = candidate.entity();
             if (entity.isRemoved() || !visibleToViewer(client, entity)) continue;
             if (!budget.tryStartActor()) {
                 deferred = overflow = true;
                 break;
             }
             actorStarts++;
-            var bounds = entity.getBoundingBox();
-            boolean near = bounds.intersects(camera.pos.x - radius, camera.pos.y - radius, camera.pos.z - radius,
-                camera.pos.x + radius, camera.pos.y + radius, camera.pos.z + radius);
 
             int firstTriangle = dynamic.count;
             int firstPart = partCount;
             int historyMark = history.beginActor();
-            boundsOnly = !near || actorCount >= RendererContract.SCENE_ACTOR_LIMIT
+            boundsOnly = !candidate.near() || actorCount >= RendererContract.SCENE_ACTOR_LIMIT
                 || actorCount == RendererContract.SCENE_ACTOR_BOUNDS - 1;
             unsupported = false;
             appearance.clear();
@@ -210,7 +211,6 @@ final class SceneActorMeshes {
             if (actorCount == RendererContract.SCENE_ACTOR_BOUNDS - 1) {
                 mergedBounds = mergedBounds == null ? worldBounds : mergedBounds.union(worldBounds);
                 boundsOnlyCount++;
-                historyComplete = false;
                 discardActor(firstTriangle, firstPart, historyMark);
                 continue;
             }
@@ -221,7 +221,6 @@ final class SceneActorMeshes {
             int actorKey = rows[identity];
             boolean unchanged = false;
             if (boundsOnly || hasDynamic || rows[identity + 1] == 0) {
-                historyComplete = false;
                 history.rewind(historyMark);
             } else {
                 unchanged = history.finishActor(historyMark, partCount - firstPart, actorKey, rows[identity + 1],
@@ -230,7 +229,7 @@ final class SceneActorMeshes {
             if (actorKey == 0) {
                 journalComplete = false;
             } else {
-                changes.add(actorKey, worldBounds, unchanged);
+                journal.add(actorKey, worldBounds, unchanged);
             }
             lower.add(cameraOffset);
             upper.add(cameraOffset);
@@ -255,7 +254,7 @@ final class SceneActorMeshes {
             }
         }
         if (mergedBounds != null) {
-            changes.add(0, mergedBounds, false);
+            journal.add(0, mergedBounds, false);
             int row = ++actorCount * INTS_PER_ROW;
             Arrays.fill(rows, row, row + INTS_PER_ROW, 0);
             store(rows, row, Math.nextDown((float) (mergedBounds.minX() - camera.pos.x)),
@@ -264,11 +263,11 @@ final class SceneActorMeshes {
                 Math.nextUp((float) (mergedBounds.maxY() - camera.pos.y)), Math.nextUp((float) (mergedBounds.maxZ() - camera.pos.z)), 0);
             rows[row + 8] = 1;
         }
-        rows[0] = actorCount;
-        rows[1] = overflow ? 1 : 0;
-        rows[2] = partCount;
-        history.finish(historyComplete && !overflow);
-        changes.finish(journalComplete && !overflow);
+        long buildStart = System.nanoTime();
+        if (!overflow && !index.build(rows, actorCount)) overflow = true;
+        geometryNanos += System.nanoTime() - buildStart;
+        index.writeHeader(rows, actorCount, partCount, overflow);
+        journal.prepare(journalComplete && !overflow, camera.pos);
         return !identities.exhausted();
     }
 
@@ -288,20 +287,33 @@ final class SceneActorMeshes {
 
     boolean upload(SceneCaptureBudget budget) {
         long bytes = ((long) INTS_PER_ROW * (actorCount + 1) + (long) PART_STRIDE * partCount) * Integer.BYTES
-            + dynamic.uploadBytes() + rigid.geometry.uploadBytes();
+            + dynamic.uploadBytes() + rigid.geometry.uploadBytes() + (overflow ? 0 : index.uploadBytes()) + journal.uploadBytes();
         if (!budget.reserveTransfer(bytes)) {
             deferred = overflow = true;
             return false;
         }
-        GL45C.glTextureSubImage2D(mesh, 0, 0, 0, WIDTH, actorCount + 1,
-            GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, rows);
+        if (GL45C.glGetError() != GL45C.GL_NO_ERROR || !uploadRows()) {
+            reset();
+            return false;
+        }
+
+        history.commit();
+        journal.commit();
+        return true;
+    }
+
+    private boolean uploadRows() {
         dynamic.upload(mesh, 0, TRIANGLE_START);
-        rigid.geometry.upload(mesh, WIDTH, 0);
+        rigid.geometry.upload(mesh, RendererContract.SCENE_ACTOR_RIGID_COLUMN, 0);
         if (partCount > 0) {
-            GL45C.glTextureSubImage2D(mesh, 0, 2 * WIDTH, 0, PART_WIDTH, partCount,
+            GL45C.glTextureSubImage2D(mesh, 0, RendererContract.SCENE_ACTOR_PART_COLUMN, 0, PART_WIDTH, partCount,
                 GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, parts);
         }
-        return true;
+        if (!overflow) index.upload(mesh);
+        journal.upload(mesh);
+        GL45C.glTextureSubImage2D(mesh, 0, 0, 0, WIDTH, actorCount + 1,
+            GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, rows);
+        return GL45C.glGetError() == GL45C.GL_NO_ERROR;
     }
 
     void recordTimings(ShaderGpuTimings timings) {
@@ -313,7 +325,7 @@ final class SceneActorMeshes {
     String captureStatus() {
         return " actors=" + actorStarts + " envelopes=" + boundsOnlyCount
             + " deferred=" + deferred + " unbounded=" + overflow
-            + " actorRevision=" + changes.revision() + " actorChanges=" + changes.retainedChanges();
+            + journal.captureStatus();
     }
 
     private void capture(Minecraft client, SubmitNode node) {
@@ -410,7 +422,7 @@ final class SceneActorMeshes {
             int emission = material.lightEmission();
             var asset = rigid.quad(quad, !boundsOnly && partCount < PART_CAPACITY);
             var texture = asset == null || boundsOnly ? null : atlas.region(type, material.sprite());
-            int flags = quadFlags(texture, itemMaterial, emission);
+            int flags = ActorSurface.material(texture, itemMaterial, emission);
             recordAppearance(quad, type, texture, color, submit.overlayCoords(), flags);
             if (asset == null || !place(asset, submit.pose().pose(), type, texture, false, color,
                     LightCoordsUtil.lightCoordsWithEmission(submit.lightCoords(), emission),
@@ -474,8 +486,8 @@ final class SceneActorMeshes {
             parts[offset + 26] = texture.min();
             parts[offset + 27] = texture.max();
         }
-        parts[offset + 24] = surfaceFlags(type, texture) | materialFlags;
-        parts[offset + 25] = Float.floatToRawIntBits(alphaThreshold(type));
+        parts[offset + 24] = ActorSurface.flags(type, texture) | materialFlags;
+        parts[offset + 25] = Float.floatToRawIntBits(ActorSurface.alphaThreshold(type));
         parts[offset + 28] = color;
         parts[offset + 29] = light;
         parts[offset + 30] = determinant < 0 ? 1 : 0;
@@ -499,7 +511,7 @@ final class SceneActorMeshes {
 
     private void captureQuad(BakedQuad quad, RenderType type, PoseStack.Pose pose, int[] tints, int baseColor, int itemMaterial) {
         if (!vertices.begin(type, quad.materialInfo().sprite())) return;
-        vertices.flags |= quadFlags(vertices.texture, itemMaterial, quad.materialInfo().lightEmission());
+        vertices.flags |= ActorSurface.material(vertices.texture, itemMaterial, quad.materialInfo().lightEmission());
         int tint = quad.materialInfo().tintIndex();
         quadInstance.setColor(tint >= 0 && tint < tints.length ? ARGB.multiply(baseColor, tints[tint]) : baseColor);
         vertices.putBakedQuad(pose, quad, quadInstance);
@@ -515,32 +527,6 @@ final class SceneActorMeshes {
         } else {
             appearance.add(new Appearance(geometry, type, texture.content(), tint, overlay, flags));
         }
-    }
-
-    private static int surfaceFlags(RenderType type, Position texture) {
-        int flags = (type.pipeline().isCull() ? 1 : 0) | (type.hasBlending() ? 2 : 0)
-            | (texture == null ? 4 : 0);
-        var targets = type.pipeline().getColorTargetStates();
-        var target = targets.isEmpty() ? null : targets.getFirst();
-        if (target != null) {
-            var blend = target.blendFunction().orElse(null);
-            if (blend != null && !blend.color().equals(BlendFunction.TRANSLUCENT.color())
-                    && !blend.color().equals(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA.color())) flags |= 8;
-        }
-        return flags;
-    }
-
-    private static int quadFlags(Position texture, int itemMaterial, int emission) {
-        int flags = (emission & 15) << 4;
-        if (itemMaterial <= 0 || itemMaterial > RendererContract.SCENE_ID_MASK) return flags;
-        if (texture != null && texture.controlSlot() >= 0) {
-            flags |= (texture.controlSlot() + 1) << RendererContract.SCENE_ACTOR_CONTROL_SHIFT;
-        }
-        return flags | itemMaterial << RendererContract.SCENE_ACTOR_MATERIAL_SHIFT;
-    }
-
-    private static float alphaThreshold(RenderType type) {
-        return Float.parseFloat(type.pipeline().getShaderDefines().values().getOrDefault("ALPHA_CUTOUT", "0"));
     }
 
     private final class Vertices implements VertexConsumer {
@@ -562,8 +548,8 @@ final class SceneActorMeshes {
             index = -1;
             size = topology.primitiveLength;
             texture = boundsOnly ? null : atlas.region(type, sprite);
-            flags = surfaceFlags(type, texture);
-            alphaThreshold = alphaThreshold(type);
+            flags = ActorSurface.flags(type, texture);
+            alphaThreshold = ActorSurface.alphaThreshold(type);
             return true;
         }
 

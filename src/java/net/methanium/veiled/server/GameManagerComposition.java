@@ -294,8 +294,10 @@ public final class GameManagerComposition {
         var matchAdministration = new MatchAdministrationServices(server, matchAccess::session, matchAccess::requireSession,
             matchAccess::healthy, matchAccess::terminating, () -> { if (!server.isSameThread()) throw new IllegalStateException("Administrative mutations require server thread"); }, itemThrows,
             player -> matchOwner.activeLevel(player.level()));
-        var recaps = new net.methanium.veiled.server.recap.ServerRecapDelivery(server, roomPresence::epoch, matchAccess::session,
-            matchAccess::terminating, observers, assetSendScheduler, routedPacketSender);
+        var recaps = rollback.acquireStorage("recaps",
+            () -> new net.methanium.veiled.server.recap.ServerRecapDelivery(server, roomPresence::epoch,
+                matchAccess::session, matchAccess::terminating, observers, assetSendScheduler, routedPacketSender),
+            net.methanium.veiled.server.recap.ServerRecapDelivery::drain);
         var diagnostics = ServerRuntime.diagnostics(server);
         var waitingRosterStore = storageServices.rosterStore();
         var waitingRoster = storageServices.roster();
@@ -330,9 +332,9 @@ public final class GameManagerComposition {
         var templateStore = stores.templates();
         var acousticArtifacts = stores.acoustics();
         var mapSaveTransactions = stores.saves();
-        var packageExports = new MapPackageExportService(server, maps, paths.mapsDir(), paths.worldRoot(), panoramas,
-            mapSaveTransactions, () -> context != null, stopping::get);
-        rollback.own("package exports", () -> { packageExports.terminate(); return true; });
+        var packageExports = rollback.acquireStorage("package exports",
+            () -> new MapPackageExportService(server, maps, paths.mapsDir(), paths.worldRoot(), panoramas,
+                mapSaveTransactions, () -> context != null, stopping::get), MapPackageExportService::terminate);
         var deletionTransactions = storageServices.deletions();
         net.methanium.veiled.Veiled.LOGGER.info(
             "Map discovery: published={}, drafts={}, legacy={}, problems={}",
@@ -448,14 +450,13 @@ public final class GameManagerComposition {
             roomPresence::epoch, publicLobbyOwner::availability, () -> ownedRuntime.pending() == null
                     && (matchOwner.session() == null || matchOwner.healthy(matchOwner.session())),
             stopState::get, () -> matchOwner.session() != null);
-        var panoramaService = new PanoramaService(server, routedPacketSender, hostedMaps, roomPresence::epoch, assetSendScheduler,
-            mapEditor, panoramas, paths.panoramaUploadDir());
-        rollback.own("panoramas", () -> { panoramaService.close(); return true; });
+        var panoramaService = rollback.acquireStorage("panoramas",
+            () -> new PanoramaService(server, routedPacketSender, hostedMaps, roomPresence::epoch, assetSendScheduler,
+                mapEditor, panoramas, paths.panoramaUploadDir()), PanoramaService::beginShutdown);
         var editorOwner = editorWorlds;
         var connectionOwner = connections;
         var supervisorStatus = new net.methanium.veiled.server.lifecycle.ServerOperationalSupervisor.Status();
-        var reconciler = new net.methanium.veiled.server.lifecycle.ClientStateReconciler(matchAccess,
-            shutdown::terminationRequested, () -> shutdownOwner.pendingFailedStartCleanup != null, lifecycle, diagnostics,
+        var reconciler = new net.methanium.veiled.server.lifecycle.ClientStateReconciler(matchAccess::lifecycle, lifecycle, diagnostics,
             supervisorStatus,
             configuration::bookReferencePublicationDue, configuration::publishBookReference,
             configuration::publishPendingConfiguration);
@@ -463,7 +464,7 @@ public final class GameManagerComposition {
             shutdown::terminationRequested, MatchShutdownCoordinator::summarizeFailure, diagnostics,
             roomPresence::epoch, spatialContexts, observerCoordinator);
         var runtimeDiagnostics = new RuntimeDiagnostics(worldHost, editorWorlds, previews, recovery, startup, shutdown,
-            matchAccess::session, waitingAccess::waiting, nextTick::size,
+            matchAccess::session, matchAccess::lifecycle, waitingAccess::waiting, nextTick::size,
             () -> new RuntimeDiagnostics.OperationalStatus(supervisorStatus.failures(), supervisorStatus.lastFailure(),
                 ownedRuntime.faultedMatchId(), ownedRuntime.faultedReason()));
         var diagnosticsOwner = runtimeDiagnostics;

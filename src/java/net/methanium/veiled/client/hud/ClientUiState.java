@@ -303,6 +303,8 @@ public final class ClientUiState {
                 case LOADING -> "loading";
                 case REROUTING -> "rerouting";
                 case CONTINUING -> "continuing";
+                case NO_LEGAL_JOIN -> "no_legal_join";
+                case BLOCKED -> "blocked";
                 case UNREACHABLE -> "no_route";
                 case UNAVAILABLE -> {
                     var failure = ClientNavigationService.assetFailure();

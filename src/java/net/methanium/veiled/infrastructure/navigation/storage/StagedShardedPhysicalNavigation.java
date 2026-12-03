@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
 import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCompiler;
@@ -44,7 +45,10 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
         var directory = Files.createTempDirectory(staging, "physical-navigation-");
         try {
             var profile = PagedNavigationFile.movement(format);
-            var identity = ShardedPhysicalCompiler.compile(geometry, directory.resolve("physical.bin"), anchors, profile, checkpoint);
+            var target = directory.resolve("physical.bin");
+            var identity = MapCompatibility.authoredProofFormat(format)
+                ? ShardedPhysicalCompiler.compileCertified(geometry, target, anchors, profile, checkpoint)
+                : ShardedPhysicalCompiler.compile(geometry, target, anchors, profile, checkpoint);
             return validated(directory, geometry.definition(), identity, format, checkpoint, null);
         } catch (IOException | RuntimeException | Error failure) {
             ResourceCleanup.closeAfterFailure(() -> FileTreeOps.deleteTree(directory), failure);
@@ -58,7 +62,7 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
         var directory = Files.createTempDirectory(staging, "physical-navigation-");
         var profile = PagedNavigationFile.movement(format);
         return ShardedPhysicalCompiler.compileAsync(geometry, directory.resolve("physical.bin"), anchors, profile, cpu, io,
-                checkpoint, cleanupAdmission, partitions, trace)
+                checkpoint, cleanupAdmission, partitions, trace, MapCompatibility.authoredProofFormat(format))
             .thenApply(identity -> {
                 try {
                     return validated(directory, geometry.definition(), identity, format, checkpoint, trace == null ? null : trace.navigation());
@@ -111,7 +115,8 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
     RoadWitnessSpool compileWitnesses(View pinned, boolean stableDestinations, Runnable checkpoint) throws IOException {
         try (var physical = open(checkpoint)) {
             return RoadWitnessSpool.write(directory, stableDestinations,
-                output -> PathNetworkCompiler.compileTo(definition, pinned, physical, directory, stableDestinations, checkpoint, output),
+                output -> PathNetworkCompiler.compileStaged(definition, pinned, physical, directory, stableDestinations,
+                    MapCompatibility.authoredProofFormat(format), checkpoint, output),
                 checkpoint);
         }
     }
@@ -124,38 +129,49 @@ public final class StagedShardedPhysicalNavigation implements AutoCloseable {
     CompletableFuture<RoadWitnessSpool> compileWitnesses(View pinned, boolean stableDestinations, Executor cpu, Executor io,
             Runnable checkpoint, Consumer<AutoCloseable> cleanupAdmission) {
         return PathNetworkCompiler.compileWitnesses(definition, pinned, directory.resolve("physical.bin"), identity,
-            stableDestinations, cpu, io, checkpoint, cleanupAdmission);
+            stableDestinations, MapCompatibility.authoredProofFormat(format), cpu, io, checkpoint, cleanupAdmission);
     }
 
     StagedNavigationArtifact seal(Path target, View pinned, PinnedNavigationIdentity identity, RoadWitnessSpool witnesses,
             Runnable checkpoint) throws IOException {
         var input = NavigationValidationInput.from(definition);
-        var expected = identity == null ? PinnedNavigationIdentity.legacy(input) : identity;
+        var expected = identity == null ? PinnedNavigationIdentity.legacy(input, format) : identity;
         boolean stableDestinations = identity != null;
         if (stableDestinations != PagedNavigationFile.stableDestinations(format))
             throw new IllegalArgumentException("Navigation format and compilation source differ");
         var staged = directory.resolve("physical.bin");
+        boolean corridorProofs = MapCompatibility.authoredProofFormat(format);
         List<ValidationIssue> issues;
         try (var measurement = NavigationWork.measure(metrics, SEAL_WRITE); var physical = open(checkpoint)) {
-            issues = PagedNavigationFile.sealShardedPaths(staged, this.identity, revision(), expected.pathDigest(),
-                expected.compilationFingerprint(), format, output -> {
-                    if (witnesses != null) return witnesses.replay(physical, output, checkpoint);
-                    if (pinned != null) {
-                        return PathNetworkCompiler.compileTo(definition, pinned, physical, directory, stableDestinations, checkpoint, output);
-                    }
-                    return input.hasPaths()
-                        ? PathNetworkCompiler.compileTo(definition, physical, directory, checkpoint, output) : List.of();
-                }, checkpoint);
+            if (corridorProofs) {
+                if (pinned == null || witnesses == null)
+                    throw new InvalidNavigationArtifactException("Missing pinned source or compiled corridor witnesses");
+                issues = PagedNavigationFile.sealCorridorProofs(staged, this.identity, definition, pinned,
+                    output -> witnesses.replay(physical, output, checkpoint), checkpoint);
+            } else {
+                issues = PagedNavigationFile.sealShardedPaths(staged, this.identity, revision(), expected.pathDigest(),
+                    expected.compilationFingerprint(), format, output -> {
+                        if (witnesses != null) return witnesses.replay(physical, output, checkpoint);
+                        if (pinned != null) {
+                            return PathNetworkCompiler.compileTo(definition, pinned, physical, directory, stableDestinations,
+                                checkpoint, output);
+                        }
+                        return input.hasPaths()
+                            ? PathNetworkCompiler.compileTo(definition, physical, directory, checkpoint, output) : List.of();
+                    }, checkpoint);
+            }
         }
         NavigationMetadata metadata;
         try (var sealed = PagedNavigationFile.open(staged, checkpoint)) {
-            try (var measurement = NavigationWork.measure(metrics, SEAL_VALIDATE_GRAPH)) {
-                if (!stableDestinations) sealed.validate(input.destinations(), directory, checkpoint);
-                else sealed.validate(pinned, directory, checkpoint);
-            }
-            try (var measurement = NavigationWork.measure(metrics, SEAL_VALIDATE_PATHS)) {
-                if (pinned == null) sealed.validatePaths(input, directory, checkpoint);
-                else sealed.validatePaths(pinned, expected.pathDigest(), expected.compilationFingerprint(), directory, checkpoint);
+            if (!corridorProofs) {
+                try (var measurement = NavigationWork.measure(metrics, SEAL_VALIDATE_GRAPH)) {
+                    if (!stableDestinations) sealed.validate(input.destinations(), directory, checkpoint);
+                    else sealed.validate(pinned, directory, checkpoint);
+                }
+                try (var measurement = NavigationWork.measure(metrics, SEAL_VALIDATE_PATHS)) {
+                    if (pinned == null) sealed.validatePaths(input, directory, checkpoint);
+                    else sealed.validatePaths(pinned, expected.pathDigest(), expected.compilationFingerprint(), directory, checkpoint);
+                }
             }
             try (var measurement = NavigationWork.measure(metrics, SEAL_HASH); var file = java.nio.channels.FileChannel.open(staged)) {
                 metadata = new NavigationMetadata(revision(), format, sealed.identity().movementProfile(),

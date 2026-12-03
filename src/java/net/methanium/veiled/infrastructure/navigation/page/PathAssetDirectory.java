@@ -7,6 +7,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -30,6 +32,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathDefinitionDigest;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
+import net.methanium.veiled.map.validation.ValidationIssue;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -49,6 +52,24 @@ final class PathAssetDirectory {
     record Descriptor(long key, long offset, int bytes, byte[] hash) {}
 
     private PathAssetDirectory() {}
+
+    static List<ValidationIssue> seal(Path artifact, PathNetworkDefinition source, PagedNavigationFile.PathProducer producer,
+            int format, Runnable checkpoint) throws IOException {
+        try (var file = FileChannel.open(artifact, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            byte[] header = PagedNavigationFile.readFully(file, 0, PagedNavigationFile.HEADER_BYTES, checkpoint);
+            if (PagedNavigationFile.version(header) != PagedNavigationFile.HISTORICAL_FORMAT || file.size() != PagedNavigationFile.physicalLength(header))
+                throw new InvalidNavigationArtifactException("Invalid physical section for authored navigation");
+            file.position(file.size());
+            var writer = new Writer(file, format, checkpoint);
+            List<ValidationIssue> issues = producer.compile(writer);
+            writer.finish(source);
+            checkpoint.run();
+            file.position(Integer.BYTES);
+            PagedNavigationFile.writeFully(file, ByteBuffer.allocate(Integer.BYTES).putInt(format).flip());
+            file.force(true);
+            return issues;
+        }
+    }
 
     static final class Writer implements PathNetworkCompiler.Output {
         private final FileChannel file;
