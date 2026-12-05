@@ -67,6 +67,7 @@ final class BakedCubeFaces implements AutoCloseable {
     private final long[] lastUsed = new long[SCENE_CUBE_CAPACITY];
     private final BitSet animated = new BitSet(SCENE_CUBE_CAPACITY);
     private final BitSet dirty = new BitSet(SCENE_CUBE_CAPACITY);
+    private final int[] overhangs = new int[SCENE_CUBE_CAPACITY];
     private long useCounter;
     private int count, revision;
 
@@ -121,6 +122,7 @@ final class BakedCubeFaces implements AutoCloseable {
             compiled.row()[header + 2] = (generation(row + 1) + 1) & SCENE_CUBE_GENERATION_MASK;
             System.arraycopy(compiled.row(), 0, data, row * ROW_SIZE, ROW_SIZE);
             animated.set(row, compiled.animated());
+            overhangs[row] = compiled.overhangs();
             dirty.set(row);
             lastUsed[row] = ++useCounter;
             if (combinations.size() == CACHE_CAPACITY) combinations.values().removeIf(value -> value == 0);
@@ -146,6 +148,10 @@ final class BakedCubeFaces implements AutoCloseable {
 
     int generation(int index) {
         return index == 0 ? 0 : data[offset(index - 1, SCENE_TERRAIN_HEADER) + 2];
+    }
+
+    int overhangFaces(int index) {
+        return index == 0 ? 0 : overhangs[index - 1];
     }
 
     boolean hasAnimatedSprite(int index) {
@@ -190,6 +196,7 @@ final class BakedCubeFaces implements AutoCloseable {
         parts.clear();
         Arrays.fill(leases, 0);
         animated.clear();
+        Arrays.fill(overhangs, 0);
         dirty.clear();
         useCounter = 0;
         count = 0;
@@ -202,8 +209,8 @@ final class BakedCubeFaces implements AutoCloseable {
     }
 
     private record Captured(int[] row, int quads, int cull, int tintIndex, boolean cubeCandidate, boolean animated,
-            FaceAlbedo.SpritePixels[] sprites) {}
-    private record Compiled(int[] row, boolean animated) {}
+            FaceAlbedo.SpritePixels[] sprites, int overhangs) {}
+    private record Compiled(int[] row, boolean animated, int overhangs) {}
 
     private Captured capture() {
         if (parts.isEmpty() || parts.size() > SCENE_TERRAIN_MAX_QUADS) return null;
@@ -250,7 +257,23 @@ final class BakedCubeFaces implements AutoCloseable {
                 }
             }
         }
-        return quads == 0 ? null : new Captured(row, quads, cull, tintIndex, cubeCandidate, usesAnimatedSprite, sprites);
+        if (quads == 0) return null;
+
+        int overhangs = 0;
+        for (int quad = 0; quad < quads; quad++) {
+            int base = offset(0, SCENE_TERRAIN_HEADER + 1 + quad * SCENE_TERRAIN_QUAD_TEXELS);
+            for (int vertex = 0; vertex < SCENE_CUBE_CORNERS; vertex++) {
+                for (int axis = 0; axis < 3; axis++) {
+                    float value = Float.intBitsToFloat(row[base + vertex * 2 * COMPONENTS + axis]);
+                    var negative = Direction.fromAxisAndDirection(Direction.Axis.VALUES[axis], Direction.AxisDirection.NEGATIVE);
+                    if (value < 0.0f) overhangs |= 1 << negative.get3DDataValue();
+                    if (value > 1.0f) overhangs |= 1 << negative.getOpposite().get3DDataValue();
+                }
+            }
+        }
+        // Face checks cannot cover the diagonal cells that a two-axis overhang reaches.
+        if (Integer.bitCount((overhangs | overhangs >> 1) & 0b010101) > 1) return null;
+        return new Captured(row, quads, cull, tintIndex, cubeCandidate, usesAnimatedSprite, sprites, overhangs);
     }
 
     private static Compiled compile(Captured captured) {
@@ -280,11 +303,19 @@ final class BakedCubeFaces implements AutoCloseable {
                         max = Math.max(max, value);
                     }
                 }
-                row[lower + axis] = Float.floatToRawIntBits(min);
-                row[upper + axis] = Float.floatToRawIntBits(max);
+                row[lower + axis] = Float.floatToRawIntBits(Math.max(min, 0.0f));
+                row[upper + axis] = Float.floatToRawIntBits(Math.min(max, 1.0f));
             }
         }
-        return new Compiled(row, captured.animated());
+        return new Compiled(row, captured.animated(), captured.overhangs());
+    }
+
+    boolean rowAvailable() {
+        if (count < SCENE_CUBE_CAPACITY) return true;
+        for (int row = 0; row < count; ++row) {
+            if (leases[row] == 0) return true;
+        }
+        return false;
     }
 
     private int freeRow() {
@@ -480,8 +511,9 @@ final class BakedCubeFaces implements AutoCloseable {
         return Float.intBitsToFloat(row[base + corner * COMPONENTS + channel]);
     }
 
+    // Wall torches tilt one model pixel into their support.
     private static boolean unit(float value) {
-        return value >= 0.0f && value <= 1.0f;
+        return value >= -1.0f / 16.0f && value <= 17.0f / 16.0f;
     }
 
     private static int corner(float value) {

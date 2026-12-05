@@ -303,14 +303,16 @@ DirectLightSample veiledSampleDirectEmitter(vec3 origin, vec3 point, ivec3 cell,
         return lightSample;
     }
 #ifdef VEILED_ACTOR_BLOCKERS
-    if (any(greaterThan(ray.transmission, vec3(0.0)))) {
+    const float actorStart = 0.002;
+    // Intervals that end before the actor trace starts have nothing to test.
+    if (any(greaterThan(ray.transmission, vec3(0.0))) && lightSample.distance > actorStart) {
         if (!veiledTraceSceneReady) {
             veiledActorShadowReactive = true;
             lightSample.flags = directActorUnavailable;
             return lightSample;
         }
-        VeiledSceneHit actor = veiledTraceActors(playerFromLpv(origin), lightSample.directionToSource, 0.002,
-            lightSample.distance, 0.0, 0.0, veiledActorShadowWork);
+        VeiledSceneHit actor = veiledTraceActors(playerFromLpv(origin), lightSample.directionToSource, actorStart,
+            lightSample.distance, 0.0, 0.0, true, veiledActorShadowWork);
         if (actor.status != VEILED_TRACE_CLEAR_SEGMENT) veiledActorShadowReactive = true;
         if (actor.status == VEILED_TRACE_HIT) return lightSample;
         if (actor.status != VEILED_TRACE_CLEAR_SEGMENT) {
@@ -354,6 +356,8 @@ vec3 softenedBoxEmitterPoint(vec3 center, vec3 halfExtent, vec3 start, vec3 rece
     vec3 time = mix(vec3(3.4e38), (bound - start) / mix(vec3(1.0), segment, moving), moving);
     float exit = min(time.x, min(time.y, time.z));
     float distance = length(segment);
+    // Receivers inside the support take the projection's limit at its surface, just short of the receiver.
+    if (exit >= 1.0) return receiver - segment * (faceOffset / distance);
     float offset = min(faceOffset, 0.5 * (1.0 - exit) * distance);
     return start + segment * (exit + offset / distance);
 }
@@ -364,7 +368,6 @@ struct FiniteEmitter {
     vec3 spread;
     float faceOffset;
     bool box;
-    bool lantern;
 };
 
 uint finiteEmitterGeometry(vec3 origin, ivec3 source, uint emitter, out FiniteEmitter geometry) {
@@ -392,8 +395,7 @@ uint finiteEmitterGeometry(vec3 origin, ivec3 source, uint emitter, out FiniteEm
         halfExtent = vec3(0.49);
         spread = vec3(0.24);
     }
-    if (box && all(lessThanEqual(abs(origin - center), halfExtent))) return directUnsupportedEmitter;
-    geometry = FiniteEmitter(center, halfExtent, spread, faceOffset, box, lantern);
+    geometry = FiniteEmitter(center, halfExtent, spread, faceOffset, box);
     return 0u;
 }
 
@@ -541,14 +543,11 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
             if (terrain) {
                 point = softenedEmitterPoint(geometry.center, geometry.spread, sampleIndex);
                 if (geometry.box) {
+                    if (all(equal(point, origin))) continue;
                     point = softenedBoxEmitterPoint(geometry.center, geometry.halfExtent, point, origin, geometry.faceOffset);
                 }
-                // Standing lantern endpoints on the floor still belong to the emitter cell.
-                if (geometry.lantern) point.y = max(point.y, float(source.y));
-                if (any(lessThan(point, vec3(source))) || any(greaterThanEqual(point, vec3(source) + 1.0))) {
-                    direct.flags |= directUnsupportedEmitter;
-                    return direct;
-                }
+                // Supports touching the cell boundary keep their endpoints inside the emitter cell.
+                point = clamp(point, vec3(source), vec3(source) + 1.0 - bakedEmitterFaceOffset);
                 if (dot(surface.geometricNormal, point - origin) <= 0.0) continue;
             }
             DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, material, source,

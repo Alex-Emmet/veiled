@@ -66,6 +66,8 @@
     "client.atmosphere.IrisPanoramaTimeMixin",
     "client.atmosphere.IrisRenderViewUniformMixin",
     "client.atmosphere.IrisShaderCreationMixin",
+    "client.atmosphere.IrisSamplerCacheMixin",
+    "client.atmosphere.IrisSamplerDeletionMixin",
     "client.atmosphere.WaterTextGlyphMixin",
     "client.atmosphere.WaterTextPhaseMixin",
     "client.atmosphere.IrisLanternSamplerMixin",

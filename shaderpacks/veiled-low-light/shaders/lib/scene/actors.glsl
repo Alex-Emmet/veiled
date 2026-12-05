@@ -50,8 +50,20 @@ vec4 veiledActorColor(uint bits) {
     return vec4((uvec4(bits) >> uvec4(16u, 8u, 0u, 24u)) & 255u) / 255.0;
 }
 
+void veiledActorIncomplete(float entry, uint status, inout VeiledSceneHit result) {
+    if (entry > result.distance || (entry == result.distance && result.status == VEILED_TRACE_UNKNOWN)) return;
+    result.distance = entry;
+    result.status = status;
+}
+
+// Any-hit traces keep the full segment after an uncertainty, so a later opaque blocker still decides visibility.
+void veiledActorUncertain(bool anyHit, float entry, uint status, inout VeiledSceneHit result) {
+    if (!anyHit) veiledActorIncomplete(entry, status, result);
+    else if (result.status == VEILED_TRACE_CLEAR_SEGMENT) result.status = status;
+}
+
 void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin, vec3 direction,
-        float minDistance, float footprint, float spread, inout VeiledSceneHit result) {
+        float minDistance, float footprint, float spread, bool anyHit, inout VeiledSceneHit result) {
     int column = instance.geometry.x;
     int row = instance.geometry.y + triangle;
     bool rigid = column == int(VEILED_SCENE_ACTOR_RIGID_COLUMN);
@@ -66,11 +78,11 @@ void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin
     if (!veiledSceneTriangle(origin, direction, a.xyz, mirrored ? c.xyz : b.xyz, mirrored ? b.xyz : c.xyz,
             cull, distance, weights, normal)) return;
     if (distance < minDistance || distance > result.distance) return;
-    if (distance == result.distance && (result.status == VEILED_TRACE_UNKNOWN || result.status == VEILED_TRACE_BUDGET)) return;
+    if (!anyHit && distance == result.distance
+            && (result.status == VEILED_TRACE_UNKNOWN || result.status == VEILED_TRACE_BUDGET)) return;
 
     if ((metadata.x & 4u) != 0u) {
-        result.status = VEILED_TRACE_UNKNOWN;
-        result.distance = distance;
+        veiledActorUncertain(anyHit, distance, VEILED_TRACE_UNKNOWN, result);
         return;
     }
 
@@ -97,8 +109,7 @@ void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin
     if (controlSlot >= 0) {
         float lod = log2(max(footprint + distance * spread, 1.0));
         if (!veiledReflectionSpriteColor(controlSlot, spriteUv, lod, sampleColor)) {
-            result.status = VEILED_TRACE_UNKNOWN;
-            result.distance = distance;
+            veiledActorUncertain(anyHit, distance, VEILED_TRACE_UNKNOWN, result);
             return;
         }
     } else
@@ -112,8 +123,7 @@ void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin
     vec4 color = sampleColor * tint;
     if (color.a <= 0.0 || color.a < uintBitsToFloat(metadata.y)) return;
     if ((metadata.x & 8u) != 0u || ((metadata.x & 2u) != 0u && color.a < 1.0 - 1e-6)) {
-        result.status = VEILED_TRACE_UNKNOWN;
-        result.distance = distance;
+        veiledActorUncertain(anyHit, distance, VEILED_TRACE_UNKNOWN, result);
         return;
     }
 
@@ -178,14 +188,9 @@ float veiledActorTreeChild(ivec2 geometry, int node, vec3 origin, vec3 direction
     return entry;
 }
 
-void veiledActorIncomplete(float entry, uint status, inout VeiledSceneHit result) {
-    if (entry > result.distance || (entry == result.distance && result.status == VEILED_TRACE_UNKNOWN)) return;
-    result.distance = entry;
-    result.status = status;
-}
-
 void veiledTraceActorMesh(VeiledActorInstance instance, vec3 origin, vec3 direction, float minDistance,
-        float entry, ivec2 children, float footprint, float spread, inout int work, inout VeiledSceneHit result) {
+        float entry, ivec2 children, float footprint, float spread, bool anyHit, inout int work,
+        inout VeiledSceneHit result) {
     ivec2 pendingChildren[VEILED_SCENE_ACTOR_TREE_STACK];
     float pendingEntry[VEILED_SCENE_ACTOR_TREE_STACK];
     int pending = 0;
@@ -196,11 +201,13 @@ void veiledTraceActorMesh(VeiledActorInstance instance, vec3 origin, vec3 direct
                 int end = children.x - children.y;
                 for (int triangle = children.x; triangle < end; triangle++) {
                     if (work <= 0) {
-                        veiledActorIncomplete(entry, VEILED_TRACE_BUDGET, result);
+                        veiledActorUncertain(anyHit, entry, VEILED_TRACE_BUDGET, result);
                         break;
                     }
                     work--;
-                    veiledActorTriangle(instance, triangle, origin, direction, minDistance, footprint, spread, result);
+                    veiledActorTriangle(instance, triangle, origin, direction, minDistance, footprint, spread, anyHit,
+                        result);
+                    if (anyHit && result.status == VEILED_TRACE_HIT) return;
                 }
             } else if (work >= 2 && pending < int(VEILED_SCENE_ACTOR_TREE_STACK)) {
                 work -= 2;
@@ -227,7 +234,7 @@ void veiledTraceActorMesh(VeiledActorInstance instance, vec3 origin, vec3 direct
                     continue;
                 }
             } else {
-                veiledActorIncomplete(entry, VEILED_TRACE_BUDGET, result);
+                veiledActorUncertain(anyHit, entry, VEILED_TRACE_BUDGET, result);
             }
         }
 
@@ -238,15 +245,15 @@ void veiledTraceActorMesh(VeiledActorInstance instance, vec3 origin, vec3 direct
 }
 
 void veiledTraceActorLeaf(int row, uint partCount, vec3 origin, vec3 direction, float minDistance,
-        float entry, float footprint, float spread, inout int workBudget, inout VeiledSceneHit result) {
+        float entry, float footprint, float spread, bool anyHit, inout int workBudget, inout VeiledSceneHit result) {
     uvec4 metadata = veiledActorTexel(2, row);
     if (metadata.x != 0u) {
-        veiledActorIncomplete(entry, VEILED_TRACE_UNKNOWN, result);
+        veiledActorUncertain(anyHit, entry, VEILED_TRACE_UNKNOWN, result);
         return;
     }
     uvec2 partRange = veiledActorTexel(3, row).xy;
     if (partRange.x > partRange.y || partRange.y > partCount) {
-        veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+        veiledActorUncertain(anyHit, minDistance, VEILED_TRACE_UNKNOWN, result);
         return;
     }
     uvec2 identity = veiledActorTexel(int(VEILED_SCENE_ACTOR_IDENTITY_TEXEL), row).xy;
@@ -254,20 +261,26 @@ void veiledTraceActorLeaf(int row, uint partCount, vec3 origin, vec3 direction, 
         VeiledActorInstance dynamicMesh = VeiledActorInstance(ivec2(0, VEILED_SCENE_ACTOR_TRIANGLE_START),
             mat3(1.0), vec4(0.0), uvec4(0u), uvec3(0u), identity);
         veiledTraceActorMesh(dynamicMesh, origin, direction, minDistance, entry, ivec2(metadata.yz),
-            footprint, spread, workBudget, result);
+            footprint, spread, anyHit, workBudget, result);
+        if (anyHit && result.status == VEILED_TRACE_HIT) return;
     }
+    int rejected = 0;
     for (int part = int(partRange.x); part < int(partRange.y); part++) {
         if (workBudget <= 0) {
-            veiledActorIncomplete(entry, VEILED_TRACE_BUDGET, result);
+            veiledActorUncertain(anyHit, entry, VEILED_TRACE_BUDGET, result);
             break;
         }
-        workBudget--;
         int column = int(VEILED_SCENE_ACTOR_PART_COLUMN);
         uvec4 partLow = veiledActorTexel(column, part);
         uvec4 partHigh = veiledActorTexel(column + 1, part);
         float partEntry = veiledActorBoundsEntry(origin, direction, uintBitsToFloat(partLow.xyz),
             uintBitsToFloat(partHigh.xyz), minDistance, result.distance);
-        if (partEntry > result.distance) continue;
+        // Visibility rays charge one unit per four rejected parts, since a rejection costs only two fetches.
+        if (partEntry > result.distance) {
+            if (!anyHit || (++rejected & 3) == 0) workBudget--;
+            continue;
+        }
+        workBudget--;
 
         vec4 x = uintBitsToFloat(veiledActorTexel(column + 2, part));
         vec4 y = uintBitsToFloat(veiledActorTexel(column + 3, part));
@@ -277,12 +290,14 @@ void veiledTraceActorLeaf(int row, uint partCount, vec3 origin, vec3 direction, 
             toLocal, uintBitsToFloat(veiledActorTexel(column + 5, part)), veiledActorTexel(column + 6, part),
             veiledActorTexel(column + 7, part).xyz, identity);
         veiledTraceActorMesh(instance, toLocal * origin + vec3(x.w, y.w, z.w), toLocal * direction,
-            minDistance, partEntry, ivec2(partLow.w, partHigh.w), footprint, spread, workBudget, result);
+            minDistance, partEntry, ivec2(partLow.w, partHigh.w), footprint, spread, anyHit, workBudget, result);
+        if (anyHit && result.status == VEILED_TRACE_HIT) return;
     }
 }
 
+// Visibility rays pass anyHit to stop at the first opaque hit instead of searching for the nearest one.
 VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance, float maxDistance,
-        float footprint, float spread, inout int workBudget) {
+        float footprint, float spread, bool anyHit, inout int workBudget) {
     VeiledSceneHit result = veiledEmptySceneHit(VEILED_TRACE_CLEAR_SEGMENT, maxDistance);
     if (!veiledSceneIncludesActors) return result;
     if (!veiledActorTextureMatches()) {
@@ -303,7 +318,7 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
     int node = 0;
     while (node < end) {
         if (workBudget <= 0) {
-            veiledActorIncomplete(minDistance, VEILED_TRACE_BUDGET, result);
+            veiledActorUncertain(anyHit, minDistance, VEILED_TRACE_BUDGET, result);
             break;
         }
         workBudget--;
@@ -335,12 +350,13 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
         }
         if (leaf) {
             if (workBudget <= 0) {
-                veiledActorIncomplete(minDistance, VEILED_TRACE_BUDGET, result);
+                veiledActorUncertain(anyHit, minDistance, VEILED_TRACE_BUDGET, result);
                 break;
             }
             workBudget--;
             veiledTraceActorLeaf(link, header.z, origin, direction, minDistance, entry,
-                footprint, spread, workBudget, result);
+                footprint, spread, anyHit, workBudget, result);
+            if (anyHit && result.status == VEILED_TRACE_HIT) break;
         }
         node++;
     }

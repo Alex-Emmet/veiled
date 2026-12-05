@@ -57,6 +57,8 @@ public final class IrisOpticalScene {
     private final Long2ObjectOpenHashMap<ResidentTile> tiles = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<OpticalTerrainTile> pending = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<Tile> dirtySlots = new Long2ObjectOpenHashMap<>();
+    // Superseded tiles keep their rows leased until the upload replacing or clearing their slot is issued.
+    private final Long2ObjectOpenHashMap<java.util.List<ResidentTile>> superseded = new Long2ObjectOpenHashMap<>();
     private final LongArrayList missing = new LongArrayList();
     private final Thread owner = Thread.currentThread();
     private ClientLevel level;
@@ -166,6 +168,7 @@ public final class IrisOpticalScene {
             clearPending();
             tiles.clear();
             dirtySlots.clear();
+            superseded.clear();
             pendingSeedChanges = null;
             faces.reset();
             if (actors != null) actors.reset();
@@ -192,8 +195,7 @@ public final class IrisOpticalScene {
             long key = it.nextLong();
             if (SectionPos.x(key) < minX || SectionPos.x(key) > maxX || SectionPos.y(key) < minY
                     || SectionPos.y(key) > maxY || SectionPos.z(key) < minZ || SectionPos.z(key) > maxZ) {
-                release(tiles.get(key));
-                queueTileUpdate(key, null);
+                queueTileUpdate(key, null, tiles.get(key));
                 it.remove();
             }
         }
@@ -276,7 +278,8 @@ public final class IrisOpticalScene {
             var tile = pending.get(key);
             if (tile == null) {
                 if (pending.size() >= MAX_PENDING_TILES) continue;
-                retire(key);
+                // A full atlas can only reuse rows that no uploaded cell references, so the refreshed tile goes unknown first.
+                if (tiles.containsKey(key) && !faces.rowAvailable()) retire(key);
                 tile = new OpticalTerrainTile(level, key, modelRevision);
                 pending.put(key, tile);
             }
@@ -295,8 +298,8 @@ public final class IrisOpticalScene {
                 pending.remove(key);
                 if (tile.stillCurrent(level)) {
                     var readyTile = tile.freeze();
-                    tiles.put(key, readyTile.resident());
-                    queueTileUpdate(key, readyTile);
+                    // Otherwise the refreshed tile keeps its rows until its replacement is uploaded.
+                    queueTileUpdate(key, readyTile, tiles.put(key, readyTile.resident()));
                 } else {
                     tile.release(faces);
                 }
@@ -326,7 +329,7 @@ public final class IrisOpticalScene {
                 tile.needsModelSlot |= modelSlot < 0;
                 cube = Math.max(0, modelSlot);
                 cull = enabledFaces(state, position, neighbor, tile.chunk, faces.cullFaces(cube));
-                if (cull < 0) {
+                if (cull < 0 || !overhangsBuried(position, neighbor, tile.chunk, faces.overhangFaces(cube))) {
                     cube = 0;
                     cull = 0;
                 }
@@ -360,14 +363,29 @@ public final class IrisOpticalScene {
             int bit = 1 << face.get3DDataValue();
             if ((faces & bit) == 0) continue;
 
-            neighbor.setWithOffset(position, face);
-            int x = neighbor.getX() >> 4, z = neighbor.getZ() >> 4;
-            var adjacent = x == chunk.getPos().x() && z == chunk.getPos().z()
-                ? chunk : level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
+            var adjacent = adjacentState(position, neighbor, chunk, face);
             if (adjacent == null) return -1;
-            if (Block.shouldRenderFace(state, adjacent.getBlockState(neighbor), face)) enabled |= bit;
+            if (Block.shouldRenderFace(state, adjacent, face)) enabled |= bit;
         }
         return enabled;
+    }
+
+    // Traversal tests a model only in its own cell, so overhangs must stay behind a neighbor's full face.
+    private boolean overhangsBuried(BlockPos position, BlockPos.MutableBlockPos neighbor, LevelChunk chunk, int faces) {
+        for (var face : DIRECTIONS) {
+            if ((faces & 1 << face.get3DDataValue()) == 0) continue;
+            var adjacent = adjacentState(position, neighbor, chunk, face);
+            if (adjacent == null || !adjacent.isFaceSturdy(level, neighbor, face.getOpposite())) return false;
+        }
+        return true;
+    }
+
+    private BlockState adjacentState(BlockPos position, BlockPos.MutableBlockPos neighbor, LevelChunk chunk, Direction face) {
+        neighbor.setWithOffset(position, face);
+        int x = neighbor.getX() >> 4, z = neighbor.getZ() >> 4;
+        var adjacent = x == chunk.getPos().x() && z == chunk.getPos().z()
+            ? chunk : level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
+        return adjacent == null ? null : adjacent.getBlockState(neighbor);
     }
 
     private static int distanceSquared(long section, int x, int y, int z) {
@@ -383,8 +401,10 @@ public final class IrisOpticalScene {
             Math.floorMod(SectionPos.z(key) * SIZE, textureSize));
     }
 
-    private void queueTileUpdate(long key, Tile tile) {
-        dirtySlots.put(textureSlot(key), tile);
+    private void queueTileUpdate(long key, Tile tile, ResidentTile previous) {
+        long slot = textureSlot(key);
+        dirtySlots.put(slot, tile);
+        if (previous != null) superseded.computeIfAbsent(slot, ignored -> new java.util.ArrayList<>()).add(previous);
         int x = SectionPos.x(key) * SIZE, y = SectionPos.y(key) * SIZE, z = SectionPos.z(key) * SIZE;
         pendingSeedChanges = pendingSeedChanges == null
             ? new SeedChanges(x, y, z, x + SIZE - 1, y + SIZE - 1, z + SIZE - 1)
@@ -395,10 +415,7 @@ public final class IrisOpticalScene {
         var partial = pending.remove(key);
         if (partial != null) partial.release(faces);
         var tile = tiles.remove(key);
-        if (tile != null) {
-            release(tile);
-            queueTileUpdate(key, null);
-        }
+        if (tile != null) queueTileUpdate(key, null, tile);
     }
 
     private void release(ResidentTile tile) {
@@ -427,6 +444,8 @@ public final class IrisOpticalScene {
                 }
                 GL45C.glTextureSubImage3D(validity.getId(), 0, x, y, z, SIZE, SIZE, SIZE,
                     GL45C.GL_RED_INTEGER, GL45C.GL_UNSIGNED_INT, tile == null ? EMPTY_TILE : tile.validity());
+                var replaced = superseded.remove(key);
+                if (replaced != null) replaced.forEach(this::release);
                 it.remove();
             }
         }
@@ -455,6 +474,7 @@ public final class IrisOpticalScene {
         faces.close();
         tiles.clear();
         dirtySlots.clear();
+        superseded.clear();
     }
 
     public static void invalidateCell(ClientLevel level, BlockPos pos) {
@@ -489,8 +509,7 @@ public final class IrisOpticalScene {
         for (var it = current.tiles.keySet().iterator(); it.hasNext();) {
             long key = it.nextLong();
             if (Math.abs(SectionPos.x(key) - x) <= 1 && Math.abs(SectionPos.z(key) - z) <= 1) {
-                current.release(current.tiles.get(key));
-                current.queueTileUpdate(key, null);
+                current.queueTileUpdate(key, null, current.tiles.get(key));
                 it.remove();
             }
         }

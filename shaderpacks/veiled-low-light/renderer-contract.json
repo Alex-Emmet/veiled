@@ -65,7 +65,7 @@
     "VEILED_ACTOR_AMBIENT_OCCLUSION": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,
     "VEILED_ACTOR_SHADOWS": false,
-    "ACTOR_SHADOW_WORK": 96,
+    "ACTOR_SHADOW_WORK": 192,
     "VEILED_REFLECTIONS": false,
     "REFLECTION_DEPTH": 1,
     "REFLECTION_WORK": 96,
@@ -130,7 +130,7 @@
   "shadowFilterQualities": [0, 1, 2],
   "reflectionDepth": { "value": 1, "allowed": [0, 1, 2, 3, 4] },
   "reflectionWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },
-  "actorShadowWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },
+  "actorShadowWork": { "value": 192, "allowed": [32, 64, 96, 128, 192] },
   "fogVolume": {
     "extraSamplers": 2,
     "slices": 16,

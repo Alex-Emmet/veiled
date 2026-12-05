@@ -77,7 +77,7 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
     actor.distance = maxDistance;
 #ifdef VEILED_ACTOR_SCENE_ACTIVE
     if (!veiledTraceSceneReady) return result;
-    actor = veiledTraceActors(origin, direction, minDistance, maxDistance, footprint, spread, actorBudget);
+    actor = veiledTraceActors(origin, direction, minDistance, maxDistance, footprint, spread, false, actorBudget);
 #endif
     maxDistance = actor.distance;
 
