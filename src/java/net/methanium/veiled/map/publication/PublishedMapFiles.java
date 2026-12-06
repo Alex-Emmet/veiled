@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.function.Consumer;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
@@ -17,6 +18,7 @@ import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.PublishedWorldSnapshot;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.MapDefinitionPublication;
 import net.methanium.veiled.map.publication.PublicationProducts.ProductRef;
@@ -48,14 +50,14 @@ public final class PublishedMapFiles {
             long maximumCartographyBytes)
             throws IOException {
         return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
-            maximumJsonBytes, maximumCartographyBytes, true, true, false).definition();
+            maximumJsonBytes, maximumCartographyBytes, true, true, false, null).definition();
     }
 
     public static MapDefinitionPublication.Materialized materializePackage(PublicationRepository repository, Manifest manifest,
             String mapId, Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, int maximumJsonBytes,
             long maximumCartographyBytes) throws IOException {
         return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
-            maximumJsonBytes, maximumCartographyBytes, true, true, true);
+            maximumJsonBytes, maximumCartographyBytes, true, true, true, null);
     }
 
     public static MapDefinition materializeMatch(PublicationRepository repository, Manifest manifest, String mapId,
@@ -67,21 +69,24 @@ public final class PublishedMapFiles {
             Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, boolean resolveCartography)
             throws IOException {
         return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
-            MapDefinitionPublication.MAX_DOCUMENT_BYTES, Long.MAX_VALUE, false, resolveCartography, false).definition();
+            MapDefinitionPublication.MAX_DOCUMENT_BYTES, Long.MAX_VALUE, false, resolveCartography, false, null).definition();
     }
 
+    // The staging owner receives the lease before validation that can fail.
     public static MapDefinitionPublication.Materialized materializeMatchWithProducts(PublicationRepository repository, Manifest manifest,
-            String mapId, Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation) throws IOException {
+            String mapId, Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation,
+            Consumer<CartographyReadLease> ownCartography) throws IOException {
         return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
-            MapDefinitionPublication.MAX_DOCUMENT_BYTES, Long.MAX_VALUE, false, true, true);
+            MapDefinitionPublication.MAX_DOCUMENT_BYTES, Long.MAX_VALUE, false, true, true, ownCartography);
     }
 
     private static MapDefinitionPublication.Materialized materialize(PublicationRepository repository, Manifest manifest, String mapId,
             Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, int maximumJsonBytes,
-            long maximumCartographyBytes, boolean requireNavigation, boolean resolveCartography, boolean allowMixedRevisions) throws IOException {
+            long maximumCartographyBytes, boolean requireNavigation, boolean resolveCartography, boolean allowMixedRevisions,
+            Consumer<CartographyReadLease> ownCartography) throws IOException {
         try {
             var materialized = MapDefinitionPublication.materialize(repository, manifest, mapId, metadata, scratch, cancellation,
-                maximumJsonBytes, maximumCartographyBytes, resolveCartography);
+                maximumJsonBytes, maximumCartographyBytes, resolveCartography, ownCartography);
             var products = materialized.products();
             if (!allowMixedRevisions) products.requireSharedRevision(materialized.definition());
             var world = products.require(ArtifactKind.MATCH_TEMPLATE);

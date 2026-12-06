@@ -27,7 +27,13 @@ bool sameReflectionReceiver(vec4 a, vec4 b) {
     uint mode = veiledReflectionGuideMode(a);
     return mode != 0u && mode == veiledReflectionGuideMode(b)
         && veiledReflectionGuideMaterial(a) == veiledReflectionGuideMaterial(b)
+        && veiledReflectionGuideActorTranslation(a) == veiledReflectionGuideActorTranslation(b)
         && (mode == VEILED_REFLECTION_GUIDE_PLANAR || abs(a.y - b.y) <= 1e-4);
+}
+
+bool sameRoughPath(vec4 guide, vec4 path, vec4 otherGuide, vec4 otherPath) {
+    return path.y > 0.0 && path.y == otherPath.y
+        && abs(guide.z - otherGuide.z) <= max(0.05, 0.02 * guide.z);
 }
 
 vec3 reflectionViewPoint(ivec2 pixel, ivec2 extent) {
@@ -35,14 +41,15 @@ vec3 reflectionViewPoint(ivec2 pixel, ivec2 extent) {
     return viewPointAtDepth(uv, texelFetch(depthtex1, pixel, 0).r);
 }
 
-bool sameRoughSurface(vec4 guide, vec3 point, vec3 normal, ivec2 tap, ivec2 extent, out float distance,
+bool sameRoughSurface(vec4 guide, vec4 path, vec3 point, vec3 normal, ivec2 tap, ivec2 extent, out float distance,
         out float agreement) {
     distance = 0.0;
     agreement = 0.0;
     if (!reflectionPixelInside(tap, extent)) return false;
     vec4 raw = texelFetch(colortex25, tap, 0);
-    if (!finiteVector(raw) || !veiledReflectionHistoryEligible(raw.a)
-            || !sameReflectionReceiver(guide, texelFetch(colortex26, tap, 0))) return false;
+    vec4 otherGuide = texelFetch(colortex26, tap, 0);
+    if (!finiteVector(raw) || !veiledReflectionSpatialEligible(raw.a) || !sameReflectionReceiver(guide, otherGuide)
+            || !sameRoughPath(guide, path, otherGuide, texelFetch(colortex27, tap, 0))) return false;
     vec3 other = reflectionViewPoint(tap, extent);
     vec4 receiver = texelFetch(colortex9, tap, 0);
     if (!finiteVector(receiver) || receiver.w != staticSurfacePolicy) return false;

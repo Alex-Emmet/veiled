@@ -13,8 +13,11 @@ import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERR
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_OVERLAY;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_OVERLAY_TINTED;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_PLANAR_VALID;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_QUAD_SPRITE_MAX;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_QUAD_SPRITE_MIN;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_QUAD_TEXELS;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_TINTED;
+import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_TRANSLUCENT_CUBE;
 import static net.methanium.veiled.client.atmosphere.RendererContract.SCENE_TERRAIN_WIDTH;
 
 import com.google.common.hash.Hasher;
@@ -106,9 +109,6 @@ final class BakedCubeFaces implements AutoCloseable {
         for (var it = pending.entrySet().iterator(); it.hasNext();) {
             var entry = it.next();
             if (!entry.getValue().isDone()) continue;
-            int row = freeRow();
-            if (row < 0) break;
-
             Compiled compiled;
             try {
                 compiled = entry.getValue().get();
@@ -118,6 +118,15 @@ final class BakedCubeFaces implements AutoCloseable {
             } catch (ExecutionException failed) {
                 throw new IllegalStateException("Unable to compile terrain geometry", failed.getCause());
             }
+            if (compiled == null) {
+                if (combinations.size() < CACHE_CAPACITY) combinations.put(entry.getKey(), 0);
+                it.remove();
+                revision++;
+                continue;
+            }
+            int row = freeRow();
+            if (row < 0) break;
+
             int header = offset(0, SCENE_TERRAIN_HEADER);
             compiled.row()[header + 2] = (generation(row + 1) + 1) & SCENE_CUBE_GENERATION_MASK;
             System.arraycopy(compiled.row(), 0, data, row * ROW_SIZE, ROW_SIZE);
@@ -139,7 +148,7 @@ final class BakedCubeFaces implements AutoCloseable {
     }
 
     int cullFaces(int index) {
-        return index == 0 ? 0 : data[offset(index - 1, SCENE_TERRAIN_HEADER) + 1];
+        return index == 0 ? 0 : data[offset(index - 1, SCENE_TERRAIN_HEADER) + 1] & 63;
     }
 
     int tintIndex(int index) {
@@ -208,8 +217,8 @@ final class BakedCubeFaces implements AutoCloseable {
         compiler.shutdownNow();
     }
 
-    private record Captured(int[] row, int quads, int cull, int tintIndex, boolean cubeCandidate, boolean animated,
-            FaceAlbedo.SpritePixels[] sprites, int overhangs) {}
+    private record Captured(int[] row, int quads, int cull, int tintIndex, boolean cubeCandidate, boolean translucent,
+            boolean animated, FaceAlbedo.SpritePixels[] sprites, int overhangs) {}
     private record Compiled(int[] row, boolean animated, int overhangs) {}
 
     private Captured capture() {
@@ -219,6 +228,8 @@ final class BakedCubeFaces implements AutoCloseable {
         int cull = 0;
         int tintIndex = -1;
         boolean cubeCandidate = parts.size() == 1;
+        boolean translucent = false;
+        boolean nonTranslucent = false;
         boolean usesAnimatedSprite = false;
         var sprites = new FaceAlbedo.SpritePixels[SCENE_TERRAIN_MAX_QUADS];
         var pixelCopies = new IdentityHashMap<TextureAtlasSprite, FaceAlbedo.SpritePixels>();
@@ -233,9 +244,14 @@ final class BakedCubeFaces implements AutoCloseable {
                 cubeCandidate &= direction != null && baked.size() == 1;
                 for (var quad : baked) {
                     var material = quad.materialInfo();
+                    var layer = material.layer();
                     if (quads == SCENE_TERRAIN_MAX_QUADS
-                            || (material.layer() != ChunkSectionLayer.CUTOUT && material.layer() != ChunkSectionLayer.SOLID)
+                            || (layer != ChunkSectionLayer.CUTOUT && layer != ChunkSectionLayer.SOLID
+                                && layer != ChunkSectionLayer.TRANSLUCENT)
                             || !material.sprite().atlasLocation().equals(TextureAtlas.LOCATION_BLOCKS)) return null;
+                    translucent |= layer == ChunkSectionLayer.TRANSLUCENT;
+                    nonTranslucent |= layer != ChunkSectionLayer.TRANSLUCENT;
+                    if (translucent && nonTranslucent) return null;
 
                     var sprite = material.sprite();
                     usesAnimatedSprite |= sprite.contents().isAnimated();
@@ -246,14 +262,14 @@ final class BakedCubeFaces implements AutoCloseable {
                             entry.getU1(), entry.getV1(), MaterialSpritePixels.copy(entry)));
                     }
                     int flags = cullFace;
-                    if (material.layer() == ChunkSectionLayer.CUTOUT) flags |= SCENE_TERRAIN_CUTOUT;
+                    if (layer == ChunkSectionLayer.CUTOUT) flags |= SCENE_TERRAIN_CUTOUT;
                     if (material.isTinted()) {
                         if (tintIndex >= 0 && tintIndex != material.tintIndex()) return null;
                         tintIndex = material.tintIndex();
                         flags |= SCENE_TERRAIN_TINTED;
                     }
-                    cubeCandidate &= quad.direction() == direction && material.layer() == ChunkSectionLayer.SOLID;
-                    if (!writeQuad(row, quad, flags, quads++)) return null;
+                    cubeCandidate &= quad.direction() == direction && layer != ChunkSectionLayer.CUTOUT;
+                    if (!writeQuad(row, quad, sprite, flags, quads++)) return null;
                 }
             }
         }
@@ -273,7 +289,7 @@ final class BakedCubeFaces implements AutoCloseable {
         }
         // Face checks cannot cover the diagonal cells that a two-axis overhang reaches.
         if (Integer.bitCount((overhangs | overhangs >> 1) & 0b010101) > 1) return null;
-        return new Captured(row, quads, cull, tintIndex, cubeCandidate, usesAnimatedSprite, sprites, overhangs);
+        return new Captured(row, quads, cull, tintIndex, cubeCandidate, translucent, usesAnimatedSprite, sprites, overhangs);
     }
 
     private static Compiled compile(Captured captured) {
@@ -281,9 +297,24 @@ final class BakedCubeFaces implements AutoCloseable {
         int header = offset(0, SCENE_TERRAIN_HEADER);
         int[] baseQuads = new int[DIRECTIONS.length], overlayQuads = new int[DIRECTIONS.length];
         int planarFaces = writePlanarFaces(row, captured.quads(), baseQuads, overlayQuads);
-        writeFaceAlbedo(row, planarFaces, captured.sprites(), baseQuads, overlayQuads);
         boolean cube = captured.cubeCandidate() && captured.quads() == DIRECTIONS.length
             && planarFaces == 63 && captured.tintIndex() < 0;
+        if (captured.translucent()) {
+            if (!cube || captured.animated()) return null;
+            for (int face = 0; face < DIRECTIONS.length; face++) {
+                var sprite = captured.sprites()[baseQuads[face]];
+                if (sprite == null) return null;
+                for (int pixel : sprite.argb()) {
+                    if ((pixel >>> 24) == 255) return null;
+                }
+            }
+            row[header] = captured.quads();
+            row[header + 1] = captured.cull() | SCENE_TERRAIN_TRANSLUCENT_CUBE;
+            row[header + 3] = -1;
+            return new Compiled(row, false, 0);
+        }
+
+        writeFaceAlbedo(row, planarFaces, captured.sprites(), baseQuads, overlayQuads);
         row[header] = cube ? 0 : captured.quads();
         row[header + 1] = captured.cull();
         row[header + 3] = captured.tintIndex();
@@ -333,7 +364,7 @@ final class BakedCubeFaces implements AutoCloseable {
         return oldest;
     }
 
-    private static boolean writeQuad(int[] row, BakedQuad quad, int flags, int index) {
+    private static boolean writeQuad(int[] row, BakedQuad quad, TextureAtlasSprite sprite, int flags, int index) {
         int base = offset(0, SCENE_TERRAIN_HEADER + 1 + index * SCENE_TERRAIN_QUAD_TEXELS);
         for (int i = 0; i < SCENE_CUBE_CORNERS; i++) {
             var point = quad.position(i);
@@ -348,6 +379,12 @@ final class BakedCubeFaces implements AutoCloseable {
             row[vertex + COMPONENTS] = (int) (uv >>> 32);
             row[vertex + COMPONENTS + 1] = (int) uv;
         }
+        int spriteMin = base + SCENE_TERRAIN_QUAD_SPRITE_MIN * COMPONENTS;
+        int spriteMax = base + SCENE_TERRAIN_QUAD_SPRITE_MAX * COMPONENTS;
+        row[spriteMin + 2] = Float.floatToRawIntBits(sprite.getU0());
+        row[spriteMin + 3] = Float.floatToRawIntBits(sprite.getV0());
+        row[spriteMax + 2] = Float.floatToRawIntBits(sprite.getU1());
+        row[spriteMax + 3] = Float.floatToRawIntBits(sprite.getV1());
         row[base + 3] = flags;
         return true;
     }

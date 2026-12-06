@@ -11,6 +11,14 @@ uniform mat4 gbufferModelViewInverse;
 uniform int worldTime;
 uniform int worldDay;
 
+float cloudPresentationMultiplier() {
+#ifdef VEILED_HOST_BUILD
+    return 1.0;
+#else
+    return float(CLOUD_OPACITY) / 100.0;
+#endif
+}
+
 float dailyAtmosphereOffset(uint day, uint salt) {
     uint seed = day + salt;
     seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
@@ -36,7 +44,11 @@ float fogExtinction() {
     density = dailyDensity(density, 0.045, 0x36f779adu);
     float haze = mix(0.24, 1.0, smoothstep(0.35, 0.55, density));
     float extinction = 0.90 * pow(density, 4.0) * haze + density * mix(0.007, 0.060, rainStrength);
-    return extinction * (DISTANCE_FOG_STRENGTH / 100.0);
+#ifdef VEILED_HOST_BUILD
+    return extinction;
+#else
+    return extinction * (float(DISTANCE_FOG_STRENGTH) / 100.0);
+#endif
 }
 
 const float fogHeightScale = 112.0;

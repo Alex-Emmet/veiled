@@ -28,8 +28,11 @@ public final class ServerRecapDelivery implements AutoCloseable {
     private final RecapPageTransfers pages;
     private final Map<UUID, Long> requestedAt = new HashMap<>();
     private final Map<TransferKey, NoticeAttempt> notices = new LinkedHashMap<>();
+    private final Set<RecapKey> liveCaptures = new HashSet<>();
+    private final Set<TransferKey> archiveOnly = new HashSet<>();
+    private final Map<UUID, net.minecraft.network.Connection> initializedConnections = new HashMap<>();
 
-    private record NoticeAttempt(long revision, long retryAtTick, long expiresAtTick) {}
+    private record NoticeAttempt(long revision, long retryAtTick, long expiresAtTick, boolean live) {}
     public sealed interface CaptureReceipt permits AcceptedRecap, NotRequired {}
     public record AcceptedRecap(RecapKey key, FinalMatchProjection.Identity projectionIdentity) implements CaptureReceipt {}
     public enum NotRequired implements CaptureReceipt { INSTANCE }
@@ -91,6 +94,7 @@ public final class ServerRecapDelivery implements AutoCloseable {
         session.players().forEach(player -> audience.add(player.id()));
         audience.addAll(observers.recapAudience(session.matchId()));
         archive.capture(key, projection, audience);
+        if (currentSession.get() == session) liveCaptures.add(key);
         observers.forgetRecapAudience(session.matchId());
         return new AcceptedRecap(key, projection.identity());
     }
@@ -109,16 +113,24 @@ public final class ServerRecapDelivery implements AutoCloseable {
                 && !terminating.getAsBoolean()) publishLiveResult(active);
         long now = server.getTickCount();
         for (var entry : archive.advance()) {
+            boolean live = liveCaptures.contains(entry.key());
             for (UUID viewer : entry.audience()) {
-                notices.put(new TransferKey(viewer, entry.key()), new NoticeAttempt(entry.revision(), now, now + 200));
+                var key = new TransferKey(viewer, entry.key());
+                var previous = notices.get(key);
+                boolean pendingLive = !archiveOnly.contains(key) && (live || previous != null && previous.live());
+                notices.put(key, new NoticeAttempt(entry.revision(), now, now + 200, pendingLive));
             }
         }
-        deliverNotices(active, now);
+        var retained = archive.entries().stream().map(MatchRecapArchive.Entry::key).collect(java.util.stream.Collectors.toSet());
+        liveCaptures.retainAll(retained);
+        archiveOnly.removeIf(key -> !retained.contains(key.recap()) && (active == null
+            || !key.recap().matchId().equals(active.matchId().value()) || !key.recap().roomEpoch().equals(roomEpoch.get())));
+        deliverNotices(now);
         transfers.tick();
         pages.tick();
     }
 
-    private void deliverNotices(GameSession active, long now) {
+    private void deliverNotices(long now) {
         var iterator = notices.entrySet().iterator();
         while (iterator.hasNext()) {
             var pending = iterator.next();
@@ -132,14 +144,13 @@ public final class ServerRecapDelivery implements AutoCloseable {
             if (now < attempt.retryAtTick()) continue;
 
             var player = server.getPlayerList().getPlayer(key.player());
-            if (player == null) continue;
-            boolean live = active != null && !terminating.getAsBoolean()
-                && entry.key().matchId().equals(active.matchId().value()) && entry.key().roomEpoch().equals(roomEpoch.get());
+            if (player == null || initializedConnections.get(key.player()) != connection(player)) continue;
+            boolean live = attempt.live() && !archiveOnly.contains(key) && entry.key().roomEpoch().equals(roomEpoch.get());
             try {
                 header(player, entry, live ? RecapDeliveryPurpose.LIVE_MATCH_END : RecapDeliveryPurpose.ARCHIVE_RESPONSE);
                 iterator.remove();
             } catch (RuntimeException failure) {
-                pending.setValue(new NoticeAttempt(attempt.revision(), now + 20, attempt.expiresAtTick()));
+                pending.setValue(new NoticeAttempt(attempt.revision(), now + 20, attempt.expiresAtTick(), attempt.live()));
                 net.methanium.veiled.Veiled.LOGGER.debug("Could not send recap notice to {}", key.player(), failure);
             }
         }
@@ -157,7 +168,8 @@ public final class ServerRecapDelivery implements AutoCloseable {
             .forEach(entry -> recipients.put(entry.playerId(), entry.observerSessionId()));
         recipients.forEach((id, admission) -> {
             var player = server.getPlayerList().getPlayer(id);
-            if (player == null || !ServerPlayNetworking.canSend(player, MatchEndPayload.TYPE)) return;
+            if (player == null || initializedConnections.get(id) != connection(player)
+                    || !ServerPlayNetworking.canSend(player, MatchEndPayload.TYPE)) return;
             var previous = liveDeliveries.get(player);
             boolean first = previous == null || !previous.match().equals(session.matchId().value())
                 || !Objects.equals(previous.admission(), admission) || !previous.hash().equals(hash);
@@ -212,16 +224,45 @@ public final class ServerRecapDelivery implements AutoCloseable {
     }
 
     public void connected(ServerPlayer player) {
+        var currentConnection = connection(player);
+        boolean alreadyInitialized = initializedConnections.get(player.getUUID()) == currentConnection;
+        var active = currentSession.get();
+        if (!alreadyInitialized) {
+            if (active != null && terminating.getAsBoolean()) {
+                archiveOnly.add(new TransferKey(player.getUUID(), new RecapKey(roomEpoch.get(), active.matchId().value())));
+            }
+            for (var capture : liveCaptures) {
+                if (archive.find(capture, player.getUUID()) == null) continue;
+                var key = new TransferKey(player.getUUID(), capture);
+                boolean live = active != null && !terminating.getAsBoolean() && capture.matchId().equals(active.matchId().value())
+                    && capture.roomEpoch().equals(roomEpoch.get());
+                if (live) archiveOnly.remove(key);
+                else archiveOnly.add(key);
+            }
+        }
         var entry = archive.latest(player.getUUID());
-        if (entry != null) header(player, entry, RecapDeliveryPurpose.ARCHIVE_RESPONSE);
+        if (entry == null) {
+            initializedConnections.put(player.getUUID(), currentConnection);
+            return;
+        }
+        var key = new TransferKey(player.getUUID(), entry.key());
+        boolean live = liveCaptures.contains(entry.key()) && !archiveOnly.contains(key)
+            && entry.key().roomEpoch().equals(roomEpoch.get());
+        header(player, entry, live ? RecapDeliveryPurpose.LIVE_MATCH_END : RecapDeliveryPurpose.ARCHIVE_RESPONSE);
+        initializedConnections.put(player.getUUID(), currentConnection);
     }
 
     public void disconnected(UUID player) {
+        initializedConnections.remove(player);
         liveDeliveries.keySet().removeIf(connection -> connection.getUUID().equals(player));
         liveRequestedAt.keySet().removeIf(connection -> connection.getUUID().equals(player));
         requestedAt.remove(player);
         transfers.disconnected(player);
         pages.disconnected(player);
+    }
+
+    private static net.minecraft.network.Connection connection(ServerPlayer player) {
+        return ((net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess) player.connection).veiled$connection();
     }
 
     public void request(ServerPlayer player, RequestRecapPayload request) {
@@ -276,6 +317,9 @@ public final class ServerRecapDelivery implements AutoCloseable {
         pages.close();
         requestedAt.clear();
         notices.clear();
+        liveCaptures.clear();
+        archiveOnly.clear();
+        initializedConnections.clear();
         liveDeliveries.clear();
         liveRequestedAt.clear();
         return archive.drain();

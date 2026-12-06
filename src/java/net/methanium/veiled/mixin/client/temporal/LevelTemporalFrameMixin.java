@@ -10,8 +10,10 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
-import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
 import net.methanium.veiled.client.atmosphere.ClientLanternFrame;
+import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
+import net.methanium.veiled.client.atmosphere.IrisStructuralSettings;
+import net.methanium.veiled.client.atmosphere.RendererReloadDiagnostics;
 import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
@@ -38,19 +40,28 @@ abstract class LevelTemporalFrameMixin {
     private void veiled$scopeTemporalView(GraphicsResourceAllocator allocator, boolean outline, CameraRenderState camera,
             GpuBufferSlice fog, Vector4f fogColor, boolean sky, boolean consistentDepth, Operation<Void> original) {
         try (var view = ClientRenderView.enter(camera, CapturePurpose.of(levelRenderState))) {
+            boolean irisLoaded = FabricLoader.getInstance().isModLoaded("iris");
+            boolean primary = irisLoaded && view.primary() && camera.initialized;
+            // Iris can fall back during pipeline preparation before Minecraft starts drawing the world.
+            if (primary && !IrisStructuralSettings.preparePrimaryFrame()) return;
+
             ClientTemporalFrame.enter(camera, !view.primary(),
                 !gameRenderer.useImprovedTransparency() && !levelRenderState.renderWireframeTerrain);
             ClientLanternFrame.enterView(camera, view.includesLanterns() && camera.initialized, !view.primary());
-            var timing = FabricLoader.getInstance().isModLoaded("iris")
-                    && Iris.getPipelineManager().getPipelineNullable() instanceof IrisGpuTimingAccess access
-                ? access.veiled$gpuTimings() : null;
+            var pipeline = irisLoaded ? Iris.getPipelineManager().getPipelineNullable() : null;
+            var timing = pipeline instanceof IrisGpuTimingAccess access ? access.veiled$gpuTimings() : null;
             boolean timed = timing != null && timing.beginWorld();
             boolean complete = false;
             try {
                 original.call(allocator, outline, camera, fog, fogColor, sky, consistentDepth);
-                complete = true;
+                complete = !primary || !IrisStructuralSettings.primaryDrawFailed(Iris.getPipelineManager().getPipelineNullable());
             } finally {
                 if (timed) timing.endWorld(complete);
+                if (primary) {
+                    var currentPipeline = Iris.getPipelineManager().getPipelineNullable();
+                    RendererReloadDiagnostics.endPrimaryWorldRender(currentPipeline, complete);
+                    if (complete) IrisStructuralSettings.primaryWorldRendered(currentPipeline);
+                }
                 ClientLanternFrame.leaveView();
                 ClientTemporalFrame.leave();
             }

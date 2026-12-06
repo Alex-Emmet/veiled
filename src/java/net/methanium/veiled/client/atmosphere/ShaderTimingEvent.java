@@ -16,5 +16,7 @@ final class ShaderTimingEvent extends Event {
     int opticalEpoch;
     String scope;
     String stage;
+    String workUnit;
+    long work;
     @Timespan(Timespan.NANOSECONDS) long elapsedNanos;
 }

@@ -29,6 +29,7 @@ public final class ReflectionControlAtlas {
     private static Pixels current;
     private static GlTexture texture;
     private static GpuTexture blockAtlas;
+    private static int blockAtlasMip;
     private static Runnable albedoListener;
     private static boolean boundBlockAtlas;
     private static boolean uploadFailed;
@@ -159,6 +160,7 @@ public final class ReflectionControlAtlas {
         texture = null;
         current = null;
         blockAtlas = null;
+        blockAtlasMip = 0;
         boundBlockAtlas = false;
         uploadFailed = false;
         if (previous != null) RenderSystem.queueFencedTask(previous::close);
@@ -168,6 +170,11 @@ public final class ReflectionControlAtlas {
     public static void publish(SpriteLoader.Preparations atlas, GpuTexture baseTexture) {
         current = PREPARED.remove(atlas);
         blockAtlas = baseTexture;
+        blockAtlasMip = atlas.mipLevel();
+    }
+
+    public static int blockAtlasMip() {
+        return blockAtlasMip;
     }
 
     public static int controlSlot(TextureAtlasSprite sprite, GpuTexture baseTexture) {

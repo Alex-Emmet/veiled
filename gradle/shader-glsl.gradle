@@ -53,6 +53,47 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         requireLimit("${label}/drawBuffers", outputs.findAll { !it.name.startsWith('gl_') }.sum(0) { it.size }, limits.drawBuffers)
         resources + [outputs: outputs]
     }
+    def verifyTypedBindings = { Map actual, Map pass, String label, List<String> paths ->
+        if (!pass?.bindings) return
+        File fragment = paths.find { it.endsWith('.frag') }?.with { new File(it) }
+        int stage = fragment == null ? 32 : 16
+        List reflected = actual.samplers + actual.images
+        reflected.each { resource ->
+            def use = pass.bindings.find { it.binding == resource.name && it.access != 'FRAMEBUFFER_WRITE' }
+            if (use == null) throw new GradleException("${label}: undeclared binding ${resource.name}")
+            boolean unsigned = use.format.endsWith('UI')
+            int expected = use.access == 'IMAGE_WRITE' ? (unsigned ? 0x9063 : 0x904D)
+                : (unsigned ? 0x8DD2 : 0x8B5E)
+            if (resource.type != expected || resource.size != 1 || resource.stages != stage) {
+                throw new GradleException("${label}: binding ${resource.name} disagrees with ${use}")
+            }
+        }
+        Set activeSymbols = reflected*.name.toSet()
+        def absent = pass.bindings.findAll { it.bindingRequired && !activeSymbols.contains(it.binding) }
+        if (absent) throw new GradleException("${label}: missing required bindings ${absent*.binding}")
+
+        if (fragment == null) return
+        List outputs = pass.bindings.findAll { it.access == 'FRAMEBUFFER_WRITE' }
+        Map declarations = [:]
+        (fragment.getText('UTF-8') =~ /layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*out\s+\w+\s+(\w+)\s*;/).each { match ->
+            declarations[match[2]] = match[1] as int
+        }
+        List actualOutputs = actual.outputs.findAll { !it.name.startsWith('gl_') }
+        Set locations = actualOutputs.collect { declarations[it.name] }.toSet()
+        Set expectedLocations = (0..<outputs.size()).toSet()
+        if (locations != expectedLocations || actualOutputs.size() != outputs.size()) {
+            throw new GradleException("${label}: framebuffer output locations ${locations} do not match ${outputs*.target}")
+        }
+        actualOutputs.each { output ->
+            def use = outputs[declarations[output.name]]
+            int minimumComponents = use.format.startsWith('RGBA') ? 4 : use.format.startsWith('RG') ? 2 : 1
+            int components = [0x1406, 0x8B50, 0x8B51, 0x8B52].indexOf(output.type) + 1
+            if (use.format.endsWith('UI')) components = [0x1405, 0x8DC6, 0x8DC7, 0x8DC8].indexOf(output.type) + 1
+            if (output.size != 1 || output.stages != stage || components < minimumComponents) {
+                throw new GradleException("${label}: framebuffer output ${output.name} disagrees with ${use}")
+            }
+        }
+    }
     Map<String, String> suffixes = [vsh: 'vert', fsh: 'frag', csh: 'comp']
     File optionFile = new File(shaders, 'lib/pipeline/generated_options.glsl')
     Map defaults = [:]
@@ -72,11 +113,13 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         }
         defaults[definition[0][2]] = definition[0][1] == null
     }
-    if (defaults != contract.defaults || numeric != contract.numericOptions) {
+    if (defaults != contract.defaults || numeric != contract.packagedNumericOptions) {
         throw new GradleException('Staged shader defaults do not match renderer contract')
     }
 
-    Map defaultSelection = defaults + numeric.collectEntries { name, entry -> [(name): entry.value] }
+    File parameterFile = new File(shaders, 'lib/pipeline/generated_runtime_parameters.glsl')
+    Map standaloneParameters = contract.flavor == 'standalone' ? contract.runtimeSettings : [:]
+    Map defaultSelection = defaults + (numeric + standaloneParameters).collectEntries { name, entry -> [(name): entry.value] }
     Map profiles = [:]
     String properties = new File(shaders, 'shaders.properties').getText('UTF-8')
     properties.readLines().each { line ->
@@ -137,7 +180,8 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
     def lowTargets = [version: 330, targets: 18, features: ['PER_BUFFER_BLENDING']]
     def noBlending = [version: 430, targets: 32, features: ['CUSTOM_IMAGES', 'COMPUTE_SHADERS']]
     def full = [version: 460, targets: 32,
-        features: ['CUSTOM_IMAGES', 'COMPUTE_SHADERS', 'PER_BUFFER_BLENDING', 'BLOCK_EMISSION_ATTRIBUTE']]
+        features: ['CUSTOM_IMAGES', 'COMPUTE_SHADERS', 'PER_BUFFER_BLENDING', 'BLOCK_EMISSION_ATTRIBUTE'],
+        extensions: ['GL_ARB_gpu_shader5']]
     def cases = [[name: 'defaults/gl330/no-images', selected: defaultSelection, environment: noImages]]
     (profiles + contract.gatedProfiles).each { name, selected ->
         Map complete = defaultSelection + selected
@@ -204,6 +248,11 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         [VEILED_LPV: true, VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_REFLECTIONS: true,
          VEILED_WATER_REFRACTION: true, VEILED_LAYERED_ATMOSPHERE: true], full, [VEILED_RENDER_DEBUG: 31])
     withOverrides('bloom/gl460', legacyOptics, [:], full, [VEILED_RENDER_DEBUG: 20])
+    if (standaloneParameters) {
+        withOverrides('standalone/appearance-extremes', [VEILED_FILTERED_BLOOM: true], standaloneParameters.collectEntries { name, spec ->
+            [(name): spec.allowed.find { it != spec.value }]
+        }, full, [:])
+    }
     withOverrides('bloom/gl460/no-glare', legacyOptics, [:], full, [LIGHT_GLARE: null])
     withOverrides('bloom/gl330/18-targets', [:],
         [VEILED_FILTERED_BLOOM: true, VEILED_CONTACT_SHADOWS: true, SHADOW_FILTER_QUALITY: 0], lowTargets, [VEILED_RENDER_DEBUG: 12])
@@ -212,6 +261,10 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         [VEILED_LAYERED_ATMOSPHERE: true, VEILED_FOG_VOLUME: true], full, [VEILED_RENDER_DEBUG: 28])
     withOverrides('atmosphere-debug/gl460/layered', legacyOptics,
         [VEILED_LAYERED_ATMOSPHERE: true], full, [VEILED_RENDER_DEBUG: 28])
+    withOverrides('atmosphere-work/gl460/fog-volume', legacyOptics,
+        [VEILED_LAYERED_ATMOSPHERE: true, VEILED_FOG_VOLUME: true], full, [VEILED_RENDER_DEBUG: 34])
+    withOverrides('atmosphere-work/gl460/layered', legacyOptics,
+        [VEILED_LAYERED_ATMOSPHERE: true], full, [VEILED_RENDER_DEBUG: 34])
     withOverrides('layered/gl330', [:], [VEILED_LAYERED_ATMOSPHERE: true], lowTargets, [:])
     withOverrides('layered/gl330/no-blending', [:], [VEILED_LAYERED_ATMOSPHERE: true], noImages, [:])
 
@@ -279,6 +332,7 @@ void main() {
             Map abi = [MC_GLSL_VERSION: environment.version, MAX_COLOR_BUFFERS: environment.targets]
             stages.each { key, value -> abi["MC_RENDER_STAGE_${key}".toString()] = value }
             environment.features.each { abi["IRIS_FEATURE_${it}".toString()] = 1 }
+            environment.extensions?.each { abi["MC_${it}".toString()] = 1 }
             Map selection = testCase.selected
             selection.each { name, value -> veiledValidateOptionValue(name, value) }
             Map macros = testCase.macros ?: [:]
@@ -297,11 +351,17 @@ void main() {
                 [(name): spec.value]
             }, compiler: version.output.trim(), environment: environment + [resourceLimits: limits], images: activeImages(activeMacros),
                 passes: resolvePasses(activeMacros, properties), programBindings: [:]]
+            def resolvedPasses = verified[testCase.name].passes.collectEntries { [(it.name): it] }
             Map expanded = [:]
             def includes
             includes = { File file ->
                 File source = file.canonicalFile
                 if (expanded.containsKey(source)) return expanded[source]
+                if (source == parameterFile.canonicalFile && standaloneParameters) {
+                    return veiledRuntimeParameterHeader(standaloneParameters.collectEntries { name, spec ->
+                        [(name): spec + [value: selection[name]]]
+                    }, true)
+                }
                 def lines = source == optionFile.canonicalFile ? veiledOptionHeader(selectedBooleans, selectedNumeric).readLines()
                     : sourceLines[source]
                 String shader = lines.collect { line ->
@@ -339,7 +399,9 @@ void main() {
                 if (compiled.status != 0) {
                     throw new GradleException("GLSL failed for ${label}\n${compiled.output}")
                 }
-                verified[testCase.name].programBindings[program] = bindings(compiled.output, label, limits)
+                Map actual = bindings(compiled.output, label, limits)
+                verifyTypedBindings(actual, resolvedPasses[program], label, paths)
+                verified[testCase.name].programBindings[program] = actual
             }
             logger.lifecycle("Verified GLSL ${testCase.name}")
         }

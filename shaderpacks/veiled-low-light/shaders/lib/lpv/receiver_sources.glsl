@@ -30,7 +30,8 @@ const uint receiverListCounted = 4u;
 const uint receiverListFilled = 5u;
 
 ivec2 receiverListTexel(uint word) {
-    const uint width = VEILED_LPV_LIGHT_SOURCE_ROW_WIDTH;
+    const uint width = LPV_SIZE == VEILED_LPV_REFERENCE_SIZE
+        ? VEILED_LPV_REFERENCE_SOURCE_ROW_WIDTH : VEILED_LPV_LIGHT_SOURCE_ROW_WIDTH;
     return ivec2(int(word % width), receiverListStartRow + int(word / width));
 }
 
@@ -46,8 +47,12 @@ int receiverRegionIndex(ivec3 region) {
     return region.x + receiverRegionsPerAxis * (region.y + receiverRegionsPerAxis * region.z);
 }
 
+ivec3 receiverRegionOffset() {
+    return (lpvSize / 2 - cameraPositionInt) & (receiverRegionEdge - 1);
+}
+
 ivec3 receiverRegionWorldMin(ivec3 region) {
-    return cameraPositionInt - lpvSize / 2 + region * receiverRegionEdge;
+    return cameraPositionInt - lpvSize / 2 + receiverRegionOffset() + region * receiverRegionEdge;
 }
 
 uint packReceiverSource(ivec3 source) {
@@ -59,6 +64,15 @@ ivec3 unpackReceiverSource(uint entry) {
     return ivec3(uvec3(entry, entry >> 8u, entry >> 16u) & 255u);
 }
 
+bool lightSourceBinOutsideReach(ivec3 bin, vec3 receiverLower, vec3 receiverUpper) {
+    vec3 lower = vec3(lpvLightSourceCell(bin, 0));
+    vec3 upper = lower + float(lpvLightBinSize);
+    vec3 gap = max(max(lower - receiverUpper, receiverLower - upper), vec3(0.0));
+    const float radiusSquared = directDiscoveryRadius * directDiscoveryRadius;
+    // Unknown source cells have the full catalogue reach and model support allowance.
+    return dot(gap, gap) > radiusSquared * (1.0 + 16.0 / 16777216.0);
+}
+
 #ifdef LPV_SOURCE_WRITE
 void writeReceiverHeader(int region, int field, uint value) {
     imageStore(veiledLightSources, receiverHeaderTexel(region, field), uvec4(value));
@@ -68,13 +82,12 @@ bool receiverListsRebuilt() {
     return opticalBaselineDescriptorMatches() && (readDirectStatus(directReuse) & directReuseSources) == 0u;
 }
 
-// Visits admitted sources whose cell can lie within directRadius of any point in the region, in the reference bin order.
+// Visits admitted sources whose cell can lie within reach of any point in the region, in the reference bin order.
 uint scanReceiverRegion(ivec3 region, bool fill, uint offset, uint limit, out uint status) {
-    ivec3 lower = region * receiverRegionEdge;
+    ivec3 lower = receiverRegionOffset() + region * receiverRegionEdge;
     ivec3 upper = lower + receiverRegionEdge;
-    const float discoveryRadius = directRadius + cutoutOverhang + lightReceiverOffset;
-    ivec3 firstCell = ivec3(floor(vec3(lower) - discoveryRadius));
-    ivec3 lastCell = ivec3(floor(vec3(upper) + discoveryRadius));
+    ivec3 firstCell = ivec3(floor(vec3(lower) - directDiscoveryRadius));
+    ivec3 lastCell = ivec3(floor(vec3(upper) + directDiscoveryRadius));
     status = receiverListIncomplete;
     if (any(lessThan(firstCell, ivec3(0))) || any(greaterThanEqual(lastCell, lpvSize))) return 0u;
 
@@ -85,6 +98,7 @@ uint scanReceiverRegion(ivec3 region, bool fill, uint offset, uint limit, out ui
         for (int y = first.y; y <= last.y; ++y) {
             for (int x = first.x; x <= last.x; ++x) {
                 ivec3 bin = ivec3(x, y, z);
+                if (lightSourceBinOutsideReach(bin, vec3(lower), vec3(upper))) continue;
                 int row = lpvLightBinRow(bin);
                 if (lpvLightSourceFlags(row) != 0u) return 0u;
                 for (int group = 0; group < lpvLightSourceOccupancyWords; ++group) {
@@ -102,7 +116,8 @@ uint scanReceiverRegion(ivec3 region, bool fill, uint offset, uint limit, out ui
                             ivec3 source = lpvLightSourceCell(bin, word * 32 + bit);
                             // Integer gaps bound every receiver distance in the region from below without rounding.
                             vec3 gap = vec3(max(max(lower - source - 1, source - upper), ivec3(0)));
-                            if (dot(gap, gap) >= directRadius * directRadius) continue;
+                            float radius = materialEmitterRange(opticalMaterial(source));
+                            if (dot(gap, gap) >= radius * radius) continue;
                             if (fill && count < limit) {
                                 imageStore(veiledLightSources, receiverEntryTexel(offset + count),
                                     uvec4(packReceiverSource(source)));
@@ -123,10 +138,11 @@ uint receiverHeader(int region, int field) {
 }
 
 bool receiverSourceList(vec3 origin, out uint offset, out uint count) {
-    ivec3 region = ivec3(floor(origin)) / receiverRegionEdge;
+    ivec3 local = ivec3(floor(origin)) - receiverRegionOffset();
+    ivec3 region = local / receiverRegionEdge;
     offset = 0u;
     count = 0u;
-    if (any(lessThan(origin, vec3(0.0))) || any(greaterThanEqual(region, ivec3(receiverRegionsPerAxis)))) return false;
+    if (any(lessThan(local, ivec3(0))) || any(greaterThanEqual(region, ivec3(receiverRegionsPerAxis)))) return false;
     int index = receiverRegionIndex(region);
     uvec3 worldMin = uvec3(receiverHeader(index, receiverHeaderWorldMin),
         receiverHeader(index, receiverHeaderWorldMin + 1), receiverHeader(index, receiverHeaderWorldMin + 2));

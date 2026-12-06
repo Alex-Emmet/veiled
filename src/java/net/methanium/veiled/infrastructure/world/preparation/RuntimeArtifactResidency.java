@@ -175,6 +175,13 @@ final class RuntimeArtifactResidency {
         return discardOwnedTracked(key, new LoadedArtifacts(null, null, null, false, source::close, null, null, null, null));
     }
 
+    private AutoCloseable retainNavigationPin(ResolvedMatchSource source) {
+        if (source == null) return null;
+        var retained = source.retain();
+        // Retire publication pins outside the executor that also closes cartography.
+        return source.publicationId() == null ? retained : () -> retireSource(retained);
+    }
+
     void retireCleanup(AutoCloseable resource) {
         retireCleanupTracked(resource);
     }
@@ -238,8 +245,7 @@ final class RuntimeArtifactResidency {
                 var expected = publication != null ? publication.navigation()
                     : LobbyReleaseStore.publishedNavigation(root, navigation, map, release.hasPinnedNavigation(),
                         release.publicationId(), release.movementProfile(), cancellation);
-                AutoCloseable navigationPin = installed != null ? installed.assets().retain()
-                    : publication == null ? null : publication.retain();
+                var navigationPin = installed != null ? installed.assets().retain() : retainNavigationPin(publication);
                 source = expected == null ? navigation.loadSource(map.worldTemplateId(), map.artifactRevision(),
                     NavigationValidationInput.from(map), navigationAccounting, cancellation::check, navigationPin, retire)
                     : navigation.loadPublishedSource(map.worldTemplateId(), map.artifactRevision(), expected,
@@ -345,7 +351,7 @@ final class RuntimeArtifactResidency {
             long navigationRevision = source == null ? key.revision() : source.encodedRevision(ArtifactKind.NAVIGATION);
             if (topology.requiresNavigation() || legacyAuthored || navigation.exists(key.templateId(), navigationRevision)) {
                 var expected = source == null ? null : source.navigation();
-                var navigationPin = pin == null ? null : pin.retain();
+                var navigationPin = retainNavigationPin(pin);
                 navigationSource = expected == null
                     ? navigation.loadSource(key.templateId(), navigationRevision, entry.input, navigationAccounting,
                         cancellation::check, navigationPin, this::retireCleanup)

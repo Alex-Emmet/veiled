@@ -1,4 +1,5 @@
 #include "/lib/color.glsl"
+#include "/lib/pipeline/generated_runtime_parameters.glsl"
 #include "/lib/atmosphere.glsl"
 
 #if defined(LIGHT_GLARE) && !defined(VEILED_FILTERED_BLOOM_ACTIVE)
@@ -140,7 +141,7 @@ void main() {
     vec4 glare = textureLod(colortex18, uv, 0.0);
     vec3 bloom = max(glare.rgb, vec3(0.0))
         + vec3(0.87, 0.94, 1.0) * max(glare.a, 0.0) * 0.32;
-    response += bloom * (float(BLOOM_STRENGTH) * 0.01);
+    response += bloom * veiledBloomStrengthValue();
 #elif defined(LIGHT_GLARE)
     float daylightExposure = daylight() * smoothstep(0.12, 0.80, cameraSkylight());
     vec4 nearGlow = textureLod(colortex5, uv, 1.4);

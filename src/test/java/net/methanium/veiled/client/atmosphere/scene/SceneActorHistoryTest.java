@@ -1,12 +1,17 @@
 package net.methanium.veiled.client.atmosphere.scene;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import net.methanium.veiled.client.atmosphere.RendererContract;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 
 final class SceneActorHistoryTest {
+    private static final int PART_STRIDE = RendererContract.SCENE_ACTOR_RIGID_ROW_WIDTH * 4;
+    private static final int TRANSLATION = RendererContract.SCENE_ACTOR_PART_TRANSLATION_TEXEL * 4;
+
     @Test
     void actorArrivalMotionAndDepartureInvalidateBothEndpoints() {
         var changes = new ActorChangeJournal(8);
@@ -69,8 +74,9 @@ final class SceneActorHistoryTest {
 
         history.begin();
         int unpublished = history.beginActor();
-        history.part(pose, 2);
-        assertFalse(history.finishActor(unpublished, 1, 1, 2, 21_000_000.125, 64, 0));
+        history.part(pose, 2, 0, -2);
+        assertFalse(history.finishActor(unpublished, 0, 1, 1, 2, 21_000_000.125, 64, 0, 1,
+            new int[PART_STRIDE], true));
         assertTrue(frame(history, pose, 1, 2, 21_000_000.125));
 
         history.begin();
@@ -78,11 +84,39 @@ final class SceneActorHistoryTest {
         assertFalse(frame(history, pose, 1, 2, 21_000_000.125));
     }
 
+    @Test
+    void translationFollowsThePreviousPartAcrossReorderingAndRejectsCaptureGaps() {
+        var history = new SceneActorHistory();
+        var pose = new Matrix4f().translate(0, 0.25f, 0);
+        var rows = new int[2 * PART_STRIDE];
+
+        history.begin();
+        int first = history.beginActor();
+        history.part(pose, 0, 0, -2);
+        history.finishActor(first, 1, 2, 1, 1, 21_000_000, 64, 0, 1, rows, true);
+        assertEquals(0, rows[PART_STRIDE + TRANSLATION + 3]);
+        history.commit();
+
+        history.begin();
+        int moved = history.beginActor();
+        history.part(pose, 0, 0, -2);
+        history.finishActor(moved, 0, 1, 1, 1, 21_000_000.125, 64, 0, 1, rows, true);
+        assertEquals(-0.125f, Float.intBitsToFloat(rows[TRANSLATION]));
+        assertEquals(2, rows[TRANSLATION + 3]);
+        history.commit();
+
+        history.begin();
+        int afterGap = history.beginActor();
+        history.part(pose, 0, 0, -2);
+        history.finishActor(afterGap, 0, 1, 1, 1, 21_000_000.25, 64, 0, 1, rows, false);
+        assertEquals(0, rows[TRANSLATION + 3]);
+    }
+
     private static boolean frame(SceneActorHistory history, Matrix4f pose, int light, int appearance, double x) {
         history.begin();
         int actor = history.beginActor();
-        history.part(pose, light);
-        boolean unchanged = history.finishActor(actor, 1, 1, appearance, x, 64, 0);
+        history.part(pose, light, 0, -2);
+        boolean unchanged = history.finishActor(actor, 0, 1, 1, appearance, x, 64, 0, 1, new int[PART_STRIDE], true);
         history.commit();
         return unchanged;
     }

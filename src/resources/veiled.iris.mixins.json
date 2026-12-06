@@ -1,0 +1,43 @@
+{
+  "required": true,
+  "package": "net.methanium.veiled.mixin",
+  "plugin": "net.methanium.veiled.mixin.compat.IrisAdapterMixinPlugin",
+  "client": [
+    "client.atmosphere.IrisAtmosphereUniformMixin",
+    "client.atmosphere.IrisColorSpaceCleanupMixin",
+    "client.atmosphere.IrisCompositeActorSamplerMixin",
+    "client.atmosphere.IrisCompositeConstructionMixin",
+    "client.atmosphere.IrisCompositeTimingMixin",
+    "client.atmosphere.IrisOpticalSceneMixin",
+    "client.atmosphere.IrisPanoramaCelestialMixin",
+    "client.atmosphere.IrisPanoramaFogMixin",
+    "client.atmosphere.IrisPanoramaTimeMixin",
+    "client.atmosphere.IrisPipelineRecoveryMixin",
+    "client.atmosphere.IrisProgramLinkTimingMixin",
+    "client.atmosphere.IrisRawShaderCreationMixin",
+    "client.atmosphere.IrisRawShaderReleaseMixin",
+    "client.atmosphere.IrisReloadTimingMixin",
+    "client.atmosphere.IrisRenderViewUniformMixin",
+    "client.atmosphere.IrisRendererSettingsMixin",
+    "client.atmosphere.IrisShaderCompileTimingMixin",
+    "client.atmosphere.IrisShaderCleanupMixin",
+    "client.atmosphere.IrisShaderCreationMixin",
+    "client.atmosphere.IrisShaderMapOwnershipMixin",
+    "client.atmosphere.IrisProgramBuilderCleanupMixin",
+    "client.atmosphere.IrisProgramCreatorCleanupMixin",
+    "client.atmosphere.IrisSamplerCacheMixin",
+    "client.atmosphere.IrisSamplerDeletionMixin",
+    "client.atmosphere.IrisLanternSamplerMixin",
+    "client.reflection.IrisReflectionSamplerMixin",
+    "client.temporal.IrisHandTemporalMixin",
+    "client.temporal.IrisTemporalPipelineMixin",
+    "client.temporal.IrisLpvOptionMixin",
+    "client.temporal.IrisOptionTooltipMixin",
+    "client.temporal.IrisSaveShaderOptionsMixin",
+    "client.temporal.IrisShaderOptionResetAccessor",
+    "client.temporal.IrisShadowCaptureMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

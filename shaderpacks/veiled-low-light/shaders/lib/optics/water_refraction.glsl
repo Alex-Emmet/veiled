@@ -4,6 +4,7 @@
 #include "/lib/depthRay.glsl"
 #include "/lib/optics/water_coverage.glsl"
 #include "/lib/optics/water_interface.glsl"
+#include "/lib/scene/exterior.glsl"
 
 uniform sampler2D veiledOpaqueSnapshotTex;
 
@@ -91,9 +92,10 @@ uint waterScreenHit(vec3 waterView, vec3 ray, out WaterDepthSample sampleHit) {
     return VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT;
 }
 
-bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, bool water,
+bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, uint medium,
         bool transmission, out FogResult transfer) {
     transfer = clearFog();
+    bool water = medium == VEILED_SCENE_MEDIUM_WATER;
     vec3 start = lpvPosition(rayStart);
     vec3 end = lpvPosition(endpoint);
     float limit = dot(endpoint - rayStart, direction);
@@ -118,23 +120,26 @@ bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, bool water,
         if (crossing <= limit + 0.04 && (candidates & (candidates - 1)) != 0) return false;
         if (!opticalCellKnown(cell)) return false;
         uint data = opticalSceneCell(cell);
-        uint waterHeight = (data >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
-        bool endsHere = crossing >= limit - 0.04;
+        uint waterHeight = veiledWaterHeight(data);
         if (waterHeight == 0u && (data & VEILED_SCENE_EMPTY) == 0u) {
-            return transmission && endsHere
-                && all(lessThanEqual(abs(end - (start + direction * crossing)), vec3(0.10)));
+            uint model = (data >> VEILED_SCENE_CUBE_SHIFT) & VEILED_SCENE_CUBE_MASK;
+            return transmission && model != 0u && !veiledTerrainTranslucentCube(data) && distanceAlongRay >= limit - 0.04
+                && all(lessThanEqual(abs(end - (start + direction * distanceAlongRay)), vec3(0.10)));
         }
         if (water && waterHeight == 0u) return false;
         if (waterHeight != 0u) {
-            float boundary = float(cell.y) + float(waterHeight) / 9.0;
-            float entryHeight = start.y + direction.y * distanceAlongRay;
-            float exitHeight = start.y + direction.y * segmentEnd;
-            if (water ? max(entryHeight, exitHeight) > boundary + 0.002
-                    : min(entryHeight, exitHeight) < boundary - 0.002) return false;
+            vec3 lower, upper;
+            veiledWaterBounds(data, lower, upper);
+            vec3 localOrigin = start - vec3(cell);
+            bool startsInWater = veiledWaterContains(localOrigin + direction * distanceAlongRay, lower, upper);
+            float waterBoundary;
+            vec3 outward;
+            if (startsInWater != water || veiledWaterBoundary(data, localOrigin, direction, lower, upper,
+                    distanceAlongRay, segmentEnd, waterBoundary, outward)) return false;
         }
         if (transmission) {
-            veiledSceneMedium(transfer, start, direction, cell, distanceAlongRay, segmentEnd,
-                waterHeight, veiledSceneLightLevels(data), worldHeight, airExtinction, sky);
+            veiledSceneMedium(transfer, direction, distanceAlongRay, segmentEnd, medium,
+                veiledSceneLightLevels(data), worldHeight, airExtinction, sky);
         }
         if (segmentEnd >= limit) return true;
 
@@ -147,36 +152,60 @@ bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, bool water,
 }
 
 WaterTransmission veiledWaterTransmission(vec3 waterView, vec3 waterPoint,
-        vec3 normal, vec3 incident, int material, VeiledDielectricInterface optics) {
-    if (optics.totalInternalReflection) return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_INACTIVE);
-    if (!opticalBaselineDescriptorMatches() || abs(normal.y) < 0.999)
-        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
-    vec3 surface = lpvPosition(waterPoint);
-    ivec3 cell = ivec3(floor(surface - vec3(0.0, waterRayStart, 0.0)));
-    if (!opticalCellKnown(cell) || opticalMaterialId(cell) != uint(material))
-        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
-    uint height = (opticalSceneCell(cell) >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
-    if (height == 0u || height == 9u || abs(surface.y - float(cell.y) - float(height) / 9.0) > waterRayStart)
-        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
-    bool leavingWater = isEyeInWater == 1;
+        vec3 normal, vec3 incident, int material, VeiledDielectricInterface optics, float angularFootprint) {
+    WaterTransmission unresolved = WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN, 0u);
+    uint incidentMedium = isEyeInWater == 1 ? VEILED_SCENE_MEDIUM_WATER : VEILED_SCENE_MEDIUM_AIR;
+    vec3 outward;
+    if (!veiledRasterWaterNormal(waterPoint, normal, incident, uint(material), incidentMedium, outward))
+        return unresolved;
+    if (optics.totalInternalReflection) return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_INACTIVE, 0u);
+    bool leavingWater = incidentMedium == VEILED_SCENE_MEDIUM_WATER;
+    uint transmittedMedium = leavingWater ? VEILED_SCENE_MEDIUM_AIR : VEILED_SCENE_MEDIUM_WATER;
     vec3 direction = optics.transmittedDirection;
-    if (leavingWater ? direction.y <= 0.0 : direction.y >= 0.0)
-        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
+    if ((dot(direction, outward) > 0.0) != leavingWater)
+        return unresolved;
+
     FogResult transfer;
     vec3 camera = playerPointFromView(vec3(0.0));
-    if (!waterPathMedium(camera, incident, waterPoint - waterRayStart * incident, leavingWater, false, transfer))
-        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
+    if (!waterPathMedium(camera, incident, waterPoint - waterRayStart * incident, incidentMedium, false, transfer))
+        return unresolved;
     vec3 directionView = transpose(mat3(gbufferModelViewInverse)) * direction;
     WaterDepthSample screenHit;
     uint screenStatus = waterScreenHit(waterView, directionView, screenHit);
-    if (screenStatus != VEILED_WATER_TRANSMISSION_HIT)
-        return WaterTransmission(vec3(0.0), screenStatus);
-    if (!waterPathMedium(waterPoint, direction, playerPointFromView(screenHit.hit), !leavingWater, true, transfer))
-        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
-    vec3 transmitted = optics.eta * optics.eta * applyAtmosphere(transfer, screenHit.radiance);
-    if (any(isnan(transmitted)) || any(isinf(transmitted)))
-        return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
-    return WaterTransmission(transmitted, VEILED_WATER_TRANSMISSION_HIT);
+    vec3 incoming;
+    uint exteriorRevision = 0u;
+    if (screenStatus == VEILED_WATER_TRANSMISSION_HIT) {
+        if (!waterPathMedium(waterPoint, direction, playerPointFromView(screenHit.hit), transmittedMedium, true, transfer))
+            return unresolved;
+        incoming = screenHit.radiance;
+    } else {
+        if (screenStatus != VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT || transmittedMedium != VEILED_SCENE_MEDIUM_AIR)
+            return WaterTransmission(vec3(0.0), screenStatus, 0u);
+        // Off-screen continuation requires a frame with no untraced forward geometry.
+        if (veiledWaterLayerClear == 0) return unresolved;
+
+        const float start = 2.0 * veiledWaterGeometryInset;
+        const float limit = 32.0;
+        vec3 origin = waterPoint + outward * start;
+        if (veiledExteriorEntry(origin, direction, start, limit) <= 0.0)
+            return WaterTransmission(vec3(0.0), screenStatus, 0u);
+
+        int work = REFLECTION_WORK;
+        int actorWork = REFLECTION_WORK * 4;
+        VeiledSceneHit escape = veiledTraceEnvironment(origin, direction, start, limit, 0.0, 0.0,
+            transmittedMedium, work, actorWork);
+        if (escape.status == VEILED_TRACE_BUDGET)
+            return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_BUDGET, 0u);
+        if (!veiledEnvironmentRadiance(escape, origin, direction, angularFootprint, 0u, incoming)) return unresolved;
+        incoming *= escape.surfaceTransmission;
+        transfer = escape.medium;
+        screenStatus = VEILED_WATER_TRANSMISSION_ENVIRONMENT;
+        exteriorRevision = escape.exteriorRevision;
+    }
+
+    vec3 transmitted = optics.eta * optics.eta * applyAtmosphere(transfer, incoming);
+    return any(isnan(transmitted)) || any(isinf(transmitted)) ? unresolved
+        : WaterTransmission(transmitted, screenStatus, exteriorRevision);
 }
 
 #endif

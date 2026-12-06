@@ -51,7 +51,7 @@ FogResult integrateLayeredAtmosphere(AtmosphereEndpoint endpoint, CloudResult cl
 }
 #endif
 
-#if defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE)
+#if defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE) && (defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE))
 FogResult forwardAtmosphere(vec3 viewPosition, vec2 fragment) {
     AtmosphereEndpoint endpoint = forwardAtmosphereEndpoint(viewPosition, fragment);
 #ifdef VEILED_VISIBLE_CLOUDS

@@ -4410,6 +4410,7 @@
   "screen.veiled.map_editor.issue_category.geometry": "Geometry",
   "screen.veiled.map_editor.issue_category.definition": "Map definition",
   "result.veiled.details_pending": "Detailed recap pending. The result clock continues.",
+  "result.veiled.history_empty": "No actions recorded.",
   "result.veiled.preparing": "Preparing match results",
   "result.veiled.complete_recap": "Read the complete recap after returning.",
   "result.veiled.details_unavailable": "Result details are unavailable.",
@@ -4618,5 +4619,16 @@
   "gui.veiled.choice.in_current_cascade": "Takes effect in this death cascade",
   "gui.veiled.choice.at_scheduled_phase": "Takes effect at its scheduled time",
   "gui.veiled.choice.on_acceptance": "Takes effect after you choose",
-  "result.veiled.history.deferred_recovery": "%s This choice was supplied by recovery."
+  "result.veiled.history.deferred_recovery": "%s This choice was supplied by recovery.",
+  "screen.veiled.renderer.appearance": "Veiled appearance",
+  "screen.veiled.renderer.loading": "Loading renderer preferences",
+  "screen.veiled.renderer.load_failed": "Could not load renderer preferences",
+  "screen.veiled.renderer.apply_failed": "Could not apply shader settings. %s",
+  "screen.veiled.renderer.save_failed": "Could not save shader settings. %s",
+  "screen.veiled.renderer.restore_failed": "%s Could not restore the last saved shader settings. %s",
+  "screen.veiled.renderer.percentage": "%s: %s%%",
+  "screen.veiled.renderer.BLOOM_THRESHOLD": "Bloom threshold",
+  "screen.veiled.renderer.BLOOM_KNEE": "Bloom transition width",
+  "screen.veiled.renderer.BLOOM_STRENGTH": "Bloom strength",
+  "screen.veiled.renderer.UNDERWATER_FOG_STRENGTH": "Underwater fog strength"
 }

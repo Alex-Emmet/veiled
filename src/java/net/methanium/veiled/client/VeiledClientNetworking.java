@@ -39,6 +39,7 @@ public final class VeiledClientNetworking {
     public static void register() {
         net.methanium.veiled.client.atmosphere.ClientLanternProxy.register();
         net.methanium.veiled.client.atmosphere.ClientLanternEmitters.register();
+        net.methanium.veiled.client.atmosphere.scene.ClientOpticalCaptureHints.register();
         net.methanium.veiled.client.session.ClientPortalPages.register();
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(AssetReceipt.Marker.TYPE,
             (marker, context) -> context.responseSender().sendPacket(new AssetReceipt.Ack(marker.id())));

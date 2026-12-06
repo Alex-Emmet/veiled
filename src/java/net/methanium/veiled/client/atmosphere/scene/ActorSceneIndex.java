@@ -69,7 +69,7 @@ final class ActorSceneIndex {
         rows[0] = actorCount;
         rows[1] = overflow ? 1 : 0;
         rows[2] = partCount;
-        rows[3] = overflow ? 0 : count;
+        rows[3] = count;
     }
 
     long uploadBytes() {

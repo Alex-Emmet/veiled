@@ -1,4 +1,5 @@
 #include "/lib/color.glsl"
+#include "/lib/pipeline/generated_runtime_parameters.glsl"
 
 /* RENDERTARGETS: 18 */
 layout(location = 0) out vec4 bloom;
@@ -8,8 +9,8 @@ uniform sampler2D colortex18;
 vec4 extractBloom(vec4 scene, float gaze) {
     vec3 color = max(scene.rgb, vec3(0.0));
     float brightness = luminance(color);
-    float threshold = float(BLOOM_THRESHOLD) * 0.01 * mix(1.0, 0.45, gaze);
-    const float knee = float(BLOOM_KNEE) * 0.01;
+    float threshold = veiledBloomThresholdValue() * mix(1.0, 0.45, gaze);
+    float knee = veiledBloomKneeValue();
     float soft = clamp(brightness - threshold + knee, 0.0, 2.0 * knee);
     float excess = max(brightness - threshold, soft * soft / (4.0 * knee));
     float shaft = 0.0;

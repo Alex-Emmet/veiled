@@ -61,7 +61,7 @@ final class OpticalCaptureViews implements AutoCloseable {
         }
         var budget = SceneCaptureBudget.forPublication();
         SceneActorMeshes captured = null;
-        if (actors != null && actors.capture(client, view.camera, extent, epoch, budget)) {
+        if (actors != null && actors.capture(client, view.camera, extent, epoch, false, budget)) {
             try (var unpack = new OpticalPixelUnpack()) {
                 if (actors.upload(budget)) captured = actors;
             }

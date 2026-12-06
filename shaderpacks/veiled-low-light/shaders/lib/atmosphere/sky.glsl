@@ -11,7 +11,12 @@
 
 uniform vec3 skyColor;
 
-vec3 evaluateSkyRadiance(vec3 worldDirection, float sunDotPixelWidth, float moonRadiusPixelWidth) {
+const uint veiledSkySunDisc = 1u;
+const uint veiledSkyMoonDisc = 2u;
+const uint veiledSkyCelestialDiscs = veiledSkySunDisc | veiledSkyMoonDisc;
+
+vec3 evaluateSkyRadiance(vec3 worldDirection, float sunDotPixelWidth, float moonRadiusPixelWidth,
+        uint emitters, bool sampledCelestial) {
     if (!hasSkylight) return toLinear(fogColor);
 
     float elevation = worldDirection.y;
@@ -37,20 +42,40 @@ vec3 evaluateSkyRadiance(vec3 worldDirection, float sunDotPixelWidth, float moon
     sky += vec3(0.31, 0.105, 0.035) * twilight * pow(towardSun, 8.0);
 #endif
 #ifdef VEILED_ROUND_SUN
+    const bool primarySun = true;
+#else
+    // Sampled paths still own the disc that Minecraft's sun sprite draws in the primary view.
+    const bool primarySun = false;
+#endif
     const float sunEdge = cos(radians(3.0));
     float pixel = max(sunDotPixelWidth, 0.00001);
     float disc = smoothstep(sunEdge - pixel, sunEdge + pixel, towardSun);
     float limb = sqrt(clamp((towardSun - sunEdge) / (1.0 - sunEdge), 0.0, 1.0));
     float visible = smoothstep(-0.05, 0.01, sunElevation) * (1.0 - rainStrength);
     vec3 sunColor = veiledSunColor(sunElevation);
-    sky += sunColor * visible * (disc * mix(8.0, 16.0, limb) + 0.11 * pow(towardSun, 96.0));
-#endif
-#ifdef VEILED_ROUND_MOON
-    if (currentMoonPhase() != 4) {
-        vec4 moon = roundMoon(worldDirection, worldDirectionFromView(moonPosition), moonRadiusPixelWidth);
-        sky = mix(sky, moon.rgb, moon.a);
+    if (primarySun && !sampledCelestial) sky += sunColor * visible * 0.11 * pow(towardSun, 96.0);
+    if ((emitters & veiledSkySunDisc) != 0u && (primarySun || sampledCelestial)) {
+        vec3 discRadiance = sampledCelestial
+            ? veiledCelestialSpecularScale() * sunIrradiance(sunElevation)
+                * mix(0.6, 1.2, limb) / (2.0 * veiledPi * (1.0 - sunEdge))
+            : sunColor * visible * mix(8.0, 16.0, limb);
+        sky += disc * discRadiance;
     }
+    if ((emitters & veiledSkyMoonDisc) != 0u && currentMoonPhase() != 4) {
+        vec3 moonDirection = worldDirectionFromView(moonPosition);
+        if (sampledCelestial) {
+            const float edge = cos(radians(2.7));
+            float angularWidth = moonRadiusPixelWidth * sin(radians(2.7));
+            float width = max(sin(radians(2.7)) * angularWidth + 0.5 * angularWidth * angularWidth, 0.00001);
+            float disc = smoothstep(edge - width, edge + width, dot(worldDirection, moonDirection));
+            sky += disc * veiledCelestialSpecularScale() * moonIrradiance() / (2.0 * veiledPi * (1.0 - edge));
+        } else {
+#ifdef VEILED_ROUND_MOON
+            vec4 moon = roundMoon(worldDirection, moonDirection, moonRadiusPixelWidth);
+            sky = mix(sky, moon.rgb, moon.a);
 #endif
+        }
+    }
     return sky;
 }
 

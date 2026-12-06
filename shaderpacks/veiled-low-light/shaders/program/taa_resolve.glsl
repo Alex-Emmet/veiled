@@ -162,7 +162,7 @@ void main() {
     sceneOut = current;
     historyOut = vec4(base, 1.0);
     guideOut = vec4(0.0);
-#ifdef VEILED_SURFACE_DEBUG
+#if defined(VEILED_SURFACE_DEBUG) || VEILED_RENDER_DEBUG == 34
     return;
 #endif
 

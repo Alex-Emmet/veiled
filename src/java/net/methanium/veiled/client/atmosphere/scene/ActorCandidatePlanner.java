@@ -9,7 +9,7 @@ import net.minecraft.world.phys.Vec3;
 
 final class ActorCandidatePlanner {
     record Candidate(Entity entity, boolean near, double distanceSquared) {}
-    record Plan(List<Candidate> candidates, boolean complete) {}
+    record Plan(List<Candidate> candidates, boolean complete, int examined) {}
 
     private static final Comparator<Candidate> PRIORITY = Comparator.comparing(Candidate::near).reversed()
         .thenComparingDouble(Candidate::distanceSquared).thenComparingInt(candidate -> candidate.entity().getId());
@@ -20,11 +20,13 @@ final class ActorCandidatePlanner {
             int capacity, SceneCaptureBudget budget) {
         var candidates = new PriorityQueue<Candidate>(capacity, PRIORITY.reversed());
         boolean complete = true;
+        int examined = 0;
         for (var entity : entities) {
             if (!budget.hasCpuTime()) {
                 complete = false;
                 break;
             }
+            examined++;
             if (entity.isRemoved() || !visible.test(entity)) continue;
 
             // A collision box can order extraction, while rendered features can extend beyond it.
@@ -39,6 +41,6 @@ final class ActorCandidatePlanner {
             }
             candidates.add(candidate);
         }
-        return new Plan(candidates.stream().sorted(PRIORITY).toList(), complete);
+        return new Plan(candidates.stream().sorted(PRIORITY).toList(), complete, examined);
     }
 }

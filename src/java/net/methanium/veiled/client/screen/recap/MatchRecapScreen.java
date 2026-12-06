@@ -186,7 +186,8 @@ public final class MatchRecapScreen extends Screen implements VeiledScreenInputP
         } else if (e.recap == null) add(Component.translatable(errorKey(e)), null, List.of());
         else if (e.paged() && e.recap.rows().isEmpty()) {
             e.loadHistory();
-            add(Component.translatable("result.veiled.details_pending"), null, List.of());
+            add(Component.translatable(e.historyAvailable() ? "result.veiled.history_empty" : "result.veiled.details_pending"),
+                null, List.of());
         }
         else {
             if (historyLayout == null) historyLayout = new RecapHistoryLayout(

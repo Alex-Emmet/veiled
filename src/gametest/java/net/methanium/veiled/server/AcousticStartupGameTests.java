@@ -44,6 +44,11 @@ public final class AcousticStartupGameTests {
                                 manager.worldHost.prepareMatchWorld(runtime);
                                 yield never;
                             }
+                            // Cancelling the real preparation stops its chunk queue; otherwise release waits for issued chunk work to settle.
+                            case "cancelPreparation" -> {
+                                manager.worldHost.cancelPreparation(runtime);
+                                yield null;
+                            }
                             default -> throw new UnsupportedOperationException(method.getName());
                         });
                     long tick = manager.server.getTickCount();

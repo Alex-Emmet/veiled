@@ -16,4 +16,8 @@ bool veiledReflectionHistoryEligible(float encoded) {
     return (veiledReflectionSampleFlags(encoded) & VEILED_REFLECTION_HISTORY_ELIGIBLE) != 0u;
 }
 
+bool veiledReflectionSpatialEligible(float encoded) {
+    return (veiledReflectionSampleFlags(encoded) & VEILED_REFLECTION_SPATIAL_ELIGIBLE) != 0u;
+}
+
 #endif

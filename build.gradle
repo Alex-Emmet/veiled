@@ -120,7 +120,12 @@ processResources {
 
 def shaderFixtures = providers.gradleProperty('shaderFixtures').map { it.toBoolean() }.orElse(false)
 def shaderFixtureClasses = [
+    'net.methanium.veiled.client.atmosphere.ShaderAppearanceClientGameTest',
+    'net.methanium.veiled.client.atmosphere.ShaderAtmosphereClientGameTest',
+    'net.methanium.veiled.client.atmosphere.ShaderExteriorClientGameTest',
+    'net.methanium.veiled.client.atmosphere.ShaderLocalShadowClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest',
+    'net.methanium.veiled.client.atmosphere.ShaderReflectionClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderWaterTextClientGameTest'
 ] as Set
 
@@ -377,7 +382,7 @@ processResources {
 	}
 
 	filesMatching("fabric.mod.json") {
-		expand "version": version
+		expand "version": version, "irisAdapterVersion": veiledRendererContract.irisAdapterVersion
 	}
 	filesMatching("veiled-diagnostics-build.properties") {
 		expand telemetryValues
@@ -405,6 +410,10 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 apply from: 'gradle/shaderpack.gradle'
+
+tasks.named('processResources') {
+	inputs.property('irisAdapterVersion', veiledRendererContract.irisAdapterVersion)
+}
 
 def installVeiledShaderpack = tasks.register('installVeiledShaderpack', Copy) {
 	def runDirectory = loom.runs.named('client').get().runDirectory
@@ -447,14 +456,18 @@ tasks.withType(JavaExec).configureEach {
 tasks.named("runClientGameTest", JavaExec) {
 	// Hosted tests need the integrated voice listener, but no physical audio device.
 	environment "ALSOFT_DRIVERS", "null"
+	def fixturePack = providers.gradleProperty('shaderFixturePack').map { file(it) }
 	inputs.property 'shaderFixtures', shaderFixtures
-	if (shaderFixtures.get()) dependsOn tasks.named('veiledShaderpack')
+	if (shaderFixtures.get()) {
+		if (fixturePack.isPresent()) inputs.file(fixturePack)
+		else dependsOn tasks.named('veiledShaderpack')
+	}
 	doFirst {
 		def directory = file(loom.runs.named("clientGameTest").get().runDir)
 		delete directory
 		directory.mkdirs()
 		if (shaderFixtures.get()) {
-			def pack = tasks.named('veiledShaderpack').get().archiveFile.get().asFile
+			def pack = fixturePack.isPresent() ? fixturePack.get() : tasks.named('veiledShaderpack').get().archiveFile.get().asFile
 			project.copy {
 				from pack
 				into new File(directory, 'shaderpacks')

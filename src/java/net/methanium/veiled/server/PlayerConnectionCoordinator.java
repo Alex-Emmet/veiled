@@ -354,6 +354,12 @@ public final class PlayerConnectionCoordinator {
         pendingConnections.put(playerId, new PendingConnection(player, server.getTickCount() + 1L, false));
     }
 
+    public boolean replacePendingPlayer(ServerPlayer previous, ServerPlayer replacement) {
+        var pending = pendingConnections.get(previous.getUUID());
+        return pending != null && pending.player() == previous && pendingConnections.replace(previous.getUUID(), pending,
+            new PendingConnection(replacement, pending.due(), pending.failureReported()));
+    }
+
     void processPendingConnections(long tick) {
         rosterPersistence.tick(tick);
         knownPlayers.tick(tick);
@@ -405,7 +411,6 @@ public final class PlayerConnectionCoordinator {
         presentation.synchronizeVoice(player);
         presentation.sendTabs(player);
         presentation.sendLifecycle(player);
-        presentation.connectedRecap(player);
         presentation.publishBookReference(player);
         ServerPlayNetworking.send(player, new net.methanium.veiled.network.payload.match.LobbyPresencePayload(waitingPlayerCount()));
         GameSession active = match.session();
@@ -442,6 +447,7 @@ public final class PlayerConnectionCoordinator {
     }
 
     void logPlayerInitialized(ServerPlayer player) {
+        presentation.connectedRecap(player);
         net.methanium.veiled.Veiled.LOGGER.debug("[LOGIN] Veiled initialization END player={} level={}",
             player.getGameProfile().name(), player.level().dimension().identifier());
     }

@@ -53,7 +53,12 @@
 			"net.methanium.veiled.network.BookReferenceViewCodecGameTests"
 		],
 		"fabric-client-gametest": [
+            "net.methanium.veiled.client.atmosphere.ShaderAppearanceClientGameTest",
+            "net.methanium.veiled.client.atmosphere.ShaderAtmosphereClientGameTest",
+            "net.methanium.veiled.client.atmosphere.ShaderExteriorClientGameTest",
+            "net.methanium.veiled.client.atmosphere.ShaderLocalShadowClientGameTest",
             "net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest",
+            "net.methanium.veiled.client.atmosphere.ShaderReflectionClientGameTest",
             "net.methanium.veiled.client.atmosphere.ShaderWaterTextClientGameTest",
             "net.methanium.veiled.server.item.WavewatcherClientGameTest",
             "net.methanium.veiled.client.hosting.ManagedHostingClientGameTest",

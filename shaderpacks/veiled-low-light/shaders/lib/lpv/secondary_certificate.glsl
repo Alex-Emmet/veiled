@@ -12,11 +12,10 @@ const int brickEpochHigh = 4;
 const int brickMaterial = 5;
 const int brickScene = 6;
 const int brickFrame = 7;
-const int brickCoveredLow = 8;
-const int brickCoveredHigh = 9;
-const int brickError = 10;
-const int brickFlags = 11;
-const int brickMaturity = 12;
+// Eight four-bit ages share each word. Zero means the cell is uncertified.
+const int brickAges = 8;
+const int brickCellsPerAgeWord = 8;
+const uint brickAgeMask = 15u;
 
 ivec3 secondaryBrick(ivec3 world) {
     return (world - (world & (secondaryBrickEdge - 1))) / secondaryBrickEdge;
@@ -53,11 +52,12 @@ uint secondaryCellMaturity(ivec3 cell) {
     ivec3 brick = secondaryBrick(world);
     ivec2 address = secondaryBrickAddress(brick, frameCounter);
     ivec3 local = world & (secondaryBrickEdge - 1);
-    int bit = local.x + secondaryBrickEdge * (local.y + secondaryBrickEdge * local.z);
-    uint mask = readSecondaryBrick(address, brickCoveredLow + bit / 32);
-    if ((mask & (1u << uint(bit & 31))) == 0u || !secondaryBrickMatches(address, brick, frameCounter)
+    int index = local.x + secondaryBrickEdge * (local.y + secondaryBrickEdge * local.z);
+    uint ages = readSecondaryBrick(address, brickAges + index / brickCellsPerAgeWord);
+    uint age = (ages >> (4 * (index % brickCellsPerAgeWord))) & brickAgeMask;
+    if (age == 0u || !secondaryBrickMatches(address, brick, frameCounter)
             || readSecondaryBrick(address, brickScene) != uint(veiledOpticalHistoryGeneration)) return 0u;
-    return readSecondaryBrick(address, brickMaturity);
+    return age;
 }
 
 #endif

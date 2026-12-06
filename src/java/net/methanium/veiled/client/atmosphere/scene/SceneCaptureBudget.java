@@ -4,6 +4,7 @@ import java.util.function.LongSupplier;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 
 final class SceneCaptureBudget {
+    static final int ACTOR_START_LIMIT = 2 * RendererContract.SCENE_ACTOR_BOUNDS;
     private static final long PUBLICATION_NANOS = 4_000_000;
     private static final long TRANSFER_BYTES = 8L * 1024 * 1024;
     private final LongSupplier clock;
@@ -14,7 +15,7 @@ final class SceneCaptureBudget {
 
     static SceneCaptureBudget forPublication() {
         return new SceneCaptureBudget(System::nanoTime, PUBLICATION_NANOS,
-            RendererContract.SCENE_ACTOR_BOUNDS, TRANSFER_BYTES);
+            ACTOR_START_LIMIT, TRANSFER_BYTES);
     }
 
     SceneCaptureBudget(LongSupplier clock, long cpuNanos, int actorStarts, long transferBytes) {

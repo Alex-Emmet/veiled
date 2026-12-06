@@ -1,6 +1,8 @@
 import groovy.json.JsonSlurper
 import net.methanium.veiled.gradle.renderer.CapabilityPredicate
 
+apply from: 'gradle/shader-settings.gradle'
+
 def contractFile = file('shaderpacks/veiled-low-light/renderer-contract.json')
 def contract = new JsonSlurper().parse(contractFile)
 def flavor = providers.gradleProperty('veiledShaderTarget').getOrElse('veiled')
@@ -10,6 +12,28 @@ if (!(flavor in ['veiled', 'standalone'])) {
 if (!(contract.schemaVersion instanceof Integer) || contract.schemaVersion != 2 ||
         !(contract.rendererAbi instanceof Integer) || contract.rendererAbi <= 0) {
     throw new GradleException('Unsupported renderer contract schema or ABI')
+}
+if (!(contract.irisAdapterVersion ==~ /[0-9][0-9A-Za-z.+-]+/)) {
+    throw new GradleException('Invalid qualified Iris version')
+}
+if (!(contract.baseSnapshot ==~ /[0-9a-f]{12}/)) {
+    throw new GradleException('Invalid renderer base snapshot')
+}
+def standaloneAtmosphereOptions = contract.standaloneAtmosphereOptions
+if (standaloneAtmosphereOptions?.keySet() != (['CLOUD_OPACITY', 'DISTANCE_FOG_STRENGTH'] as Set)
+        || standaloneAtmosphereOptions.values().any { settings ->
+            settings.value != 100 || !(settings.allowed instanceof List) || !settings.allowed.contains(settings.value)
+                || settings.allowed.any { !(it instanceof Integer) || it < 0 }
+        }) {
+    throw new GradleException('Invalid standalone atmosphere option range or default')
+}
+def serverAtmosphereInputs = contract.serverAtmosphereInputs
+if (serverAtmosphereInputs?.keySet() != (['fogDensity', 'cloudDensity', 'cloudScale'] as Set)
+        || serverAtmosphereInputs.values().any { input ->
+            !(input.uniform ==~ /veiled[A-Za-z]+(?:\.[xy])?/) || !(input.encoding in ['plusOne', 'zeroForDefault'])
+                || !(input.uniformType in ['float', 'vec2']) || !(input.source ==~ /ShaderAtmospherePayload\.[a-zA-Z]+/)
+        } || serverAtmosphereInputs.values()*.uniform.toSet().size() != serverAtmosphereInputs.size()) {
+    throw new GradleException('Invalid server atmosphere uniform contract')
 }
 if (!(contract.sourceBinSize instanceof Integer)) {
     throw new GradleException('Missing or invalid LPV source bin size')
@@ -90,6 +114,12 @@ if (owners.keySet() != optionSpecs.keySet()) {
     throw new GradleException('Every generated option needs one owner')
 }
 optionSpecs.each { name, spec -> spec.owner = owners[name] }
+def settingBehavior = veiledValidateSettings(contract, optionSpecs)
+if (flavor == 'standalone') {
+    (standaloneAtmosphereOptions + contract.runtimeSettings).each { name, entry ->
+        optionSpecs[name] = [type: 'integer', defaultValue: entry.value, allowed: entry.allowed, owner: 'appearance']
+    }
+}
 ext.veiledValidateOptionValue = { String name, Object value ->
     Map spec = optionSpecs[name]
     boolean valid = spec != null && (spec.type == 'boolean'
@@ -118,6 +148,21 @@ if (!(contract.profiles instanceof Map) || !contract.profiles || !(contract.gate
 }
 
 def requirements = contract.resourceRequirements
+def lightingDomains = contract.lightingDomains
+if (!(lightingDomains instanceof Map) || lightingDomains.keySet() != (['referenceVolumeSize', 'directCandidateLimit',
+        'directGeometryWorkLimit', 'directDdaEventFloor', 'directDiffuseRadianceBudget', 'secondaryInterpolationHalo'] as Set)
+        || lightingDomains.referenceVolumeSize != contract.volumeSizes.max()
+        || lightingDomains.referenceVolumeSize != contract.gatedProfiles.LOCAL_LIGHT_REFERENCE?.LPV_SIZE
+        || contract.gatedProfiles.LOCAL_LIGHT_REFERENCE?.VEILED_DIRECT_BLOCK_LIGHTS != true
+        || !(lightingDomains.directCandidateLimit instanceof Integer) || lightingDomains.directCandidateLimit < 1
+        || !(lightingDomains.directGeometryWorkLimit instanceof Integer) || lightingDomains.directGeometryWorkLimit < 1
+        || !(lightingDomains.directDdaEventFloor instanceof Integer) || lightingDomains.directDdaEventFloor < 1
+        || !(lightingDomains.directDiffuseRadianceBudget instanceof Number)
+        || !Double.isFinite(lightingDomains.directDiffuseRadianceBudget as double)
+        || lightingDomains.directDiffuseRadianceBudget < 0 || lightingDomains.directDiffuseRadianceBudget > Math.scalb(1.0d, -24)
+        || !(lightingDomains.secondaryInterpolationHalo instanceof Integer)) {
+    throw new GradleException('Invalid renderer lighting domains')
+}
 def resourceKeys = ['vertexSamplers', 'fragmentSamplers', 'computeSamplers', 'combinedSamplers',
     'vertexImages', 'fragmentImages', 'computeImages', 'combinedImages', 'drawBuffers'] as Set
 if (!(requirements instanceof Map) || requirements.keySet() != (['base', 'lpv', 'direct', 'coloredCelestial'] as Set)
@@ -130,12 +175,21 @@ if (!(requirements instanceof Map) || requirements.keySet() != (['base', 'lpv', 
 
 ext.veiledRendererContract = [
     file: contractFile, flavor: flavor, schema: contract.schemaVersion, abi: contract.rendererAbi,
+    irisAdapterVersion: contract.irisAdapterVersion,
+    baseSnapshot: contract.baseSnapshot,
+    standaloneAtmosphereOptions: contract.standaloneAtmosphereOptions,
+    serverAtmosphereInputs: contract.serverAtmosphereInputs,
+    lightingDomains: lightingDomains,
+    exteriorContinuation: contract.exteriorContinuation,
+    runtimeSettings: contract.runtimeSettings, settingBehavior: settingBehavior,
+    fixtures: contract.fixtures,
     defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes, sourceBinSize: binSize,
     lanternSourceCapacity: contract.lanternSourceCapacity,
     celestialShadowResolution: contract.celestialShadowResolution,
     resourceRequirements: requirements,
     fogVolume: [extraSamplers: fogVolume.extraSamplers, slices: fogVolume.slices, tilesPerRow: fogVolume.tilesPerRow, layouts: fogLayouts],
-    numericOptions: numericOptions, optionSpecs: optionSpecs, profileOptions: profileOptions,
+    packagedNumericOptions: flavor == 'standalone' ? numericOptions + standaloneAtmosphereOptions : numericOptions,
+    optionSpecs: optionSpecs, profileOptions: profileOptions,
     profiles: expandProfiles(contract.profiles), gatedProfiles: expandProfiles(contract.gatedProfiles)
 ]
 

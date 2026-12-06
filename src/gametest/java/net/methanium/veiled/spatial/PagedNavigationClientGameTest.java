@@ -581,9 +581,12 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                 return !(boolean) physical.invoke(producer);
             }
 
-            var playbackField = paged.getClass().getDeclaredField("playback");
+            var presentationField = paged.getClass().getDeclaredField("presentation");
+            presentationField.setAccessible(true);
+            var presentation = presentationField.get(paged);
+            var playbackField = presentation.getClass().getDeclaredField("playback");
             playbackField.setAccessible(true);
-            var playback = playbackField.get(paged);
+            var playback = playbackField.get(presentation);
             var current = playback.getClass().getDeclaredField("current");
             current.setAccessible(true);
             return current.get(playback) != null;

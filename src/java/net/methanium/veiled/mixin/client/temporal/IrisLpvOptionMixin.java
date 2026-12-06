@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
-import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.features.FeatureFlags;
 import net.irisshaders.iris.helpers.StringPair;
 import net.irisshaders.iris.shaderpack.include.IncludeGraph;
@@ -17,6 +16,7 @@ import net.methanium.veiled.client.atmosphere.IrisShaderOptionsAccess;
 import net.methanium.veiled.client.atmosphere.OpenGlResourceLimit;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.RendererOptionPolicy;
+import net.methanium.veiled.client.atmosphere.RendererPreferencesStore;
 import net.methanium.veiled.client.atmosphere.RendererResourceRequirements;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
 import org.lwjgl.opengl.GL;
@@ -32,6 +32,7 @@ import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.shaderpack.ShaderPack", remap = false)
 abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
+    @Unique private boolean veiled$hostSettings;
     @Unique private ShaderPackOptions veiled$requestedOptions;
     @Unique private Map<String, String> veiled$optionFailures = Map.of();
 
@@ -42,6 +43,13 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         IncludeGraph graph = arguments.get(0);
         var identity = VeiledPackIdentity.inspect(graph);
         if (identity == VeiledPackIdentity.OTHER) return;
+        if (identity == VeiledPackIdentity.UNSUPPORTED) {
+            throw new IllegalArgumentException("The selected Veiled shaderpack is incompatible with renderer ABI "
+                + RendererContract.ABI);
+        }
+
+        veiled$hostSettings = identity == VeiledPackIdentity.HOST;
+        if (veiled$hostSettings) RendererPreferencesStore.observeLegacy(savedOptions);
 
         var parsed = new ShaderPackOptions(graph, savedOptions);
         var requestedValues = parsed.getOptionValues();
@@ -58,14 +66,7 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
             requested.put("VEILED_LPV_REPLACE", requestedValues.getBooleanValueOrDefault("VEILED_LPV_REPLACE"));
         }
 
-        boolean supportedAdapter = FabricLoader.getInstance().getModContainer("iris")
-            .map(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("1.11.7+mc26.3"))
-            .orElse(false);
-        String bridgeFailure = switch (identity) {
-            case HOST -> supportedAdapter ? null : "unsupported Iris bridge version";
-            case STANDALONE -> "standalone shader build";
-            default -> "unsupported Veiled shader ABI";
-        };
+        String bridgeFailure = identity == VeiledPackIdentity.STANDALONE ? "standalone shader build" : null;
         var environment = new HashMap<String, Integer>();
         for (var define : environmentDefines) {
             if (define.key().equals("MC_GLSL_VERSION") || define.key().equals("MAX_COLOR_BUFFERS")) {
@@ -105,9 +106,13 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
                 new OpenGlResourceLimit("color attachments", GL43C.GL_MAX_COLOR_ATTACHMENTS, 8))
             : null;
 
+        boolean coloredCelestial = coloredCelestialFailure == null
+            && Boolean.TRUE.equals(requested.get("VEILED_COLORED_CELESTIAL_SHADOWS"))
+            && Boolean.TRUE.equals(requested.get("VEILED_CELESTIAL_SHADOWS"))
+            && Boolean.TRUE.equals(requested.get("DIRECTIONAL_LIGHTING"));
         String fogVolumeFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_FOG_VOLUME"))
             ? veiled$fogVolumeFailure(parsed, Boolean.TRUE.equals(requested.get("VEILED_LPV")) && lpvFailure == null
-                && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS")) && directFailure == null)
+                && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS")) && directFailure == null, coloredCelestial)
             : null;
 
         String waterRefractionFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_WATER_REFRACTION"))
@@ -150,6 +155,11 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         index = 1)
     private ShaderPackOptions veiled$requestedMenuOptions(ShaderPackOptions effective) {
         return veiled$requestedOptions == null ? effective : veiled$requestedOptions;
+    }
+
+    @Override
+    public boolean veiled$hostSettings() {
+        return veiled$hostSettings;
     }
 
     @Override
@@ -235,7 +245,7 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
     }
 
     @Unique
-    private static String veiled$fogVolumeFailure(ShaderPackOptions options, boolean direct) {
+    private static String veiled$fogVolumeFailure(ShaderPackOptions options, boolean direct, boolean coloredCelestial) {
         if (!GL.getCapabilities().OpenGL43 || !FeatureFlags.COMPUTE_SHADERS.isUsable()) {
             return "fog volume requires Iris compute shaders";
         }
@@ -244,6 +254,7 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
             ? RendererContract.FOG_VOLUME_WIDTH_1 : RendererContract.FOG_VOLUME_WIDTH_0;
         var limits = RendererResourceRequirements.DIRECT;
         int extra = RendererContract.FOG_VOLUME_EXTRA_SAMPLERS;
+        if (coloredCelestial) extra += RendererContract.COLORED_CELESTIAL_EXTRA_SAMPLERS;
         return veiled$firstLimitFailure(
             new OpenGlResourceLimit("2D texture extent", GL43C.GL_MAX_TEXTURE_SIZE, width),
             new OpenGlResourceLimit("fragment samplers", GL43C.GL_MAX_TEXTURE_IMAGE_UNITS,

@@ -31,6 +31,10 @@ public final class ShaderGpuTimings implements AutoCloseable {
 
     private ShaderGpuTimings() {}
 
+    public long pipeline() {
+        return pipeline;
+    }
+
     public boolean beginWorld() {
         checkThread();
         if (closed || inWorld) return false;
@@ -91,11 +95,16 @@ public final class ShaderGpuTimings implements AutoCloseable {
     }
 
     public void recordCpu(String stage, long elapsed) {
-        record("cpu", stage, elapsed, frame, view, opticalEpoch);
+        recordCpu(stage, elapsed, null, 0);
+    }
+
+    public void recordCpu(String stage, long elapsed, String workUnit, long work) {
+        record("cpu", stage, elapsed, frame, view, opticalEpoch, workUnit, work);
         LogUtils.getLogger().info("Veiled shader CPU frame {} stage {} time {} ns", frame, stage, elapsed);
     }
 
-    private void record(String scope, String stage, long elapsed, long sampledFrame, long sampledView, int sampledEpoch) {
+    private void record(String scope, String stage, long elapsed, long sampledFrame, long sampledView, int sampledEpoch,
+            String workUnit, long work) {
         var event = new ShaderTimingEvent();
         if (!event.isEnabled()) return;
 
@@ -106,6 +115,8 @@ public final class ShaderGpuTimings implements AutoCloseable {
         event.scope = scope;
         event.stage = stage;
         event.elapsedNanos = elapsed;
+        event.workUnit = workUnit;
+        event.work = work;
         event.commit();
     }
 
@@ -175,7 +186,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
                     long start = GL33C.glGetQueryObjectui64(queries[head * 2], GL15C.GL_QUERY_RESULT);
                     long end = GL33C.glGetQueryObjectui64(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT);
                     long elapsed = end - start;
-                    record(scope, stages[head], elapsed, frames[head], views[head], epochs[head]);
+                    record(scope, stages[head], elapsed, frames[head], views[head], epochs[head], null, 0);
                     LogUtils.getLogger().info("Veiled shader GPU frame {} stage {} time {} ns", frames[head], stages[head], elapsed);
                 }
                 head = (head + 1) % stages.length;

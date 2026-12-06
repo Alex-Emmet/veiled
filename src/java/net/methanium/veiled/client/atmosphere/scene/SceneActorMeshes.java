@@ -38,6 +38,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
@@ -75,11 +77,13 @@ final class SceneActorMeshes {
     private final QuadInstance quadInstance = new QuadInstance();
     private final Vertices vertices = new Vertices();
     private final Vector3f lower = new Vector3f(), upper = new Vector3f();
-    private int actorCount, partCount;
+    private int actorCount, detailedCount, partCount;
     private boolean boundsOnly, unsupported, overflow;
     private int actorStarts, boundsOnlyCount;
     private boolean deferred;
     private long extractionNanos, geometryNanos;
+    private long planningNanos;
+    private int examinedActors;
 
     private SceneActorMeshes(int mesh, ActorAtlas atlas) {
         this.mesh = mesh;
@@ -117,10 +121,12 @@ final class SceneActorMeshes {
         journal.reset();
     }
 
-    boolean capture(Minecraft client, CameraRenderState camera, int extent, int resourceEpoch, SceneCaptureBudget budget) {
-        actorCount = partCount = 0;
+    boolean capture(Minecraft client, CameraRenderState camera, int extent, int resourceEpoch,
+            boolean includeExterior, SceneCaptureBudget budget) {
+        actorCount = detailedCount = partCount = 0;
         actorStarts = boundsOnlyCount = 0;
-        extractionNanos = geometryNanos = 0;
+        planningNanos = extractionNanos = geometryNanos = 0;
+        examinedActors = 0;
         deferred = false;
         history.begin();
         journal.begin();
@@ -135,8 +141,11 @@ final class SceneActorMeshes {
         double radius = extent / 2.0 + 4.0;
         var level = client.level;
         var dispatcher = client.getEntityRenderDispatcher();
+        long startPlanning = System.nanoTime();
         var plan = ActorCandidatePlanner.plan(level.entitiesForRendering(), entity -> visibleToViewer(client, entity),
-            camera.pos, radius, RendererContract.SCENE_ACTOR_BOUNDS, budget);
+            camera.pos, radius, SceneCaptureBudget.ACTOR_START_LIMIT, budget);
+        planningNanos = System.nanoTime() - startPlanning;
+        examinedActors = plan.examined();
         if (!plan.complete()) deferred = overflow = true;
         for (var candidate : plan.candidates()) {
             var entity = candidate.entity();
@@ -150,7 +159,8 @@ final class SceneActorMeshes {
             int firstTriangle = dynamic.count;
             int firstPart = partCount;
             int historyMark = history.beginActor();
-            boundsOnly = !candidate.near() || actorCount >= RendererContract.SCENE_ACTOR_LIMIT
+            // Bounds-only envelopes, such as invisible actors' equipment, do not use the detailed quota.
+            boundsOnly = !candidate.near() || detailedCount >= RendererContract.SCENE_ACTOR_LIMIT
                 || actorCount == RendererContract.SCENE_ACTOR_BOUNDS - 1;
             unsupported = false;
             appearance.clear();
@@ -162,11 +172,8 @@ final class SceneActorMeshes {
                 long start = System.nanoTime();
                 float partialTick = client.getDeltaTracker().getGameTimeDeltaPartialTick(!level.tickRateManager().isEntityFrozen(entity));
                 state = dispatcher.extractEntity(entity, partialTick);
-                if (state.isInvisible) {
-                    extractionNanos += System.nanoTime() - start;
-                    history.rewind(historyMark);
-                    continue;
-                }
+                // Invisible actors can still submit held items, so their submitted geometry stays an unresolved envelope.
+                if (state.isInvisible) boundsOnly = true;
                 state.nameTag = null;
                 state.scoreText = null;
                 state.outlineColor = 0;
@@ -197,10 +204,10 @@ final class SceneActorMeshes {
             }
 
             boolean hasDynamic = dynamic.count > firstTriangle;
-            if (!lower.isFinite() || !upper.isFinite()
-                    || lower.x + cameraOffset.x > radius || upper.x + cameraOffset.x < -radius
+            boolean outside = lower.x + cameraOffset.x > radius || upper.x + cameraOffset.x < -radius
                     || lower.y + cameraOffset.y > radius || upper.y + cameraOffset.y < -radius
-                    || lower.z + cameraOffset.z > radius || upper.z + cameraOffset.z < -radius
+                    || lower.z + cameraOffset.z > radius || upper.z + cameraOffset.z < -radius;
+            if (!lower.isFinite() || !upper.isFinite() || outside && !includeExterior
                     || !boundsOnly && !hasDynamic && partCount == firstPart) {
                 discardActor(firstTriangle, firstPart, historyMark);
                 continue;
@@ -208,6 +215,7 @@ final class SceneActorMeshes {
             var worldBounds = new ActorChangeJournal.Bounds(
                 Math.nextDown(state.x + lower.x), Math.nextDown(state.y + lower.y), Math.nextDown(state.z + lower.z),
                 Math.nextUp(state.x + upper.x), Math.nextUp(state.y + upper.y), Math.nextUp(state.z + upper.z));
+            if (outside) boundsOnly = true;
             if (actorCount == RendererContract.SCENE_ACTOR_BOUNDS - 1) {
                 mergedBounds = mergedBounds == null ? worldBounds : mergedBounds.union(worldBounds);
                 boundsOnlyCount++;
@@ -223,13 +231,11 @@ final class SceneActorMeshes {
             if (boundsOnly || hasDynamic || rows[identity + 1] == 0) {
                 history.rewind(historyMark);
             } else {
-                unchanged = history.finishActor(historyMark, partCount - firstPart, actorKey, rows[identity + 1],
-                    state.x, state.y, state.z);
+                unchanged = history.finishActor(historyMark, firstPart, partCount, actorKey, rows[identity + 1],
+                    state.x, state.y, state.z, rigid.generation(), parts, journal.followsCompletePublication());
             }
-            if (actorKey == 0) {
+            if (actorKey == 0 || !journal.add(actorKey, worldBounds, unchanged)) {
                 journalComplete = false;
-            } else {
-                journal.add(actorKey, worldBounds, unchanged);
             }
             lower.add(cameraOffset);
             upper.add(cameraOffset);
@@ -241,6 +247,7 @@ final class SceneActorMeshes {
                 partCount = firstPart;
                 dynamic.count = firstTriangle;
             } else {
+                detailedCount++;
                 if (hasDynamic) {
                     long buildStart = System.nanoTime();
                     var root = dynamic.finish(firstTriangle);
@@ -264,7 +271,7 @@ final class SceneActorMeshes {
             rows[row + 8] = 1;
         }
         long buildStart = System.nanoTime();
-        if (!overflow && !index.build(rows, actorCount)) overflow = true;
+        if (!index.build(rows, actorCount)) overflow = true;
         geometryNanos += System.nanoTime() - buildStart;
         index.writeHeader(rows, actorCount, partCount, overflow);
         journal.prepare(journalComplete && !overflow, camera.pos);
@@ -282,12 +289,19 @@ final class SceneActorMeshes {
         if (entity instanceof Player player && ClientAudienceState.isObserving(player.getUUID())) {
             return ClientAudienceState.inObservedMatch() && ClientAudienceState.isOrdinaryObserver(player.getUUID());
         }
-        return !entity.isSpectator() && !entity.isInvisibleTo(client.player);
+        if (entity.isSpectator()) return false;
+        if (!entity.isInvisibleTo(client.player)) return true;
+        // Invisible actors draw only their equipment; ones with none would only crowd the candidate budget.
+        if (!(entity instanceof LivingEntity living)) return true;
+        for (var slot : EquipmentSlot.values()) {
+            if (!living.getItemBySlot(slot).isEmpty()) return true;
+        }
+        return false;
     }
 
     boolean upload(SceneCaptureBudget budget) {
         long bytes = ((long) INTS_PER_ROW * (actorCount + 1) + (long) PART_STRIDE * partCount) * Integer.BYTES
-            + dynamic.uploadBytes() + rigid.geometry.uploadBytes() + (overflow ? 0 : index.uploadBytes()) + journal.uploadBytes();
+            + dynamic.uploadBytes() + rigid.geometry.uploadBytes() + index.uploadBytes() + journal.uploadBytes();
         if (!budget.reserveTransfer(bytes)) {
             deferred = overflow = true;
             return false;
@@ -309,7 +323,7 @@ final class SceneActorMeshes {
             GL45C.glTextureSubImage2D(mesh, 0, RendererContract.SCENE_ACTOR_PART_COLUMN, 0, PART_WIDTH, partCount,
                 GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, parts);
         }
-        if (!overflow) index.upload(mesh);
+        index.upload(mesh);
         journal.upload(mesh);
         GL45C.glTextureSubImage2D(mesh, 0, 0, 0, WIDTH, actorCount + 1,
             GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, rows);
@@ -317,9 +331,10 @@ final class SceneActorMeshes {
     }
 
     void recordTimings(ShaderGpuTimings timings) {
-        timings.recordCpu("actor extraction", extractionNanos);
-        timings.recordCpu("actor geometry", Math.max(0, geometryNanos - atlas.copyNanos()));
-        timings.recordCpu("actor atlas copy", atlas.copyNanos());
+        timings.recordCpu("actor candidate planning", planningNanos, "entities checked", examinedActors);
+        timings.recordCpu("actor extraction", extractionNanos, "actors started", actorStarts);
+        timings.recordCpu("actor geometry", Math.max(0, geometryNanos - atlas.copyNanos()), "triangle rows", dynamic.count);
+        timings.recordCpu("actor atlas copy", atlas.copyNanos(), "texels copied", atlas.copiedPixels());
     }
 
     String captureStatus() {
@@ -466,7 +481,7 @@ final class SceneActorMeshes {
                 .translateLocal(cameraOffset).invertAffine(inverse).isFinite()) return false;
 
         rigid.used(asset);
-        history.part(pose, light);
+        history.part(pose, light, asset.root.left(), asset.root.right());
         partLower.add(cameraOffset);
         partUpper.add(cameraOffset);
         int offset = partCount++ * PART_STRIDE;
@@ -491,6 +506,7 @@ final class SceneActorMeshes {
         parts[offset + 28] = color;
         parts[offset + 29] = light;
         parts[offset + 30] = determinant < 0 ? 1 : 0;
+        parts[offset + 31] = 0;
         return true;
     }
 

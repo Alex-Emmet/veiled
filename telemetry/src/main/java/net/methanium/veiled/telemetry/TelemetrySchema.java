@@ -33,7 +33,7 @@ final class TelemetrySchema {
             DURATION + " units sequence window_duration_nanos configuration_revision", DURATION_BUCKET);
         add(rules, Type.OBSERVATION, "client.frame.window", "component workload policy_version sustained_state sustained_evidence duration_histogram_schema frame_budget_source",
             FRAME, "coverage_(active_world|active_ui|transition|loading|paused|unfocused|minimized|unknown)_(frames|nanos)|active_duration_bucket_[0-8]");
-        add(rules, Type.OBSERVATION, "client.watchdog.recovered", "", "duration_nanos", null);
+        add(rules, Type.OBSERVATION, "client.watchdog.recovered", "", "duration_nanos renderer_reload_operation", null);
         add(rules, Type.OBSERVATION, "server.watchdog.settled", "operation_id server_instance_id watchdog_outcome", "operation_ns", null);
         add(rules, Type.OBSERVATION, "server.health", "server_instance_id", "occurrences suppressed suppressed_repeats suppressed_budget admitted rejected watchdog_occurrences watchdog_suppressed", null);
         add(rules, Type.OBSERVATION, "performance.window", "scope domain stage histogram_schema", DURATION + " start_nanos end_nanos sequence", DURATION_BUCKET);
@@ -69,7 +69,8 @@ final class TelemetrySchema {
 
         for (String category : fields("client.error client.frame_stall client.anomaly client.manual client.test_upload"))
             add(rules, Type.INCIDENT, category, CLIENT_INCIDENT, "frame_interval_nanos baseline_nanos target_budget_nanos", null);
-        add(rules, Type.INCIDENT, "client.watchdog.stalled", "", "heartbeat_age_nanos", null);
+        add(rules, Type.INCIDENT, "client.watchdog.stalled", "renderer_reload_phase renderer_reload_trigger",
+            "heartbeat_age_nanos renderer_reload_operation", null);
         add(rules, Type.INCIDENT, "server.watchdog.stalled", "operation_id server_instance_id stage thread_state", "tick heartbeat_age_ns stage_age_ns", null);
         add(rules, Type.INCIDENT, "server.failure", "stage server_instance_id match_id operation_id mechanical_phase", "tick map_revision public_view_revision", null);
         add(rules, Type.INCIDENT, "server.startup.failure", "stage match_id operation_id reason", "", null);

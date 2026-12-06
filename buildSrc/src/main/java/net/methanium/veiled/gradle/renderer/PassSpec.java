@@ -1,5 +1,6 @@
 package net.methanium.veiled.gradle.renderer;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -9,11 +10,10 @@ public record PassSpec(String program, Map<String, String> stages, CapabilityPre
         List<ResourceUse> reads, List<ResourceUse> writes, Map<String, String> defines) {
     public PassSpec {
         Objects.requireNonNull(program);
-        stages = Map.copyOf(stages);
-        Objects.requireNonNull(enabled);
+        stages = Collections.unmodifiableMap(new LinkedHashMap<>(stages));
         reads = List.copyOf(reads);
         writes = List.copyOf(writes);
-        defines = Map.copyOf(defines);
+        defines = Collections.unmodifiableMap(new LinkedHashMap<>(defines));
     }
 
     public Map<String, Object> legacyMap() {
@@ -21,7 +21,8 @@ public record PassSpec(String program, Map<String, String> stages, CapabilityPre
         pass.put("name", program);
         pass.put("stages", stages);
         pass.put("enabled", enabled);
-        pass.put("reads", reads.stream().map(use -> use.target().name()).toList());
+        pass.put("reads", reads.stream().filter(use -> use.access() != ResourceUse.Access.DIMENSIONS)
+            .map(use -> use.target().name()).distinct().toList());
         if (stages.containsKey("csh")) {
             pass.put("version", 430);
             pass.put("writes", writes.stream().map(use -> use.target().name()).toList());

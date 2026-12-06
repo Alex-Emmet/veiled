@@ -49,22 +49,25 @@ void main() {
     float support;
     bool reconstructed;
     uint reason;
+    const uint cloudNotSampled = 5u;
+    uint cloudReason = cloudNotSampled;
+    bool cloudReconstructed = false;
+    bool cloudFallback = false;
+    bool ambientKnown = false;
 #ifdef VEILED_FOG_VOLUME_ACTIVE
-    bool ambientKnown;
 #ifdef VEILED_VISIBLE_CLOUDS
     vec4 cloudSample;
     float cloudDistance;
-    uint cloudReason;
-    bool cloudReconstructed = reconstructAtmosphere(colortex12, colortex13, endpoint, cloudSample, cloudDistance, support, cloudReason);
+    cloudReconstructed = reconstructAtmosphere(colortex12, colortex13, endpoint, cloudSample, cloudDistance, support, cloudReason);
     CloudResult cloud = CloudResult(cloudSample.rgb, cloudSample.a, cloudDistance);
     if (cloudReconstructed && !validCloudLayer(cloud, endpoint.distanceAlongRay)) {
         cloudReason = atmosphereDepthRejected;
         cloudReconstructed = false;
     }
-    if (!cloudReconstructed) cloud = integrateVisibleCloud(endpoint);
+    cloudFallback = !cloudReconstructed;
+    if (cloudFallback) cloud = integrateVisibleCloud(endpoint);
     cloudOpacity = cloud.opacity;
     JointFog fog = layeredMedium(endpoint, cloudOpacity > 0.0 ? cloud.distanceAlongRay : 0.0, reconstructed, ambientKnown, reason);
-    if (reason == atmosphereAccepted) reason = cloudReason;
     transfer = insertRepresentativeCloud(fog, cloud);
 #else
     transfer = layeredMedium(endpoint, 0.0, reconstructed, ambientKnown, reason).toEnd;
@@ -74,6 +77,12 @@ void main() {
     vec4 fogSample;
     float signedShaft;
     reconstructed = reconstructAtmosphere(colortex14, colortex15, endpoint, fogSample, signedShaft, support, reason);
+#ifdef VEILED_VISIBLE_CLOUDS
+    // Endpoint reconstruction accepts or rejects the combined fog and cloud estimate.
+    cloudReason = reason;
+    cloudReconstructed = reconstructed;
+    cloudFallback = !reconstructed;
+#endif
 
     if (reconstructed) {
         cloudOpacity = fogSample.a;
@@ -101,9 +110,14 @@ void main() {
 #if VEILED_RENDER_DEBUG == 27
     scene.rgb = transfer.radiance;
 #elif VEILED_RENDER_DEBUG == 28
-    scene.rgb = atmosphereDiagnostic(reason, support);
+    scene.rgb = atmosphereDiagnostic(reason == atmosphereAccepted && cloudReason != cloudNotSampled ? cloudReason : reason, support);
 #elif VEILED_RENDER_DEBUG == 10
     scene.rgb = vec3(float(!reconstructed), support, reconstructed ? cloudOpacity : 0.0);
+#elif VEILED_RENDER_DEBUG == 34
+    // Red stores five flags in eight equal byte increments. Green and blue store the fog and cloud codes.
+    uint flags = (reconstructed ? 1u : 2u) | (reconstructed && ambientKnown ? 4u : 0u)
+        | (cloudReconstructed ? 8u : 0u) | (cloudFallback ? 16u : 0u);
+    scene.rgb = vec3(float(flags) * (8.0 / 255.0), float(reason) * 0.2, float(cloudReason) * 0.2);
 #elif !defined(VEILED_SURFACE_DEBUG) && !defined(VEILED_LIGHTING_DEBUG)
     scene.rgb = applyAtmosphere(transfer, scene.rgb);
 #ifdef VEILED_REFLECTION_DENOISE_ACTIVE

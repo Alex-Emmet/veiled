@@ -41,9 +41,11 @@ final class ActorJournalUpload {
         changes.begin();
     }
 
-    void add(int actor, ActorChangeJournal.Bounds bounds, boolean unchanged) {
-        changes.add(actor, bounds, followsPublication && unchanged);
+    boolean add(int actor, ActorChangeJournal.Bounds bounds, boolean unchanged) {
+        return changes.add(actor, bounds, followsPublication && unchanged);
     }
+
+    boolean followsCompletePublication() { return followsPublication && complete; }
 
     void prepare(boolean complete, Vec3 camera) {
         proposedChanges = changes.propose(complete);
@@ -96,6 +98,7 @@ final class ActorJournalUpload {
         rows[offset + 4] = (int) x1;
         rows[offset + 5] = (int) y1;
         rows[offset + 6] = (int) z1;
+        rows[offset + 7] = region.actor();
         return true;
     }
 

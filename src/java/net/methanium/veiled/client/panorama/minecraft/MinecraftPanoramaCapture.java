@@ -11,6 +11,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
+import net.methanium.veiled.client.atmosphere.ClientRendererParameters;
+import net.methanium.veiled.client.atmosphere.ClientShaderAtmosphere;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene.TerrainSnapshot;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.mixin.client.panorama.PanoramaRendererAccess;
@@ -23,7 +25,9 @@ import org.joml.Vector3d;
 public final class MinecraftPanoramaCapture {
     public enum Phase { WAITING_FOR_SCENE, CAPTURING, ENCODING }
     public record View(Vec3 origin,float yaw,float pitch) {}
-    public record Atmosphere(long clock, float sunAngle, float moonAngle, int moonPhase, float rain, Vec3 sky, Vec3 fog) {}
+    public record Atmosphere(long clock, float sunAngle, float moonAngle, int moonPhase, float rain, Vec3 sky, Vec3 fog,
+                             ClientRendererParameters.Snapshot rendererParameters,
+                             ClientShaderAtmosphere.Snapshot serverParameters) {}
     private static final float[] YAW={-90,90,0,0,0,180},PITCH={0,0,-90,90,0,0};
     private static Run run;
     private static View extracting;
@@ -54,7 +58,8 @@ public final class MinecraftPanoramaCapture {
                 probe.getValue(EnvironmentAttributes.MOON_ANGLE, delta),
                 probe.getValue(EnvironmentAttributes.MOON_PHASE, delta).index(),
                 Math.clamp(client.level.getRainLevel(delta), 0.0f, 1.0f),
-                new Vec3(sky.x(), sky.y(), sky.z()), capturedFogColor());
+                new Vec3(sky.x(), sky.y(), sky.z()), capturedFogColor(), ClientRendererParameters.snapshot(),
+                ClientShaderAtmosphere.snapshot());
         }
     }
     private MinecraftPanoramaCapture() {}

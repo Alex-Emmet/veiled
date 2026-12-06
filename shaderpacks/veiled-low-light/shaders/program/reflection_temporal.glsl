@@ -13,7 +13,8 @@ uniform sampler2D colortex3;
 uniform int veiledReflectionSceneSerial;
 
 bool gatherReflectionHistory(vec2 uv, ivec2 extent, vec4 guide, vec4 path, vec3 normal, float depth, vec2 planar,
-        float serial, ReflectionActorJournal journal, out vec4 history, out vec2 moments,
+        float serial, ReflectionActorJournal journal, uint translatedActor, ReflectionDependencies current,
+        out vec4 history, out vec2 moments,
         out ReflectionDependencies dependencies) {
     vec2 at = uv * vec2(extent) - 0.5;
     ivec2 first = ivec2(floor(at));
@@ -37,6 +38,9 @@ bool gatherReflectionHistory(vec2 uv, ivec2 extent, vec4 guide, vec4 path, vec3 
                 if (oldPath.w != path.w || abs(virtualDepth - planar.x) > max(0.02, 0.005 * planar.x)
                         || abs(oldGuide.z - planar.y) > 0.002) continue;
             } else {
+                if (!sameRoughPath(guide, path, oldGuide, oldPath)) continue;
+            }
+            if (translatedActor != 0u || veiledReflectionGuideMode(guide) != VEILED_REFLECTION_GUIDE_PLANAR) {
                 vec4 receiver = texelFetch(colortex3, tap, 0);
                 if (!finiteVector(receiver) || receiver.w != staticSurfacePolicy
                         || abs(receiver.z - depth) > max(0.04, 0.005 * depth)
@@ -46,7 +50,8 @@ bool gatherReflectionHistory(vec2 uv, ivec2 extent, vec4 guide, vec4 path, vec3 
             vec4 value = texelFetch(colortex28, tap, 0);
             if (!finiteVector(value) || !finiteVector(data) || data.w != serial || value.a < 1.0) continue;
             ReflectionDependencies donor = veiledDecodeDependencies(oldGuide, oldPath, journal);
-            if (!veiledActorDependenciesUnchanged(journal, data.z, donor)) continue;
+            ReflectionDependencies visibility = translatedActor == 0u ? donor : veiledUnionDependencies(current, donor);
+            if (!veiledActorDependenciesUnchanged(journal, data.z, visibility, translatedActor)) continue;
             dependencies = total == 0.0 ? donor : veiledUnionDependencies(dependencies, donor);
             history += value * weight;
             moments += data.xy * weight;
@@ -60,7 +65,7 @@ bool gatherReflectionHistory(vec2 uv, ivec2 extent, vec4 guide, vec4 path, vec3 
     return true;
 }
 
-vec3 clipReflectionHistory(ivec2 pixel, ivec2 extent, vec4 guide, vec3 point, vec3 normal,
+vec3 clipReflectionHistory(ivec2 pixel, ivec2 extent, vec4 guide, vec4 path, vec3 point, vec3 normal,
         vec3 current, vec3 history, float variance, ReflectionActorJournal journal,
         inout ReflectionDependencies dependencies) {
     vec3 low = current, high = current;
@@ -68,7 +73,7 @@ vec3 clipReflectionHistory(ivec2 pixel, ivec2 extent, vec4 guide, vec3 point, ve
         for (int x = -1; x <= 1; ++x) {
             ivec2 tap = pixel + ivec2(x, y);
             float distance, agreement;
-            if ((x != 0 || y != 0) && sameRoughSurface(guide, point, normal, tap, extent, distance, agreement)) {
+            if ((x != 0 || y != 0) && sameRoughSurface(guide, path, point, normal, tap, extent, distance, agreement)) {
                 ReflectionDependencies donor = veiledDecodeDependencies(texelFetch(colortex26, tap, 0),
                     texelFetch(colortex27, tap, 0), journal);
                 if (!donor.complete) continue;
@@ -93,7 +98,8 @@ void main() {
     vec4 guide = texelFetch(colortex26, pixel, 0);
     vec4 path = texelFetch(colortex27, pixel, 0);
     uint mode = veiledReflectionGuideMode(guide);
-    if (!veiledReflectionHistoryEligible(raw.a) || !finiteVector(raw) || !finiteVector(guide)
+    bool temporalEligible = veiledReflectionHistoryEligible(raw.a);
+    if ((!temporalEligible && !veiledReflectionSpatialEligible(raw.a)) || !finiteVector(raw) || !finiteVector(guide)
             || !finiteVector(path) || mode == 0u) return;
 
     ReflectionActorJournal journal = veiledReflectionActorJournal();
@@ -107,7 +113,7 @@ void main() {
     pathOut = path;
 
     vec2 jitter;
-    if (!dependencies.complete || !taaPreviousDescriptor(extent, jitter)) return;
+    if (!temporalEligible || !dependencies.complete || !taaPreviousDescriptor(extent, jitter)) return;
 
     vec4 receiver = texelFetch(colortex9, pixel, 0);
     if (!finiteVector(receiver) || receiver.w != staticSurfacePolicy) return;
@@ -117,8 +123,23 @@ void main() {
     float oldDepth;
     vec2 oldPlanar = vec2(0.0);
     bool projected;
+    uint translatedActor = 0u;
+    vec4 previousPath = path;
     if (mode == VEILED_REFLECTION_GUIDE_PLANAR) {
-        projected = reprojectPlanarReflection(normal, vec4(path.xyz, guide.z), jitter, oldUv, oldDepth,
+        if (veiledReflectionGuideActorTranslation(guide)) {
+            if ((veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_ACTOR_PREVIOUS_VISIBLE) == 0u
+                    || path.w < 1.0 || path.w != floor(path.w)
+                    || path.w > float(VEILED_SCENE_ACTOR_PARTS * VEILED_REFLECTION_ACTOR_PRIMITIVE_STRIDE)) return;
+            uint key = uint(path.w);
+            int part = int(veiledReflectionActorPart(key)) - 1;
+            int column = int(VEILED_SCENE_ACTOR_PART_COLUMN);
+            translatedActor = veiledActorTexel(column + int(VEILED_SCENE_ACTOR_PART_APPEARANCE_TEXEL), part).w;
+            uvec4 motion = veiledActorTexel(column + int(VEILED_SCENE_ACTOR_PART_TRANSLATION_TEXEL), part);
+            if (translatedActor == 0u || motion.w == 0u || motion.w > VEILED_SCENE_ACTOR_PARTS) return;
+            previousPath.xyz += reflect(uintBitsToFloat(motion.xyz), normal);
+            previousPath.w = float(veiledReflectionActorPath(motion.w, veiledReflectionActorPrimitive(key)));
+        }
+        projected = reprojectPlanarReflection(normal, vec4(previousPath.xyz, guide.z), jitter, oldUv, oldDepth,
             oldPlanar.x, oldPlanar.y);
     } else {
         projected = reprojectStaticSurface(point, jitter, oldUv, oldDepth);
@@ -127,8 +148,8 @@ void main() {
     vec4 history;
     vec2 oldMoments;
     ReflectionDependencies retained;
-    if (!projected || !gatherReflectionHistory(oldUv, extent, guide, path, normal, oldDepth, oldPlanar,
-            serial, journal, history, oldMoments, retained)) return;
+    if (!projected || !gatherReflectionHistory(oldUv, extent, guide, previousPath, normal, oldDepth, oldPlanar,
+            serial, journal, translatedActor, dependencies, history, oldMoments, retained)) return;
     float variance = max(oldMoments.y - oldMoments.x * oldMoments.x, 0.0);
     float delta = abs(value - oldMoments.x);
     float tolerance = 0.002 + 2.0 * sqrt(variance) + 0.3 * max(value, oldMoments.x);
@@ -137,7 +158,7 @@ void main() {
     if (age <= 1.0) return;
     dependencies = veiledUnionDependencies(dependencies, retained);
     vec3 clipped = mode == VEILED_REFLECTION_GUIDE_ROUGH
-        ? clipReflectionHistory(pixel, extent, guide, point, normal, raw.rgb, history.rgb, variance,
+        ? clipReflectionHistory(pixel, extent, guide, path, point, normal, raw.rgb, history.rgb, variance,
             journal, dependencies) : history.rgb;
     radianceOut = vec4(mix(clipped, raw.rgb, 1.0 / age), age);
     momentsOut.xy = mix(oldMoments, momentsOut.xy, 1.0 / age);

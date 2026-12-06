@@ -1,7 +1,6 @@
 package net.methanium.veiled.mixin.client.atmosphere;
 
 import com.google.common.collect.ImmutableSet;
-import com.mojang.logging.LogUtils;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.Set;
@@ -12,16 +11,19 @@ import net.irisshaders.iris.gl.sampler.SamplerHolder;
 import net.irisshaders.iris.mixin.LevelRendererAccessor;
 import net.irisshaders.iris.pipeline.CompositeRenderer;
 import net.irisshaders.iris.shaderpack.ShaderPack;
+import net.irisshaders.iris.shaderpack.properties.PackDirectives;
 import net.irisshaders.iris.shadows.ShadowRenderer;
+import net.irisshaders.iris.targets.RenderTargets;
 import net.methanium.veiled.client.atmosphere.IrisActorSamplerAccess;
 import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
 import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
+import net.methanium.veiled.client.atmosphere.RendererReloadDiagnostics;
+import net.methanium.veiled.client.atmosphere.RendererAllocationLedger;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import org.lwjgl.opengl.GL;
-import org.lwjgl.opengl.GL45C;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -35,6 +37,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(targets = "net.irisshaders.iris.pipeline.IrisRenderingPipeline", remap = false)
 abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess, IrisActorSamplerAccess {
     @Shadow @Final private ShaderPack pack;
+    @Shadow @Final private PackDirectives packDirectives;
+    @Shadow @Final private RenderTargets renderTargets;
     @Shadow @Final private Set<GlImage> customImages;
     @Shadow @Final private CompositeRenderer beginRenderer;
     @Shadow @Final private CompositeRenderer prepareRenderer;
@@ -43,6 +47,7 @@ abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess, IrisActorSa
     @Unique private boolean veiled$usesActorSamplers;
     @Unique private IrisOpticalScene veiled$scene;
     @Unique private ShaderGpuTimings veiled$timings;
+    @Unique private int veiled$ledgerWidth, veiled$ledgerHeight;
 
     @Inject(method = "addGbufferOrShadowSamplers", at = @At("RETURN"))
     private void veiled$attachTerrainActorSamplers(SamplerHolder samplers, ImageHolder images,
@@ -74,26 +79,25 @@ abstract class IrisOpticalSceneMixin implements IrisGpuTimingAccess, IrisActorSa
             boolean host = VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST;
             if (host) {
                 veiled$timings = ShaderGpuTimings.create();
-                if (veiled$timings != null && GL.getCapabilities().OpenGL45) {
-                    for (var image : customImages) {
-                        if (!image.getName().startsWith("veiled")) continue;
-                        int id = image.getId();
-                        LogUtils.getLogger().info("Veiled shader image {} {} {}x{}x{}",
-                            image.getName(), image.getInternalFormat(),
-                            GL45C.glGetTextureLevelParameteri(id, 0, GL45C.GL_TEXTURE_WIDTH),
-                            GL45C.glGetTextureLevelParameteri(id, 0, GL45C.GL_TEXTURE_HEIGHT),
-                            GL45C.glGetTextureLevelParameteri(id, 0, GL45C.GL_TEXTURE_DEPTH));
-                    }
-                }
             }
             if (host && options.getOptionSet().isBooleanOption("VEILED_DIRECT_BLOCK_LIGHTS")
                     && effective.getBooleanValueOrDefault("VEILED_DIRECT_BLOCK_LIGHTS")) {
                 boolean actors = veiled$usesActorSamplers
                     && (effective.getBooleanValueOrDefault("VEILED_ACTOR_SHADOWS")
                         || effective.getBooleanValueOrDefault("VEILED_REFLECTIONS"));
-                veiled$scene = new IrisOpticalScene(customImages,
-                    Integer.parseInt(effective.getStringValueOrDefault("LPV_SIZE")), actors);
+                try (var stage = RendererReloadDiagnostics.rendererWork("initialize_optical_scene")) {
+                    veiled$scene = new IrisOpticalScene(customImages,
+                        Integer.parseInt(effective.getStringValueOrDefault("LPV_SIZE")), actors);
+                    stage.complete();
+                }
             }
+        }
+        int width = renderTargets.getCurrentWidth(), height = renderTargets.getCurrentHeight();
+        if (veiled$timings != null && GL.getCapabilities().OpenGL45
+                && (width != veiled$ledgerWidth || height != veiled$ledgerHeight)) {
+            veiled$ledgerWidth = width;
+            veiled$ledgerHeight = height;
+            RendererAllocationLedger.capture(veiled$timings.pipeline(), renderTargets, packDirectives, customImages);
         }
         if (veiled$scene != null) {
             boolean measure = veiled$timings != null && veiled$timings.sampleFrame();

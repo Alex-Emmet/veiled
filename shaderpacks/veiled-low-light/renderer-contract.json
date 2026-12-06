@@ -1,6 +1,204 @@
 {
   "schemaVersion": 2,
-  "rendererAbi": 9,
+  "rendererAbi": 11,
+  "baseSnapshot": "28a6874a4658",
+  "irisAdapterVersion": "1.11.7+mc26.3",
+  "standaloneAtmosphereOptions": {
+    "CLOUD_OPACITY": { "value": 100, "allowed": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100] },
+    "DISTANCE_FOG_STRENGTH": { "value": 100, "allowed": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200] }
+  },
+  "serverAtmosphereInputs": {
+    "fogDensity": { "source": "ShaderAtmospherePayload.fogDensity", "uniformType": "vec2", "uniform": "veiledAtmosphere.x", "encoding": "plusOne" },
+    "cloudDensity": { "source": "ShaderAtmospherePayload.cloudDensity", "uniformType": "vec2", "uniform": "veiledAtmosphere.y", "encoding": "plusOne" },
+    "cloudScale": { "source": "ShaderAtmospherePayload.cloudScale", "uniformType": "float", "uniform": "veiledCloudScale", "encoding": "zeroForDefault" }
+  },
+  "runtimeSettings": {
+    "BLOOM_THRESHOLD": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledBloomThreshold", "uniformType": "float", "encoding": "percent", "historyDomains": [], "value": 72, "allowed": [32, 50, 72, 100, 150]},
+    "BLOOM_KNEE": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledBloomKnee", "uniformType": "float", "encoding": "percent", "historyDomains": [], "value": 24, "allowed": [8, 16, 24, 32, 48]},
+    "BLOOM_STRENGTH": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledBloomStrength", "uniformType": "float", "encoding": "percent", "historyDomains": [], "value": 32, "allowed": [10, 20, 32, 50, 75, 100]},
+    "UNDERWATER_FOG_STRENGTH": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledUnderwaterFogStrength", "uniformType": "float", "encoding": "percent", "historyDomains": ["sceneRadiance"], "value": 100, "allowed": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200]}
+  },
+  "resourceGraphSettings": [
+    "DARK_ADAPTATION",
+    "DIRECTIONAL_LIGHTING",
+    "FOG_VOLUME_LAYOUT",
+    "LIGHT_GLARE",
+    "LPV_SIZE",
+    "REFLECTION_DEPTH",
+    "VEILED_ACTOR_AMBIENT_OCCLUSION",
+    "VEILED_ACTOR_SHADOWS",
+    "VEILED_CELESTIAL_SHADOWS",
+    "VEILED_CLOUD_SHADOWS",
+    "VEILED_COLORED_CELESTIAL_SHADOWS",
+    "VEILED_CONTACT_SHADOWS",
+    "VEILED_DIRECT_BLOCK_LIGHTS",
+    "VEILED_DIRECT_MATERIALS",
+    "VEILED_FILTERED_BLOOM",
+    "VEILED_FOG",
+    "VEILED_FOG_SHADOWS",
+    "VEILED_FOG_VOLUME",
+    "VEILED_FULL_SIZE_GLARE",
+    "VEILED_FULL_SIZE_TARGETS",
+    "VEILED_LAYERED_ATMOSPHERE",
+    "VEILED_LOCAL_FOG",
+    "VEILED_LPV",
+    "VEILED_REFLECTIONS",
+    "VEILED_REFLECTION_DENOISE",
+    "VEILED_TAA",
+    "VEILED_VISIBLE_CLOUDS",
+    "VEILED_VOLUMETRIC_CLOUDS",
+    "VEILED_WATER_REFRACTION",
+    "VISUAL_PERSISTENCE"
+  ],
+  "programVariantSettings": [
+    "ACTOR_SHADOW_WORK",
+    "CONTACT_NORMAL_OFFSET_PIXELS",
+    "DYNAMIC_SKYLIGHT",
+    "EMISSIVE_BLOCKS",
+    "FILM_GRAIN",
+    "LOW_LIGHT_DESATURATION",
+    "LOW_LIGHT_SOFTENING",
+    "PERIPHERAL_SENSITIVITY",
+    "REFLECTION_WORK",
+    "SHADOW_FILTER_QUALITY",
+    "SHADOW_LIGHT_BIAS_TEXELS",
+    "SHADOW_NORMAL_BIAS_TEXELS",
+    "SHADOW_WARP_STRENGTH",
+    "VEILED_DEBUG_CELESTIAL_LOD0",
+    "VEILED_RENDER_DEBUG",
+    "VEILED_ROUND_MOON",
+    "VEILED_ROUND_SUN",
+    "VEILED_VARIABLE_PENUMBRA"
+  ],
+  "hostOnlySettings": [
+    "ACTOR_SHADOW_WORK",
+    "FOG_VOLUME_LAYOUT",
+    "LPV_SIZE",
+    "REFLECTION_DEPTH",
+    "REFLECTION_WORK",
+    "VEILED_ACTOR_AMBIENT_OCCLUSION",
+    "VEILED_ACTOR_SHADOWS",
+    "VEILED_COLORED_CELESTIAL_SHADOWS",
+    "VEILED_DIRECT_BLOCK_LIGHTS",
+    "VEILED_DIRECT_MATERIALS",
+    "VEILED_FOG_VOLUME",
+    "VEILED_LAYERED_ATMOSPHERE",
+    "VEILED_LOCAL_FOG",
+    "VEILED_LPV",
+    "VEILED_REFLECTIONS",
+    "VEILED_REFLECTION_DENOISE",
+    "VEILED_TAA",
+    "VEILED_WATER_REFRACTION",
+    "VISUAL_PERSISTENCE"
+  ],
+  "diagnosticSettings": [
+    "VEILED_DEBUG_CELESTIAL_LOD0",
+    "VEILED_FULL_SIZE_GLARE",
+    "VEILED_FULL_SIZE_TARGETS",
+    "VEILED_RENDER_DEBUG"
+  ],
+  "fixtures": {
+    "appearance": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_TAA": false,
+      "VEILED_FILTERED_BLOOM": true
+    },
+    "atmosphere-endpoint": {
+      "DARK_ADAPTATION": false,
+      "FILM_GRAIN": false,
+      "VISUAL_PERSISTENCE": false,
+      "VEILED_LAYERED_ATMOSPHERE": true,
+      "VEILED_RENDER_DEBUG": 34
+    },
+    "atmosphere-prefix": {
+      "DARK_ADAPTATION": false,
+      "FILM_GRAIN": false,
+      "VISUAL_PERSISTENCE": false,
+      "VEILED_LAYERED_ATMOSPHERE": true,
+      "VEILED_FOG_VOLUME": true,
+      "VEILED_RENDER_DEBUG": 34
+    },
+    "enclosure-baseline": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false
+    },
+    "enclosure-traced": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_RENDER_DEBUG": 23
+    },
+    "enclosure-additivity": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_FOG": false,
+      "VEILED_VISIBLE_CLOUDS": false,
+      "VEILED_LAYERED_ATMOSPHERE": false,
+      "VEILED_TAA": false,
+      "VEILED_CONTACT_SHADOWS": false,
+      "VEILED_ACTOR_AMBIENT_OCCLUSION": false,
+      "VEILED_ACTOR_SHADOWS": false,
+      "VEILED_REFLECTIONS": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_RENDER_DEBUG": 23
+    },
+    "exterior-continuation": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_TAA": false,
+      "DIRECTIONAL_LIGHTING": false,
+      "VEILED_FOG": false,
+      "VEILED_VISIBLE_CLOUDS": false,
+      "VEILED_LAYERED_ATMOSPHERE": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_REFLECTIONS": true,
+      "VEILED_ACTOR_SHADOWS": true,
+      "VEILED_RENDER_DEBUG": 25
+    },
+    "local-shadows": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_RENDER_DEBUG": 0
+    },
+    "reflection-actor-translation": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_TAA": true,
+      "DIRECTIONAL_LIGHTING": false,
+      "VEILED_FOG": false,
+      "VEILED_VISIBLE_CLOUDS": false,
+      "VEILED_LAYERED_ATMOSPHERE": false,
+      "VEILED_ACTOR_SHADOWS": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_REFLECTIONS": true,
+      "VEILED_REFLECTION_DENOISE": true
+    },
+    "water": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_REFLECTIONS": true,
+      "VEILED_WATER_REFRACTION": true,
+      "VEILED_LAYERED_ATMOSPHERE": true,
+      "VEILED_RENDER_DEBUG": 31
+    }
+  },
   "booleanDefaults": {
     "VEILED_LPV": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,
@@ -89,9 +287,35 @@
       "VEILED_FILTERED_BLOOM": true,
       "VEILED_LAYERED_ATMOSPHERE": true,
       "VEILED_ACTOR_AMBIENT_OCCLUSION": true
+    },
+    "MAX_SHADER": {
+      "LPV_SIZE": 64,
+      "SHADOW_FILTER_QUALITY": 2,
+      "VEILED_FILTERED_BLOOM": true,
+      "VEILED_LAYERED_ATMOSPHERE": true,
+      "VEILED_ACTOR_AMBIENT_OCCLUSION": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_ACTOR_SHADOWS": true,
+      "VEILED_REFLECTIONS": true,
+      "REFLECTION_DEPTH": 4,
+      "REFLECTION_WORK": 192,
+      "VEILED_REFLECTION_DENOISE": true,
+      "VEILED_FOG_VOLUME": true,
+      "FOG_VOLUME_LAYOUT": 1,
+      "VEILED_WATER_REFRACTION": true,
+      "VEILED_VARIABLE_PENUMBRA": true,
+      "VEILED_COLORED_CELESTIAL_SHADOWS": true,
+      "VEILED_CONTACT_SHADOWS": true,
+      "VEILED_LOCAL_FOG": true,
+      "VEILED_FOG_SHADOWS": true,
+      "VEILED_VOLUMETRIC_CLOUDS": true
     }
   },
   "gatedProfiles": {
+    "LOCAL_LIGHT_REFERENCE": {
+      "LPV_SIZE": 80,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true
+    },
     "DETAILED": {
       "LPV_SIZE": 48,
       "SHADOW_FILTER_QUALITY": 2,
@@ -126,7 +350,23 @@
     }
   },
   "celestialShadowResolution": 2048,
-  "volumeSizes": [32, 48, 64],
+  "lightingDomains": {
+    "referenceVolumeSize": 80,
+    "directCandidateLimit": 128,
+    "directGeometryWorkLimit": 256,
+    "directDdaEventFloor": 16,
+    "directDiffuseRadianceBudget": 0.000000059604644775390625,
+    "secondaryInterpolationHalo": 1
+  },
+  "exteriorContinuation": {
+    "descriptor": "veiledSceneExterior",
+    "uniformType": "ivec4",
+    "fields": ["columnOriginX", "airSectionFloorY", "columnOriginZ", "proofRevision"],
+    "unavailableRevision": 0,
+    "geometryInset": 4,
+    "requires": ["hostOpticalTerrain", "actorScene", "compatibleResources", "publishedAirSection", "liveColumnToBuildCeiling"]
+  },
+  "volumeSizes": [32, 48, 64, 80],
   "shadowFilterQualities": [0, 1, 2],
   "reflectionDepth": { "value": 1, "allowed": [0, 1, 2, 3, 4] },
   "reflectionWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },

@@ -126,8 +126,11 @@ test('water preserves each admitted branch and reserves Fresnel energy across mi
     const opacity = 0.4;
     const fresnel = 0.2;
     const reflection = 0.12;
-    const transmission = 0.5;
-    const compose = (f, reflected, hit) => {
+    const eta = 1.333;
+    const incidentRadiance = 0.5;
+    const transmission = eta ** 2 * incidentRadiance;
+    const compose = (f, reflected, status) => {
+        const hit = status === 'hit' || status === 'environment';
         const diffuseCoverage = opacity * (1 - f);
         const coverage = hit ? 1 : diffuseCoverage + f;
         const premultiplied = reflected + (hit ? (1 - f) * transmission : diffuseCoverage * layer);
@@ -135,14 +138,77 @@ test('water preserves each admitted branch and reserves Fresnel energy across mi
     };
 
     for (const admitted of [0, reflection]) {
-        const [hit, hitOpacity] = compose(fresnel, admitted, true);
-        near(hit, admitted + (1 - fresnel) * transmission);
-        assert.equal(hitOpacity, 1);
-        const [fallback, fallbackOpacity] = compose(fresnel, admitted, false);
-        near(fallback, admitted + (1 - fresnel) * (opacity * layer + (1 - opacity) * background));
-        near(fallbackOpacity, opacity * (1 - fresnel) + fresnel);
-        assert.deepEqual(compose(1, admitted, false), [admitted, 1]);
+        for (const status of ['hit', 'environment']) {
+            const [hit, hitOpacity] = compose(fresnel, admitted, status);
+            near(hit, admitted + (1 - fresnel) * eta ** 2 * incidentRadiance);
+            assert.equal(hitOpacity, 1);
+        }
+        for (const status of ['unknown', 'no-screen-hit', 'budget']) {
+            const [fallback, fallbackOpacity] = compose(fresnel, admitted, status);
+            near(fallback, admitted + (1 - fresnel) * (opacity * layer + (1 - opacity) * background));
+            near(fallbackOpacity, opacity * (1 - fresnel) + fresnel);
+        }
+        assert.deepEqual(compose(1, admitted, 'total-internal-reflection'), [admitted, 1]);
     }
+});
+
+test('certified exterior radiance uses disjoint medium intervals and one owner per emitter', () => {
+    const airSource = 0.3;
+    const fog = distance => {
+        const transmission = Math.exp(-0.02 * distance);
+        return scene => airSource * (1 - transmission) + transmission * scene;
+    };
+    const sky = 0.4;
+    for (const endOfPrefix of [4, 17, 26]) {
+        near(fog(endOfPrefix)(fog(80 - endOfPrefix)(sky)), fog(80)(sky));
+    }
+
+    const lobe = 0.4;
+    const emitters = [0.8, 0.12];
+    for (const analytical of [0, 1, 2, 3]) {
+        const analytic = emitters.reduce((sum, value, index) => sum + ((analytical & (1 << index)) ? value : 0), 0);
+        const sampled = emitters.reduce((sum, value, index) => sum + ((analytical & (1 << index)) ? 0 : value), sky);
+        near(lobe * (sampled + analytic), lobe * (sky + emitters[0] + emitters[1]));
+    }
+});
+
+test('direct diffuse bounds retain known irradiance and charge unresolved source samples', () => {
+    const bits = new DataView(new ArrayBuffer(4));
+    const up = value => {
+        if (value === 0) return 0;
+        bits.setFloat32(0, value);
+        bits.setUint32(0, bits.getUint32(0) + 1);
+        return bits.getFloat32(0);
+    };
+    const exact = 0.1;
+    const sourceUpper = [0.2, 0.3].reduce((sum, value) => up(sum + up(value)), 0);
+    assert.ok(sourceUpper >= 0.5);
+    const totalUpper = up(sourceUpper + up(exact / 8192));
+    assert.ok(totalUpper > sourceUpper);
+    const canAccept = (upperKnown, upper, budget) => upperKnown && Number.isFinite(upper) && upper <= budget;
+    assert.equal(canAccept(true, totalUpper, 0), false);
+    assert.equal(canAccept(false, 0, 0), false);
+    assert.equal(canAccept(true, 0, 0), true);
+    assert.equal(canAccept(true, totalUpper, 0.51), true);
+    assert.equal(exact, 0.1);
+});
+
+test('a water side splits the air and water intervals at the rendered face', () => {
+    const inset = 0.001;
+    const face = 6 + inset;
+    const origin = 2.5;
+    const receiver = 9;
+    const outside = face - origin;
+    const inside = receiver - face;
+    near(outside + inside, receiver - origin);
+    assert.ok(outside > 3.5);
+    assert.ok(inside < 3);
+    const airExtinction = 0.045;
+    const waterExtinction = 0.4;
+    const transmittance = Math.exp(-outside * airExtinction) * Math.exp(-inside * waterExtinction);
+    near(transmittance, Math.exp(-outside * airExtinction - inside * waterExtinction));
+    assert.ok(transmittance > Math.exp(-(receiver - origin) * waterExtinction));
+    assert.ok(transmittance < Math.exp(-(receiver - origin) * airExtinction));
 });
 
 test('captured UV orientation determines the shading normal', () => {
@@ -497,6 +563,35 @@ test('large-origin camera displacement and cloud drift preserve relative coordin
     const wrap = value => (value % period + period) % period;
     near(wrap(visiblePoint + currentCamera + currentDrift),
         wrap(previousPoint + previousCamera + previousDrift));
+});
+
+test('cloud advection preserves world positions across signed wrap and midnight', () => {
+    const period = 768;
+    const wrap = index => {
+        const magnitude = index < 0 ? -(index + 1) + 1 : index;
+        const remainder = magnitude % period;
+        return index < 0 && remainder !== 0 ? period - remainder : remainder;
+    };
+    const sampledPosition = (camera, point, day, tick) => {
+        const block = Math.floor(camera);
+        const phase = wrap(day) * 720 % period;
+        return (wrap(block) + (camera - block) + point + phase + tick * 0.03) / period;
+    };
+    const worldPosition = (camera, point, day, tick) => {
+        const world = BigInt(Math.round((camera + point) * 100)) + BigInt(day) * 72_000n + BigInt(tick) * 3n;
+        const repeat = BigInt(period * 100);
+        return Number((world % repeat + repeat) % repeat) / Number(repeat);
+    };
+
+    for (const boundary of [-29_999_232, -768, 0, 768, 29_999_232]) {
+        for (const [day, tick] of [[-2, 23999], [-1, 0], [1, 23999], [2, 0]]) {
+            for (const camera of [boundary - 0.25, boundary + 0.25]) {
+                const point = boundary + 7.5 - camera;
+                const fieldPosition = sampledPosition(camera, point, day, tick);
+                near(fieldPosition - Math.floor(fieldPosition), worldPosition(camera, point, day, tick));
+            }
+        }
+    }
 });
 
 test('bare-hand motion projects the previous arm pose in HUD space', () => {

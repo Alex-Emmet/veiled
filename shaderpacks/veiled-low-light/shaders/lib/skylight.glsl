@@ -3,6 +3,7 @@
 
 #include "/lib/color.glsl"
 #include "/lib/lighting/celestial_color.glsl"
+#include "/lib/lighting/units.glsl"
 
 uniform float sunAngle;
 uniform float rainStrength;
@@ -62,6 +63,10 @@ vec3 sunIrradiance(float sunElevation) {
 
 vec3 moonIrradiance() {
     return nightSkyColor * directMoonlight() * mix(1.0, 0.40, rainStrength);
+}
+
+float veiledCelestialSpecularScale() {
+    return veiledPi * 0.60 * mix(1.0, 0.22, rainStrength);
 }
 
 vec3 skyLightDirection(out bool lunar) {

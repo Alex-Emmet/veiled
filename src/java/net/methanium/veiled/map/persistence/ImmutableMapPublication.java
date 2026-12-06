@@ -84,7 +84,11 @@ public final class ImmutableMapPublication {
             products.put(kind, new PublicationProducts.ProductRef(kind, receipt, definition.worldTemplateId(),
                 compilationDefinition().artifactRevision()));
         }
-        MapDefinitionPublication.install(repository, intent, definition, receipts, products);
+        if (reuse.optical() != null) {
+            MapDefinitionPublication.installOptical(repository, intent, definition, receipts, products, reuse.optical());
+        } else {
+            MapDefinitionPublication.install(repository, intent, definition, receipts, products);
+        }
     }
 
     private ImmutableMapPublication(PublicationRepository repository, MapDefinition definition, Intent intent,
@@ -122,6 +126,8 @@ public final class ImmutableMapPublication {
         var artifacts = MapPublicationArtifacts.forMap(definition, worldContract,
             AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, acoustics),
             navigationRequired, navigation, preparationSnapshot(repository, definition, worldSnapshot));
+        artifacts.required().put(ArtifactKind.MAP_DEFINITION,
+            MapDefinitionPublication.compatibility(definition, MapDefinitionEnvelope.OPTICAL_FORMAT));
         var head = repository.headId(source.mapId());
         var intent = new Intent(operation, actor, source, worldSnapshot, head, Policy.CURRENT_DRAFT,
             artifacts.required(), artifacts.optional());
@@ -161,10 +167,15 @@ public final class ImmutableMapPublication {
         }
     }
 
-    void installDefinition(PreparationTrace trace, long queued) throws IOException, SQLException {
+    void installDefinition(MapCompilationResult products, PreparationTrace trace, long queued) throws IOException, SQLException {
         try (var span = trace.enter(Stage.RECEIPT_VERIFICATION, queued, Stage.MEDIA_VALIDATION)) {
-            if (reuse == null) MapDefinitionPublication.install(repository, intent, definition);
-            else installBoundDefinition();
+            if (reuse == null) {
+                var report = products.opticalReport();
+                MapDefinitionPublication.installOptical(repository, intent, definition, null, java.util.Map.of(),
+                    report == null ? null : report.staticEvidence());
+            } else {
+                installBoundDefinition();
+            }
             span.complete(1, 0);
         }
     }

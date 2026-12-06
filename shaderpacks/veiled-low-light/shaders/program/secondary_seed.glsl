@@ -264,7 +264,8 @@ void main() {
     ivec3 cell = ivec3(gl_GlobalInvocationID);
     ivec3 world = cell + cameraPositionInt - lpvSize / 2;
     bool evaluate = opticalBaselineDescriptorMatches() && secondaryCellInSolveDomain(cell);
-    const int seedGuard = int(directGuard) + 2;
+    // Patches can sit in neighboring cells and the dirty region uses cell coordinates.
+    const int seedGuard = int(directCaptureHalo) + 2;
     bool unchanged = readDirectStatus(directSceneGeneration) == uint(veiledOpticalHistoryGeneration);
     bool outsideChanges = any(lessThan(world, veiledDirtySeedMin - seedGuard))
         || any(greaterThan(world, veiledDirtySeedMax + seedGuard));

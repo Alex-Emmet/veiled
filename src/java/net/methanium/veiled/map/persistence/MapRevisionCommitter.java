@@ -189,7 +189,7 @@ public final class MapRevisionCommitter {
                         return null;
                     })));
             }
-            return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, reservation, trace));
+            return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, products, reservation, trace));
         }
 
         var worldTopology = products.topology().requiringMatchTemplate();
@@ -215,7 +215,7 @@ public final class MapRevisionCommitter {
                 })));
         }
         jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MAP_DEFINITION,
-            () -> installDefinition(publication, reservation, trace)));
+            () -> installDefinition(publication, products, reservation, trace)));
         return PublicationPreparationBatch.start(jobs);
     }
 
@@ -230,11 +230,11 @@ public final class MapRevisionCommitter {
         });
     }
 
-    private CompletableFuture<Void> installDefinition(ImmutableMapPublication publication, MapStorageCoordinator.Reservation reservation,
-            PreparationTrace trace) {
+    private CompletableFuture<Void> installDefinition(ImmutableMapPublication publication, MapCompilationResult products,
+            MapStorageCoordinator.Reservation reservation, PreparationTrace trace) {
         long queued = trace.now();
         return storage.submit(reservation, () -> {
-            publication.installDefinition(trace, queued);
+            publication.installDefinition(products, trace, queued);
             return null;
         });
     }

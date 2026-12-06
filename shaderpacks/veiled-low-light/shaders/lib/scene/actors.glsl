@@ -19,6 +19,7 @@ struct VeiledActorInstance {
     uvec4 surface;
     uvec3 appearance;
     uvec2 identity;
+    ivec2 actorPart;
 };
 
 float veiledActorBoundsEntry(vec3 origin, vec3 direction, vec3 lower, vec3 upper,
@@ -31,8 +32,13 @@ float veiledActorBoundsEntry(vec3 origin, vec3 direction, vec3 lower, vec3 upper
         } else {
             float a = (lower[axis] - origin[axis]) / direction[axis];
             float b = (upper[axis] - origin[axis]) / direction[axis];
-            entry = max(entry, min(a, b));
-            exit = min(exit, max(a, b));
+            float near = min(a, b);
+            float far = max(a, b);
+            const float rounding = 4.0 / 16777216.0;
+            if (!isinf(near)) near -= max(abs(near) * rounding, 1e-36);
+            if (!isinf(far)) far += max(abs(far) * rounding, 1e-36);
+            entry = max(entry, near);
+            exit = min(exit, far);
         }
     }
     return entry <= exit ? entry : 1e30;
@@ -59,7 +65,8 @@ void veiledActorIncomplete(float entry, uint status, inout VeiledSceneHit result
 // Any-hit traces keep the full segment after an uncertainty, so a later opaque blocker still decides visibility.
 void veiledActorUncertain(bool anyHit, float entry, uint status, inout VeiledSceneHit result) {
     if (!anyHit) veiledActorIncomplete(entry, status, result);
-    else if (result.status == VEILED_TRACE_CLEAR_SEGMENT) result.status = status;
+    else if (result.status == VEILED_TRACE_CLEAR_SEGMENT
+            || (result.status == VEILED_TRACE_BUDGET && status == VEILED_TRACE_UNKNOWN)) result.status = status;
 }
 
 void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin, vec3 direction,
@@ -135,6 +142,11 @@ void veiledActorTriangle(VeiledActorInstance instance, int triangle, vec3 origin
     result.controlSlot = controlSlot;
     result.sourceKey = instance.identity.x;
     result.appearanceRevision = instance.identity.y;
+    result.rigidActorHit = ivec3(0);
+    if (!anyHit && rigid && (metadata.x & 15u) <= 1u
+            && color.a == 1.0 && all(greaterThan(weights, vec3(0.001)))) {
+        result.rigidActorHit = ivec3(instance.actorPart, triangle);
+    }
     result.normal = rigid ? normalize(transpose(instance.toLocal) * normal) : normal;
     result.tangentFrame = vec4(0.0);
 #ifdef VEILED_REFLECTIONS_ACTIVE
@@ -259,7 +271,7 @@ void veiledTraceActorLeaf(int row, uint partCount, vec3 origin, vec3 direction, 
     uvec2 identity = veiledActorTexel(int(VEILED_SCENE_ACTOR_IDENTITY_TEXEL), row).xy;
     if (metadata.w != 0u) {
         VeiledActorInstance dynamicMesh = VeiledActorInstance(ivec2(0, VEILED_SCENE_ACTOR_TRIANGLE_START),
-            mat3(1.0), vec4(0.0), uvec4(0u), uvec3(0u), identity);
+            mat3(1.0), vec4(0.0), uvec4(0u), uvec3(0u), identity, ivec2(0));
         veiledTraceActorMesh(dynamicMesh, origin, direction, minDistance, entry, ivec2(metadata.yz),
             footprint, spread, anyHit, workBudget, result);
         if (anyHit && result.status == VEILED_TRACE_HIT) return;
@@ -288,7 +300,8 @@ void veiledTraceActorLeaf(int row, uint partCount, vec3 origin, vec3 direction, 
         mat3 toLocal = transpose(mat3(x.xyz, y.xyz, z.xyz));
         VeiledActorInstance instance = VeiledActorInstance(ivec2(VEILED_SCENE_ACTOR_RIGID_COLUMN, 0),
             toLocal, uintBitsToFloat(veiledActorTexel(column + 5, part)), veiledActorTexel(column + 6, part),
-            veiledActorTexel(column + 7, part).xyz, identity);
+            veiledActorTexel(column + int(VEILED_SCENE_ACTOR_PART_APPEARANCE_TEXEL), part).xyz,
+            identity, ivec2(row, part + 1));
         veiledTraceActorMesh(instance, toLocal * origin + vec3(x.w, y.w, z.w), toLocal * direction,
             minDistance, partEntry, ivec2(partLow.w, partHigh.w), footprint, spread, anyHit, workBudget, result);
         if (anyHit && result.status == VEILED_TRACE_HIT) return;
@@ -297,7 +310,7 @@ void veiledTraceActorLeaf(int row, uint partCount, vec3 origin, vec3 direction, 
 
 // Visibility rays pass anyHit to stop at the first opaque hit instead of searching for the nearest one.
 VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance, float maxDistance,
-        float footprint, float spread, bool anyHit, inout int workBudget) {
+        float footprint, float spread, bool anyHit, int translatedActor, vec3 translation, inout int workBudget) {
     VeiledSceneHit result = veiledEmptySceneHit(VEILED_TRACE_CLEAR_SEGMENT, maxDistance);
     if (!veiledSceneIncludesActors) return result;
     if (!veiledActorTextureMatches()) {
@@ -307,12 +320,23 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
 
     uvec4 header = veiledActorTexel(0, 0);
     uint expectedNodes = header.x == 0u ? 0u : 2u * header.x - 1u;
-    if (header.y != 0u || header.x > VEILED_SCENE_ACTOR_BOUNDS || header.z > VEILED_SCENE_ACTOR_PARTS
+    if (header.y > 1u || (header.y != 0u && !anyHit)
+            || header.x > VEILED_SCENE_ACTOR_BOUNDS || header.z > VEILED_SCENE_ACTOR_PARTS
             || header.w > VEILED_SCENE_ACTOR_INDEX_CAPACITY || header.w != expectedNodes) {
         veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
         return result;
     }
 
+    // A known opaque hit still proves occlusion when other actors are missing from the index.
+    if (header.y != 0u) result.status = VEILED_TRACE_UNKNOWN;
+    if (translatedActor > 0) {
+        if (uint(translatedActor) > header.x) {
+            veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+            return result;
+        }
+        veiledTraceActorLeaf(translatedActor, header.z, origin - translation, direction, minDistance,
+            minDistance, footprint, spread, anyHit, workBudget, result);
+    }
     int column = int(VEILED_SCENE_ACTOR_INDEX_COLUMN);
     int end = int(header.w);
     int node = 0;
@@ -333,13 +357,13 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
         if (escape <= node || escape > end || (node == 0 && escape != end)
                 || any(isnan(lower)) || any(isinf(lower)) || any(isnan(upper)) || any(isinf(upper))
                 || any(greaterThan(lower, upper))) {
-            veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+            veiledActorUncertain(anyHit, minDistance, VEILED_TRACE_UNKNOWN, result);
             break;
         }
         bool validLink = leaf ? uint(link) <= header.x && escape == node + 1
             : link < -(node + 1) && link > -escape;
         if (!validLink) {
-            veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+            veiledActorUncertain(anyHit, minDistance, VEILED_TRACE_UNKNOWN, result);
             break;
         }
 
@@ -348,7 +372,7 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
             node = escape;
             continue;
         }
-        if (leaf) {
+        if (leaf && link != translatedActor) {
             if (workBudget <= 0) {
                 veiledActorUncertain(anyHit, minDistance, VEILED_TRACE_BUDGET, result);
                 break;
@@ -364,6 +388,12 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
         result.cell = ivec3(floor(lpvPosition(origin + direction * result.distance)));
     }
     return result;
+}
+
+VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance, float maxDistance,
+        float footprint, float spread, bool anyHit, inout int workBudget) {
+    return veiledTraceActors(origin, direction, minDistance, maxDistance, footprint, spread,
+        anyHit, 0, vec3(0.0), workBudget);
 }
 
 #endif

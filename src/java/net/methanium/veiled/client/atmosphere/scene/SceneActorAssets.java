@@ -15,12 +15,16 @@ final class SceneActorAssets {
     private final Map<Object, Asset> assets = new IdentityHashMap<>();
     private boolean geometryFull;
     private int frame;
+    private int generation;
 
     void clear() {
+        generation++;
         geometry.clear();
         assets.clear();
         geometryFull = false;
     }
+
+    int generation() { return generation; }
 
     void beginFrame() {
         if (geometryFull && assets.values().stream().anyMatch(asset -> frame - asset.lastUsed >= 2)) clear();

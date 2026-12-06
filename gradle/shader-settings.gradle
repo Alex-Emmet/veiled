@@ -1,0 +1,127 @@
+ext.veiledValidateSettings = { Map raw, Map optionSpecs ->
+    def runtime = raw.runtimeSettings
+    def graph = raw.resourceGraphSettings
+    def variants = raw.programVariantSettings
+    def hostOnly = raw.hostOnlySettings
+    def diagnostics = raw.diagnosticSettings
+    if (!(runtime instanceof Map) || runtime.isEmpty() || !(graph instanceof List) || !(variants instanceof List)
+            || !(hostOnly instanceof List) || !(diagnostics instanceof List)) {
+        throw new GradleException('Missing renderer setting behavior')
+    }
+
+    def all = graph + variants + runtime.keySet() + raw.standaloneAtmosphereOptions.keySet()
+    if (all.toSet().size() != all.size() || all.any { !(it ==~ /[A-Z][A-Z0-9_]*/) }
+            || !all.containsAll(optionSpecs.keySet()) || !Collections.disjoint(runtime.keySet(), optionSpecs.keySet())
+            || !(graph + variants).containsAll(hostOnly + diagnostics)) {
+        throw new GradleException('Renderer settings must have exactly one application mechanism')
+    }
+    if (runtime.any { name, spec ->
+        spec.authority != 'clientPresentation' || spec.hostApply != 'frameUniform'
+            || spec.standaloneApply != 'programVariant' || !(spec.uniform ==~ /veiled[A-Z][A-Za-z]+/)
+            || spec.uniformType != 'float' || spec.encoding != 'percent'
+            || !(spec.value instanceof Integer) || !(spec.allowed instanceof List) || !spec.allowed.contains(spec.value)
+            || spec.allowed.size() < 2 || spec.allowed.any { !(it instanceof Integer) || it < 0 || (name == 'BLOOM_KNEE' && it == 0) }
+            || spec.allowed.sort(false).unique() != spec.allowed
+            || !(spec.historyDomains in [[], ['sceneRadiance']])
+    } || runtime.values()*.uniform.toSet().size() != runtime.size()) {
+        throw new GradleException('Invalid renderer frame parameter')
+    }
+
+    def behaviors = [:]
+    [resourceGraph: graph, programVariant: variants].each { application, names ->
+        names.each { name ->
+            def owner = optionSpecs[name]?.owner
+            def authority = owner == 'diagnostic' || diagnostics.contains(name) ? 'clientDiagnostic'
+                : owner == 'quality' ? 'clientQuality' : 'clientPresentation'
+            def standalone = hostOnly.contains(name) ? 'unavailable' : application
+            behaviors[name] = [authority: authority, hostApply: application, standaloneApply: standalone,
+                historyDomains: name == 'LPV_SIZE' ? ['opticalScene', 'sceneRadiance']
+                    : application == 'resourceGraph' || name in ['SHADOW_NORMAL_BIAS_TEXELS', 'SHADOW_LIGHT_BIAS_TEXELS',
+                        'CONTACT_NORMAL_OFFSET_PIXELS'] ? ['sceneRadiance'] : []]
+        }
+    }
+    raw.standaloneAtmosphereOptions.each { name, spec ->
+        behaviors[name] = [authority: 'clientPresentation', hostApply: 'unavailable', standaloneApply: 'programVariant',
+            historyDomains: [], encoding: 'percent']
+    }
+    new TreeMap(behaviors + runtime)
+}
+
+ext.veiledValidateRuntimeGraph = { Map runtime, Collection declarations, File source ->
+    def symbols = runtime.keySet() + runtime.values()*.uniform
+    def graph = declarations.join('\n')
+    symbols.each { symbol ->
+        if (graph =~ /\b${symbol}\b/) throw new GradleException("Frame parameter ${symbol} appears in the renderer graph")
+    }
+
+    fileTree(source) { include '**/*.glsl', '**/*.fsh', '**/*.vsh', '**/*.csh' }.each { file ->
+        String text = file.getText('UTF-8')
+        runtime.each { name, spec ->
+            if (text =~ /\b(?:${name}|${spec.uniform})\b/) {
+                throw new GradleException("Use the generated getter for ${name} in ${file}")
+            }
+            if (text =~ /(?m)^\s*(?:#|layout\b|(?:const\s+)?\w+\s+\w+\s*\[)[^\n]*\b${spec.uniform}Value\b/) {
+                throw new GradleException("Frame parameter ${name} is used in a static declaration in ${file}")
+            }
+        }
+    }
+}
+
+ext.veiledRuntimeParameterHeader = { Map settings, boolean standalone ->
+    def parameters = settings.collect { name, spec ->
+        if (standalone) {
+            """#define ${name} ${spec.value} // [${spec.allowed.join(' ')}]
+float ${spec.uniform}Value() { return float(${name}) / 100.0; }"""
+        } else {
+            """uniform float ${spec.uniform};
+float ${spec.uniform}Value() { return veiledHostCompatible() ? ${spec.uniform} : ${spec.value}.0 / 100.0; }"""
+        }
+    }
+    """#ifndef VEILED_RUNTIME_PARAMETERS_GLSL
+#define VEILED_RUNTIME_PARAMETERS_GLSL
+
+${standalone ? '' : '#include "/lib/pipeline/host.glsl"\n'}
+${parameters.join('\n\n')}
+
+float waterExtinctionCoefficient() { return 0.065 * veiledUnderwaterFogStrengthValue(); }
+#endif
+"""
+}
+
+ext.veiledWriteRuntimeSettings = { File javaDirectory, Map settings ->
+    def entries = settings.collect { name, spec ->
+        "${name}(\"${spec.uniform}\", ${spec.value}, List.of(${spec.allowed.join(', ')}), ${spec.historyDomains.contains('sceneRadiance')})"
+    }
+    new File(javaDirectory, 'RendererRuntimeSetting.java').setText("""package net.methanium.veiled.client.atmosphere;
+
+import java.util.List;
+
+public enum RendererRuntimeSetting {
+    ${entries.join(',\n    ')};
+
+    private final String uniform;
+    private final int defaultValue;
+    private final List<Integer> allowed;
+    private final boolean affectsRadiance;
+
+    RendererRuntimeSetting(String uniform, int defaultValue, List<Integer> allowed, boolean affectsRadiance) {
+        this.uniform = uniform;
+        this.defaultValue = defaultValue;
+        this.allowed = allowed;
+        this.affectsRadiance = affectsRadiance;
+    }
+
+    public String uniform() { return uniform; }
+    public int defaultValue() { return defaultValue; }
+    public List<Integer> allowed() { return allowed; }
+    public boolean affectsRadiance() { return affectsRadiance; }
+
+    public int validate(int value) {
+        if (!allowed.contains(value)) throw new IllegalArgumentException(name() + "=" + value);
+        return value;
+    }
+
+    public float encode(int value) { return value / 100.0f; }
+}
+""", 'UTF-8')
+}

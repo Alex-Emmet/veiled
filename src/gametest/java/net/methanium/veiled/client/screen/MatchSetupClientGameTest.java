@@ -246,11 +246,10 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             acceptNavigation(afterConfirm);
             if (client.gui.screen() != confirmation) throw new AssertionError("Preparation replaced setup confirmation");
             confirmation.onClose();
-            var compatibility = net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld"))
-                .withRuntimePreparationFormat(null);
+            var compatibility = net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld"));
             var release = new net.methanium.veiled.hosting.catalogue.release.MapRelease("a".repeat(64), "Fixture", "", 4,
                 new net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection("a".repeat(64), "fixture", 1, "fixture", 1), 100,
-                compatibility, null);
+                compatibility, null, null, 3);
             var launch = new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),
                 net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
                 net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE);

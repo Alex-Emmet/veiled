@@ -61,10 +61,12 @@ ReflectionActorJournal veiledReflectionActorJournal() {
     return ReflectionActorJournal(origin, header.w, metadata.x, metadata.y, true);
 }
 
-bool veiledActorDependenciesUnchanged(ReflectionActorJournal journal, float encoded, ReflectionDependencies region) {
+bool veiledActorDependenciesUnchanged(ReflectionActorJournal journal, float encoded, ReflectionDependencies region,
+        uint translatedActor) {
     if (!journal.complete || !region.complete || isnan(encoded)
             || encoded < float(journal.oldest) || encoded > float(journal.sequence) || encoded != floor(encoded)) return false;
     uint previous = uint(encoded);
+    if (translatedActor != 0u && journal.sequence != previous + 1u) return false;
     if (previous == journal.sequence) return true;
 
     int column = int(VEILED_SCENE_ACTOR_INDEX_COLUMN);
@@ -77,7 +79,8 @@ bool veiledActorDependenciesUnchanged(ReflectionActorJournal journal, float enco
         ivec3 lower = ivec3(a.xyz), upper = ivec3(b.xyz);
         if (a.w < journal.oldest || a.w > newest || any(greaterThan(lower, upper))) return false;
         if (a.w <= previous) return true;
-        if (all(lessThanEqual(lower, region.maximumCell)) && all(lessThanEqual(region.minimumCell, upper))) return false;
+        if ((translatedActor == 0u || b.w != translatedActor)
+                && all(lessThanEqual(lower, region.maximumCell)) && all(lessThanEqual(region.minimumCell, upper))) return false;
         newest = a.w;
     }
     return true;

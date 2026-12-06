@@ -41,6 +41,7 @@ public final class ClientMatchRecapStore {
         public Long selectedEvent;
         public int historyAnchorOffset;
         public boolean returnToLetters, automaticVisit;
+        private boolean liveNotice;
         private UUID requestId;
         private int attempts;
         private long started = System.nanoTime(), retryAt, decodeToken;
@@ -51,6 +52,7 @@ public final class ClientMatchRecapStore {
         public RecapVisitGate gate() { return automaticPresentation == null ? null : automaticPresentation.gate(); }
         public UUID requestId() { return requestId; }
         public boolean paged() { return pages != null; }
+        public boolean historyAvailable() { return pages != null && pages.available(RecapArchiveSection.TIMELINE); }
 
         public void loadHistory() {
             if (pages != null && pages.window(RecapArchiveSection.TIMELINE).isEmpty()) {
@@ -204,7 +206,10 @@ public final class ClientMatchRecapStore {
     public static void resourcesChanged() { resourceGeneration++; }
     public static void awaiting(UUID match) {
         var live = currentMatch();
-        if (match != null && (live == null || live.equals(match))) observedMatch = match;
+        if (match != null && (live == null || live.equals(match))) {
+            observedMatch = match;
+            entries.values().forEach(ClientMatchRecapStore::prepareAutomaticPresentation);
+        }
     }
     public static void lifecycleAccepted(MatchLifecyclePayload payload) {
         if (payload.matchId().equals(new UUID(0, 0))) return;
@@ -214,7 +219,10 @@ public final class ClientMatchRecapStore {
             returns.keySet().removeIf(id -> !id.equals(observedMatch));
             for (var e : entries.values()) if (!e.header.key().matchId().equals(observedMatch)
                     && e.automaticPresentation != null) e.automaticPresentation.cancel();
-        } else if (payload.lifecycle() == MatchClientLifecycle.GAME_END) { observedMatch = payload.matchId(); activeMatch = null; }
+        } else if (payload.lifecycle() == MatchClientLifecycle.GAME_END) {
+            observedMatch = payload.matchId(); activeMatch = null;
+            entries.values().forEach(ClientMatchRecapStore::prepareAutomaticPresentation);
+        }
         else if (payload.lifecycle() == MatchClientLifecycle.WAITING) {
             if (payload.matchId().equals(activeMatch)) activeMatch = null;
             returns.put(payload.matchId(), new ReturnTicket(generation, payload.matchId(), payload.revision()));
@@ -250,6 +258,19 @@ public final class ClientMatchRecapStore {
         e.gate().creditSummary();
         liveReceipt = null;
     }
+
+    private static void prepareAutomaticPresentation(Entry entry) {
+        if (!entry.liveNotice || !entry.header.key().matchId().equals(observedMatch)
+                || entry.automaticPresentation != null) return;
+        entry.automaticPresentation = new RecapPresentationLease(new RecapVisitGate(
+            settings().summaryMinimumDisplay(), settings().historyMinimumDisplay(), true));
+        if (entry.failed()) entry.automaticPresentation.terminalFailure();
+        else if (entry.recap != null && (entry.pages == null || entry.pages.available(RecapArchiveSection.TITLE)
+                && entry.pages.available(RecapArchiveSection.SUBTITLES))) {
+            entry.automaticPresentation.contentReady();
+        }
+        applyLiveReceipt(entry);
+    }
     public static Entry latest() { return entries.values().stream().max(Comparator.comparingLong(e -> e.header.completionSequence())).orElse(null); }
 
     public static void available(RecapAvailablePayload payload) {
@@ -275,11 +296,8 @@ public final class ClientMatchRecapStore {
             e.started = System.nanoTime();
         }
         e.header = payload;
-        if (payload.purpose() == RecapDeliveryPurpose.LIVE_MATCH_END && payload.key().matchId().equals(observedMatch)
-                && e.automaticPresentation == null) {
-            e.automaticPresentation = new RecapPresentationLease(new RecapVisitGate(
-                settings().summaryMinimumDisplay(), settings().historyMinimumDisplay(), true));
-        }
+        if (payload.purpose() == RecapDeliveryPurpose.LIVE_MATCH_END) e.liveNotice = true;
+        prepareAutomaticPresentation(e);
         applyLiveReceipt(e);
         if (payload.schemaVersion() != RecapProtocol.SCHEMA_VERSION) fail(e, RecapUnavailableReason.UNSUPPORTED, false);
         else if (e.recap == null && e.requestId == null && (!e.failed() || e.loadState == RecapLoadState.FAILED_RETRYABLE && payload.historyReady())
@@ -321,7 +339,6 @@ public final class ClientMatchRecapStore {
         if (entry.selectedEvent != null) entry.loadEvent(entry.selectedEvent);
         applyPages(entry);
         entry.loadState = RecapLoadState.READY;
-        if (entry.automaticPresentation != null) entry.automaticPresentation.contentReady();
     }
 
     public static void archivePage(RecapArchivePagePayload payload) {
@@ -333,6 +350,10 @@ public final class ClientMatchRecapStore {
         entry.recap = PagedRecapProjection.project(entry.pages);
         entry.historyIndex = new RecapHistoryIndex(entry.recap);
         entry.pageVersion = entry.pages.version();
+        if (entry.automaticPresentation != null && entry.pages.available(RecapArchiveSection.TITLE)
+                && entry.pages.available(RecapArchiveSection.SUBTITLES)) {
+            entry.automaticPresentation.contentReady();
+        }
     }
 
     private static void closePages(Entry entry) {
@@ -467,6 +488,7 @@ public final class ClientMatchRecapStore {
         }
         e.requestId = UUID.randomUUID(); e.attempts++;
         e.loadState = RecapLoadState.REQUESTING;
+        if (e.automaticPresentation != null) e.automaticPresentation.contentPending();
         RecapDiagnostics.record(RecapDiagnostics.Event.RETRY, e.failureReason == null ? RecapDiagnostics.Reason.CONTENT : e.failureReason, e.attempts);
         ClientPlayNetworking.send(new RequestRecapPayload(e.header.key(), e.header.revision(), e.requestId));
     }
@@ -510,11 +532,12 @@ public final class ClientMatchRecapStore {
                     e.retryAt = now + RecapRetryPolicy.backoff(1);
                     e.started = now;
                     e.requestId = null;
+                    if (e.automaticPresentation != null) e.automaticPresentation.contentPending();
                 } else if (e.pages.failed()) fail(e, RecapUnavailableReason.FAILED, true);
                 else if (e.pages.version() != e.pageVersion) applyPages(e);
             }
             var lease = e.automaticPresentation;
-            if (lease != null && lease.pending() && (room == null || !room.roomEpoch().equals(e.header.key().roomEpoch())
+            if (lease != null && lease.pending() && (room != null && !room.roomEpoch().equals(e.header.key().roomEpoch())
                     || observedMatch != null && !observedMatch.equals(e.header.key().matchId()))) lease.cancel();
             if (e.recap == null && !e.failed()) {
                 if (e.transfer != null ? e.transfer.expired(now, generation)
@@ -527,7 +550,10 @@ public final class ClientMatchRecapStore {
             boolean mainVisible = screen instanceof MatchRecapScreen main && main.key().equals(e.header.key()) && main.allowedInCurrentRoom();
             if (mainVisible && lease.state() == RecapPresentationLease.State.SUSPENDED && lease.shouldOpen(true)) lease.opened(true);
             if (!mainVisible) lease.suspended();
-            lease.observe(now, e.page, mainVisible && e.recap != null);
+            boolean pageReady = e.recap != null && (e.pages == null || (e.page == RecapVisitGate.Page.SUMMARY
+                ? e.pages.available(RecapArchiveSection.TITLE) && e.pages.available(RecapArchiveSection.SUBTITLES)
+                : e.pages.available(RecapArchiveSection.TIMELINE)));
+            lease.observe(now, e.page, mainVisible && pageReady);
         }
         if (screen instanceof RecapOwnedSurface owned && !owned.allowedInCurrentRoom()
                 || screen instanceof RecapOwnedSurface owned2 && get(owned2.recapKey()) != null

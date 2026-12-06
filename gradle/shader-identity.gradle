@@ -1,0 +1,40 @@
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+ext.veiledRendererInputs = files(
+    fileTree('shaderpacks/veiled-low-light') { exclude '.*', '**/.*' },
+    fileTree('gradle') { include 'shader-*.gradle', 'shaderpack.gradle' },
+    fileTree('buildSrc/src/main') { include '**/renderer/**' },
+    fileTree('src/asset-source/veiled/surfaces'),
+    fileTree('src/java/net/methanium/veiled') {
+        include 'client/atmosphere/**', 'client/boundary/IrisGuidancePass.java', 'client/panorama/minecraft/**',
+            'mixin/client/atmosphere/**', 'mixin/client/reflection/**', 'mixin/client/temporal/**'
+    },
+    'src/asset-source/resources.tsv', 'gradle.properties', 'build.gradle',
+    'src/resources/fabric.mod.json', 'src/resources/veiled.mixins.json', 'src/resources/veiled.iris.mixins.json',
+    'src/java/net/methanium/veiled/compat/IrisAdapterCompatibility.java',
+    'src/java/net/methanium/veiled/mixin/compat/CompatibilityMixinPlugin.java',
+    'src/java/net/methanium/veiled/mixin/compat/IrisAdapterMixinPlugin.java'
+)
+
+ext.veiledSha256 = { Object input ->
+    def digest = MessageDigest.getInstance('SHA-256')
+    if (input instanceof File) {
+        input.withInputStream { stream ->
+            byte[] buffer = new byte[8192]
+            for (int count = stream.read(buffer); count != -1; count = stream.read(buffer)) {
+                digest.update(buffer, 0, count)
+            }
+        }
+    } else {
+        digest.update(JsonOutput.toJson(input).getBytes('UTF-8'))
+    }
+    digest.digest().encodeHex().toString()
+}
+
+ext.veiledRendererInputDigest = {
+    def entries = veiledRendererInputs.files.collectEntries { input ->
+        [(relativePath(input).replace('\\', '/')): veiledSha256(input)]
+    }
+    veiledSha256(new TreeMap(entries))
+}

@@ -4410,6 +4410,7 @@
   "screen.veiled.map_editor.issue_category.geometry": "Geometrie",
   "screen.veiled.map_editor.issue_category.definition": "Kartendefinition",
   "result.veiled.details_pending": "Die ausführliche Zusammenfassung wird geladen. Die Ergebnisanzeige läuft weiter.",
+  "result.veiled.history_empty": "Keine Aktionen aufgezeichnet.",
   "result.veiled.preparing": "Spielergebnis wird vorbereitet",
   "result.veiled.complete_recap": "Lies die vollständige Zusammenfassung nach der Rückkehr.",
   "result.veiled.details_unavailable": "Ergebnisdetails sind nicht verfügbar.",
@@ -4618,5 +4619,16 @@
   "gui.veiled.choice.in_current_cascade": "Wirkt in dieser Todeskette",
   "gui.veiled.choice.at_scheduled_phase": "Wirkt zum vorgesehenen Zeitpunkt",
   "gui.veiled.choice.on_acceptance": "Wirkt nach deiner Wahl",
-  "result.veiled.history.deferred_recovery": "%s Die Wahl wurde automatisch ergänzt."
+  "result.veiled.history.deferred_recovery": "%s Die Wahl wurde automatisch ergänzt.",
+  "screen.veiled.renderer.appearance": "Veiled-Darstellung",
+  "screen.veiled.renderer.loading": "Darstellungseinstellungen werden geladen",
+  "screen.veiled.renderer.load_failed": "Darstellungseinstellungen konnten nicht geladen werden",
+  "screen.veiled.renderer.apply_failed": "Shader-Einstellungen konnten nicht übernommen werden. %s",
+  "screen.veiled.renderer.save_failed": "Shader-Einstellungen konnten nicht gespeichert werden. %s",
+  "screen.veiled.renderer.restore_failed": "%s Die zuletzt gespeicherten Shader-Einstellungen konnten nicht wiederhergestellt werden. %s",
+  "screen.veiled.renderer.percentage": "%s: %s %%",
+  "screen.veiled.renderer.BLOOM_THRESHOLD": "Überstrahlungsschwelle",
+  "screen.veiled.renderer.BLOOM_KNEE": "Übergangsbreite der Überstrahlung",
+  "screen.veiled.renderer.BLOOM_STRENGTH": "Stärke der Überstrahlung",
+  "screen.veiled.renderer.UNDERWATER_FOG_STRENGTH": "Stärke des Unterwassernebels"
 }

@@ -18,6 +18,22 @@ bool veiledReflectionGuideHasHit(vec4 guide) {
     return (veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_HAS_HIT) != 0u;
 }
 
+bool veiledReflectionGuideActorTranslation(vec4 guide) {
+    return (veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_ACTOR_TRANSLATION) != 0u;
+}
+
+uint veiledReflectionActorPath(uint part, uint primitive) {
+    return (part - 1u) * VEILED_REFLECTION_ACTOR_PRIMITIVE_STRIDE + primitive + 1u;
+}
+
+uint veiledReflectionActorPart(uint path) {
+    return (path - 1u) / VEILED_REFLECTION_ACTOR_PRIMITIVE_STRIDE + 1u;
+}
+
+uint veiledReflectionActorPrimitive(uint path) {
+    return (path - 1u) % VEILED_REFLECTION_ACTOR_PRIMITIVE_STRIDE;
+}
+
 uint veiledReflectionGuideMode(vec4 guide) {
     uint mode = veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_MODE_MASK;
     if (mode == VEILED_REFLECTION_GUIDE_PLANAR && veiledReflectionGuideHasHit(guide)) return mode;

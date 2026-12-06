@@ -110,6 +110,11 @@ public final class ClientRecapPageSession<T> {
         return List.copyOf(windows.get(id).rows);
     }
 
+    public boolean available(RecapArchiveSection id) {
+        var window = windows.get(id);
+        return window.demand == null && (!window.rows.isEmpty() || window.exhausted);
+    }
+
     public void load(RecapArchiveSection id, int rows) {
         var window = windows.get(id);
         if (window.demand != null || window.exhausted) return;

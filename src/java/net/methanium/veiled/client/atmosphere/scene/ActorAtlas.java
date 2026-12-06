@@ -26,6 +26,7 @@ final class ActorAtlas {
     private SceneCaptureBudget budget;
     private boolean transferDeferred;
     private long copyNanos;
+    private long copiedPixels;
 
     ActorAtlas(int atlas) {
         this.atlas = atlas;
@@ -44,6 +45,7 @@ final class ActorAtlas {
         resourceEpoch = epoch;
         transferDeferred = false;
         copyNanos = 0;
+        copiedPixels = 0;
         textures.clear();
         refreshed.clear();
         if (atlasFull) reset();
@@ -56,6 +58,7 @@ final class ActorAtlas {
     }
 
     long copyNanos() { return copyNanos; }
+    long copiedPixels() { return copiedPixels; }
 
     void close() {
         GL45C.glDeleteTextures(atlas);
@@ -154,6 +157,7 @@ final class ActorAtlas {
         GL45C.glCopyImageSubData(view.glId(), GL45C.GL_TEXTURE_2D, region.level, region.x, region.y, 0,
             atlas, GL45C.GL_TEXTURE_2D, 0, region.x + position.offsetX, region.y + position.offsetY,
             0, region.width, region.height, 1);
+        copiedPixels += (long) region.width * region.height;
         copyNanos += System.nanoTime() - start;
         if (GL45C.glGetError() != GL45C.GL_NO_ERROR) {
             regions.remove(region);
