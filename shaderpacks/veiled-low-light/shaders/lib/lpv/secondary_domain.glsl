@@ -1,17 +1,15 @@
 #ifndef VEILED_LPV_SECONDARY_DOMAIN_GLSL
 #define VEILED_LPV_SECONDARY_DOMAIN_GLSL
 
-#include "/lib/lpv/coordinates.glsl"
-#include "/lib/lpv/cutout_data.glsl"
-#include "/lib/shadow/coverage.glsl"
+#include "/lib/lpv/direct_domain.glsl"
+#include "/lib/lpv/secondary_publication.glsl"
 #include "/lib/skylight.glsl"
 #include "/lib/options.glsl"
 #ifdef DIRECTIONAL_LIGHTING
 #include "/lib/lighting/celestial_direct.glsl"
 #endif
 
-const float directMaxEmitterRange = opticalMaxEmitterRange;
-const float directCaptureHalo = float(VEILED_LPV_DIRECT_SUPPORT_HALO);
+const int secondarySeedDependencyGuard = int(directCaptureHalo) + 2;
 const int secondarySolveHalo = int(VEILED_LPV_SECONDARY_SOLVE_HALO);
 const float secondaryRetention = 0.85;
 const float secondaryContractionUpper = 0.851;
@@ -19,21 +17,9 @@ const float secondaryRadianceBudget = 0.0002;
 // Rounded down from a radiance error budget of 0.0002 times (1 - contractionUpper).
 const float secondaryResidualLimit = 0.00002979;
 const float secondaryMinNormal = 1.1754943508222875e-38;
-uniform bool veiledCasterIndependentTerrain;
 
 vec3 secondaryStoredValue(vec3 value) {
     return mix(value, vec3(0.0), lessThan(abs(value), vec3(secondaryMinNormal)));
-}
-
-float directCoverageMargin(vec3 receiver) {
-    vec3 position = lpvPosition(receiver);
-    vec3 edge = min(position, vec3(lpvSize) - position);
-    float cellMargin = min(min(edge.x, edge.y), edge.z);
-    if (!veiledCasterIndependentTerrain || readDirectStatus(directCutoutDependency) != 0u) {
-        float terrainMargin = shadowCasterDistance() - max(abs(receiver.x), abs(receiver.z));
-        cellMargin = min(cellMargin, terrainMargin);
-    }
-    return cellMargin - directCaptureHalo;
 }
 
 ivec4 secondaryDomainBounds() {
@@ -61,8 +47,9 @@ bool secondaryCellInSolveDomain(ivec3 cell) {
 
 bool secondaryUsesIntervals() {
     const uint localUncertainty = directMissingBaseline | directUnsupportedTopology | directIncompleteRay | directWorkExhausted;
-    uint flags = readDirectStatus(directFlags);
-    return (flags & localUncertainty) != 0u && (flags & ~localUncertainty) == 0u
+    uint flags = readSecondaryWork(directFlags);
+    bool boundedInputs = (flags & localUncertainty) != 0u || readSecondaryWork(secondaryPendingSeeds) != 0u;
+    return boundedInputs && (flags & ~localUncertainty) == 0u
         && readDirectStatus(directSourceFlags) == 0u && opticalBaselineDescriptorMatches();
 }
 

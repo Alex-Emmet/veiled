@@ -21,6 +21,7 @@ final class SourceSchemaMigration {
     static final int AUTHORED_SELECTOR_VERSION = 4;
     private static final int RUNTIME_PREPARATION_SELECTOR_VERSION = 5;
     private static final int REVISION_AGE_SELECTOR_VERSION = 6;
+    private static final int OPTICAL_PUBLICATION_SELECTOR_VERSION = 7;
     private static final String STORE = "map-source.mv.db";
     private static final String EVIDENCE = "source-schema-migration.json";
 
@@ -190,6 +191,7 @@ final class SourceSchemaMigration {
             case 2 -> AUTHORED_SELECTOR_VERSION;
             case 3 -> RUNTIME_PREPARATION_SELECTOR_VERSION;
             case 4 -> REVISION_AGE_SELECTOR_VERSION;
+            case 5 -> OPTICAL_PUBLICATION_SELECTOR_VERSION;
             default -> throw new IllegalArgumentException("Unregistered source schema target");
         };
     }
@@ -199,6 +201,7 @@ final class SourceSchemaMigration {
             case AUTHORED_SELECTOR_VERSION -> 2;
             case RUNTIME_PREPARATION_SELECTOR_VERSION -> 3;
             case REVISION_AGE_SELECTOR_VERSION -> 4;
+            case OPTICAL_PUBLICATION_SELECTOR_VERSION -> 5;
             default -> 0;
         };
     }

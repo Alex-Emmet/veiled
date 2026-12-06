@@ -89,7 +89,7 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
 
     bool tinted;
     int terrain = veiledIntersectTerrain(data, origin - vec3(cell), direction, start, end, axes,
-        footprint, spread, true, work, result.distance, result.normal, result.tangentFrame, result.uv, result.spriteBounds, tinted);
+        footprint, spread, true, false, work, result.distance, result.normal, result.tangentFrame, result.uv, result.spriteBounds, tinted);
     if (terrain < 0) {
         result.status = terrain == -2 ? VEILED_TRACE_BUDGET : VEILED_TRACE_UNKNOWN;
         result.distance = start;
@@ -105,10 +105,10 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
     }
 }
 
-void veiledScenePathMedium(inout VeiledSceneHit result, vec3 direction, float start, float end, uint medium,
+void veiledScenePathMedium(inout VeiledSceneHit result, vec3 origin, vec3 direction, float start, float end, uint medium,
         vec2 light, float worldHeight, float extinction, vec3 sky) {
     FogResult segment = clearFog();
-    veiledSceneMedium(segment, direction, start, end, medium, light, worldHeight, extinction, sky);
+    veiledSceneMedium(segment, origin, direction, start, end, medium, light, worldHeight, extinction, sky);
     segment.radiance *= result.surfaceTransmission;
     result.medium = composeFog(result.medium, segment);
 }
@@ -162,7 +162,7 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
         actor.incidentMedium = medium;
         vec2 cellLight = veiledSceneLightLevels(data);
         if (glass == 0u) {
-            veiledScenePathMedium(result, direction, distance, result.distance, medium, cellLight, originHeight, extinction, sky);
+            veiledScenePathMedium(result, origin, direction, distance, result.distance, medium, cellLight, originHeight, extinction, sky);
         } else if (result.distance > distance) {
             // The authored volume filter applies once per crossed glass cell.
             result.surfaceTransmission *= materialTransmission(glass);

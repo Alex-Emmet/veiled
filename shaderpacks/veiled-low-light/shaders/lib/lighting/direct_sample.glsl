@@ -18,6 +18,15 @@ struct DirectLightReceiver {
     VeiledPhysicalMaterial material;
 };
 
+struct DirectLightEvaluation {
+    vec3 replacementDiffuseOverPi;
+    vec3 coveredSpecularRadiance;
+    vec3 coveredIndirectOverPi;
+    float replacementWeight;
+    uint flags;
+    uint actorFlags;
+};
+
 struct DirectLightingResult {
     vec3 irradiance;
     vec3 specularRadiance;

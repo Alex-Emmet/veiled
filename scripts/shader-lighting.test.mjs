@@ -90,9 +90,12 @@ test('optical catalogue preserves generated families and rejects unvalidated top
 
 test('interactive Performance and Balanced presets leave traced lighting disabled', () => {
     const properties = read('shaders.properties');
+    const standalone = read('lib/pipeline/generated_contract.glsl').includes('flavor=standalone');
     for (const profile of ['PERFORMANCE', 'BALANCED']) {
         const definition = properties.split('\n').find(line => line.startsWith(`profile.${profile} = `));
-        assert.match(definition, /\s!VEILED_DIRECT_BLOCK_LIGHTS(?:\s|$)/);
+        assert.ok(definition);
+        if (standalone) assert.doesNotMatch(definition, /\bVEILED_DIRECT_BLOCK_LIGHTS\b/);
+        else assert.match(definition, /\s!VEILED_DIRECT_BLOCK_LIGHTS(?:\s|$)/);
     }
     assert.doesNotMatch(properties, /^profile\.(DETAILED|CAPTURE)\s*=/m);
 });
@@ -222,7 +225,9 @@ test('packed source bins keep admitted and uncertain sources disjoint across ori
     assert.equal(maskStart, 1 + occupancyWords);
     assert.equal(sourceWords * 32, size ** 3);
     assert.equal(uncertaintyOffset, occupancyWords + sourceWords);
-    assert.equal(rowWidth, 1 + 2 * uncertaintyOffset);
+    const summaryStart = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_SUMMARY_START (\d+)u/)[1]);
+    assert.equal(summaryStart, 1 + 2 * uncertaintyOffset);
+    assert.equal(rowWidth, summaryStart + 8);
 
     for (const origin of [[-9, -17, -33], [-8, -15, -29], [17, 7, 9]]) {
         const offset = origin.map(coordinate => coordinate & (size - 1));
@@ -307,7 +312,8 @@ test('bounded source uncertainty requires current geometry and retains the secon
     const support = read('lib/lpv/emitter_bounds.glsl');
     const receiver = read('lib/lpv/block_shadow.glsl');
     assert.match(registration, /boundedUncertainty = flags == 0u && !bakedEmitterHasVolume/);
-    assert.match(registration, /if \(boundedUncertainty\) \{\s*registerLpvLightSource\(cell, true\);\s*countDirectPossibleEmitter\(\);\s*\} else if \(flags != 0u\) \{\s*flagLpvLightBin\(lpvLightBin\(cell\), flags\);\s*flagDirectSourceStatus\(flags\);/);
+    assert.match(registration, /if \(boundedUncertainty\) \{\s*registerLpvLightSource\(cell, true\);\s*\} else if \(flags != 0u\) \{\s*flagLpvLightBin\(bin, flags, outer\);/);
+    assert.match(read('lib/lpv/light_sources.glsl'), /imageAtomicAdd\(veiledLightSources, ivec2\(lpvLightSourceCount, row\), 1u\)/);
     assert.match(support, /if \(record\.b != generation\) return directGenerationMismatch/);
     assert.match(receiver, /if \(!opticalCellKnown\(cell\)\) return directGenerationMismatch/);
     assert.match(receiver, /origin, normal, materialEmitterRange\(material\)\)\) continue;\s*#ifdef DIRECT_STATUS_WRITE\s*return directIncompleteRay;/);
@@ -354,8 +360,7 @@ test('bounded unknown emitters fit the secondary seed and transport intervals', 
     assert.ok(emitterMaximum * possibleCount + sky > Math.ceil(emitterMaximum * knownEmitters + sky));
     assert.equal(lower[2], upper[2]);
     assert.match(read('lib/lpv/secondary_domain.glsl'), /directPossibleEmitterCount\)\) \* opticalEmitterMaximum/);
-    assert.match(read('program/lpv_direct_clear.glsl'),
-        /if \(\(reuse & directReuseSources\) == 0u\) \{[^}]*writeDirectStatus\(directPossibleEmitterCount, 0u\)/);
+    assert.match(read('program/lpv_direct_publish.glsl'), /writeDirectStatus\(directPossibleEmitterCount, emitters\)/);
 });
 
 test('generated light support derives the guard, fade and described full-weight width once', () => {
@@ -379,13 +384,61 @@ test('generated light support derives the guard, fade and described full-weight 
     assert.equal(sampleHalo, solveHalo + codec('LPV_SECONDARY_INTERPOLATION_HALO'));
     assert.ok(codec('LPV_DIRECT_DDA_EVENTS') >= Math.ceil(Math.sqrt(3) * emitterRange) + 4);
     assert.match(read('lib/lpv/block_shadow.glsl'), /i < int\(VEILED_LPV_DIRECT_DDA_EVENTS\)/);
-    assert.match(read('lib/lpv/secondary_sample.glsl'), /smoothstep\(directFadeStart, directFadeEnd, directCoverageMargin/);
+    assert.match(read('lib/lighting/local_query.glsl'), /smoothstep\(directFadeStart, directFadeEnd, directCoverageMargin/);
     const inset = guard + value('directFadeEnd');
     assert.equal(codec('LPV_DIRECT_FULL_WEIGHT_INSET'), inset);
     const lang = read('lang/en_us.lang');
     const sizes = [...lang.matchAll(/^value\.LPV_SIZE\.(\d+)=\1 blocks, (\d+) at full traced light$/gm)];
     assert.ok(sizes.length > 0);
     for (const [, size, width] of sizes) assert.equal(Number(width), Math.max(0, Number(size) - 2 * inset));
+});
+
+test('padded world bins and receiver addresses round trip across negative origins and region shifts', () => {
+    const contract = read('lib/pipeline/generated_contract.glsl');
+    const constant = name => Number(contract.match(new RegExp(`^#define VEILED_${name} (\\d+)u$`, 'm'))[1]);
+    const binSize = constant('LPV_LIGHT_BIN_SIZE');
+    const extra = constant('WIDE_LOCAL_CAPTURE_EXTRA');
+    const offset = -extra / 2;
+    const extent = 80 + extra;
+    const bins = extent / binSize + 1;
+    const modulo = (value, period) => ((value % period) + period) % period;
+
+    for (const origin of [-513, -33, -17, -16, -15, -1, 0, 1, 257]) {
+        const domain = origin + offset;
+        const alignment = modulo(domain, binSize);
+        const firstWorldBin = Math.floor(domain / binSize);
+        const slots = new Map();
+        for (let cell = offset; cell < offset + extent; cell++) {
+            const world = origin + cell;
+            const bin = Math.floor((cell - offset + alignment) / binSize);
+            const withinBin = modulo(cell - offset + alignment, binSize);
+            const worldBin = firstWorldBin + bin;
+            const slot = modulo(worldBin, bins);
+            assert.equal(worldBin, Math.floor(world / binSize));
+            assert.equal(worldBin * binSize + withinBin, world);
+            assert.equal(offset + ((modulo(world, 256) - origin - offset) & 255), cell);
+            assert.equal(slots.get(slot) ?? worldBin, worldBin, 'two live bins alias a row');
+            slots.set(slot, worldBin);
+        }
+    }
+
+    const sources = read('lib/lpv/light_sources.glsl');
+    assert.match(sources, /near != previousNear/);
+    assert.match(sources, /!opticalBoundsChanged\(clippedFirst, clippedLast\)/);
+    assert.match(read('lib/lpv/receiver_sources.glsl'), /lpvLightSourceFirstCell\s*\+[^;]*&\s*(?:ivec3\()?255/);
+});
+
+test('the wide sparse walk falls back on uncertain bins and keeps lantern proxies in raw terrain', () => {
+    const producer = read('program/lpv_sources.glsl');
+    const near = read('lib/lpv/block_shadow.glsl');
+    const wide = read('program/wide_local/build.glsl');
+    assert.doesNotMatch(producer, /veiledLanternReplacesProxy/);
+    assert.match(near, /veiledLanternReplacesProxy\(source\.cell, selection\.lanternCount\)\) continue/);
+    assert.doesNotMatch(wide, /veiledLanternReplacesProxy/);
+    assert.match(wide, /if \(!wideSourceBinCertified\(bin, row\)\) \{[^}]*traceWideCells/);
+    assert.match(wide, /!lpvLightBinMatches\(bin, row\) \|\| lpvLightSourceDomainFlags\(row\) != 0u/);
+    assert.match(wide, /lpvLightSourceOccupancy\(row, group, true\) != 0u/);
+    assert.match(wide, /if \(\+\+candidates > directSourceBudget\) return false/);
 });
 
 test('a terminal DDA tie enters its endpoint cell without crossing a completed axis', () => {
@@ -463,10 +516,10 @@ test('receiver source lists keep the reference candidates and order for every re
         const index = Number(name.replace(/^\D+/, '') || 0);
         return name.startsWith('prepare') ? 100 + index : index;
     };
-    const order = ['lpv_sources', 'lpv_receiver_count', 'lpv_receiver_prefix', 'lpv_receiver_fill',
-        'lpv_receiver_publish', 'secondary_seed', 'secondary_certify'].map(slot);
+    const order = ['lpv_sources', 'lpv_receiver_count', 'lpv_receiver_fill', 'lpv_receiver_publish',
+        'lpv_cutout_occupancy', 'lpv_direct_publish', 'secondary/seed', 'secondary/certify', 'wide_local/build', 'wide_local/publish'].map(slot);
     assert.deepEqual([...order].sort((a, b) => a - b), order);
-    assert.ok(slot('secondary_seed') > 101, 'seeding follows the prepare1 cloud-transmission pass');
+    assert.ok(slot('secondary/seed') > 101, 'seeding follows the prepare1 cloud-transmission pass');
     const shadow = read('lib/lpv/block_shadow.glsl');
     const producer = read('lib/lpv/receiver_sources.glsl');
     assert.match(producer, /float radius = materialEmitterRange\(opticalMaterial\(source\)\);/);
@@ -474,9 +527,10 @@ test('receiver source lists keep the reference candidates and order for every re
     assert.ok(scan.indexOf('lightSourceBinOutsideReach(') < scan.indexOf('lpvLightSourceFlags('));
     const iterator = shadow.slice(shadow.indexOf('bool nextDirectBinSource'));
     assert.ok(iterator.indexOf('lightSourceBinOutsideReach(') < iterator.indexOf('lpvLightSourceFlags('));
+        const selection = shadow.slice(shadow.indexOf('bool nextDirectSource'));
     const evaluator = shadow.slice(shadow.indexOf('DirectLightingResult evaluateDirectLighting'));
-    assert.match(evaluator, /receiverListSource\(listOffset, terrainIndex\+\+\)/);
-    assert.match(evaluator, /nextDirectBinSource\(bins, origin, surface\.geometricNormal, uncertaintyWork, source\)/);
+    assert.match(selection, /receiverListSource\(selection\.listOffset, selection\.terrainIndex\+\+\)/);
+    assert.match(selection, /nextDirectBinSource\(selection\.bins, origin, normal, selection\.uncertaintyWork, source\.cell\)/);
     assert.equal(evaluator.match(/veiledSampleDirectEmitter\(/g)?.length, 1);
 });
 
@@ -489,8 +543,8 @@ test('dirty seed reuse excludes every cell that can receive an affected baked em
     const seedGuard = Math.ceil(emitterRange + overhang + receiverOffset) + 2;
     const radiusAllowance = (16 / 16777216) * emitterRange ** 2;
     const conservativeRadius = Math.sqrt(emitterRange ** 2 + radiusAllowance);
-    const seed = read('program/secondary_seed.glsl');
-    assert.match(seed, /const int seedGuard = int\(directCaptureHalo\) \+ 2;/);
+    const seed = read('program/secondary/seed.glsl');
+    assert.match(read('lib/lpv/secondary_domain.glsl'), /const int secondarySeedDependencyGuard = int\(directCaptureHalo\) \+ 2;/);
     assert.match(seed, /vec3 offset = vec3\(0\.5\) \+ 0\.5 \* normal;/);
     assert.match(seed, /vec3\(solid\) \+ offset \+ lightReceiverOffset \* normal/);
     for (const worldOrigin of [-29_999_998, -7, 0, 29_999_997]) {
@@ -503,8 +557,10 @@ test('dirty seed reuse excludes every cell that can receive an affected baked em
             assert.ok(gap > conservativeRadius);
         }
     }
-    assert.match(read('program/lpv_direct_clear.glsl'), /previousGeneration == generation/);
-    assert.match(seed, /reuse & directReuseCleanSeeds\) != 0u && \(unchanged \|\| outsideChanges\)/);
+    assert.match(read('program/secondary/clear.glsl'), /previousGeneration == generation/);
+    assert.match(seed, /inPreviousSolve && outsideChanges && !cutoutDependent/);
+    assert.match(seed, /refreshChangedFootprint = inPreviousSolve && !outsideChanges/);
+    assert.match(seed, /pending = !attempted && !refreshChangedFootprint/);
 });
 
 function halfPositive(value) {
@@ -545,8 +601,8 @@ test('FP32 storage meets the irradiance bound where the FP16 fixed point stalls'
     const exact = [seed / (1 - k * k), k * seed / (1 - k * k)];
     assert.ok(maxDelta(exact, full) <= errorBound);
     assert.ok(Math.PI * errorBound <= budget);
-    for (const name of ['Seed', 'A', 'B']) {
-        assert.match(read('shaders.properties'), new RegExp(`image.veiledSecondary${name}=\\S+ rgba rgba32f float `));
+    for (const name of ['veiledLightingData', 'veiledSecondaryA', 'veiledSecondaryB']) {
+        assert.match(read('shaders.properties'), new RegExp(`image.${name}=\\S+ rgba rgba32f float `));
     }
 });
 
@@ -601,10 +657,12 @@ test('negative world bricks map without collisions across the active grid and fr
     const edge = Number(contract.match(/#define VEILED_LPV_BRICK_EDGE (\d+)u/)[1]);
     const texels = Number(contract.match(/#define VEILED_LPV_BRICK_FIELDS (\d+)u/)[1]);
     const bricks = 80 / edge + 1;
+    const occupancy = Number(contract.match(/#define VEILED_LPV_CUTOUT_OCCUPANCY_ROW (\d+)u/)[1]);
+    const certificates = occupancy + bricks ** 2;
     const origin = [-102, 79, -85].map(cell => Math.floor(cell / edge));
     const address = ([x, y, z], parity) => {
         const mod = value => ((value % bricks) + bricks) % bricks;
-        return [mod(x) * texels, 1 + mod(y) + bricks * (mod(z) + bricks * parity)].join(',');
+        return [mod(x) * texels, certificates + mod(y) + bricks * (mod(z) + bricks * parity)].join(',');
     };
     const addresses = new Set();
     for (const parity of [0, 1]) {
@@ -663,7 +721,7 @@ test('wall torches register bounded quadrature without admitting transport or mi
 test('softened box emitter samples stay on clear receiver segments across face boundaries', () => {
     const source = read('lib/lpv/block_shadow.glsl');
     assert.match(source, /vec3 softenedBoxEmitterPoint\(/);
-    assert.match(source, /0\.25 \* materialEmission\(emitter\)/);
+    assert.match(source, /materialEmission\(candidate\.material\) \/ float\(terrainSamples\)/);
     const signs = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];
     function quadrature(lower, upper, toReceiver, offset = 1e-4) {
         const center = lower.map((value, i) => (value + upper[i]) / 2);
@@ -783,4 +841,79 @@ test('a covered coplanar overlay wins over its solid face in either sight-ray or
     assert.equal(choose([overlay, base]), overlay);
     assert.equal(choose([base, { ...overlay, alpha: 0.49 }]), base);
     assert.equal(choose([base, { ...overlay, distance: 5.0 }]), base);
+});
+
+test('visibility returns after the first covered mesh hit and shading still searches for the nearest face', () => {
+    const terrain = read('lib/scene/terrain.glsl');
+    assert.ok(terrain.indexOf('continue;', terrain.indexOf('veiledCoveredByCutout')) < terrain.indexOf('if (anyHit) return 1;'));
+    assert.match(read('lib/lpv/block_shadow.glsl'), /axes, 1\.0, 0\.0, false, true, work/);
+    assert.match(read('lib/scene/trace.glsl'), /footprint, spread, true, false, work/);
+});
+
+test('cutout summaries cannot certify an unknown owner or a cross-plane with a missing record', () => {
+    const owner = (known, plane, captured) => !known ? 2 : plane ? captured ? 1 : 5 : 0;
+    const occupancy = cells => cells.reduce((flags, cell) => flags | owner(...cell), 0);
+    const clear = [true, false, false];
+    assert.equal(occupancy([clear, clear]), 0);
+    assert.notEqual(occupancy([clear, [false, false, false]]), 0);
+    assert.notEqual(occupancy([clear, [true, true, false]]), 0);
+    assert.notEqual(occupancy([clear, [true, true, true]]), 0);
+
+    const producer = read('program/lpv_cutout_occupancy.glsl');
+    assert.match(producer, /!opticalCellKnown\(cell\)[^}]*cutoutBrickUnknown/);
+    assert.match(producer, /!blockCutoutRecordUsable\(cell\)[^}]*cutoutBrickMissingRecord/);
+    assert.match(read('lib/lpv/cutout_occupancy.glsl'), /if \(!summaryCurrent\) return false/);
+});
+
+test('world-relative receiver list entries survive near-window moves including wrapped negative coordinates', () => {
+    const pack = position => position.reduce((bits, value, axis) => bits | ((value & 255) << (axis * 8)), 0);
+    const unpack = (bits, origin, firstCell) => origin.map(
+        (value, axis) => firstCell + (((bits >>> (axis * 8)) - value - firstCell) & 255));
+    const coordinate = [-256, 257, -1];
+    const packed = pack(coordinate);
+    for (const origin of [[-262, 251, -15], [-258, 256, -8], [-260, 253, -2]]) {
+        assert.deepEqual(unpack(packed, origin, 0), coordinate.map((value, axis) => value - origin[axis]));
+    }
+    for (const origin of [[-247, 264, 10], [-261, 261, -15], [-256, 257, -1]]) {
+        assert.deepEqual(unpack(packed, origin, -16), coordinate.map((value, axis) => value - origin[axis]));
+    }
+    const lists = read('lib/lpv/receiver_sources.glsl');
+    assert.match(lists, /!receiverHeaderMatches/);
+    assert.match(lists, /lpvLightSourceDirty/);
+});
+
+test('reflection clock limbs distinguish signed days and adjacent days beyond float integer precision', () => {
+    const limbs = value => [Math.fround(value & 65535), Math.fround(value >>> 16)];
+    for (const value of [-2147483648, -16777217, -1, 0, 1, 16777216, 16777217, 2147483647]) {
+        const [low, high] = limbs(value);
+        assert.equal(high << 16 | low, value);
+        assert.notDeepEqual(limbs(value), limbs(value + 1));
+    }
+    const descriptor = read('lib/reflection/environment_descriptor.glsl');
+    assert.match(descriptor, /vec4\(veiledExactClockLimbs\(worldDay\), veiledExactClockLimbs\(worldTime\)\)/);
+});
+
+test('direct publication owns its descriptor while secondary reprojection retains the previous origin', () => {
+    const direct = read('lib/lpv/direct_publication.glsl');
+    const secondary = read('lib/lpv/secondary_publication.glsl');
+    assert.match(direct, /VEILED_LPV_DIRECT_DESCRIPTOR_ROW/);
+    assert.match(secondary, /VEILED_LPV_SECONDARY_DESCRIPTOR_ROW/);
+    assert.match(read('program/secondary/reproject.glsl'), /cell \+ cameraPositionInt - previousSecondaryOrigin\(\)/);
+    assert.match(secondary, /currentSecondary\(secondaryPendingSeeds\) == 0u/);
+});
+
+test('directional probes preserve axis response and reproduce a constant field on a diagonal', () => {
+    const reconstruct = (response, normal) => normal.reduce(
+        (result, value, axis) => result + response[2 * axis + Number(value < 0)] * value ** 2, 0);
+    const response = [3, 5, 7, 11, 13, 17];
+    for (let axis = 0; axis < 3; axis++) {
+        const normal = [0, 0, 0];
+        normal[axis] = 1;
+        assert.equal(reconstruct(response, normal), response[2 * axis]);
+        normal[axis] = -1;
+        assert.equal(reconstruct(response, normal), response[2 * axis + 1]);
+    }
+    const diagonal = [1, -1, 1].map(value => value / Math.sqrt(3));
+    assert.ok(Math.abs(reconstruct(Array(6).fill(2), diagonal) - 2) < 1e-12);
+    assert.match(read('lib/lighting/wide_field.glsl'), /path.flags != 0u/);
 });

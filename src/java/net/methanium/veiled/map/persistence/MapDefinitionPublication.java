@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.sql.SQLException;
+import java.util.EnumMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -21,6 +22,7 @@ import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.publication.MapValidationService;
+import net.methanium.veiled.map.publication.OpticalPublication;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationProducts;
@@ -53,7 +55,18 @@ public final class MapDefinitionPublication {
 
     public static void install(PublicationRepository repository, Intent intent, MapDefinition definition)
             throws IOException, SQLException {
-        if (compatibility(definition, MapDefinitionEnvelope.OPTICAL_FORMAT).equals(intent.compatibility(ArtifactKind.MAP_DEFINITION))) {
+        var expected = intent.compatibility(ArtifactKind.MAP_DEFINITION);
+        if (compatibility(definition, MapDefinitionEnvelope.BOUND_FORMAT).equals(expected)) {
+            var receipts = repository.installedArtifacts(intent);
+            var products = new EnumMap<ArtifactKind, PublicationProducts.ProductRef>(ArtifactKind.class);
+            receipts.forEach((kind, receipt) -> {
+                if (PublicationProducts.revisioned(kind)) {
+                    products.put(kind, new PublicationProducts.ProductRef(kind, receipt,
+                        definition.worldTemplateId(), definition.artifactRevision()));
+                }
+            });
+            install(repository, intent, definition, receipts, products);
+        } else if (compatibility(definition, MapDefinitionEnvelope.OPTICAL_FORMAT).equals(expected)) {
             installOptical(repository, intent, definition, null, Map.of(), null);
         } else {
             install(repository, intent, definition, null, Map.of());
@@ -135,32 +148,33 @@ public final class MapDefinitionPublication {
     public static Opened open(PublicationRepository repository, CheckedManifest checked, String mapId)
             throws IOException, SQLException {
         if (checked.unavailableReason().isPresent()) throw new IOException(checked.unavailableReason().orElseThrow());
-        return open(checked.manifest(), mapId, receipt -> repository.open(receipt.blob()), true);
+        return open(checked.manifest(), mapId, (kind, receipt) -> repository.open(receipt.blob()), true);
     }
 
     public static Opened open(PublicationLease lease, String mapId) throws IOException, SQLException {
-        return open(lease.checked().manifest(), mapId, receipt -> lease.open(ArtifactKind.MAP_DEFINITION), true);
+        return open(lease.checked().manifest(), mapId, (kind, receipt) -> lease.open(kind), true);
     }
 
     public static String readTemplateReference(PublicationRepository repository, Manifest manifest, String mapId)
             throws IOException, SQLException {
-        try (var opened = open(manifest, mapId, receipt -> repository.open(receipt.blob()), false)) {
+        try (var opened = open(manifest, mapId, (kind, receipt) -> repository.open(receipt.blob()), false)) {
             return opened.definition().worldTemplateId();
         }
     }
 
     @FunctionalInterface
-    private interface DefinitionInput {
-        java.io.InputStream open(Receipt receipt) throws IOException, SQLException;
+    private interface ArtifactInput {
+        java.io.InputStream open(ArtifactKind kind, Receipt receipt) throws IOException, SQLException;
     }
 
-    private static Opened open(Manifest manifest, String mapId, DefinitionInput source, boolean resolveCartography)
+    private static Opened open(Manifest manifest, String mapId, ArtifactInput source, boolean resolveCartography)
             throws IOException, SQLException {
         var receipt = definitionReceipt(manifest, mapId);
         boolean archive = archiveMedia(receipt.blob());
         var digest = PackageHashes.sha256Digest();
         CartographyReadLease backing = null;
-        try (var input = new DataInputStream(new BufferedInputStream(new DigestInputStream(source.open(receipt), digest)))) {
+        try (var input = new DataInputStream(new BufferedInputStream(
+                new DigestInputStream(source.open(ArtifactKind.MAP_DEFINITION, receipt), digest)))) {
             MapDefinition definition;
             var attachments = new MapDefinitionEnvelope.Attachments(0, null, null);
             if (archive) {
@@ -177,7 +191,7 @@ public final class MapDefinitionPublication {
             verifyDigest(receipt, digest);
             definition = verifyDefinition(receipt, definition, attachments.format(), mapId);
             var products = resolveCartography ? PublicationProducts.resolve(manifest, definition, attachments.bindings()) : null;
-            var optical = resolveCartography ? PublishedOpticalEvidence.read(attachments.optical(), manifest.intent().worldSnapshot(), definition)
+            var optical = resolveCartography ? readOptical(manifest, definition, products, attachments.optical(), source)
                 : PublishedOpticalEvidence.UNPUBLISHED;
             return new Opened(definition, backing, products, optical);
         } catch (IOException | SQLException | RuntimeException | Error failure) {
@@ -221,8 +235,19 @@ public final class MapDefinitionPublication {
                 : MapStore.decodeMetadata(json, mapId, true);
         }
         definition = verifyDefinition(receipt, definition, attachments.format(), mapId);
-        var optical = PublishedOpticalEvidence.read(attachments.optical(), manifest.intent().worldSnapshot(), definition);
-        return new Materialized(definition, PublicationProducts.resolve(manifest, definition, attachments.bindings()), optical);
+        var products = PublicationProducts.resolve(manifest, definition, attachments.bindings());
+        var optical = readOptical(manifest, definition, products, attachments.optical(),
+            (kind, opticalReceipt) -> repository.open(opticalReceipt.blob()));
+        return new Materialized(definition, products, optical);
+    }
+
+    private static PublishedOpticalEvidence readOptical(Manifest manifest, MapDefinition definition,
+            PublicationProducts products, byte[] inlineEvidence, ArtifactInput source) throws IOException {
+        var optical = products.find(ArtifactKind.OPTICAL);
+        var snapshot = manifest.intent().worldSnapshot();
+        return optical == null ? PublishedOpticalEvidence.read(inlineEvidence, snapshot, definition)
+            : OpticalPublication.read(optical, products.find(ArtifactKind.MATCH_TEMPLATE), definition, snapshot,
+                () -> source.open(ArtifactKind.OPTICAL, optical.receipt()));
     }
 
     private static Receipt definitionReceipt(Manifest manifest, String mapId) throws IOException {

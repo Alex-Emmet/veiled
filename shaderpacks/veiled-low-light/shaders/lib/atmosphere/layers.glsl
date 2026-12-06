@@ -7,9 +7,15 @@
 
 JointFog layeredMedium(AtmosphereEndpoint endpoint, float cloudDistance, out bool sampled, out bool ambientKnown,
         out uint reason) {
+#ifdef VEILED_ATMOSPHERE_REFERENCE
+    sampled = ambientKnown = false;
+    reason = atmosphereDescriptorRejected;
+    return integrateMedium(endpoint, cloudDistance);
+#else
     JointFog fog;
     sampled = sampleFogVolume(endpoint, cloudDistance, fog, ambientKnown, reason);
     return sampled ? fog : integrateMedium(endpoint, cloudDistance);
+#endif
 }
 #endif
 

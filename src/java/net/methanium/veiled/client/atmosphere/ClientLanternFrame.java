@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.client.atmosphere.temporal.ClientLightingChanges.ReactiveRegion;
 import net.methanium.veiled.item.LanternObservation;
 import net.methanium.veiled.item.VeiledItems;
 import net.irisshaders.iris.mixin.GameRendererAccessor;
@@ -271,6 +272,23 @@ public final class ClientLanternFrame {
     }
 
     public static boolean active() { return !current.isEmpty(); }
+
+    public static ReactiveRegion influence() {
+        ReactiveRegion bounds = null;
+        int reach = RendererContract.LPV_DIRECT_SUPPORT_HALO;
+        for (var source : current) {
+            var point = source.point();
+            var proxy = source.proxy();
+            var support = new ReactiveRegion(point.x - reach, point.y - reach, point.z - reach,
+                point.x + reach, point.y + reach, point.z + reach);
+            if (proxy != null) {
+                support = support.union(new ReactiveRegion(proxy.getX() - reach, proxy.getY() - reach, proxy.getZ() - reach,
+                    proxy.getX() + 1 + reach, proxy.getY() + 1 + reach, proxy.getZ() + 1 + reach));
+            }
+            bounds = support.union(bounds);
+        }
+        return bounds;
+    }
 
     record Source(Emitter grant, BlockPos proxy, int first, int count, int selfHand, Vec3 point) {}
     private record Replay(LocalLanternProxyPayload payload, Matrix4f worldFromHand, Vector3f[] positions) {}

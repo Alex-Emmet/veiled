@@ -3,6 +3,6 @@
   "package": "net.methanium.veiled.gametest.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": ["ServerPlayerCloseProbe", "MenuBroadcastProbe", "InventoryMutationProbe", "InventorySweepProbeMixin", "ChatBroadcastFactoryProbe", "ChatDeliveryProbe", "GameTestCompletionMixin"],
-  "client": ["PlayerDataWriterProbe"],
+  "client": ["PlayerDataWriterProbe", "OpticalTerrainUploadProbe"],
   "injectors": { "defaultRequire": 1 }
 }

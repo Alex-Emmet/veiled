@@ -55,7 +55,7 @@ if (contract.shadowFilterQualities != [0, 1, 2]) {
     throw new GradleException('Unsupported shadow filter quality tiers')
 }
 ['reflectionDepth': (0..4).toList(), 'reflectionWork': [32, 64, 96, 128, 192],
-    'actorShadowWork': [32, 64, 96, 128, 192]].each { option, ceiling ->
+    'actorShadowWork': [32, 64, 96, 128, 192], 'directLightSamples': [1, 2, 4]].each { option, ceiling ->
     Map settings = contract[option]
     if (settings == null || settings.allowed != ceiling || !ceiling.contains(settings.value)) {
         throw new GradleException("Invalid trace limits: ${option}")
@@ -90,7 +90,8 @@ Map numericOptions = [
     SHADOW_FILTER_QUALITY: [value: 1, allowed: contract.shadowFilterQualities],
     REFLECTION_DEPTH: contract.reflectionDepth,
     REFLECTION_WORK: contract.reflectionWork,
-    ACTOR_SHADOW_WORK: contract.actorShadowWork
+    ACTOR_SHADOW_WORK: contract.actorShadowWork,
+    DIRECT_LIGHT_SAMPLES: contract.directLightSamples
 ]
 Map optionSpecs = contract.booleanDefaults.collectEntries { name, value ->
     [(name): [type: 'boolean', defaultValue: value]]
@@ -165,12 +166,16 @@ if (!(lightingDomains instanceof Map) || lightingDomains.keySet() != (['referenc
 }
 def resourceKeys = ['vertexSamplers', 'fragmentSamplers', 'computeSamplers', 'combinedSamplers',
     'vertexImages', 'fragmentImages', 'computeImages', 'combinedImages', 'drawBuffers'] as Set
-if (!(requirements instanceof Map) || requirements.keySet() != (['base', 'lpv', 'direct', 'coloredCelestial'] as Set)
+if (!(requirements instanceof Map) || requirements.keySet() != (['base', 'lpv', 'direct', 'secondary', 'wide', 'coloredCelestial'] as Set)
         || requirements.base.keySet() != resourceKeys || requirements.any { name, limits ->
             !(limits instanceof Map) || !resourceKeys.containsAll(limits.keySet())
                 || limits.values().any { !(it instanceof Integer) || it < 0 }
         }) {
     throw new GradleException('Invalid renderer resource requirements')
+}
+
+if (!(contract.resourceDegradation instanceof List) || contract.resourceDegradation.any { !(it instanceof String) }) {
+    throw new GradleException('Invalid renderer resource degradation order')
 }
 
 ext.veiledRendererContract = [
@@ -187,6 +192,7 @@ ext.veiledRendererContract = [
     lanternSourceCapacity: contract.lanternSourceCapacity,
     celestialShadowResolution: contract.celestialShadowResolution,
     resourceRequirements: requirements,
+    resourceDegradation: contract.resourceDegradation,
     fogVolume: [extraSamplers: fogVolume.extraSamplers, slices: fogVolume.slices, tilesPerRow: fogVolume.tilesPerRow, layouts: fogLayouts],
     packagedNumericOptions: flavor == 'standalone' ? numericOptions + standaloneAtmosphereOptions : numericOptions,
     optionSpecs: optionSpecs, profileOptions: profileOptions,

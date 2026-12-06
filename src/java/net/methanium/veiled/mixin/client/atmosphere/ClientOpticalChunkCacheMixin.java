@@ -18,6 +18,6 @@ abstract class ClientOpticalChunkCacheMixin {
 
     @Inject(method = "onLightUpdate", at = @At("HEAD"))
     private void veiled$invalidateLight(LightLayer layer, SectionPos section, CallbackInfo callback) {
-        IrisOpticalScene.invalidateSection(level, section.asLong());
+        IrisOpticalScene.invalidateLightData(level, layer, section.asLong());
     }
 }

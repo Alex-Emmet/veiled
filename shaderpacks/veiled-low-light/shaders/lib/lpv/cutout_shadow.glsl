@@ -53,15 +53,21 @@ float blockCutoutTransmission(ivec3 cell, vec3 origin, vec3 direction, float ent
     return 1.0;
 }
 
+void cutoutOwnerCellBounds(vec3 origin, vec3 direction, float entry, float exit,
+        out ivec3 first, out ivec3 last) {
+    vec3 start = origin + entry * direction;
+    vec3 end = origin + exit * direction;
+    // Random model offsets can put a plane in the adjacent column or below its owner.
+    first = max(ivec3(floor(min(start, end) - vec3(cutoutOverhang, 0.0, cutoutOverhang))), ivec3(0));
+    last = min(ivec3(floor(max(start, end) + vec3(cutoutOverhang))), lpvSize - 1);
+}
+
 float blockCutoutTransmission(vec3 origin, vec3 direction, float entry, float exit, inout int work, out uint flags) {
     flags = 0u;
     if (entry >= exit) return 1.0;
 
-    vec3 start = origin + entry * direction;
-    vec3 end = origin + exit * direction;
-    // Random model offsets can put a plane in the adjacent column or below its owner.
-    ivec3 first = max(ivec3(floor(min(start, end) - vec3(cutoutOverhang, 0.0, cutoutOverhang))), ivec3(0));
-    ivec3 last = min(ivec3(floor(max(start, end) + vec3(cutoutOverhang))), lpvSize - 1);
+    ivec3 first, last;
+    cutoutOwnerCellBounds(origin, direction, entry, exit, first, last);
     for (int z = first.z; z <= last.z; ++z) {
         for (int y = first.y; y <= last.y; ++y) {
             for (int x = first.x; x <= last.x; ++x) {

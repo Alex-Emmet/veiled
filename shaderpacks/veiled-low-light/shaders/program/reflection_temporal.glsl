@@ -2,6 +2,10 @@
 #include "/lib/temporal/reprojection.glsl"
 #include "/lib/temporal/clip.glsl"
 #include "/lib/reflection/history.glsl"
+#include "/lib/reflection/environment_descriptor.glsl"
+#ifdef VEILED_SHARED_OPTICAL_HISTORY_ACTIVE
+#include "/program/local_history/resolve.glsl"
+#endif
 
 /* RENDERTARGETS: 28,29,30,31 */
 layout(location = 0) out vec4 radianceOut;
@@ -23,35 +27,44 @@ bool gatherReflectionHistory(vec2 uv, ivec2 extent, vec4 guide, vec4 path, vec3 
     history = vec4(0.0);
     moments = vec2(0.0);
     dependencies = veiledIncompleteDependencies();
+    uint mode = veiledReflectionGuideMode(guide);
     for (int y = 0; y < 2; ++y) {
         for (int x = 0; x < 2; ++x) {
             ivec2 tap = first + ivec2(x, y);
             vec2 weights = mix(1.0 - fraction, fraction, vec2(x, y));
             float weight = weights.x * weights.y;
             if (weight <= 0.0 || !reflectionPixelInside(tap, extent)) continue;
+            vec4 value = texelFetch(colortex28, tap, 0);
+            if (!finiteVector(value) || value.a < 1.0) continue;
+
             vec4 oldGuide = texelFetch(colortex30, tap, 0);
             if (!sameReflectionReceiver(guide, oldGuide)) continue;
             vec4 oldPath = texelFetch(colortex31, tap, 0);
             if (!finiteVector(oldGuide) || !finiteVector(oldPath)) continue;
-            if (veiledReflectionGuideMode(guide) == VEILED_REFLECTION_GUIDE_PLANAR) {
+            if (mode == VEILED_REFLECTION_GUIDE_PLANAR) {
                 float virtualDepth = -(gbufferPreviousModelView * vec4(oldPath.xyz, 1.0)).z;
                 if (oldPath.w != path.w || abs(virtualDepth - planar.x) > max(0.02, 0.005 * planar.x)
                         || abs(oldGuide.z - planar.y) > 0.002) continue;
+            } else if (mode == VEILED_REFLECTION_GUIDE_ENVIRONMENT) {
+                if (!sameEnvironmentPath(guide, path, oldGuide, oldPath)) continue;
             } else {
                 if (!sameRoughPath(guide, path, oldGuide, oldPath)) continue;
             }
-            if (translatedActor != 0u || veiledReflectionGuideMode(guide) != VEILED_REFLECTION_GUIDE_PLANAR) {
+            if (translatedActor != 0u || mode != VEILED_REFLECTION_GUIDE_PLANAR) {
                 vec4 receiver = texelFetch(colortex3, tap, 0);
                 if (!finiteVector(receiver) || receiver.w != staticSurfacePolicy
                         || abs(receiver.z - depth) > max(0.04, 0.005 * depth)
                         || dot(decodeOctNormal(receiver.xy), normal) < 0.92) continue;
             }
             vec4 data = texelFetch(colortex29, tap, 0);
-            vec4 value = texelFetch(colortex28, tap, 0);
-            if (!finiteVector(value) || !finiteVector(data) || data.w != serial || value.a < 1.0) continue;
+            if (!finiteVector(data) || data.w != serial) continue;
             ReflectionDependencies donor = veiledDecodeDependencies(oldGuide, oldPath, journal);
             ReflectionDependencies visibility = translatedActor == 0u ? donor : veiledUnionDependencies(current, donor);
-            if (!veiledActorDependenciesUnchanged(journal, data.z, visibility, translatedActor)) continue;
+            if (mode == VEILED_REFLECTION_GUIDE_ENVIRONMENT) {
+                if (!donor.complete || !journal.complete || data.z != float(journal.sequence)) continue;
+            } else if (!veiledActorDependenciesUnchanged(journal, data.z, visibility, translatedActor)) {
+                continue;
+            }
             dependencies = total == 0.0 ? donor : veiledUnionDependencies(dependencies, donor);
             history += value * weight;
             moments += data.xy * weight;
@@ -90,9 +103,15 @@ vec3 clipReflectionHistory(ivec2 pixel, ivec2 extent, vec4 guide, vec4 path, vec
 
 void main() {
     radianceOut = momentsOut = guideOut = pathOut = vec4(0.0);
-    if (!veiledReflectionTargetsReady || !taaActiveView()) return;
-
     ivec2 pixel = ivec2(gl_FragCoord.xy);
+#ifdef VEILED_SHARED_OPTICAL_HISTORY_ACTIVE
+    if (veiledLocalReceiverTag(-texelFetch(colortex26, pixel, 0).x)) {
+        veiledResolveLocalHistory(radianceOut, momentsOut, guideOut, pathOut);
+        return;
+    }
+#endif
+    if (!veiledOpticalHistoryTargetsReady || !taaActiveView()) return;
+
     ivec2 extent = textureSize(colortex25, 0);
     vec4 raw = texelFetch(colortex25, pixel, 0);
     vec4 guide = texelFetch(colortex26, pixel, 0);
@@ -114,6 +133,7 @@ void main() {
 
     vec2 jitter;
     if (!temporalEligible || !dependencies.complete || !taaPreviousDescriptor(extent, jitter)) return;
+    if (mode == VEILED_REFLECTION_GUIDE_ENVIRONMENT && !veiledPreviousEnvironmentMatches()) return;
 
     vec4 receiver = texelFetch(colortex9, pixel, 0);
     if (!finiteVector(receiver) || receiver.w != staticSurfacePolicy) return;

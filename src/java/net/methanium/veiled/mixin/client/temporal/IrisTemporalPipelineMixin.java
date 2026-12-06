@@ -46,6 +46,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
     @Unique private Boolean veiled$requestsTaa;
     @Unique private boolean veiled$usesLpv;
     @Unique private boolean veiled$reflectionDenoise;
+    @Unique private boolean veiled$directHistory;
     @Unique private boolean veiled$reportedReflectionTargetFailure;
     @Unique private int veiled$fogVolumeWidth;
     @Unique private int veiled$fogVolumeHeight;
@@ -86,6 +87,8 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
                 && options.getOptionValues().getBooleanValueOrDefault("VEILED_TAA");
             veiled$reflectionDenoise = options.getOptionSet().isBooleanOption("VEILED_REFLECTION_DENOISE")
                 && options.getOptionValues().getBooleanValueOrDefault("VEILED_REFLECTION_DENOISE");
+            veiled$directHistory = options.getOptionSet().isBooleanOption("VEILED_DIRECT_LIGHT_HISTORY")
+                && options.getOptionValues().getBooleanValueOrDefault("VEILED_DIRECT_LIGHT_HISTORY");
             if (options.getOptionSet().isBooleanOption("VEILED_FOG_VOLUME")
                     && options.getOptionValues().getBooleanValueOrDefault("VEILED_FOG_VOLUME")
                     && VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST) {
@@ -103,10 +106,11 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
             veiled$reportedTaaTargetFailure = true;
             LogUtils.getLogger().warn("Veiled TAA disabled because the allocated Iris targets do not match the pack contract");
         }
-        boolean denoise = contract && veiled$reflectionDenoise && veiled$reflectionTargetsMatch(target.width, target.height);
-        if (veiled$reflectionDenoise && !denoise && !veiled$reportedReflectionTargetFailure) {
+        boolean historyRequested = veiled$reflectionDenoise || veiled$directHistory;
+        boolean opticalHistory = contract && historyRequested && veiled$opticalHistoryTargetsMatch(target.width, target.height);
+        if (historyRequested && !opticalHistory && !veiled$reportedReflectionTargetFailure) {
             veiled$reportedReflectionTargetFailure = true;
-            LogUtils.getLogger().warn("Veiled reflection reconstruction disabled because the allocated Iris targets do not match");
+            LogUtils.getLogger().warn("Veiled optical reconstruction disabled because the allocated Iris targets do not match");
         }
         boolean fog = veiled$fogVolumeWidth > 0 && renderTargets.getRenderTargetCount() >= 16
             && veiled$targetMatches(renderTargets.get(14), InternalTextureFormat.RGBA16F, veiled$fogVolumeWidth, veiled$fogVolumeHeight)
@@ -117,7 +121,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
         }
         float shadowCoverage = veiled$shadowCoverage();
         ClientRenderView.recordShadowCoverage(shadowCoverage);
-        ClientTemporalFrame.freeze(this, contract, contract && !veiled$usesLpv, denoise, fog,
+        ClientTemporalFrame.freeze(this, contract, contract && !veiled$usesLpv, opticalHistory, fog,
             SystemTimeUniforms.COUNTER.getAsInt(), target.width, target.height, shadowCoverage);
         var frame = ClientTemporalFrame.current();
         if (frame.active()) GuidanceTemporalUniform.prepare(frame);
@@ -129,16 +133,18 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
             && veiled$targetMatches(renderTargets.get(3), InternalTextureFormat.RGBA32F, width, height)
             && veiled$targetMatches(renderTargets.get(9), InternalTextureFormat.RGBA32F, width, height)
             && veiled$targetMatches(renderTargets.get(11), InternalTextureFormat.R16F, width, height)
-            && veiled$targetMatches(renderTargets.get(16), InternalTextureFormat.RGBA32F, 3, 1)
+            && veiled$targetMatches(renderTargets.get(16), InternalTextureFormat.RGBA32F,
+                RendererContract.TAA_DESCRIPTOR_WIDTH, 1)
             && (renderTargets.getRenderTargetCount() <= 24
                 || veiled$targetMatches(renderTargets.get(24), InternalTextureFormat.RGBA32F, width, height));
     }
 
     @Unique
-    private boolean veiled$reflectionTargetsMatch(int width, int height) {
+    private boolean veiled$opticalHistoryTargetsMatch(int width, int height) {
         if (renderTargets.getRenderTargetCount() < 32) return false;
         for (int target = 25; target <= 31; target++) {
-            var format = target == 25 || target == 28 ? InternalTextureFormat.RGBA16F : InternalTextureFormat.RGBA32F;
+            boolean half = target == 25 || target == 28 || (target == 27 && veiled$directHistory && !veiled$reflectionDenoise);
+            var format = half ? InternalTextureFormat.RGBA16F : InternalTextureFormat.RGBA32F;
             if (!veiled$targetMatches(renderTargets.get(target), format, width, height)) return false;
         }
         return true;

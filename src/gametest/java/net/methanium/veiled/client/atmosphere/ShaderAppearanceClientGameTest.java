@@ -3,6 +3,7 @@ package net.methanium.veiled.client.atmosphere;
 import static net.methanium.veiled.client.atmosphere.RendererRuntimeSetting.BLOOM_KNEE;
 import static net.methanium.veiled.client.atmosphere.RendererRuntimeSetting.BLOOM_STRENGTH;
 import static net.methanium.veiled.client.atmosphere.RendererRuntimeSetting.BLOOM_THRESHOLD;
+import static net.methanium.veiled.client.atmosphere.RendererRuntimeSetting.SHADOW_NORMAL_BIAS_TEXELS;
 import static net.methanium.veiled.client.atmosphere.RendererRuntimeSetting.UNDERWATER_FOG_STRENGTH;
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.awaitRenderedFrames;
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.configureShader;
@@ -20,6 +21,8 @@ import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.gui.element.ShaderPackOptionList;
+import net.irisshaders.iris.gui.element.widget.LinkElementWidget;
 import net.irisshaders.iris.gui.screen.ShaderPackScreen;
 import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.minecraft.client.Minecraft;
@@ -73,6 +76,14 @@ public final class ShaderAppearanceClientGameTest implements FabricClientGameTes
                             throw new AssertionError(setting + " did not update independently of render history");
                         }
                     }
+                    var biasHistory = ClientShaderHistory.uniform();
+                    int oldBias = original.value(SHADOW_NORMAL_BIAS_TEXELS);
+                    int bias = oldBias == 75 ? 25 : 75;
+                    RendererPreferencesStore.set(SHADOW_NORMAL_BIAS_TEXELS, bias);
+                    if (Float.compare(ClientRendererParameters.uniform(SHADOW_NORMAL_BIAS_TEXELS), bias / 100.0f) != 0
+                            || biasHistory.equals(ClientShaderHistory.uniform())) {
+                        throw new AssertionError("Shadow normal bias did not publish and invalidate retained radiance");
+                    }
                     setMedium(0);
                 });
                 var clear = capture(test, "appearance-water-clear");
@@ -112,11 +123,34 @@ public final class ShaderAppearanceClientGameTest implements FabricClientGameTes
         });
         awaitRenderedFrames(test, 12);
         captureMenu(test, "appearance-iris-options");
-        test.runOnClient(client -> press(iris, "screen.veiled.renderer.appearance"));
+        test.runOnClient(client -> {
+            var options = iris.children().stream().filter(ShaderPackOptionList.class::isInstance)
+                .map(ShaderPackOptionList.class::cast).findFirst().orElseThrow();
+            String label = Component.translatable("screen." + RendererAppearanceScreen.IRIS_SCREEN_ID).getString();
+            var link = options.children().stream().flatMap(row -> row.children().stream())
+                .filter(LinkElementWidget.class::isInstance).map(LinkElementWidget.class::cast)
+                .filter(widget -> widget.getCommentTitle().orElseThrow().getString().equals(label))
+                .findFirst().orElseThrow();
+            var bounds = link.getRectangle();
+            var event = new MouseButtonEvent(bounds.left() + bounds.width() / 2.0, bounds.top() + bounds.height() / 2.0,
+                new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0));
+            iris.mouseClicked(event, false);
+        });
         captureMenu(test, "appearance-settings-before");
 
         test.runOnClient(client -> {
             var settings = (RendererAppearanceScreen) client.gui.screen();
+            var biasLabel = Component.translatable("screen.veiled.renderer.SHADOW_NORMAL_BIAS_TEXELS").getString();
+            var biasSlider = settings.children().stream().filter(AbstractSliderButton.class::isInstance)
+                .map(AbstractSliderButton.class::cast).filter(widget -> widget.getMessage().getString().startsWith(biasLabel))
+                .findFirst().orElseThrow();
+            if (!biasSlider.getMessage().getString().equals(
+                    Component.translatable("screen.veiled.renderer.texels", biasLabel,
+                        java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag(
+                            client.getLanguageManager().getSelected().replace('_', '-')))
+                            .format(ClientRendererParameters.uniform(SHADOW_NORMAL_BIAS_TEXELS))).getString())) {
+                throw new AssertionError("Shadow normal bias is missing its localized texel label");
+            }
             var slider = settings.children().stream().filter(AbstractSliderButton.class::isInstance)
                 .map(AbstractSliderButton.class::cast).findFirst().orElseThrow();
             boolean maximum = original != BLOOM_THRESHOLD.allowed().getLast();

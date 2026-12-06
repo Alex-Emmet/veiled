@@ -63,6 +63,7 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
             if (use == null) throw new GradleException("${label}: undeclared binding ${resource.name}")
             boolean unsigned = use.format.endsWith('UI')
             int expected = use.access == 'IMAGE_WRITE' ? (unsigned ? 0x9063 : 0x904D)
+                : use.dimensions == 3 ? (unsigned ? 0x8DD3 : 0x8B5F)
                 : (unsigned ? 0x8DD2 : 0x8B5E)
             if (resource.type != expected || resource.size != 1 || resource.stages != stage) {
                 throw new GradleException("${label}: binding ${resource.name} disagrees with ${use}")
@@ -146,7 +147,9 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
     }
     if (profiles != contract.profiles) throw new GradleException('Staged shader profiles do not match renderer contract')
     profiles.each { name, profile ->
-        Map custom = contract.optionSpecs.collectEntries { option, spec ->
+        Map custom = contract.optionSpecs.findAll { option, spec ->
+            spec.owner != 'quality' || contract.profileOptions.containsKey(option)
+        }.collectEntries { option, spec ->
             Object value = profile.getOrDefault(option, spec.defaultValue)
             [(option): spec.type == 'boolean' ? !value : spec.allowed.find { it != value }]
         }
@@ -194,12 +197,45 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
     }
     Map legacyOptics = [VEILED_LPV: true, VEILED_TAA: true, VEILED_FILTERED_BLOOM: true,
         VEILED_ROUND_SUN: true, VEILED_ROUND_MOON: true]
+    Map localHistory = [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_DIRECT_LIGHT_HISTORY: true, DIRECT_LIGHT_SAMPLES: 2]
+    withOverrides('local-history/gl460/secondary', legacyOptics, localHistory + [VEILED_SECONDARY_LIGHTS: true], full, [:])
+    withOverrides('local-history/gl460/wide', legacyOptics, localHistory + [VEILED_WIDE_LOCAL_LIGHTS: true], full, [:])
+    withOverrides('shared-optical-history/gl460', legacyOptics, localHistory + [
+        VEILED_REFLECTIONS: true, VEILED_REFLECTION_DENOISE: true, VEILED_ACTOR_SHADOWS: true], full, [:])
+    withOverrides('shared-optical-history/gl460/layered-water', legacyOptics, localHistory + [
+        VEILED_REFLECTIONS: true, VEILED_REFLECTION_DENOISE: true, VEILED_LAYERED_ATMOSPHERE: true,
+        VEILED_WATER_REFRACTION: true, VEILED_SECONDARY_LIGHTS: true, VEILED_WIDE_LOCAL_LIGHTS: true], full, [:])
     withOverrides('legacy-optics/gl330/no-images-with-blending', legacyOptics, [:], lowTargets, [:])
     withOverrides('legacy-optics/gl430/no-blending', legacyOptics, [:], noBlending, [:])
     withOverrides('direct/gl460/volume64', legacyOptics,
         [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_LOCAL_FOG: true, VEILED_FOG_SHADOWS: true,
          VEILED_CONTACT_SHADOWS: true, LPV_SIZE: 64, SHADOW_FILTER_QUALITY: 2], full, [:])
-    withOverrides('direct/gl460/volume48', legacyOptics, [VEILED_DIRECT_BLOCK_LIGHTS: true, LPV_SIZE: 48], full, [:])
+    contract.volumeSizes.each { size ->
+        withOverrides("direct-only/gl460/volume${size}", legacyOptics,
+            [VEILED_DIRECT_BLOCK_LIGHTS: true, LPV_SIZE: size], full, [:])
+        withOverrides("secondary/gl460/volume${size}", legacyOptics,
+            [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_SECONDARY_LIGHTS: true, VEILED_LOCAL_FOG: true,
+             VEILED_COLORED_CELESTIAL_SHADOWS: true, LPV_SIZE: size], full, [:])
+    }
+    withOverrides('wide-local/gl460/direct-only', legacyOptics,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_WIDE_LOCAL_LIGHTS: true], full, [VEILED_RENDER_DEBUG: 36])
+    withOverrides('wide-local/gl460/dense-reference', legacyOptics,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_WIDE_LOCAL_LIGHTS: true], full, [VEILED_WIDE_DENSE_REFERENCE: 1])
+    withOverrides('wide-local/gl460/secondary-actors-reflections-and-fog', legacyOptics,
+        [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_SECONDARY_LIGHTS: true, VEILED_WIDE_LOCAL_LIGHTS: true,
+         VEILED_ACTOR_SHADOWS: true, VEILED_REFLECTIONS: true, VEILED_LAYERED_ATMOSPHERE: true,
+         VEILED_FOG_VOLUME: true, VEILED_LOCAL_FOG: true, VEILED_COLORED_CELESTIAL_SHADOWS: true], full, [:])
+    withOverrides('secondary-without-direct/gl460', legacyOptics,
+        [VEILED_SECONDARY_LIGHTS: true], full, [:])
+    [1, 2, 4].each { samples ->
+        withOverrides("local-history/gl460/samples${samples}", legacyOptics,
+            [VEILED_DIRECT_BLOCK_LIGHTS: true, VEILED_DIRECT_LIGHT_HISTORY: true, DIRECT_LIGHT_SAMPLES: samples,
+             VEILED_ACTOR_SHADOWS: samples == 2, VEILED_LAYERED_ATMOSPHERE: samples == 2], full, [:])
+    }
+    [24, 29].each { debug ->
+        withOverrides("secondary-debug-disabled/gl460/${debug}", legacyOptics,
+            [VEILED_DIRECT_BLOCK_LIGHTS: true], full, [VEILED_RENDER_DEBUG: debug])
+    }
     numeric.REFLECTION_DEPTH.allowed.eachWithIndex { depth, index ->
         int work = numeric.REFLECTION_WORK.allowed[index]
         withOverrides("reflection/gl460/depth${depth}/work${work}", legacyOptics,
@@ -265,6 +301,8 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
         [VEILED_LAYERED_ATMOSPHERE: true, VEILED_FOG_VOLUME: true], full, [VEILED_RENDER_DEBUG: 34])
     withOverrides('atmosphere-work/gl460/layered', legacyOptics,
         [VEILED_LAYERED_ATMOSPHERE: true], full, [VEILED_RENDER_DEBUG: 34])
+    withOverrides('atmosphere-reference/gl460/fog-volume', legacyOptics,
+        [VEILED_LAYERED_ATMOSPHERE: true, VEILED_FOG_VOLUME: true, VEILED_ATMOSPHERE_REFERENCE: true], full, [:])
     withOverrides('layered/gl330', [:], [VEILED_LAYERED_ATMOSPHERE: true], lowTargets, [:])
     withOverrides('layered/gl330/no-blending', [:], [VEILED_LAYERED_ATMOSPHERE: true], noImages, [:])
 
@@ -402,6 +440,19 @@ void main() {
                 Map actual = bindings(compiled.output, label, limits)
                 verifyTypedBindings(actual, resolvedPasses[program], label, paths)
                 verified[testCase.name].programBindings[program] = actual
+            }
+            if (testCase.name.startsWith('direct-only/') || testCase.name == 'secondary-without-direct/gl460') {
+                Map compiledCase = verified[testCase.name]
+                if (compiledCase.images.keySet().any { it in ['veiledSecondaryA', 'veiledSecondaryB', 'veiledLightingData'] }
+                        || compiledCase.programBindings.values().any { linked ->
+                            (linked.samplers + linked.images).any { it.name.startsWith('veiledSecondary') || it.name.startsWith('veiledLightingData') }
+                        }) {
+                    throw new GradleException("Unexpected secondary volume binding for ${testCase.name}")
+                }
+                boolean expectDirect = contract.flavor == 'veiled' && testCase.name.startsWith('direct-only/')
+                if (compiledCase.programBindings.containsKey('shadowcomp10') != expectDirect) {
+                    throw new GradleException("Unexpected direct publication schedule for ${testCase.name}")
+                }
             }
             logger.lifecycle("Verified GLSL ${testCase.name}")
         }

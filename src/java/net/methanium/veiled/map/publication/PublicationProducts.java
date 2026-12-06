@@ -43,6 +43,9 @@ public final class PublicationProducts {
     public static PublicationProducts resolve(Manifest manifest, MapDefinition definition, byte[] bindings) throws IOException {
         var products = new EnumMap<ArtifactKind, ProductRef>(ArtifactKind.class);
         if (bindings == null) {
+            if (manifest.artifacts().containsKey(ArtifactKind.OPTICAL)) {
+                throw new IOException("Optical publication requires an encoded product binding");
+            }
             for (var entry : manifest.artifacts().entrySet()) {
                 if (revisioned(entry.getKey())) {
                     products.put(entry.getKey(), new ProductRef(entry.getKey(), entry.getValue(),
@@ -117,9 +120,9 @@ public final class PublicationProducts {
         return new PublicationProducts(products);
     }
 
-    private static boolean revisioned(ArtifactKind kind) {
+    public static boolean revisioned(ArtifactKind kind) {
         return switch (kind) {
-            case MATCH_TEMPLATE, ACOUSTIC, NAVIGATION -> true;
+            case MATCH_TEMPLATE, ACOUSTIC, NAVIGATION, OPTICAL -> true;
             case RUNTIME_PREP, MAP_DEFINITION -> false;
         };
     }

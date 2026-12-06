@@ -48,7 +48,8 @@ public final class ResolvedMatchSource implements AutoCloseable {
             this.products = products;
             this.navigationRevision = navigationRevision;
             this.runtimePreparation = runtimePreparation;
-            this.opticalHints = PublishedOpticalHints.prepare(publicationId, optical);
+            this.opticalHints = PublishedOpticalHints.prepare(publicationId, optical,
+                products == null ? null : products.find(ArtifactKind.OPTICAL));
             this.release = release;
         }
     }

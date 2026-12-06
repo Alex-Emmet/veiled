@@ -1,17 +1,19 @@
 package net.methanium.veiled.client.atmosphere.scene;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import java.util.function.Predicate;
+import net.methanium.veiled.client.atmosphere.scene.OpticalTerrainTile.ResidentTile;
 import net.methanium.veiled.client.atmosphere.scene.OpticalTerrainTile.Tile;
-import net.minecraft.client.multiplayer.ClientLevel;
+import net.methanium.veiled.client.atmosphere.scene.model.OpticalModelLeases;
 import net.minecraft.core.SectionPos;
 
 final class RetainedOpticalTerrain {
     private final int capacity;
     private final Long2ObjectLinkedOpenHashMap<Tile> tiles = new Long2ObjectLinkedOpenHashMap<>();
-    private final BakedCubeFaces faces;
+    private final OpticalModelLeases faces;
     private long restorations;
 
-    RetainedOpticalTerrain(BakedCubeFaces faces, int capacity) {
+    RetainedOpticalTerrain(OpticalModelLeases faces, int capacity) {
         this.faces = faces;
         this.capacity = capacity;
     }
@@ -24,10 +26,11 @@ final class RetainedOpticalTerrain {
         tiles.put(key, tile);
     }
 
-    Tile take(ClientLevel level, long key) {
+    // The returned tile carries the cache's leases to its new owner.
+    Tile take(long key, Predicate<ResidentTile> current) {
         var tile = tiles.remove(key);
         if (tile == null) return null;
-        if (!tile.resident().stillCurrent(level, key)) {
+        if (!current.test(tile.resident())) {
             release(tile);
             return null;
         }

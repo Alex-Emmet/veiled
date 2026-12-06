@@ -11,6 +11,8 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.map.publication.PublicationProducts.ProductRef;
+import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 import net.methanium.veiled.map.publication.PublishedOpticalEvidence;
 import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
 import net.methanium.veiled.map.validation.StaticOpticalEvidence.Emitter;
@@ -18,6 +20,7 @@ import net.methanium.veiled.map.validation.StaticOpticalEvidence.Section;
 import net.methanium.veiled.network.atmosphere.OpticalCaptureHintsPayload;
 import net.methanium.veiled.network.atmosphere.OpticalCaptureHintsPayload.Candidate;
 import net.methanium.veiled.network.atmosphere.OpticalCaptureHintsPayload.Identity;
+import net.methanium.veiled.network.atmosphere.OpticalPublicationHintsPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -30,20 +33,24 @@ public final class PublishedOpticalHints {
         AttachmentRegistry.create(Veiled.id("published_optical_hints"));
 
     private final Identity identity;
+    private final OpticalPublicationHintsPayload.Product product;
     private final Map<Long, List<Emitter>> columns;
     private final Map<Long, Integer> exteriorSections;
 
-    private PublishedOpticalHints(Identity identity, Map<Long, List<Emitter>> columns, Map<Long, Integer> exteriorSections) {
+    private PublishedOpticalHints(Identity identity, OpticalPublicationHintsPayload.Product product,
+            Map<Long, List<Emitter>> columns, Map<Long, Integer> exteriorSections) {
         this.identity = identity;
+        this.product = product;
         this.columns = columns;
         this.exteriorSections = exteriorSections;
     }
 
     public static void register() {
         PayloadTypeRegistry.clientboundPlay().register(OpticalCaptureHintsPayload.TYPE, OpticalCaptureHintsPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(OpticalPublicationHintsPayload.TYPE, OpticalPublicationHintsPayload.CODEC);
     }
 
-    public static PublishedOpticalHints prepare(UUID publication, PublishedOpticalEvidence evidence) {
+    public static PublishedOpticalHints prepare(UUID publication, PublishedOpticalEvidence evidence, ProductRef receipt) {
         if (publication == null || evidence.status() != PublishedOpticalEvidence.Status.AVAILABLE) return null;
 
         var capture = evidence.capture();
@@ -65,7 +72,10 @@ public final class PublishedOpticalHints {
             if (below == null || below + 1 != section.y()) exterior.put(column, section.y());
         }
         var identity = new Identity(publication, capture.structuralDigest(), capture.catalogueFingerprint());
-        return new PublishedOpticalHints(identity, Map.copyOf(columns), Map.copyOf(exterior));
+        var product = receipt == null ? null : new OpticalPublicationHintsPayload.Product(
+            receipt.receipt().bindingDigest().hex(),
+            PublicationReceiptBinding.digest("optical template", receipt.encodedTemplateId()).hex(), receipt.encodedRevision());
+        return new PublishedOpticalHints(identity, product, Map.copyOf(columns), Map.copyOf(exterior));
     }
 
     public void attach(ServerLevel level) {
@@ -74,9 +84,11 @@ public final class PublishedOpticalHints {
 
     public static void sendChunk(ServerPlayer recipient, ServerLevel level, LevelChunk chunk) {
         var publication = level.getAttached(ATTACHMENT);
-        if (publication == null || recipient.level() != level || !ServerPlayNetworking.canSend(recipient, OpticalCaptureHintsPayload.TYPE)) {
-            return;
-        }
+        if (publication == null || recipient.level() != level) return;
+
+        boolean sendsProduct = publication.product != null
+            && ServerPlayNetworking.canSend(recipient, OpticalPublicationHintsPayload.TYPE);
+        if (!sendsProduct && !ServerPlayNetworking.canSend(recipient, OpticalCaptureHintsPayload.TYPE)) return;
         long column = chunk.getPos().pack();
         int exterior = publication.exteriorSections.getOrDefault(column, OpticalCaptureHintsPayload.NO_EXTERIOR_SECTION);
         var candidates = publication.columns.getOrDefault(column, List.of());
@@ -91,8 +103,9 @@ public final class PublishedOpticalHints {
             }
         }
         if (!current.isEmpty() || exterior != OpticalCaptureHintsPayload.NO_EXTERIOR_SECTION) {
-            ServerPlayNetworking.send(recipient, new OpticalCaptureHintsPayload(level.dimension().identifier(),
-                publication.identity, chunk.getPos(), exterior, current));
+            var hints = new OpticalCaptureHintsPayload(level.dimension().identifier(), publication.identity, chunk.getPos(), exterior, current);
+            if (sendsProduct) ServerPlayNetworking.send(recipient, new OpticalPublicationHintsPayload(hints, publication.product));
+            else ServerPlayNetworking.send(recipient, hints);
         }
     }
 }

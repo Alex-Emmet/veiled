@@ -5,9 +5,7 @@
 #include "/lib/pipeline/coordinates.glsl"
 #include "/lib/atmosphere/environment.glsl"
 #include "/lib/lighting/celestial_color.glsl"
-#ifdef VEILED_ROUND_MOON
 #include "/lib/moon.glsl"
-#endif
 
 uniform vec3 skyColor;
 
@@ -68,7 +66,12 @@ vec3 evaluateSkyRadiance(vec3 worldDirection, float sunDotPixelWidth, float moon
             float angularWidth = moonRadiusPixelWidth * sin(radians(2.7));
             float width = max(sin(radians(2.7)) * angularWidth + 0.5 * angularWidth * angularWidth, 0.00001);
             float disc = smoothstep(edge - width, edge + width, dot(worldDirection, moonDirection));
-            sky += disc * veiledCelestialSpecularScale() * moonIrradiance() / (2.0 * veiledPi * (1.0 - edge));
+            // The profile integral over solid angle keeps moonIrradiance as the disc's total energy.
+            float integral = veiledMoonProfileSolidAngleIntegral(currentMoonPhase());
+            if (integral > 0.0) {
+                sky += disc * veiledCelestialSpecularScale() * moonIrradiance()
+                    * veiledMoonProfile(moonDiscPoint(worldDirection, moonDirection)) / integral;
+            }
         } else {
 #ifdef VEILED_ROUND_MOON
             vec4 moon = roundMoon(worldDirection, moonDirection, moonRadiusPixelWidth);

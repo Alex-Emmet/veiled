@@ -4,6 +4,7 @@
 #include "/lib/scene/hit.glsl"
 #include "/lib/scene/triangle.glsl"
 #include "/lib/scene/actor_texture.glsl"
+#include "/lib/lpv/coordinates.glsl"
 #ifdef VEILED_REFLECTIONS_ACTIVE
 #include "/lib/reflection/hit_color.glsl"
 #endif
@@ -318,6 +319,13 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
         return result;
     }
 
+    uvec4 anchor = veiledActorTexel(int(VEILED_SCENE_ACTOR_ANCHOR_TEXEL), 0);
+    ivec3 cameraOffset = cameraPositionInt - ivec3(anchor.xyz);
+    if (anchor.w == 0u || any(greaterThan(abs(cameraOffset), ivec3(VEILED_SCENE_ACTOR_ANCHOR_RADIUS)))) {
+        veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
+        return result;
+    }
+    vec3 anchoredOrigin = origin + (vec3(cameraOffset) + cameraPositionFract);
     uvec4 header = veiledActorTexel(0, 0);
     uint expectedNodes = header.x == 0u ? 0u : 2u * header.x - 1u;
     if (header.y > 1u || (header.y != 0u && !anyHit)
@@ -334,7 +342,7 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
             veiledActorIncomplete(minDistance, VEILED_TRACE_UNKNOWN, result);
             return result;
         }
-        veiledTraceActorLeaf(translatedActor, header.z, origin - translation, direction, minDistance,
+        veiledTraceActorLeaf(translatedActor, header.z, anchoredOrigin - translation, direction, minDistance,
             minDistance, footprint, spread, anyHit, workBudget, result);
     }
     int column = int(VEILED_SCENE_ACTOR_INDEX_COLUMN);
@@ -367,7 +375,7 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
             break;
         }
 
-        float entry = veiledActorBoundsEntry(origin, direction, lower, upper, minDistance, result.distance);
+        float entry = veiledActorBoundsEntry(anchoredOrigin, direction, lower, upper, minDistance, result.distance);
         if (entry > result.distance) {
             node = escape;
             continue;
@@ -378,7 +386,7 @@ VeiledSceneHit veiledTraceActors(vec3 origin, vec3 direction, float minDistance,
                 break;
             }
             workBudget--;
-            veiledTraceActorLeaf(link, header.z, origin, direction, minDistance, entry,
+            veiledTraceActorLeaf(link, header.z, anchoredOrigin, direction, minDistance, entry,
                 footprint, spread, anyHit, workBudget, result);
             if (anyHit && result.status == VEILED_TRACE_HIT) break;
         }

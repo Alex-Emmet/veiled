@@ -6,5 +6,6 @@ uniform vec3 fogColor;
 uniform float fogStart;
 uniform float fogEnd;
 uniform int fogShape;
+uniform float far;
 
 #endif

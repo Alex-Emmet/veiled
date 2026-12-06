@@ -35,7 +35,11 @@ public record ResourceUse(Target target, Access access, Frame frame, Side side, 
             : target.name().toString();
     }
 
-    public record Target(Object name, String format, String channels) {}
+    public record Target(Object name, String format, String channels, int dimensions) {
+        public Target(Object name, String format, String channels) {
+            this(name, format, channels, 2);
+        }
+    }
 
     public enum Access { SAMPLE, DIMENSIONS, FRAMEBUFFER_WRITE, IMAGE_WRITE }
 

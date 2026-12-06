@@ -20,4 +20,18 @@ final class SceneCaptureBudgetTest {
         assertTrue(budget.reserveTransfer(12));
         assertFalse(budget.reserveTransfer(1));
     }
+
+    @Test
+    void actorQuotaHasItsOwnDeadlineAndSharesRemainingTransfers() {
+        var clock = new AtomicLong();
+        var terrain = new SceneCaptureBudget(clock::get, 5, 1, 16);
+        clock.set(5);
+        assertFalse(terrain.hasCpuTime());
+        assertTrue(terrain.reserveTransfer(12));
+        var actors = terrain.forActors();
+        assertTrue(actors.tryStartActor());
+        assertFalse(actors.reserveTransfer(5));
+        assertTrue(actors.reserveTransfer(4));
+        assertFalse(terrain.reserveTransfer(1));
+    }
 }

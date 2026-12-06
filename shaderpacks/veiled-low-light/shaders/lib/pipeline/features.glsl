@@ -6,10 +6,6 @@
 #include "/lib/pipeline/generated_contract.glsl"
 #include "/lib/pipeline/generated_features.glsl"
 
-#ifdef VEILED_BLOCK_SHADOWS_ACTIVE
-#define VEILED_SECONDARY_LIGHT_ACTIVE
-#endif
-
 #ifdef DIRECTIONAL_LIGHTING
 #ifdef VEILED_CELESTIAL_SHADOWS
 #define VEILED_SURFACE_SHADOWS

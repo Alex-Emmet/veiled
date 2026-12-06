@@ -123,6 +123,7 @@ def shaderFixtureClasses = [
     'net.methanium.veiled.client.atmosphere.ShaderAppearanceClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderAtmosphereClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderExteriorClientGameTest',
+    'net.methanium.veiled.client.atmosphere.ShaderLocalHistoryClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderLocalShadowClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderReflectionClientGameTest',
@@ -435,7 +436,9 @@ def installVeiledShaderpack = tasks.register('installVeiledShaderpack', Copy) {
 	}
 }
 
+def shaderTimings = providers.gradleProperty('shaderTimings').map { it.toBoolean() }.orElse(false)
 tasks.named('runClient') {
+	systemProperty 'veiled.shader.timings', shaderTimings.get().toString()
 	dependsOn installVeiledShaderpack
 }
 
@@ -454,6 +457,7 @@ tasks.withType(JavaExec).configureEach {
 }
 
 tasks.named("runClientGameTest", JavaExec) {
+	systemProperty 'veiled.shader.timings', shaderTimings.get().toString()
 	// Hosted tests need the integrated voice listener, but no physical audio device.
 	environment "ALSOFT_DRIVERS", "null"
 	def fixturePack = providers.gradleProperty('shaderFixturePack').map { file(it) }

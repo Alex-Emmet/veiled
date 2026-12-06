@@ -1,19 +1,11 @@
 #ifndef VEILED_LPV_SECONDARY_SAMPLE_GLSL
 #define VEILED_LPV_SECONDARY_SAMPLE_GLSL
 
-#include "/lib/lpv/block_shadow.glsl"
 #include "/lib/lpv/secondary_domain.glsl"
 #include "/lib/lpv/secondary_certificate.glsl"
+#include "/lib/lpv/sample.glsl"
 
 uniform sampler3D veiledSecondaryATex;
-uint veiledDirectReceiverFlags = 0u;
-#if VEILED_RENDER_DEBUG == 23
-vec3 veiledDirectDebugIrradiance = vec3(0.0);
-#endif
-#if VEILED_RENDER_DEBUG == 24
-vec3 veiledSecondaryDebugRadiance = vec3(0.0);
-#endif
-
 struct SecondarySample {
     vec3 radiance;
     bool complete;
@@ -21,7 +13,6 @@ struct SecondarySample {
     bool exact;
     bool stable;
 };
-bool veiledSecondaryUnstable = false;
 
 SecondarySample sampleSecondaryRadiance(vec3 receiver) {
     SecondarySample incomplete = SecondarySample(vec3(0.0), false, false, false);
@@ -53,7 +44,7 @@ SecondarySample sampleSecondaryRadiance(vec3 receiver) {
     bool fading = false;
     float radius = 0.0;
     float largest = 0.0;
-    bool intervals = readDirectStatus(directIntervalPublished) != 0u;
+    bool intervals = currentSecondary(directIntervalPublished) != 0u;
     for (int i = 0; i < 8; ++i) {
         ivec3 corner = lpvCornerOffset(i);
         vec3 trilinear = mix(1.0 - fraction, fraction, vec3(corner));
@@ -80,7 +71,7 @@ SecondarySample sampleSecondaryRadiance(vec3 receiver) {
     }
     if (!certified || any(isnan(sum)) || any(isinf(sum))) return incomplete;
     float error = intervals ? radius / weights : (fadedWeights / weights)
-        * (uintBitsToFloat(readDirectStatus(directResidualMaximum)) / (1.0 - secondaryContractionUpper));
+        * (uintBitsToFloat(currentSecondary(directResidualMaximum)) / (1.0 - secondaryContractionUpper));
     // The bound covers FP32 accumulation and normalization of the eight positive taps.
     error += (largest + error) * 0.000002;
     if (error > secondaryRadianceBudget || isnan(error) || isinf(error)) return incomplete;
@@ -89,53 +80,6 @@ SecondarySample sampleSecondaryRadiance(vec3 receiver) {
     // A partial sample subtracts the retained taps' error so it stays below the solved field.
     vec3 radiance = exact ? sum / weights : max(sum / weights - error, vec3(0.0));
     return SecondarySample(radiance, true, exact, exact && !fading);
-}
-
-vec3 resolveSecondaryBlockLight(vec3 receiver, DirectLightReceiver surface, vec3 fallback, bool allowBoundedDiffuse, out vec3 specular,
-        out float replacementWeight, out vec3 indirect) {
-    veiledActorShadowFlags = 0u;
-    specular = vec3(0.0);
-    replacementWeight = 0.0;
-    indirect = vec3(0.0);
-    if (!publishedDirectSceneMatches(frameCounter)) {
-        veiledDirectReceiverFlags = directGenerationMismatch;
-        return fallback;
-    }
-    float coverage = smoothstep(directFadeStart, directFadeEnd, directCoverageMargin(receiver));
-    if (coverage <= 0.0) {
-        veiledDirectReceiverFlags = directMissingBaseline;
-        return fallback;
-    }
-
-    DirectLightingResult direct = evaluateDirectLighting(receiver, surface);
-    veiledDirectReceiverFlags = direct.flags;
-    const bool reference = LPV_SIZE == VEILED_LPV_REFERENCE_SIZE;
-    if (reference) veiledDirectReceiverFlags |= veiledActorShadowFlags;
-    vec3 boundedIrradiance = vec3(0.0);
-    bool bounded = !reference && direct.flags != 0u && allowBoundedDiffuse && surface.material.kind == 0
-        && veiledBoundedDiffuse(direct, boundedIrradiance);
-    if (direct.flags != 0u && !bounded) return fallback;
-#if VEILED_RENDER_DEBUG == 26
-    veiledDirectReceiverFlags = bounded ? VEILED_DIRECT_DIFFUSE_BOUNDED_FLAG : veiledDirectReceiverFlags | veiledActorShadowFlags;
-#endif
-
-    replacementWeight = coverage;
-    if (!bounded) specular = (direct.specularRadiance + direct.actorFallbackSpecular) * coverage;
-    vec3 irradiance = (bounded ? boundedIrradiance : direct.irradiance + direct.actorFallbackIrradiance) / veiledPi;
-#if VEILED_RENDER_DEBUG == 23
-    veiledDirectDebugIrradiance = irradiance;
-#endif
-    SecondarySample secondary = sampleSecondaryRadiance(receiver);
-    veiledSecondaryUnstable = secondary.complete && !secondary.stable;
-    if (secondary.complete) {
-        vec3 ambient = secondary.radiance;
-        irradiance += ambient;
-        indirect = ambient * coverage;
-#if VEILED_RENDER_DEBUG == 24
-        veiledSecondaryDebugRadiance = secondary.radiance;
-#endif
-    }
-    return mix(fallback, irradiance, coverage);
 }
 
 #endif

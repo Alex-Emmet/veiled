@@ -5,6 +5,7 @@ import com.mojang.logging.LogUtils;
 import java.nio.charset.StandardCharsets;
 import java.util.BitSet;
 import java.util.Collection;
+import net.methanium.veiled.client.atmosphere.scene.model.OpticalModelAtlas;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.reflection.ReflectionControlAtlas;
 import net.methanium.veiled.client.atmosphere.scene.OpticalTerrainTile.Tile;
@@ -13,7 +14,7 @@ import net.minecraft.client.Minecraft;
 final class OpticalCoverageReport {
     private OpticalCoverageReport() {}
 
-    static String describe(Collection<Tile> tiles, BakedCubeFaces faces, int extent, String status, int proofRevision) {
+    static String describe(Collection<Tile> tiles, OpticalModelAtlas atlas, int extent, String status, int proofRevision) {
         var fingerprint = Hashing.sha256().newHasher();
         Minecraft.getInstance().getResourceManager().listPacks().forEach(pack ->
             fingerprint.putString(pack.packId(), StandardCharsets.UTF_8).putByte((byte) 0));
@@ -26,7 +27,7 @@ final class OpticalCoverageReport {
             meshes += tile.meshCells();
             for (int model : tile.models()) resident.set(model);
         }
-        faces.addCoverageEvidence(resident, fingerprint);
+        atlas.addCoverageEvidence(resident, fingerprint);
         int controls = ReflectionControlAtlas.addCoverageEvidence(fingerprint);
         int fullWeightWidth = Math.max(0, extent - 2 * RendererContract.LPV_DIRECT_FULL_WEIGHT_INSET);
         int solveWidth = Math.max(0, extent - 2 * RendererContract.LPV_SECONDARY_SOLVE_HALO);

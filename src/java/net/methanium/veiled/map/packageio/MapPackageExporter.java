@@ -131,6 +131,7 @@ public final class MapPackageExporter {
                     long navigationRevision = products.require(ArtifactKind.NAVIGATION).encodedRevision();
                     boolean pinned = PackageNavigation.stage(root, map, manifest, pin, scratch, limits, cancellation);
                     var preparation = stageRuntimePreparation(root, lease, scratch, limits, cancellation);
+                    // Imported maps use runtime optical capture with the existing package inventory.
                     return new StagedRelease(map, pinned, preparation,
                         navigationRevision == map.artifactRevision() ? null : navigationRevision);
                 }, () -> {});

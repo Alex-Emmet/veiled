@@ -1,5 +1,8 @@
 package net.methanium.veiled.client.atmosphere;
 
+import java.text.NumberFormat;
+import java.util.Locale;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -8,11 +11,13 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 
 public final class RendererAppearanceScreen extends Screen {
+    public static final String IRIS_SCREEN_ID = "veiled.renderer.appearance";
+
     private final Screen parent;
     private RendererPreferencesStore.Status status;
 
     public RendererAppearanceScreen(Screen parent) {
-        super(Component.translatable("screen.veiled.renderer.appearance"));
+        super(Component.translatable("screen." + IRIS_SCREEN_ID));
         this.parent = parent;
     }
 
@@ -83,8 +88,14 @@ public final class RendererAppearanceScreen extends Screen {
         }
 
         @Override protected void updateMessage() {
-            setMessage(Component.translatable("screen.veiled.renderer.percentage",
-                Component.translatable("screen.veiled.renderer." + setting.name()), selected()));
+            var label = Component.translatable("screen.veiled.renderer." + setting.name());
+            if (setting.unit() == RendererRuntimeSetting.Unit.TEXELS) {
+                var language = Minecraft.getInstance().getLanguageManager().getSelected();
+                var number = NumberFormat.getNumberInstance(Locale.forLanguageTag(language.replace('_', '-')));
+                setMessage(Component.translatable("screen.veiled.renderer.texels", label, number.format(selected() / 100.0)));
+            } else {
+                setMessage(Component.translatable("screen.veiled.renderer.percentage", label, selected()));
+            }
         }
 
         @Override protected void applyValue() {

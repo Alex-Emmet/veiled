@@ -21,15 +21,16 @@ CloudResult accumulateCloud(AtmosphereEndpoint endpoint, CloudResult cloud, ivec
     if (!taaPreviousDescriptor(textureSize(ATMOSPHERE_DEPTH, 0), oldJitter)) return cloud;
     vec4 previous = texelFetch(colortex16, ivec2(2, 0), 0);
     if (!finiteVector(previous) || any(notEqual(previous.xy, veiledCloudShapeEpoch))
-            || abs(previous.z) > 16777216.0 || previous.w < 0.0 || previous.w >= 24000.0
-            || abs(float(worldDay)) > 16777216.0) return cloud;
+            || abs(previous.z) > float(cloudExactDay) || previous.w < 0.0 || previous.w >= 24000.0
+            || !cloudHistoryClockValid(worldDay, worldTime)) return cloud;
+
+    int elapsedDays = worldDay - int(previous.z);
+    if (elapsedDays < 0 || elapsedDays > 1) return cloud;
+    int elapsedTicks = elapsedDays * 24000 + worldTime - int(previous.w);
+    float drift = float(elapsedTicks) * cloudDriftPerTick;
+    if (elapsedTicks < 0 || drift > 1.0) return cloud;
 
     CloudLayer layer = cloudLayer();
-    float drift = cloudDrift(int(layer.period.x), worldDay, worldTime)
-        - cloudDrift(int(layer.period.x), int(previous.z), int(previous.w));
-    drift -= round(drift / layer.period.x) * layer.period.x;
-    if (abs(drift) > 1.0) return cloud;
-
     vec3 position = playerPointFromView(endpoint.directionView * cloud.distanceAlongRay) + veiledCameraDelta.xyz;
     position.x += drift;
     vec4 oldView = gbufferPreviousModelView * vec4(position, 1.0);

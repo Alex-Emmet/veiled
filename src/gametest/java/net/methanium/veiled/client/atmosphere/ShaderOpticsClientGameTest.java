@@ -18,8 +18,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerCon
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.api.v0.IrisApi;
-import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
-import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
 import net.methanium.veiled.TestServerProperties;
@@ -30,8 +28,6 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import org.lwjgl.opengl.GL45C;
-import org.lwjgl.system.MemoryStack;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
@@ -40,15 +36,21 @@ public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
     private static final BlockPos ADDITIVE_LIGHT_A = new BlockPos(4, 103, 3);
     private static final BlockPos ADDITIVE_LIGHT_B = new BlockPos(5, 102, 5);
     private static final BlockPos ADDITIVE_BLOCKER = new BlockPos(5, 102, 3);
+    private static final BlockPos WIDE_RECEIVER = new BlockPos(-1, 102, 6);
+    private static final BlockPos WIDE_LIGHT_A = new BlockPos(-4, 103, 4);
+    private static final BlockPos WIDE_LIGHT_B = new BlockPos(-5, 101, 8);
     private static final int LIGHT_SETTLE_FRAMES = 12;
+    private static final int WIDE_SETTLE_FRAMES = 24;
+
     @Override public void runTest(ClientGameTestContext test) {
         enclosure(test, "enclosure-baseline", false);
         enclosure(test, "enclosure-traced", true);
         enclosureAdditivity(test);
+        wideLightTransition(test);
     }
 
     private static void enclosure(ClientGameTestContext test, String fixture, boolean traced) {
-        inEnclosure(test, fixture, (world, options) -> {
+        inEnclosure(test, fixture, traced, (world, options) -> {
             if (!traced) requireRuntimeAtmosphere(test, world, options);
 
             awaitLight(test, false);
@@ -77,7 +79,7 @@ public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
         });
     }
 
-    private static void verifyTerrainReuse(ClientGameTestContext test, TestDedicatedServerContext world,
+    private static void verifyTerrainReuse(ClientGameTestContext test, TestServerContext world,
             Properties options, double litLuminance) {
         long before = test.computeOnClient(client -> IrisOpticalScene.restoredTerrainTiles(client.level));
         var remoteFloor = new BlockPos(34, 100, 4);
@@ -106,7 +108,7 @@ public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
             "casterIndependentOpaqueCapture", true, "casterIndependentWithGlass", false));
     }
 
-    private static void moveAfterTerrainChange(TestDedicatedServerContext world, BlockPos position, BlockState state, double x) {
+    private static void moveAfterTerrainChange(TestServerContext world, BlockPos position, BlockState state, double x) {
         world.runOnServer(server -> {
             var player = server.getPlayerList().getPlayers().getFirst();
             player.level().setBlockAndUpdate(position, state);
@@ -127,7 +129,7 @@ public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
 
     private static void enclosureAdditivity(ClientGameTestContext test) {
         String fixture = "enclosure-additivity";
-        inEnclosure(test, fixture, (world, options) -> {
+        inEnclosure(test, fixture, true, (world, options) -> {
             var irradiance = sampleAdditivityStates(test, world);
             setAdditivityBlocker(test, world, true);
             var shadowed = readLinearCenter(test);
@@ -163,13 +165,29 @@ public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
                         + shadowed + ", expected " + irradiance.get(2));
                 }
             }
-            ShaderFixtureCapture.write(test, fixture, checks, Map.of(
-                "linearDirectRgb", irradiance, "shadowedRgb", shadowed, "completenessRgb", allStatuses,
-                "lightOrder", List.of("dark", "first", "second", "combined"), "lightingOptions", options));
+            setAdditivityBlocker(test, world, false);
+            var withSecondary = new Properties();
+            withSecondary.putAll(options);
+            withSecondary.setProperty("VEILED_SECONDARY_LIGHTS", "true");
+            configureShader(test, withSecondary);
+            requireVeiledShader(test, withSecondary);
+            var withSecondaryIrradiance = sampleAdditivityStates(test, world);
+            if (!irradiance.equals(withSecondaryIrradiance)) {
+                throw new AssertionError("Secondary lighting changed the traced direct diagnostic: "
+                    + irradiance + " versus " + withSecondaryIrradiance);
+            }
+            if (Boolean.getBoolean("veiled.shader.timings")) awaitRenderedFrames(test, 120);
+            var publication = test.computeOnClient(client -> IrisOpticalScene.lastPrimaryPublication(client.level));
+            if (publication == null || !publication.ready()) throw new AssertionError("Traced receiver publication disappeared");
+            ShaderFixtureCapture.write(test, fixture, withSecondary, Map.of(
+                "linearDirectRgb", irradiance, "secondaryEnabledDirectRgb", withSecondaryIrradiance,
+                "shadowedRgb", shadowed, "completenessRgb", allStatuses, "opticalPublication", publication,
+                "lightOrder", List.of("dark", "first", "second", "combined"), "lightingOptions", options,
+                "completenessOptions", checks));
         });
     }
 
-    private static void setAdditivityBlocker(ClientGameTestContext test, TestDedicatedServerContext world, boolean present) {
+    private static void setAdditivityBlocker(ClientGameTestContext test, TestServerContext world, boolean present) {
         var state = (present ? Blocks.STONE : Blocks.AIR).defaultBlockState();
         world.runOnServer(server -> {
             var level = server.getPlayerList().getPlayers().getFirst().level();
@@ -182,66 +200,154 @@ public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
         awaitRenderedFrames(test, LIGHT_SETTLE_FRAMES);
     }
 
-    private static void inEnclosure(ClientGameTestContext test, String fixture,
-            BiConsumer<TestDedicatedServerContext, Properties> run) {
+    static void inEnclosure(ClientGameTestContext test, String fixture, boolean traced,
+            BiConsumer<TestServerContext, Properties> run) {
         var options = configureShader(test, fixture);
-        inShaderWorld(test, ShaderOpticsClientGameTest::makeEnclosure, world -> {
+        Consumer<TestServerContext> verify = world -> {
             test.waitFor(client -> Math.abs(client.player.getX() - 4.5) < 0.01 && client.player.getY() == 101
                 && client.level.getBlockState(RECEIVER.east()).is(Blocks.STONE), 600);
             requireVeiledShader(test, options);
             run.accept(world, options);
-        });
+        };
+        if (traced) inSingleplayerShaderWorld(test, ShaderOpticsClientGameTest::makeEnclosure, verify);
+        else inShaderWorld(test, ShaderOpticsClientGameTest::makeEnclosure, verify::accept);
     }
 
-    private static List<List<Float>> sampleAdditivityStates(ClientGameTestContext test, TestDedicatedServerContext world) {
+    private static List<List<Float>> sampleAdditivityStates(ClientGameTestContext test, TestServerContext world) {
         var samples = new ArrayList<List<Float>>(4);
         for (int mask = 0; mask < 4; mask++) {
             boolean first = (mask & 1) != 0;
             boolean second = (mask & 2) != 0;
-            world.runOnServer(server -> {
-                var level = server.getPlayerList().getPlayers().getFirst().level();
-                level.setBlockAndUpdate(ADDITIVE_LIGHT_A, (first ? Blocks.GLOWSTONE : Blocks.AIR).defaultBlockState());
-                level.setBlockAndUpdate(ADDITIVE_LIGHT_B, (second ? Blocks.GLOWSTONE : Blocks.AIR).defaultBlockState());
-            });
-            test.waitFor(client -> client.level.getBlockState(ADDITIVE_LIGHT_A).is(Blocks.GLOWSTONE) == first
-                && client.level.getBlockState(ADDITIVE_LIGHT_B).is(Blocks.GLOWSTONE) == second, 600);
-            awaitTerrain(test, ADDITIVE_LIGHT_A, ADDITIVE_LIGHT_B, RECEIVER.east());
+            setAdditivityLights(test, world, first, second);
             awaitRenderedFrames(test, LIGHT_SETTLE_FRAMES);
             samples.add(readLinearCenter(test));
         }
         return samples;
     }
 
+    static void setAdditivityLights(ClientGameTestContext test, TestServerContext world, boolean first, boolean second) {
+        world.runOnServer(server -> {
+            var level = server.getPlayerList().getPlayers().getFirst().level();
+            level.setBlockAndUpdate(ADDITIVE_LIGHT_A, (first ? Blocks.GLOWSTONE : Blocks.AIR).defaultBlockState());
+            level.setBlockAndUpdate(ADDITIVE_LIGHT_B, (second ? Blocks.GLOWSTONE : Blocks.AIR).defaultBlockState());
+        });
+        test.waitFor(client -> client.level.getBlockState(ADDITIVE_LIGHT_A).is(Blocks.GLOWSTONE) == first
+            && client.level.getBlockState(ADDITIVE_LIGHT_B).is(Blocks.GLOWSTONE) == second, 600);
+        awaitTerrain(test, ADDITIVE_LIGHT_A, ADDITIVE_LIGHT_B, RECEIVER.east());
+    }
+
+    private static void wideLightTransition(ClientGameTestContext test) {
+        String fixture = "wide-light-transition";
+        var options = configureShader(test, fixture);
+        inSingleplayerShaderWorld(test, ShaderOpticsClientGameTest::makeWideHall, world -> {
+            awaitWideLights(test, true, true);
+            awaitRenderedFrames(test, 1);
+            requireVeiledShader(test, options);
+            var near = sampleWidePose(test, world, -5.5);
+            var overlap = sampleWidePose(test, world, -7.5);
+            var far = sampleWidePose(test, world, -11.5);
+            if (!(near.nearWeight() == 1 && near.wideWeight() == 0
+                    && overlap.nearWeight() > 0 && overlap.nearWeight() < 1
+                    && overlap.wideWeight() > 0 && overlap.wideLight() > 0
+                    && far.nearWeight() == 0 && far.wideWeight() > 0 && far.wideLight() > 0)) {
+                throw new AssertionError("The fixed hall receiver missed near, overlapping or wide-only coverage: "
+                    + List.of(near, overlap, far));
+            }
+            test.takeScreenshot(fixture + "-outside-near");
+
+            var farRepeat = wideCenter(test);
+            var first = sampleWideLights(test, world, true, false);
+            var second = sampleWideLights(test, world, false, true);
+            var dark = sampleWideLights(test, world, false, false);
+            if (!(first.nearWeight() == 0 && first.wideWeight() > 0 && first.wideLight() > 0
+                    && second.nearWeight() == 0 && second.wideWeight() > 0 && second.wideLight() > 0
+                    && dark.nearWeight() == 0 && dark.wideWeight() > 0 && dark.wideLight() == 0)) {
+                throw new AssertionError("The wide receiver did not distinguish both placed emitters and valid darkness: "
+                    + List.of(first, second, dark));
+            }
+
+            float measured = far.normalizedLight();
+            float variation = Math.abs(measured - farRepeat.normalizedLight());
+            float additive = first.normalizedLight() + second.normalizedLight();
+            // These are nearby poses with identical world probes. Normalizing the measured wide term removes the fade weights.
+            float tolerance = variation + 0.006f * measured;
+            if (!(Math.abs(measured - additive) <= tolerance
+                    && Math.abs(measured - overlap.normalizedLight()) <= tolerance)) {
+                throw new AssertionError("The wide contribution changed after removing its fade weights: "
+                    + "far=" + measured + ", overlap=" + overlap.normalizedLight() + ", sum=" + additive
+                    + ", repeat=" + farRepeat.normalizedLight());
+            }
+
+            ShaderFixtureCapture.write(test, fixture, options, Map.of(
+                "near", near, "overlap", overlap, "far", far, "farRepeat", farRepeat,
+                "first", first, "second", second, "validDark", dark));
+        });
+    }
+
+    private static void makeWideHall(ServerPlayer player) {
+        var level = player.level();
+        for (BlockPos pos : BlockPos.betweenClosed(-16, 100, 0, -1, 107, 12)) {
+            boolean shell = pos.getX() == -16 || pos.getX() == -1 || pos.getZ() == 0 || pos.getZ() == 12
+                || pos.getY() == 100 || pos.getY() == 107;
+            level.setBlockAndUpdate(pos, (shell ? Blocks.STONE : Blocks.AIR).defaultBlockState());
+        }
+        level.setBlockAndUpdate(WIDE_LIGHT_A, Blocks.GLOWSTONE.defaultBlockState());
+        level.setBlockAndUpdate(WIDE_LIGHT_B, Blocks.GLOWSTONE.defaultBlockState());
+        player.setGameMode(GameType.ADVENTURE);
+        player.teleportTo(level, -5.5, 101, 6.5, Set.of(), -90, 0, false);
+    }
+
+    private static WideSample sampleWidePose(ClientGameTestContext test, TestServerContext world, double x) {
+        world.runOnServer(server -> {
+            var player = server.getPlayerList().getPlayers().getFirst();
+            player.teleportTo(player.level(), x, 101, 6.5, Set.of(), -90, 0, false);
+        });
+        test.waitFor(client -> Math.abs(client.player.getX() - x) < 0.01
+            && client.level.getBlockState(WIDE_RECEIVER).is(Blocks.STONE), 600);
+        return settledWideCenter(test);
+    }
+
+    private static WideSample sampleWideLights(ClientGameTestContext test, TestServerContext world,
+            boolean first, boolean second) {
+        world.runOnServer(server -> {
+            var level = server.getPlayerList().getPlayers().getFirst().level();
+            level.setBlockAndUpdate(WIDE_LIGHT_A, (first ? Blocks.GLOWSTONE : Blocks.AIR).defaultBlockState());
+            level.setBlockAndUpdate(WIDE_LIGHT_B, (second ? Blocks.GLOWSTONE : Blocks.AIR).defaultBlockState());
+        });
+        awaitWideLights(test, first, second);
+        return settledWideCenter(test);
+    }
+
+    private static void awaitWideLights(ClientGameTestContext test, boolean first, boolean second) {
+        test.waitFor(client -> client.level.getBlockState(WIDE_LIGHT_A).is(Blocks.GLOWSTONE) == first
+            && client.level.getBlockState(WIDE_LIGHT_B).is(Blocks.GLOWSTONE) == second, 600);
+    }
+
+    private static WideSample settledWideCenter(ClientGameTestContext test) {
+        awaitTerrain(test, WIDE_RECEIVER, WIDE_LIGHT_A, WIDE_LIGHT_B,
+            new BlockPos(7, 94, -4), new BlockPos(-10, 94, -4),
+            new BlockPos(7, 108, -4), new BlockPos(-10, 108, -4),
+            new BlockPos(7, 108, 12), new BlockPos(7, 94, 12), new BlockPos(-10, 94, 12));
+        awaitRenderedFrames(test, WIDE_SETTLE_FRAMES);
+        return wideCenter(test);
+    }
+
+    private static WideSample wideCenter(ClientGameTestContext test) {
+        var rgb = readLinearCenter(test);
+        return new WideSample(rgb.get(0), rgb.get(1), rgb.get(2));
+    }
+
+    private record WideSample(float nearWeight, float wideWeight, float wideLight) {
+        float normalizedLight() { return wideLight / wideWeight; }
+    }
+
     static List<Float> readLinearCenter(ClientGameTestContext test) {
         return readLinearPatch(test, 0).getFirst();
     }
 
-    // Reads the (2 * radius + 1)² pixels around the screen centre, row by row.
     static List<List<Float>> readLinearPatch(ClientGameTestContext test, int radius) {
-        return test.computeOnClient(client -> {
-            if (!(Iris.getPipelineManager().getPipelineNullable() instanceof IrisRenderingPipeline pipeline)) {
-                throw new AssertionError("Iris is missing the linear geometry render target");
-            }
-            try (var stack = MemoryStack.stackPush()) {
-                var field = IrisRenderingPipeline.class.getDeclaredField("renderTargets");
-                field.setAccessible(true);
-                var target = ((RenderTargets) field.get(pipeline)).get(0);
-                int texture = pipeline.getFlippedAfterPrepare().contains(0) ? target.getAltTexture() : target.getMainTexture();
-                // Single-pixel reads stay independent of the client's pixel pack state.
-                var pixel = stack.mallocFloat(4);
-                var patch = new ArrayList<List<Float>>();
-                for (int y = -radius; y <= radius; y++) {
-                    for (int x = -radius; x <= radius; x++) {
-                        GL45C.glGetTextureSubImage(texture, 0, target.getWidth() / 2 + x, target.getHeight() / 2 + y, 0, 1, 1, 1,
-                            GL45C.GL_RGBA, GL45C.GL_FLOAT, pixel);
-                        patch.add(List.of(pixel.get(0), pixel.get(1), pixel.get(2)));
-                    }
-                }
-                return patch;
-            } catch (ReflectiveOperationException failure) {
-                throw new AssertionError("Cannot read the qualified Iris render target", failure);
-            }
-        });
+        return ShaderFixturePixels.capture(test, radius, List.of(ShaderFixturePixels.GEOMETRY)).getFirst().stream()
+            .map(pixel -> List.of(pixel.red(), pixel.green(), pixel.blue())).toList();
     }
 
     static void inShaderWorld(ClientGameTestContext test, Consumer<ServerPlayer> setup,
@@ -333,7 +439,7 @@ public final class ShaderOpticsClientGameTest implements FabricClientGameTest {
         test.waitFor(client -> IrisOpticalScene.terrainPublished(client.level, positions), 600);
     }
 
-    private static void requireRuntimeAtmosphere(ClientGameTestContext test, TestDedicatedServerContext world, Properties options) {
+    private static void requireRuntimeAtmosphere(ClientGameTestContext test, TestServerContext world, Properties options) {
         var pipeline = test.computeOnClient(client -> Iris.getPipelineManager().getPipelineNullable());
         var history = test.computeOnClient(client -> ClientShaderHistory.uniform());
         long revision = RendererReloadDiagnostics.revision();

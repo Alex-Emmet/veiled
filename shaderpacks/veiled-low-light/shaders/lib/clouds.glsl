@@ -24,8 +24,10 @@ int cloudWrappedIndex(int index, int period) {
     return index < 0 && remainder != 0u ? period - int(remainder) : int(remainder);
 }
 
+const float cloudDriftPerTick = 0.03;
+
 float cloudDrift(int period, int day, int time) {
-    return float((uint(cloudWrappedIndex(day, period)) * 720u) % uint(period)) + float(time) * 0.03;
+    return float((uint(cloudWrappedIndex(day, period)) * 720u) % uint(period)) + float(time) * cloudDriftPerTick;
 }
 
 CloudLayer cloudLayer() {

@@ -3,6 +3,7 @@ package net.methanium.veiled.client.atmosphere;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -22,8 +23,49 @@ import net.minecraft.client.Minecraft;
 public final class RendererPreferencesStore {
     enum Status { LOADING, READY, READ_ONLY }
 
-    private static final int SCHEMA = 1;
+    private static final int SCHEMA = 2;
     private static final RendererPreferencesStore INSTANCE = new RendererPreferencesStore();
+
+    record Document(Snapshot snapshot, int schema) {
+        static final RendererRuntimeSetting SHADOW_BIAS = RendererRuntimeSetting.SHADOW_NORMAL_BIAS_TEXELS;
+
+        static Document read(JsonObject json) {
+            int version = json.get("schemaVersion").getAsBigDecimal().intValueExact();
+            if (version < 1 || version > SCHEMA) throw new IllegalArgumentException("Unsupported renderer preference schema");
+
+            var values = json.getAsJsonObject("values");
+            var snapshot = new Snapshot(Map.of());
+            for (var setting : RendererRuntimeSetting.values()) {
+                if (values.has(setting.name())) {
+                    snapshot = snapshot.with(setting, values.get(setting.name()).getAsBigDecimal().intValueExact());
+                }
+            }
+            return new Document(snapshot, values.has(SHADOW_BIAS.name()) ? SCHEMA : version);
+        }
+
+        static int parseLegacy(RendererRuntimeSetting setting, String saved) {
+            int value = setting == SHADOW_BIAS
+                ? new BigDecimal(saved).movePointRight(2).intValueExact()
+                : Integer.parseInt(saved);
+            return setting.validate(value);
+        }
+
+        Document migrate(Snapshot legacy) {
+            if (schema == SCHEMA) return this;
+
+            var migrated = schema == 0 ? legacy : snapshot.with(SHADOW_BIAS, legacy.value(SHADOW_BIAS));
+            return new Document(migrated, SCHEMA);
+        }
+
+        JsonObject json() {
+            var document = new JsonObject();
+            var values = new JsonObject();
+            snapshot.values().forEach((setting, value) -> values.addProperty(setting.name(), value));
+            document.addProperty("schemaVersion", schema);
+            document.add("values", values);
+            return document;
+        }
+    }
 
     private final Path path = FabricLoader.getInstance().getConfigDir().resolve("veiled/renderer-preferences.json");
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
@@ -34,10 +76,10 @@ public final class RendererPreferencesStore {
 
     private boolean loaded;
     private boolean writable;
-    private boolean documentExists;
+    private int schema;
     private volatile boolean closing;
     private Snapshot legacy;
-    private Snapshot pending;
+    private Document pending;
     private Throwable writeFailure;
     private boolean writing;
     private int retryTicks;
@@ -62,7 +104,14 @@ public final class RendererPreferencesStore {
     public static void set(RendererRuntimeSetting setting, int value) {
         if (!ready()) return;
         var next = ClientRendererParameters.snapshot().with(setting, value);
-        if (ClientRendererParameters.publish(next)) INSTANCE.save(next);
+        boolean changed = ClientRendererParameters.publish(next);
+        if (setting == Document.SHADOW_BIAS && INSTANCE.schema < SCHEMA) {
+            INSTANCE.schema = SCHEMA;
+            INSTANCE.legacy = null;
+            INSTANCE.save(next);
+        } else if (changed) {
+            INSTANCE.save(next);
+        }
     }
 
     public static void observeLegacy(Map<String, String> savedOptions) {
@@ -71,14 +120,14 @@ public final class RendererPreferencesStore {
             String saved = savedOptions.get(setting.name());
             if (saved == null) continue;
             try {
-                snapshot = snapshot.with(setting, Integer.parseInt(saved));
-            } catch (IllegalArgumentException ignored) {
+                snapshot = snapshot.with(setting, Document.parseLegacy(setting, saved));
+            } catch (IllegalArgumentException | ArithmeticException ignored) {
                 Veiled.LOGGER.warn("Ignoring invalid legacy shader option {}", setting);
             }
         }
         var legacy = snapshot;
         Minecraft.getInstance().execute(() -> {
-            if (INSTANCE.closing || INSTANCE.documentExists) return;
+            if (INSTANCE.closing || INSTANCE.schema == SCHEMA) return;
             INSTANCE.legacy = legacy;
             INSTANCE.migrate();
         });
@@ -88,18 +137,7 @@ public final class RendererPreferencesStore {
         var starting = ClientRendererParameters.snapshot();
         worker.execute(() -> {
             try {
-                var document = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
-                if (document.get("schemaVersion").getAsBigDecimal().intValueExact() != SCHEMA) {
-                    throw new IllegalArgumentException("Unsupported renderer preference schema");
-                }
-                var values = document.getAsJsonObject("values");
-                var snapshot = new Snapshot(Map.of());
-                for (var setting : RendererRuntimeSetting.values()) {
-                    if (values.has(setting.name())) {
-                        snapshot = snapshot.with(setting, values.get(setting.name()).getAsBigDecimal().intValueExact());
-                    }
-                }
-                var result = snapshot;
+                var result = Document.read(JsonParser.parseString(Files.readString(path)).getAsJsonObject());
                 client.execute(() -> finishLoad(starting, result, true));
             } catch (NoSuchFileException absent) {
                 client.execute(() -> finishLoad(starting, null, true));
@@ -110,32 +148,32 @@ public final class RendererPreferencesStore {
         });
     }
 
-    private void finishLoad(Snapshot starting, Snapshot result, boolean canWrite) {
+    private void finishLoad(Snapshot starting, Document result, boolean canWrite) {
         if (closing || ClientRendererParameters.snapshot() != starting) return;
 
         loaded = true;
         writable = canWrite;
-        documentExists = result != null;
         if (result != null) {
-            legacy = null;
-            ClientRendererParameters.publish(result);
-        } else {
-            migrate();
+            schema = result.schema();
+            ClientRendererParameters.publish(result.snapshot());
         }
+        if (schema == SCHEMA) legacy = null;
+        migrate();
     }
 
     private void migrate() {
-        if (!loaded || !writable || documentExists || legacy == null) return;
+        if (!loaded || !writable || schema == SCHEMA || legacy == null) return;
 
-        var snapshot = legacy;
+        var migrated = new Document(ClientRendererParameters.snapshot(), schema).migrate(legacy);
+        schema = migrated.schema();
         legacy = null;
-        ClientRendererParameters.publish(snapshot);
-        save(snapshot);
+        ClientRendererParameters.publish(migrated.snapshot());
+        save(migrated.snapshot());
     }
 
     private synchronized void save(Snapshot snapshot) {
-        documentExists = true;
-        pending = snapshot;
+        schema = Math.max(1, schema);
+        pending = new Document(snapshot, schema);
         startWrite();
     }
 
@@ -153,7 +191,7 @@ public final class RendererPreferencesStore {
         }
     }
 
-    private synchronized Snapshot takePending() {
+    private synchronized Document takePending() {
         var snapshot = pending;
         pending = null;
         if (snapshot == null) writing = false;
@@ -161,10 +199,10 @@ public final class RendererPreferencesStore {
     }
 
     private void drain() {
-        Snapshot snapshot;
-        while ((snapshot = takePending()) != null) {
+        Document document;
+        while ((document = takePending()) != null) {
             try {
-                write(snapshot);
+                write(document);
                 synchronized (this) {
                     writeFailure = null;
                     retryTicks = 0;
@@ -172,7 +210,7 @@ public final class RendererPreferencesStore {
             } catch (IOException | RuntimeException failure) {
                 Veiled.LOGGER.warn("Could not save renderer preferences", failure);
                 synchronized (this) {
-                    if (pending == null) pending = snapshot;
+                    if (pending == null) pending = document;
                     writeFailure = failure;
                     writing = false;
                 }
@@ -181,17 +219,11 @@ public final class RendererPreferencesStore {
         }
     }
 
-    private void write(Snapshot snapshot) throws IOException {
-        var document = new JsonObject();
-        var values = new JsonObject();
-        snapshot.values().forEach((setting, value) -> values.addProperty(setting.name(), value));
-        document.addProperty("schemaVersion", SCHEMA);
-        document.add("values", values);
-
+    private void write(Document preferences) throws IOException {
         Files.createDirectories(path.getParent());
         var temp = Files.createTempFile(path.getParent(), "renderer-preferences-", ".tmp");
         try {
-            Files.writeString(temp, document + "\n");
+            Files.writeString(temp, preferences.json() + "\n");
             try {
                 Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException ignored) {

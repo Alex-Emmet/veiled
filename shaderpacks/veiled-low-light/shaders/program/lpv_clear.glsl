@@ -5,7 +5,7 @@ layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
 #define LPV_SOURCE_WRITE
 #include "/lib/lpv/light_sources.glsl"
-#include "/lib/lpv/direct_status.glsl"
+#include "/lib/lpv/direct_publication.glsl"
 
 layout(rgba32ui) uniform writeonly uimage3D veiledCutouts;
 #endif
@@ -23,9 +23,8 @@ void main() {
 
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
     imageStore(veiledCutouts, cell, uvec4(0u));
-    if (all(lessThan(cell, ivec3(lpvLightBinsPerAxis)))
-            && !(veiledInteractiveView && publishedDirectSceneMatches(frameCounter - 1))) {
-        clearLpvLightBin(cell);
+    if (all(lessThan(cell, ivec3(lpvLightBinsPerAxis)))) {
+        prepareLpvLightBin(cell, lpvLightBinRetained(cell));
     }
 #endif
 

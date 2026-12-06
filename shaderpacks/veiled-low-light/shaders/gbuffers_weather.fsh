@@ -3,8 +3,10 @@
 #include "/lib/color.glsl"
 #include "/lib/skylight.glsl"
 
-#ifdef VEILED_LAYERED_ATMOSPHERE_ACTIVE
+#if defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE) || defined(VEILED_DIRECT_LIGHT_HISTORY_ACTIVE)
 #define VEILED_FORWARD_ALPHA
+#endif
+#ifdef VEILED_LAYERED_ATMOSPHERE_ACTIVE
 #include "/lib/atmosphere/layers.glsl"
 #endif
 
@@ -31,5 +33,5 @@ void main() {
     shaft = vec4(transfer.signedShaft, 0.0, 0.0, alpha);
 #endif
     writeGeometryOutputs(vec4(radiance, alpha), shaft, vec4(0.0), 1.0, vec4(0.0),
-        vec4(0.0), vec4(0.0), vec4(0.0));
+        vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
 }

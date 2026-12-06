@@ -82,7 +82,9 @@ public final class PublicationPlanner {
                 var definition = opened.definition();
                 if (!candidate.sameGeometryAs(definition) || candidate.artifactRevision() != definition.artifactRevision())
                     return Optional.empty();
-                optical = opened.optical().capture();
+                boolean separateOptical = previous.artifacts().containsKey(ArtifactKind.OPTICAL);
+                if (separateOptical && opened.optical().capture() == null) return Optional.empty();
+                optical = separateOptical ? null : opened.optical().capture();
                 for (var kind : ArtifactKind.values()) {
                     var product = opened.products().find(kind);
                     if (product != null) products.put(kind, product);
@@ -110,6 +112,7 @@ public final class PublicationPlanner {
                 NavigationValidationReceipt.publicationCompatibility(navigationFormat,
                     PagedNavigationFile.movement(navigationFormat).id(), navigation),
                 ImmutableMapPublication.preparationSnapshot(repository, candidate, world));
+            artifacts.requestAuthoredOptical(repository, candidate, world);
 
             var required = new EnumMap<ArtifactKind, Compatibility>(artifacts.required());
             required.put(ArtifactKind.MAP_DEFINITION,
@@ -127,7 +130,9 @@ public final class PublicationPlanner {
                 if (kind == ArtifactKind.RUNTIME_PREP && !RuntimePreparationPublication.matchesReceipt(previousReceipt, expected)) {
                     previousReceipt = null;
                 }
-                var decision = decide(expected, needed, previous.intent().id(), previousReceipt, products.get(kind));
+                boolean requested = kind == ArtifactKind.OPTICAL
+                    && !expected.equals(previous.intent().compatibility(kind));
+                var decision = decide(expected, needed || requested, previous.intent().id(), previousReceipt, products.get(kind));
                 if (decision instanceof ProductDecision.Rebuild) {
                     boolean canRebuild = needed && candidate.kind() == MapKind.MATCH && switch (kind) {
                         case NAVIGATION -> navigationFormat == navigation.formatVersion();

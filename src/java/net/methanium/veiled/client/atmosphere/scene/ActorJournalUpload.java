@@ -33,12 +33,17 @@ final class ActorJournalUpload {
         changes = new ActorChangeJournal(CAPACITY);
         origin = null;
         complete = capturePublished = false;
+        epoch++;
     }
 
     void begin() {
         followsPublication = capturePublished;
         capturePublished = false;
         changes.begin();
+    }
+
+    void skip() {
+        capturePublished = false;
     }
 
     boolean add(int actor, ActorChangeJournal.Bounds bounds, boolean unchanged) {

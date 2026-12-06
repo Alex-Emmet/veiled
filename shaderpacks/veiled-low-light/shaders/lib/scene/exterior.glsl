@@ -66,7 +66,7 @@ VeiledSceneHit veiledTraceEnvironment(vec3 origin, vec3 direction, float minDist
             float start = entry + float(i) * step;
             ivec3 cell = ivec3(floor(lpvPosition(origin + direction * (start + 0.5 * step))));
             vec2 light = opticalCellKnown(cell) ? veiledSceneLightLevels(opticalSceneCell(cell)) : vec2(0.0, 1.0);
-            veiledScenePathMedium(tail, direction, start, start + step, VEILED_SCENE_MEDIUM_AIR, light,
+            veiledScenePathMedium(tail, origin, direction, start, start + step, VEILED_SCENE_MEDIUM_AIR, light,
                 worldHeight, airExtinction, sky);
         }
         tail.incidentMedium = VEILED_SCENE_MEDIUM_AIR;

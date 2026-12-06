@@ -16,7 +16,7 @@ uniform ivec3 veiledDirtySeedMax;
 const int directFlags = 0;
 const int directSeedMaximum = 1;
 const int directResidualMaximum = 2;
-const int directStreak = 3;
+const int secondaryPendingSeeds = 3;
 const int directFrame = 4;
 const int directWorldLow = 5;
 const int directWorldHigh = 6;
@@ -34,11 +34,15 @@ const int directCutoutDependency = 17;
 const int directSkyRed = 18;
 const int directSkyGreen = 19;
 const int directSkyBlue = 20;
+// Upper bound only: it may count a replaced proxy and its analytic lantern.
 const int directPossibleEmitterCount = 21;
 const int directIntervalPublished = 22;
-const int directPreviousCertificate = 23;
+const int secondaryEnvironmentDependencies = int(VEILED_LPV_SECONDARY_ENVIRONMENT_FIELD);
 
-const uint directReuseSources = 1u;
+const uint secondaryEnvironmentUnknown = 1u;
+const uint secondaryEnvironmentSky = 2u;
+const uint secondaryEnvironmentCelestial = 4u;
+
 const uint directReuseSecondary = 2u;
 const uint directReuseIntervals = 4u;
 const uint directReuseCleanSeeds = 8u;
@@ -61,10 +65,9 @@ bool opticalBaselineDescriptorMatches() {
 }
 
 ivec3 opticalTextureCell(ivec3 cell) {
-    const int size = LPV_SIZE + int(VEILED_SCENE_TILE_SIZE);
+    int size = textureSize(veiledOpticalBaselineTex, 0).x;
     ivec3 world = cell + cameraPositionInt - lpvSize / 2;
-    ivec3 wrapped = world - (world / size) * size;
-    return wrapped + ivec3(lessThan(wrapped, ivec3(0))) * size;
+    return lpvWrappedWorldCell(world, size);
 }
 
 int opticalOutsideBuildHeight(ivec3 cell) {
@@ -85,6 +88,14 @@ uint opticalSceneCell(ivec3 cell) {
 bool opticalCellKnown(ivec3 cell) {
     return lpvInside(cell) && (opticalSceneCell(cell) & VEILED_SCENE_PRESENT) != 0u;
 }
+
+#ifdef VEILED_WIDE_LOCAL_LIGHTS_ACTIVE
+bool wideOpticalCellKnown(ivec3 cell) {
+    const int extra = int(VEILED_WIDE_LOCAL_CAPTURE_EXTRA) / 2;
+    return all(greaterThanEqual(cell, ivec3(-extra))) && all(lessThan(cell, lpvSize + extra))
+        && (opticalSceneCell(cell) & VEILED_SCENE_PRESENT) != 0u;
+}
+#endif
 
 uint opticalMaterialData(ivec3 cell) {
     if (opticalOutsideBuildHeight(cell) != 0) return 0u;
@@ -113,67 +124,57 @@ uint opticalMaterial(ivec3 cell) {
 layout(r32ui) uniform uimage2D veiledDirectStatus;
 
 void flagDirectStatus(uint flags) {
-    imageAtomicOr(veiledDirectStatus, ivec2(directFlags, 0), flags);
-}
-#endif
-
-#ifdef DIRECT_SOURCE_VALIDATION
-void flagDirectSourceStatus(uint flags) {
-    imageAtomicOr(veiledDirectStatus, ivec2(directSourceFlags, 0), flags);
-}
-
-void countDirectPossibleEmitter() {
-    imageAtomicAdd(veiledDirectStatus, ivec2(directPossibleEmitterCount, 0), 1u);
-}
-
-void flagDirectCutoutDependency() {
-    imageAtomicOr(veiledDirectStatus, ivec2(directCutoutDependency, 0), 1u);
+    imageAtomicOr(veiledDirectStatus, ivec2(directFlags, int(VEILED_LPV_SECONDARY_WORK_ROW)), flags);
 }
 #endif
 
 #ifdef DIRECT_STATUS_WRITE
-uint readDirectStatus(int field) {
-    return imageLoad(veiledDirectStatus, ivec2(field, 0)).r;
+uint readLightingStatus(int row, int field) {
+    return imageLoad(veiledDirectStatus, ivec2(field, row)).r;
 }
 
 #ifdef DIRECT_STATUS_PUBLISH
+void writeLightingStatus(int row, int field, uint value) {
+    imageStore(veiledDirectStatus, ivec2(field, row), uvec4(value));
+}
+
 void writeDirectStatus(int field, uint value) {
-    imageStore(veiledDirectStatus, ivec2(field, 0), uvec4(value));
+    writeLightingStatus(0, field, value);
+}
+
+void writeLightingIdentity(int row, uint generation) {
+    writeLightingStatus(row, directWorldLow, uint(veiledRenderEpoch.x));
+    writeLightingStatus(row, directWorldHigh, uint(veiledRenderEpoch.y));
+    writeLightingStatus(row, directOriginX, uint(cameraPositionInt.x));
+    writeLightingStatus(row, directOriginY, uint(cameraPositionInt.y));
+    writeLightingStatus(row, directOriginZ, uint(cameraPositionInt.z));
+    writeLightingStatus(row, directMaterialStamp, lpvMaterialStamp());
+    writeLightingStatus(row, directSceneGeneration, generation);
+    writeLightingStatus(row, directFrame, uint(frameCounter));
 }
 #endif
 #else
 uniform usampler2D veiledDirectStatusTex;
 
-uint readDirectStatus(int field) {
-    return texelFetch(veiledDirectStatusTex, ivec2(field, 0), 0).r;
+uint readLightingStatus(int row, int field) {
+    return texelFetch(veiledDirectStatusTex, ivec2(field, row), 0).r;
 }
 #endif
 
-bool directPublicationMatches(int frame) {
-    return frame >= 0 && readDirectStatus(directFrame) == uint(frame)
-        && readDirectStatus(directMaterialStamp) == lpvMaterialStamp()
-        && readDirectStatus(directWorldLow) == uint(veiledRenderEpoch.x)
-        && readDirectStatus(directWorldHigh) == uint(veiledRenderEpoch.y);
+uint readDirectStatus(int field) {
+    return readLightingStatus(0, field);
 }
 
-bool previousDirectPublicationMatches() {
-    return veiledInteractiveView && directPublicationMatches(frameCounter - 1);
+bool lightingIdentityMatches(int row, int frame) {
+    return frame >= 0 && readLightingStatus(row, directFrame) == uint(frame)
+        && readLightingStatus(row, directMaterialStamp) == lpvMaterialStamp()
+        && readLightingStatus(row, directWorldLow) == uint(veiledRenderEpoch.x)
+        && readLightingStatus(row, directWorldHigh) == uint(veiledRenderEpoch.y);
 }
 
-ivec3 directPublicationOrigin() {
-    return ivec3(readDirectStatus(directOriginX), readDirectStatus(directOriginY),
-        readDirectStatus(directOriginZ));
-}
-
-bool publishedDirectSceneMatches(int frame) {
-    return opticalBaselineDescriptorMatches() && directPublicationMatches(frame)
-        && all(equal(directPublicationOrigin(), cameraPositionInt))
-        && readDirectStatus(directSceneGeneration) == uint(veiledOpticalHistoryGeneration);
-}
-
-bool currentSecondarySolveIsPublished() {
-    return publishedDirectSceneMatches(frameCounter)
-        && (readDirectStatus(directFlags) == 0u || readDirectStatus(directIntervalPublished) != 0u);
+ivec3 lightingPublicationOrigin(int row) {
+    return ivec3(readLightingStatus(row, directOriginX),
+        readLightingStatus(row, directOriginY), readLightingStatus(row, directOriginZ));
 }
 
 #endif

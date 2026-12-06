@@ -1,10 +1,11 @@
+#include "/lib/lighting/carried.glsl"
 #include "/lib/atmosphere/fog_integrate.glsl"
 #include "/lib/atmosphere/reconstruction.glsl"
 
 #ifdef VEILED_REFLECTION_DENOISE_ACTIVE
 /* RENDERTARGETS: 0,11,25 */
-layout(location = 2) out vec4 carriedReflection;
-uniform sampler2D colortex25;
+#elif defined(VEILED_DIRECT_LIGHT_HISTORY_ACTIVE)
+/* RENDERTARGETS: 0,11,27 */
 #elif defined(VEILED_TAA_ACTIVE)
 /* RENDERTARGETS: 0,11 */
 #else
@@ -13,6 +14,9 @@ uniform sampler2D colortex25;
 #ifdef VEILED_TAA_ACTIVE
 layout(location = 1) out float reactiveOut;
 uniform sampler2D colortex11;
+#endif
+#ifdef VEILED_CARRIED_LIGHTING_ACTIVE
+layout(location = 2) out vec4 carriedLighting;
 #endif
 layout(location = 0) out vec4 scene;
 
@@ -23,8 +27,8 @@ uniform sampler2D colortex15;
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     scene = texelFetch(colortex0, pixel, 0);
-#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
-    carriedReflection = texelFetch(colortex25, pixel, 0);
+#ifdef VEILED_CARRIED_LIGHTING_ACTIVE
+    carriedLighting = veiledCarriedLighting(pixel);
 #endif
 #ifdef VEILED_TAA_ACTIVE
     reactiveOut = texelFetch(colortex11, pixel, 0).r;
@@ -74,8 +78,8 @@ void main() {
     return;
 #endif
     scene.rgb = scene.rgb * transmittance + fog.rgb;
-#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
-    carriedReflection.rgb *= transmittance;
+#ifdef VEILED_CARRIED_LIGHTING_ACTIVE
+    carriedLighting.rgb *= transmittance;
 #endif
     scene.a = signedShaft;
 }

@@ -1,3 +1,4 @@
+#include "/lib/lighting/carried.glsl"
 #include "/lib/atmosphere/layers.glsl"
 
 #ifdef VEILED_VISIBLE_CLOUDS
@@ -12,8 +13,8 @@ uniform sampler2D colortex12;
 
 #ifdef VEILED_REFLECTION_DENOISE_ACTIVE
 /* RENDERTARGETS: 0,1,11,25 */
-layout(location = 3) out vec4 carriedReflection;
-uniform sampler2D colortex25;
+#elif defined(VEILED_DIRECT_LIGHT_HISTORY_ACTIVE)
+/* RENDERTARGETS: 0,1,11,27 */
 #elif defined(VEILED_TAA_ACTIVE)
 /* RENDERTARGETS: 0,1,11 */
 #else
@@ -22,6 +23,9 @@ uniform sampler2D colortex25;
 #ifdef VEILED_TAA_ACTIVE
 layout(location = 2) out float reactiveOut;
 uniform sampler2D colortex11;
+#endif
+#ifdef VEILED_CARRIED_LIGHTING_ACTIVE
+layout(location = 3) out vec4 carriedLighting;
 #endif
 layout(location = 0) out vec4 scene;
 layout(location = 1) out vec4 shaft;
@@ -35,8 +39,8 @@ uniform sampler2D colortex15;
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     scene = texelFetch(colortex0, pixel, 0);
-#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
-    carriedReflection = texelFetch(colortex25, pixel, 0);
+#ifdef VEILED_CARRIED_LIGHTING_ACTIVE
+    carriedLighting = veiledCarriedLighting(pixel);
 #endif
     shaft = vec4(0.0);
 #ifdef VEILED_TAA_ACTIVE
@@ -120,8 +124,8 @@ void main() {
     scene.rgb = vec3(float(flags) * (8.0 / 255.0), float(reason) * 0.2, float(cloudReason) * 0.2);
 #elif !defined(VEILED_SURFACE_DEBUG) && !defined(VEILED_LIGHTING_DEBUG)
     scene.rgb = applyAtmosphere(transfer, scene.rgb);
-#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
-    carriedReflection.rgb *= transfer.transmittance;
+#ifdef VEILED_CARRIED_LIGHTING_ACTIVE
+    carriedLighting.rgb *= transfer.transmittance;
 #endif
     shaft.r = transfer.signedShaft;
 #endif

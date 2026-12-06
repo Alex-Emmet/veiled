@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Objects;
 import java.util.Set;
+import net.methanium.veiled.client.atmosphere.scene.model.BakedCubeFaces;
 import net.irisshaders.iris.gl.image.GlImage;
 import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
 import net.irisshaders.iris.uniforms.CameraUniforms;
@@ -14,53 +15,54 @@ import net.methanium.veiled.client.atmosphere.LanternSourceTexture;
 import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
-import net.methanium.veiled.client.atmosphere.scene.OpticalTerrainTile.ResidentTile;
-import net.methanium.veiled.client.atmosphere.scene.OpticalTerrainTile.SeedChanges;
 import net.methanium.veiled.client.atmosphere.scene.OpticalTerrainTile.Tile;
 import net.methanium.veiled.client.atmosphere.temporal.ClientLightingChanges.ReactiveRegion;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import org.joml.Vector2f;
 import org.joml.Vector3i;
 import org.joml.Vector4i;
-import org.lwjgl.opengl.GL45C;
 
 public final class IrisOpticalScene {
     private static final int SIZE = RendererContract.SCENE_TILE_SIZE;
     private static final int MAX_PENDING_TILES = 2;
     private static final int CELL_BUDGET = Math.clamp(Integer.getInteger("veiled.shader.captureCells", 2048), 1, 8192);
     private static final long CAPTURE_NANOS = 2_000_000;
-    private static final long TILE_BYTES = (long) SIZE * SIZE * SIZE * Integer.BYTES;
-    private static final int[] EMPTY_TILE = new int[SIZE * SIZE * SIZE];
-    private static final int FACE_WIDTH = RendererContract.SCENE_TERRAIN_WIDTH;
+    private static final int TILE_CELLS = SIZE * SIZE * SIZE;
     private static IrisOpticalScene current;
+    private static long nextWorldSession;
 
-    private final GlImage baseline, validity, atlasFaces;
+    private final OpticalTerrainUploads uploads;
     private final SceneActorMeshes actors;
     private final LanternSourceTexture lanterns;
     private final OpticalCaptureViews captures;
-    private final int extent, textureSize;
+    private final int extent, captureExtent;
     private final BakedCubeFaces faces = new BakedCubeFaces();
-    private final Long2ObjectOpenHashMap<Tile> tiles = new Long2ObjectOpenHashMap<>();
+    private final OpticalTerrainPublication publication;
     private final RetainedOpticalTerrain retained;
+    private final OpticalTileChanges tileChanges = new OpticalTileChanges();
+    private final OpticalChangePublication changes = new OpticalChangePublication();
     private final Long2ObjectOpenHashMap<OpticalTerrainTile> pending = new Long2ObjectOpenHashMap<>();
-    private final Long2ObjectOpenHashMap<Tile> dirtySlots = new Long2ObjectOpenHashMap<>();
-    // Superseded tiles keep their rows leased until the upload replacing or clearing their slot is issued.
-    private final Long2ObjectOpenHashMap<java.util.List<ResidentTile>> superseded = new Long2ObjectOpenHashMap<>();
     private final LongArrayList missing = new LongArrayList();
     private final LongOpenHashSet preferred = new LongOpenHashSet();
     private final Thread owner = Thread.currentThread();
     private ClientLevel level;
     private int opticalEpoch;
+    private ClientOpticalCaptureHints.CompilationKey authoredCompilation;
     private int biomeBlendRadius;
-    private boolean reset, ready, failed, animatedAtlas;
+    private boolean ready, failed, animatedAtlas;
     private int historyGeneration;
+    private int sourceGeneration;
     private int reflectionSceneSerial;
+    private long worldSession;
+    private PrimaryPublication lastPublication;
     private int reflectionOpticalGeneration;
     private long reflectionActorEpoch;
     private long terrainGeneration;
@@ -68,30 +70,28 @@ public final class IrisOpticalScene {
     private boolean terrainCovered, casterIndependentTerrain;
     private long captureOverruns;
     private long terrainNanos, uploadNanos, lanternNanos;
-    private boolean actorReady, transferDeferred;
+    private boolean actorReady, actorFailureLogged, transferDeferred;
     private ClientOpticalCaptureHints.Exterior exterior;
     private boolean exteriorGeometryCompatible;
     private int exteriorResourceEpoch, exteriorRevision;
     private ReactiveRegion lanternDomain;
-    private SeedChanges pendingSeedChanges, publishedSeedChanges;
+
+    public record PrimaryPublication(long worldSession, long viewSerial, int opticalEpoch,
+            int sourceRevision, int lightingRevision, long terrainRevision, boolean ready, boolean actorReady,
+            boolean transferDeferred, int pendingGeometryTiles, int pendingLightTiles) {}
 
     public record TerrainSnapshot(IrisOpticalScene owner, int epoch, long generation, BlockPos anchor,
             boolean covered, boolean animatedAtlas) {}
 
     public IrisOpticalScene(Set<GlImage> images, int extent, boolean useActorSamplers) {
-        baseline = find(images, "veiledOpticalBaseline");
-        validity = find(images, "veiledOpticalValidity");
-        atlasFaces = find(images, "veiledSceneCubeFaces");
         this.extent = extent;
-        textureSize = extent + SIZE;
-        int tilesPerAxis = textureSize / SIZE;
+        publication = new OpticalTerrainPublication(faces.atlas(), tileChanges, changes::visibilityChanged);
+        uploads = new OpticalTerrainUploads(images, extent, faces.atlas(), publication, tileChanges, changes::visibilityChanged);
+        captureExtent = uploads.captureExtent();
+        int tilesPerAxis = captureExtent / SIZE + 1;
         int retainedTiles = extent == RendererContract.LPV_REFERENCE_SIZE ? tilesPerAxis * tilesPerAxis : 16;
-        retained = new RetainedOpticalTerrain(faces, retainedTiles);
-        failed = !matches(baseline, textureSize, textureSize, textureSize, GL45C.GL_RG32UI)
-            || !matches(validity, textureSize, textureSize, textureSize, GL45C.GL_R32UI)
-            || !matches(atlasFaces, FACE_WIDTH, RendererContract.SCENE_CUBE_CAPACITY, 0, GL45C.GL_RGBA32UI)
-            || !matches(find(images, "veiledLightSources"), RendererContract.lightSourceWidth(extent),
-                RendererContract.lightSourceRows(extent), 0, GL45C.GL_R32UI);
+        retained = new RetainedOpticalTerrain(faces.atlas(), retainedTiles);
+        failed = !uploads.available();
         actors = failed || !useActorSamplers ? null : SceneActorMeshes.allocate();
         lanterns = failed ? null : LanternSourceTexture.allocate();
         captures = new OpticalCaptureViews(extent, actors != null, lanterns != null);
@@ -112,21 +112,27 @@ public final class IrisOpticalScene {
         }
         current = this;
         ready = false;
+        lastPublication = null;
         var previousExterior = exterior;
         int previousOpticalEpoch = opticalEpoch;
         exterior = null;
-        publishedSeedChanges = null;
+        changes.withdraw();
         var camera = ClientTemporalFrame.currentCamera();
         var client = Minecraft.getInstance();
         if (failed || camera == null || !ClientTemporalFrame.current().interactive() || client.level == null) {
-            if (ClientLanternFrame.clear()) historyGeneration++;
-            if (camera != null && ClientTemporalFrame.current().interactive()) updateLanternDomain(null, false);
+            if (actors != null) actors.skipPublication();
+            updateLanternDomain(null, ClientLanternFrame.clear());
             return;
         }
         try {
             update(client, camera);
-            if (exterior != null && (previousOpticalEpoch != opticalEpoch || !Objects.equals(previousExterior, exterior))
-                    && ++exteriorRevision <= 0) exteriorRevision = 1;
+            if (exterior != null && (previousOpticalEpoch != opticalEpoch || !Objects.equals(previousExterior, exterior))) {
+                if (exteriorRevision == RendererContract.REFLECTION_EXACT_INTEGER) {
+                    ClientShaderHistory.invalidate();
+                    exteriorRevision = 0;
+                }
+                exteriorRevision++;
+            }
             long actorEpoch = actors == null ? 0 : actors.journalEpoch();
             if (ready && (reflectionOpticalGeneration != historyGeneration || reflectionActorEpoch != actorEpoch)) {
                 if (reflectionSceneSerial == RendererContract.REFLECTION_EXACT_INTEGER) {
@@ -142,37 +148,50 @@ public final class IrisOpticalScene {
             updateLanternDomain(null, ClientLanternFrame.clear());
             clearPending();
             failed = true;
+            ready = false;
             LogUtils.getLogger().warn("Unable to publish Veiled's optical volume", failure);
+        } finally {
+            lastPublication = new PrimaryPublication(worldSession, ClientRenderView.serial(), opticalEpoch,
+                sourceGeneration, historyGeneration, terrainGeneration, ready, actorReady && ready,
+                transferDeferred, pending.size() + uploads.pendingTiles(), tileChanges.pendingLightUpdates());
         }
     }
 
     TerrainSnapshot captureSnapshot(ClientLevel viewLevel, BlockPos anchor) {
-        if (!ready || !dirtySlots.isEmpty() || !expectsTerrainAt(viewLevel, anchor)) return null;
+        if (!ready || uploads.pendingTiles() != 0 || tileChanges.hasLightUpdates() || !expectsTerrainAt(viewLevel, anchor)) return null;
         return new TerrainSnapshot(this, opticalEpoch, terrainGeneration, anchor, terrainCovered, animatedAtlas);
     }
 
     boolean expectsTerrainAt(ClientLevel viewLevel, BlockPos anchor) {
+        var client = Minecraft.getInstance();
         return level == viewLevel && opticalEpoch == ClientShaderHistory.opticalEpoch() && anchor.equals(terrainAnchor)
-            && biomeBlendRadius == Minecraft.getInstance().options.biomeBlendRadius().get();
+            && biomeBlendRadius == client.options.biomeBlendRadius().get()
+            && Objects.equals(authoredCompilation, ClientOpticalCaptureHints.compilationKey(viewLevel, opticalEpoch,
+                client.getModelManager().getBlockStateModelSet()));
     }
 
     private void update(Minecraft client, CameraRenderState camera) {
         var budget = SceneCaptureBudget.forPublication();
         actorReady = transferDeferred = false;
         terrainNanos = uploadNanos = lanternNanos = 0;
+        uploads.beginFrame();
         int nextBlendRadius = client.options.biomeBlendRadius().get();
         if (level == client.level && biomeBlendRadius != nextBlendRadius) ClientShaderHistory.invalidateOpticalScene();
         int nextEpoch = ClientShaderHistory.opticalEpoch();
-        if (level != client.level || opticalEpoch != nextEpoch) {
+        var models = client.getModelManager().getBlockStateModelSet();
+        var nextCompilation = ClientOpticalCaptureHints.compilationKey(client.level, nextEpoch, models);
+        if (level != client.level || opticalEpoch != nextEpoch || !Objects.equals(authoredCompilation, nextCompilation)) {
+            if (level != client.level) worldSession = ++nextWorldSession;
             level = client.level;
             opticalEpoch = nextEpoch;
+            authoredCompilation = nextCompilation;
             biomeBlendRadius = nextBlendRadius;
             clearPending();
             clearTiles();
-            pendingSeedChanges = null;
+            changes.invalidate();
             faces.reset();
             if (actors != null) actors.reset();
-            reset = true;
+            publication.reset(level, opticalEpoch);
         }
         var center = CameraUniforms.getCameraPositionInt(CameraUniforms.getUnshiftedCameraPosition());
         var exteriorCandidate = actors == null ? null : ClientOpticalCaptureHints.exterior(level, center.x >> 4, center.z >> 4);
@@ -181,46 +200,39 @@ public final class IrisOpticalScene {
             exteriorGeometryCompatible = ExteriorGeometrySources.compatible(client.getResourceManager());
         }
         if (exteriorGeometryCompatible) exterior = exteriorCandidate;
-        int originX = center.x - extent / 2, originY = center.y - extent / 2, originZ = center.z - extent / 2;
-        int minX = originX >> 4, maxX = (originX + extent - 1) >> 4;
-        int minY = Math.max(originY >> 4, level.getMinSectionY());
-        int maxY = Math.min((originY + extent - 1) >> 4, level.getMaxSectionY());
-        int minZ = originZ >> 4, maxZ = (originZ + extent - 1) >> 4;
-        var nextAnchor = minY <= maxY ? new BlockPos(center.x, center.y, center.z) : null;
-
-        // Give terrain first use of the budget while the view is moving or the volume needs to refill.
-        boolean actorsFirst = !reset && terrainCovered && dirtySlots.isEmpty()
-            && nextAnchor != null && nextAnchor.equals(terrainAnchor);
-        if (actorsFirst && !captureActors(client, camera, budget)) return;
+        var near = OpticalTerrainBounds.around(center.x, center.y, center.z, extent, level);
+        var resident = captureExtent == extent ? near : OpticalTerrainBounds.around(center.x, center.y, center.z, captureExtent, level);
 
         long start = System.nanoTime();
         missing.clear();
         for (var it = pending.long2ObjectEntrySet().iterator(); it.hasNext();) {
             var entry = it.next();
             var tile = entry.getValue();
-            if (tile.x < minX || tile.x > maxX || tile.y < minY || tile.y > maxY || tile.z < minZ || tile.z > maxZ
-                    || !tile.stillCurrent(level)) {
-                tile.release(faces);
+            if (!resident.contains(tile.x, tile.y, tile.z) || !tile.stillCurrent(level)) {
+                tile.release(faces.atlas());
+                if (latest(entry.getLongKey()) == null) forgetTile(entry.getLongKey());
                 it.remove();
             }
         }
-        for (var it = tiles.keySet().iterator(); it.hasNext();) {
-            long key = it.nextLong();
-            if (SectionPos.x(key) < minX || SectionPos.x(key) > maxX || SectionPos.y(key) < minY
-                    || SectionPos.y(key) > maxY || SectionPos.z(key) < minZ || SectionPos.z(key) > maxZ) {
-                var tile = tiles.get(key);
-                retained.retain(key, tile);
-                queueTileUpdate(key, null, tile.resident());
-                it.remove();
-            }
+        for (long key : publication.committed().keySet().toLongArray()) {
+            if (resident.contains(key)) continue;
+            retained.retain(key, publication.committed(key).tile());
+            publication.invalidate(key, uploads.textureSlot(key));
+            forgetTile(key);
+        }
+        for (var candidate : publication.candidates()) {
+            long key = candidate.geometry().section();
+            if (resident.contains(key)) continue;
+            publication.cancel(candidate.geometry().slot());
+            forgetTile(key);
         }
         int modelRevision = faces.publishCompleted();
-        for (int z = minZ; z <= maxZ; z++) {
-            for (int x = minX; x <= maxX; x++) {
+        for (int z = resident.minZ(); z <= resident.maxZ(); z++) {
+            for (int x = resident.minX(); x <= resident.maxX(); x++) {
                 var chunk = level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
-                for (int y = minY; y <= maxY; y++) {
+                for (int y = resident.minY(); y <= resident.maxY(); y++) {
                     long key = SectionPos.asLong(x, y, z);
-                    var active = tiles.get(key);
+                    var active = latest(key);
                     var old = active == null ? null : active.resident();
                     if (old != null && old.chunk() == chunk) {
                         if (old.needsModelSlot() && old.modelRevision() != modelRevision) missing.add(key);
@@ -238,6 +250,9 @@ public final class IrisOpticalScene {
             if (ClientOpticalCaptureHints.prefers(level, key)) preferred.add(key);
         }
         missing.sort((long first, long second) -> {
+            int coverage = Boolean.compare(near.contains(second), near.contains(first));
+            if (coverage != 0) return coverage;
+
             int partial = Boolean.compare(pending.containsKey(second), pending.containsKey(first));
             if (partial != 0) return partial;
 
@@ -250,47 +265,65 @@ public final class IrisOpticalScene {
             }
             return Integer.compare(firstDistance, secondDistance);
         });
-        advanceCaptures(client, modelRevision, budget);
+        advanceCaptures(client, models, modelRevision, budget);
         terrainNanos = System.nanoTime() - start;
 
-        if (!actorsFirst && !captureActors(client, camera, budget)) return;
-        boolean terrainChanged = reset || !dirtySlots.isEmpty();
-        if (terrainChanged || actors != null) {
+        var result = OpticalTerrainPublication.PublicationResult.IDLE;
+        if (uploads.hasWork()) {
             start = System.nanoTime();
-            transferDeferred = !upload(budget);
+            result = uploads.upload(budget, this::retire);
             uploadNanos = System.nanoTime() - start;
-            if (!transferDeferred) {
-                publishedSeedChanges = pendingSeedChanges;
-                pendingSeedChanges = null;
-            }
-            if (terrainChanged) {
-                historyGeneration++;
-                terrainGeneration++;
-                animatedAtlas = tiles.values().stream().anyMatch(tile -> tile.resident().animatedAtlas());
-            }
         }
-        ready = !transferDeferred && !tiles.isEmpty();
-        terrainAnchor = nextAnchor;
-        terrainCovered = ready && missing.isEmpty()
-            && tiles.size() == (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
-        casterIndependentTerrain = terrainCovered && tiles.values().stream().allMatch(tile -> tile.resident().inCellTerrain());
+        transferDeferred = result.deferred();
+        if (result.geometryChanged()) {
+            sourceGeneration++;
+            changes.updateResidents(publication.committed(), faces.atlas());
+        }
+        boolean animationChanged = changes.publishAnimation();
+        if (result.changed() || animationChanged) historyGeneration++;
+        if (result.changed()) terrainGeneration++;
+        int nearTiles = 0;
+        boolean nearInCell = true;
+        animatedAtlas = false;
+        for (var entry : publication.committed().long2ObjectEntrySet()) {
+            if (!near.contains(entry.getLongKey()) || !publication.current(entry.getValue().geometry())) continue;
+            var tile = entry.getValue().tile().resident();
+            nearTiles++;
+            nearInCell &= tile.inCellTerrain();
+            animatedAtlas |= tile.animatedAtlas();
+        }
+        ready = result.safetyInvalidationsComplete() && nearTiles > 0;
+        terrainAnchor = near.size() > 0 ? new BlockPos(center.x, center.y, center.z) : null;
+        terrainCovered = ready && nearTiles == near.size() && missing.longStream().noneMatch(near::contains);
+        casterIndependentTerrain = terrainCovered && nearInCell;
         start = System.nanoTime();
         boolean lanternChanged = ready && budget.hasCpuTime() && budget.reserveTransfer(LanternSourceTexture.MAX_UPLOAD_BYTES)
             ? ClientLanternFrame.prepare(client, camera, lanterns) : ClientLanternFrame.clear();
         lanternNanos = System.nanoTime() - start;
         if (!budget.hasCpuTime()) captureOverruns++;
-        var domain = ClientLanternFrame.active() ? new ReactiveRegion(originX - 2, originY - 2, originZ - 2,
-            originX + extent + 2, originY + extent + 2, originZ + extent + 2) : null;
-        if (lanternChanged || domain != null || lanternDomain != null) publishedSeedChanges = null;
-        updateLanternDomain(domain, lanternChanged);
+        updateLanternDomain(ClientLanternFrame.influence(), lanternChanged);
+        // Footprints from unavailable frames accumulate until a sampleable descriptor carries their generations.
+        if (ready) changes.publish();
+        if (actors != null) {
+            if (ready) captureActors(client, camera, budget.forActors());
+            else actors.skipPublication();
+        }
     }
 
-    private boolean captureActors(Minecraft client, CameraRenderState camera, SceneCaptureBudget budget) {
-        if (actors == null || actors.capture(client, camera, extent, opticalEpoch, exterior != null, budget)) return true;
-
-        updateLanternDomain(null, ClientLanternFrame.clear());
-        ClientShaderHistory.invalidateOpticalScene();
-        return false;
+    private void captureActors(Minecraft client, CameraRenderState camera, SceneCaptureBudget budget) {
+        try {
+            if (actors.capture(client, camera, extent, opticalEpoch, exterior != null, budget)) {
+                try (var unpack = new OpticalPixelUnpack()) {
+                    actorReady = actors.upload(budget);
+                }
+            }
+        } catch (RuntimeException failure) {
+            actors.reset();
+            if (!actorFailureLogged) {
+                LogUtils.getLogger().warn("Unable to publish Veiled's actor scene", failure);
+                actorFailureLogged = true;
+            }
+        }
     }
 
     private void updateLanternDomain(ReactiveRegion domain, boolean sourceChanged) {
@@ -299,11 +332,15 @@ public final class IrisOpticalScene {
         if (!sourceChanged && java.util.Objects.equals(previous, domain)) return;
 
         historyGeneration++;
+        sourceGeneration++;
         var influence = domain == null ? previous : domain.union(previous);
-        if (influence != null) ClientTemporalFrame.includeLightingInfluence(influence);
+        if (influence != null) {
+            changes.lanternChanged(influence);
+            ClientTemporalFrame.includeLightingInfluence(influence);
+        }
     }
 
-    private void advanceCaptures(Minecraft client, int modelRevision, SceneCaptureBudget budget) {
+    private void advanceCaptures(Minecraft client, BlockStateModelSet models, int modelRevision, SceneCaptureBudget budget) {
         long deadline = System.nanoTime() + CAPTURE_NANOS;
         int remaining = CELL_BUDGET;
         boolean exhausted = false;
@@ -314,14 +351,18 @@ public final class IrisOpticalScene {
                 if (pending.size() >= MAX_PENDING_TILES) continue;
                 retained.releaseForCapture();
                 // A full atlas can only reuse rows that no uploaded cell references, so the refreshed tile goes unknown first.
-                if (tiles.containsKey(key) && !faces.rowAvailable()) retire(key);
-                tile = new OpticalTerrainTile(level, key, modelRevision);
+                if (latest(key) != null && !faces.atlas().rowAvailable()) retire(key);
+                long slot = uploads.textureSlot(key);
+                var geometry = tileChanges.geometry(key, slot);
+                if (geometry == null) geometry = tileChanges.claim(level, opticalEpoch, key, slot);
+                tile = new OpticalTerrainTile(geometry, modelRevision);
                 pending.put(key, tile);
+                if (preferred.contains(key) && budget.hasCpuTime() && System.nanoTime() - deadline < 0
+                        && ClientOpticalCaptureHints.primeModel(level, key, models, faces)) remaining--;
             }
 
             var ids = WorldRenderingSettings.INSTANCE.getBlockStateIds();
-            var models = client.getModelManager().getBlockStateModelSet();
-            while (tile.cursor < EMPTY_TILE.length && remaining > 0) {
+            while (tile.cursor < TILE_CELLS && remaining > 0) {
                 if (!budget.hasCpuTime() || System.nanoTime() - deadline >= 0) {
                     exhausted = true;
                     break;
@@ -329,15 +370,14 @@ public final class IrisOpticalScene {
                 tile.captureCell(client, level, faces, ids, models, tile.cursor++);
                 remaining--;
             }
-            if (tile.cursor == EMPTY_TILE.length) {
+            if (tile.cursor == TILE_CELLS) {
                 pending.remove(key);
-                if (tile.stillCurrent(level)) {
-                    var readyTile = tile.freeze();
-                    // Otherwise the refreshed tile keeps its rows until its replacement is uploaded.
-                    var previous = tiles.put(key, readyTile);
-                    queueTileUpdate(key, readyTile, previous == null ? null : previous.resident());
+                if (tileChanges.current(tile.geometry, level, opticalEpoch) && tile.stillCurrent(level)) {
+                    // A committed tile with this stamp stays sampleable until the candidate's replacement commits.
+                    publication.stage(tile.geometry, tile.freeze());
                 } else {
-                    tile.release(faces);
+                    tile.release(faces.atlas());
+                    if (latest(key) == null) forgetTile(key);
                 }
             }
         }
@@ -350,79 +390,40 @@ public final class IrisOpticalScene {
         return dx * dx + dy * dy + dz * dz;
     }
 
-    private long textureSlot(long key) {
-        return SectionPos.asLong(Math.floorMod(SectionPos.x(key) * SIZE, textureSize),
-            Math.floorMod(SectionPos.y(key) * SIZE, textureSize),
-            Math.floorMod(SectionPos.z(key) * SIZE, textureSize));
+    private void forgetTile(long key) {
+        tileChanges.forget(key, uploads.textureSlot(key));
     }
 
-    private void queueTileUpdate(long key, Tile tile, ResidentTile previous) {
-        long slot = textureSlot(key);
-        dirtySlots.put(slot, tile);
-        if (previous != null) superseded.computeIfAbsent(slot, ignored -> new java.util.ArrayList<>()).add(previous);
-        pendingSeedChanges = SeedChanges.include(pendingSeedChanges, key);
+    private Tile latest(long key) {
+        return publication.latest(key, uploads.textureSlot(key));
     }
 
     private void retire(long key) {
         var partial = pending.remove(key);
-        if (partial != null) partial.release(faces);
+        if (partial != null) partial.release(faces.atlas());
         retained.invalidate(key);
-        var tile = tiles.remove(key);
-        if (tile != null) queueTileUpdate(key, null, tile.resident());
+        publication.invalidate(key, uploads.textureSlot(key));
+        forgetTile(key);
     }
 
     private boolean restoreTile(long key) {
-        var tile = retained.take(level, key);
+        var tile = retained.take(key, resident -> resident.stillCurrent(level, key));
         if (tile == null) return false;
-        tiles.put(key, tile);
-        queueTileUpdate(key, tile, null);
-        return true;
-    }
-
-    private void release(ResidentTile tile) {
-        for (int model : tile.models()) faces.release(model);
-    }
-
-    private boolean upload(SceneCaptureBudget budget) {
-        try (var unpack = new OpticalPixelUnpack()) {
-            actorReady = actors != null && actors.upload(budget);
-            if (!budget.reserveTransfer(faces.uploadBytes())) return false;
-            faces.upload(atlasFaces.getId());
-            if (reset) {
-                GL45C.glClearTexImage(validity.getId(), 0, GL45C.GL_RED_INTEGER, GL45C.GL_UNSIGNED_INT, (int[]) null);
-                reset = false;
-                pendingSeedChanges = null;
-            }
-            for (var it = dirtySlots.long2ObjectEntrySet().iterator(); it.hasNext();) {
-                var entry = it.next();
-                long key = entry.getLongKey();
-                int x = SectionPos.x(key), y = SectionPos.y(key), z = SectionPos.z(key);
-                var tile = entry.getValue();
-                if (!budget.reserveTransfer(tile == null ? TILE_BYTES : 3 * TILE_BYTES)) return false;
-                if (tile != null) {
-                    GL45C.glTextureSubImage3D(baseline.getId(), 0, x, y, z, SIZE, SIZE, SIZE,
-                        GL45C.GL_RG_INTEGER, GL45C.GL_UNSIGNED_INT, tile.materials());
-                }
-                GL45C.glTextureSubImage3D(validity.getId(), 0, x, y, z, SIZE, SIZE, SIZE,
-                    GL45C.GL_RED_INTEGER, GL45C.GL_UNSIGNED_INT, tile == null ? EMPTY_TILE : tile.validity());
-                var replaced = superseded.remove(key);
-                if (replaced != null) replaced.forEach(this::release);
-                it.remove();
-            }
-        }
+        long slot = uploads.textureSlot(key);
+        publication.stage(tileChanges.claim(level, opticalEpoch, key, slot), tile);
         return true;
     }
 
     private void clearPending() {
-        for (var tile : pending.values()) tile.release(faces);
+        for (var tile : pending.values()) tile.release(faces.atlas());
         pending.clear();
     }
 
     private void clearTiles() {
-        tiles.clear();
         retained.clear();
-        dirtySlots.clear();
-        superseded.clear();
+        publication.clear();
+        tileChanges.clear();
+        changes.clearResidents();
     }
 
     private void checkOwner() {
@@ -454,29 +455,38 @@ public final class IrisOpticalScene {
         }
     }
 
-    public static void invalidateSection(ClientLevel level, long section) {
+    public static void invalidateLightData(ClientLevel level, LightLayer layer, long section) {
         var client = Minecraft.getInstance();
         if (!client.isSameThread()) {
-            client.execute(() -> invalidateSection(level, section));
-        } else if (current != null && current.level == level) {
-            current.retire(section);
+            client.execute(() -> invalidateLightData(level, layer, section));
+        } else if (current != null && current.level == level
+                && current.latest(section) != null) {
+            current.tileChanges.lightChanged(section, layer);
         }
     }
 
     public static void invalidateChunk(ClientLevel level, int x, int z) {
         if (current == null || current.level != level) return;
         for (var it = current.pending.long2ObjectEntrySet().iterator(); it.hasNext();) {
-            var tile = it.next().getValue();
+            var entry = it.next();
+            var tile = entry.getValue();
             if (Math.abs(tile.x - x) <= 1 && Math.abs(tile.z - z) <= 1) {
-                tile.release(current.faces);
+                tile.release(current.faces.atlas());
+                if (current.latest(entry.getLongKey()) == null) current.forgetTile(entry.getLongKey());
                 it.remove();
             }
         }
-        for (var it = current.tiles.keySet().iterator(); it.hasNext();) {
-            long key = it.nextLong();
+        for (long key : current.publication.committed().keySet().toLongArray()) {
             if (Math.abs(SectionPos.x(key) - x) <= 1 && Math.abs(SectionPos.z(key) - z) <= 1) {
-                current.queueTileUpdate(key, null, current.tiles.get(key).resident());
-                it.remove();
+                current.publication.invalidate(key, current.uploads.textureSlot(key));
+                current.forgetTile(key);
+            }
+        }
+        for (var candidate : current.publication.candidates()) {
+            long key = candidate.geometry().section();
+            if (Math.abs(SectionPos.x(key) - x) <= 1 && Math.abs(SectionPos.z(key) - z) <= 1) {
+                current.publication.invalidate(key, candidate.geometry().slot());
+                current.forgetTile(key);
             }
         }
         current.retained.invalidateChunk(x, z);
@@ -488,13 +498,21 @@ public final class IrisOpticalScene {
             : view.optical != null);
     }
 
-    public static boolean terrainPublished(ClientLevel level, BlockPos... positions) {
+    public static PrimaryPublication lastPrimaryPublication(ClientLevel level) {
         var scene = current;
-        if (scene == null || scene.level != level || !scene.ready || scene.transferDeferred) return false;
+        if (scene == null || scene.level != level || scene.opticalEpoch != ClientShaderHistory.opticalEpoch()) return null;
+
         scene.checkOwner();
+        return scene.lastPublication;
+    }
+
+    public static boolean terrainPublished(ClientLevel level, BlockPos... positions) {
+        var publication = lastPrimaryPublication(level);
+        if (publication == null || !publication.ready()) return false;
+        var scene = current;
         for (var position : positions) {
             long key = SectionPos.asLong(position);
-            if (!scene.tiles.containsKey(key) || scene.pending.containsKey(key)) return false;
+            if (scene.pending.containsKey(key) || !scene.publication.settled(key, scene.uploads.textureSlot(key))) return false;
         }
         return true;
     }
@@ -585,8 +603,8 @@ public final class IrisOpticalScene {
     public String captureStatus() {
         var view = ClientRenderView.current();
         if (view != null && !view.primary()) return "view=" + view.kind + " optical=" + view.opticalStatus;
-        return "epoch=" + opticalEpoch + " generation=" + historyGeneration + " tiles=" + tiles.size()
-            + " " + retained.status() + " casterIndependent=" + casterIndependentTerrain
+        return "epoch=" + opticalEpoch + " generation=" + historyGeneration + " tiles=" + publication.committed().size()
+            + " terrainExtent=" + captureExtent + " " + retained.status() + " casterIndependent=" + casterIndependentTerrain
             + " pending=" + pending.size() + " candidates=" + missing.size() + " overruns=" + captureOverruns
             + " transferDeferred=" + transferDeferred + " publishedHints=" + ClientOpticalCaptureHints.status(level)
             + " preferredTiles=" + preferred.size() + (actors == null ? "" : actors.captureStatus());
@@ -596,7 +614,7 @@ public final class IrisOpticalScene {
         if (ClientRenderView.alternate()) return;
         timings.recordCpu("terrain capture", terrainNanos);
         if (actors != null) actors.recordTimings(timings);
-        timings.recordCpu("optical uploads", uploadNanos);
+        timings.recordCpu("optical uploads", uploadNanos, "uploaded tiles", uploads.uploadedTiles());
         timings.recordCpu("lantern capture and upload", lanternNanos);
     }
 
@@ -606,42 +624,28 @@ public final class IrisOpticalScene {
             return "Veiled client optical coverage is unavailable.";
         scene.checkOwner();
         int proofRevision = scene.actorReady && scene.exterior != null ? scene.exteriorRevision : 0;
-        return OpticalCoverageReport.describe(scene.tiles.values(), scene.faces, scene.extent, scene.captureStatus(), proofRevision);
+        var tiles = scene.publication.committed().values().stream().map(OpticalTerrainPublication.CommittedTile::tile).toList();
+        return OpticalCoverageReport.describe(tiles, scene.faces.atlas(), scene.extent, scene.captureStatus(), proofRevision);
     }
 
     public static int historyGeneration() {
         return ready() ? scene().historyGeneration : 0;
     }
 
+    public static int sourceGeneration() {
+        return ready() ? scene().sourceGeneration : 0;
+    }
+
     public static int reflectionSceneSerial() {
         return ready() && ClientRenderView.current().primary() ? current.reflectionSceneSerial : 0;
     }
 
-    public static Vector3i dirtySeedMin() {
-        var changes = ready() && ClientRenderView.current().primary() ? current.publishedSeedChanges : null;
-        return changes == null ? new Vector3i(1) : new Vector3i(changes.minX(), changes.minY(), changes.minZ());
-    }
-
-    public static Vector3i dirtySeedMax() {
-        var changes = ready() && ClientRenderView.current().primary() ? current.publishedSeedChanges : null;
-        return changes == null ? new Vector3i() : new Vector3i(changes.maxX(), changes.maxY(), changes.maxZ());
+    static OpticalChangePublication.Snapshot publishedChanges() {
+        return ready() && ClientRenderView.current().primary() ? current.changes.published() : null;
     }
 
     public static Vector2f worldHeightRange() {
         var level = Minecraft.getInstance().level;
         return level == null ? new Vector2f() : new Vector2f(level.getMinY(), level.getMaxY());
-    }
-
-    private static GlImage find(Set<GlImage> images, String name) {
-        return images.stream().filter(image -> image.getName().equals(name)).findFirst().orElse(null);
-    }
-
-    private static boolean matches(GlImage image, int width, int height, int depth, int format) {
-        if (image == null) return false;
-        int texture = image.getId();
-        return GL45C.glGetTextureLevelParameteri(texture, 0, GL45C.GL_TEXTURE_INTERNAL_FORMAT) == format
-            && GL45C.glGetTextureLevelParameteri(texture, 0, GL45C.GL_TEXTURE_WIDTH) == width
-            && GL45C.glGetTextureLevelParameteri(texture, 0, GL45C.GL_TEXTURE_HEIGHT) == height
-            && (depth == 0 || GL45C.glGetTextureLevelParameteri(texture, 0, GL45C.GL_TEXTURE_DEPTH) == depth);
     }
 }

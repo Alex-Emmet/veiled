@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.persistence.h2;
 
 import static net.methanium.veiled.map.persistence.PathSourceRepository.*;
+import static net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind.OPTICAL;
 import static net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind.RUNTIME_PREP;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -88,7 +89,7 @@ final class H2PathSourceRepositoryTest {
             storage.close().get(10, TimeUnit.SECONDS);
         }
 
-        var aged = SourceSchemaMigration.activate(directory, id(92));
+        var aged = SourceSchemaMigration.activate(directory, id(92), 4);
         try (var successor = H2SourceDatabase.open(directory.resolve("generations").resolve(aged.generation()).resolve("database"), 1)) {
             assertEquals(4, successor.sourceSchemaVersion());
             assertNull(successor.read(connection -> Jdbc.one(connection, """
@@ -99,6 +100,11 @@ final class H2PathSourceRepositoryTest {
             assertNotNull(successor.read(connection -> Jdbc.one(connection, """
                 SELECT created_at FROM source_revision WHERE map_id = ? AND ordinal = ?
                 """, row -> row.getObject(1, java.time.OffsetDateTime.class), MAP, next.ordinal())));
+        }
+        var optical = SourceSchemaMigration.activate(directory, id(93));
+        try (var successor = H2SourceDatabase.open(directory.resolve("generations").resolve(optical.generation()).resolve("database"), 1)) {
+            assertEquals(5, successor.sourceSchemaVersion());
+            assertTrue(successor.publications().supports(OPTICAL));
         }
     }
 

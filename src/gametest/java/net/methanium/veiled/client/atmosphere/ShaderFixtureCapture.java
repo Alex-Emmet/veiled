@@ -14,12 +14,24 @@ import java.util.Properties;
 import java.util.TreeMap;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
+import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
 import net.minecraft.server.packs.PackResources;
 
 @SuppressWarnings("UnstableApiUsage")
 final class ShaderFixtureCapture {
     private ShaderFixtureCapture() {}
+
+    static RenderTargets renderTargets(IrisRenderingPipeline pipeline) {
+        try {
+            var field = IrisRenderingPipeline.class.getDeclaredField("renderTargets");
+            field.setAccessible(true);
+            return (RenderTargets) field.get(pipeline);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Cannot access the qualified Iris render targets", failure);
+        }
+    }
 
     static void write(ClientGameTestContext test, String fixture, Properties requested) {
         write(test, fixture, requested, Map.of());
@@ -48,14 +60,21 @@ final class ShaderFixtureCapture {
                 ClientShaderAtmosphere.observationGeneration(), atmosphere.x - 1, atmosphere.y - 1, scale > 0 ? scale : -1, runtime);
         });
         Path archive = Iris.getShaderpacksDirectory().resolve(state.pack());
+        Path options = archive.resolveSibling(archive.getFileName() + ".txt");
         var directory = Path.of("shader-fixture-captures");
         try {
             String sha256 = Files.asByteSource(archive.toFile()).hash(Hashing.sha256()).toString();
+            var savedOptions = new Properties();
+            if (java.nio.file.Files.isRegularFile(options)) {
+                try (var input = java.nio.file.Files.newInputStream(options)) {
+                    savedOptions.load(input);
+                }
+            }
             java.nio.file.Files.createDirectories(directory);
             java.nio.file.Files.writeString(directory.resolve(fixture + ".json"),
                 new GsonBuilder().setPrettyPrinting().create().toJson(Map.of(
                     "fixture", fixture, "packSha256", sha256, "rendererAbi", RendererContract.ABI,
-                    "requestedOptions", requested, "state", state, "evidence", evidence)) + "\n");
+                    "requestedOptions", requested, "savedPackOptions", savedOptions, "state", state, "evidence", evidence)) + "\n");
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }

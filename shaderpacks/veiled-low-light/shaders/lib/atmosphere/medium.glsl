@@ -6,6 +6,7 @@
 #include "/lib/atmosphere/endpoint.glsl"
 #include "/lib/atmosphere/immersion.glsl"
 #include "/lib/color.glsl"
+#include "/lib/optics/water_primary.glsl"
 #ifdef VEILED_FOG
 #include "/lib/atmosphere/fog_integrate.glsl"
 #endif
@@ -28,7 +29,10 @@ JointFog integrateMedium(AtmosphereEndpoint endpoint, float cloudDistance) {
 #endif
     }
     FogResult fog = clearFog();
-    if (isImmersed()) {
+    if (isEyeInWater == 1) {
+        VeiledPrimaryWater water = veiledPrimaryWater(endpoint.pointView);
+        fog = water.transfer;
+    } else if (isImmersed()) {
         fog.transmittance = immersionTransmittance(endpoint.pointView);
         fog.radiance = toLinear(fogColor) * (1.0 - fog.transmittance);
     }

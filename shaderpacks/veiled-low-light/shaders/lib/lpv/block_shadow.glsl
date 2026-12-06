@@ -6,12 +6,13 @@
 #include "/lib/lpv/light_sources.glsl"
 #include "/lib/lpv/receiver_sources.glsl"
 #include "/lib/lpv/lantern_sources.glsl"
-#include "/lib/lpv/secondary_domain.glsl"
-#include "/lib/lpv/cutout_shadow.glsl"
+#include "/lib/lpv/direct_domain.glsl"
+#include "/lib/lpv/cutout_occupancy.glsl"
 #include "/lib/lpv/emitter_bounds.glsl"
 #include "/lib/scene/cell_event.glsl"
 #include "/lib/scene/terrain.glsl"
 #include "/lib/lighting/direct_sample.glsl"
+#include "/lib/lighting/direct_sampling.glsl"
 #ifdef VEILED_SURFACE_RECEIVER
 #include "/lib/reflection/ggx.glsl"
 #endif
@@ -71,6 +72,19 @@ uint directGeometryFlags(ivec3 cell, uint material, uint geometry) {
     return 0u;
 }
 
+uint directTraceGeometryFlags(ivec3 cell, uint material, uint geometry, bool wide) {
+#ifdef VEILED_WIDE_LOCAL_LIGHTS_ACTIVE
+    if (wide) {
+        if (!wideOpticalCellKnown(cell)) return directMissingBaseline;
+        uint visibility = materialVisibilityKind(material);
+        if ((visibility == OPTICAL_VISIBILITY_UNKNOWN || visibility == OPTICAL_VISIBILITY_BAKED)
+                && geometry == directNoBakedGeometry) return directUnsupportedTopology;
+        return 0u;
+    }
+#endif
+    return directGeometryFlags(cell, material, geometry);
+}
+
 void traceDirectBakedFaces(ivec3 cell, vec3 origin, vec3 direction, float start, float end, int axes,
         inout int work, out bool blocked, out uint flags) {
     float distance;
@@ -80,7 +94,7 @@ void traceDirectBakedFaces(ivec3 cell, vec3 origin, vec3 direction, float start,
     vec4 spriteBounds;
     bool tinted;
     int status = veiledIntersectTerrain(opticalSceneCell(cell), origin - vec3(cell), direction, start, end,
-        axes, 1.0, 0.0, false, work, distance, normal, tangentFrame, uv, spriteBounds, tinted);
+        axes, 1.0, 0.0, false, true, work, distance, normal, tangentFrame, uv, spriteBounds, tinted);
     blocked = status > 0;
     flags = status == -2 ? directWorkExhausted : (status < 0 ? directUnsupportedTopology : 0u);
 }
@@ -120,8 +134,51 @@ float lanternTransmission(vec3 origin, vec3 direction, ivec3 cell, uint material
     return 1.0;
 }
 
+#ifdef VEILED_WIDE_LOCAL_LIGHTS_ACTIVE
+bool wideCutoutOwnersCertifiedEmpty(ivec3 first, ivec3 last) {
+    if (!directScenePublished(frameCounter)
+            || !lpvLightSourceDomainInside(first) || !lpvLightSourceDomainInside(last)) return false;
+
+    ivec3 firstBin = lpvLightBin(first), lastBin = lpvLightBin(last);
+    for (int z = firstBin.z; z <= lastBin.z; ++z) {
+        for (int y = firstBin.y; y <= lastBin.y; ++y) {
+            for (int x = firstBin.x; x <= lastBin.x; ++x) {
+                ivec3 bin = ivec3(x, y, z);
+                int row = lpvLightBinRow(bin);
+                if (!lpvLightBinMatches(bin, row) || lpvLightSourceDomainFlags(row) != 0u
+                        || lpvLightSourceWord(ivec2(lpvLightSourceCutouts, row)) != 0u
+                        || lpvLightSourceWord(ivec2(lpvLightSourceOuterCutouts, row)) != 0u) return false;
+            }
+        }
+    }
+    return true;
+}
+
+uint wideCutoutSegmentFlags(vec3 origin, vec3 direction, float entry, float exit, inout int work) {
+    if (exit <= entry) return 0u;
+
+    vec3 a = origin + entry * direction;
+    vec3 b = origin + exit * direction;
+    ivec3 first = ivec3(floor(min(a, b) - vec3(cutoutOverhang, 0.0, cutoutOverhang)));
+    ivec3 last = ivec3(floor(max(a, b) + vec3(cutoutOverhang)));
+    if (wideCutoutOwnersCertifiedEmpty(first, last)) return 0u;
+    for (int z = first.z; z <= last.z; ++z) {
+        for (int y = first.y; y <= last.y; ++y) {
+            for (int x = first.x; x <= last.x; ++x) {
+                if (work <= 0) return directWorkExhausted;
+                --work;
+                ivec3 owner = ivec3(x, y, z);
+                if (!wideOpticalCellKnown(owner)) return directMissingBaseline;
+                if (materialShape(opticalMaterial(owner)) == OPTICAL_CROSS_PLANE) return directUnsupportedTopology;
+            }
+        }
+    }
+    return 0u;
+}
+#endif
+
 RayResult traceMaterialSegment(vec3 origin, vec3 direction, ivec3 cell, uint material, ivec3 source,
-        uint sourceMaterial, bool hasCutouts, inout int work) {
+        uint sourceMaterial, bool hasCutouts, bool wide, inout int work) {
     float cutoutBias = 0.06 / max(length(direction), 1e-6);
     ivec3 stepCell = ivec3(sign(direction));
     ivec3 faces = ivec3(0, 2, 4) + ivec3(lessThan(stepCell, ivec3(0)));
@@ -131,16 +188,23 @@ RayResult traceMaterialSegment(vec3 origin, vec3 direction, ivec3 cell, uint mat
     vec3 transmission = vec3(1.0);
     float entry = 0.0;
     int entryAxes = 0;
+    bool cutoutSummaryCurrent = hasCutouts && directScenePublished(frameCounter);
 
     for (int i = 0; i < int(VEILED_LPV_DIRECT_DDA_EVENTS); ++i) {
         float time = cellEventTime(next);
         bool atSource = all(equal(cell, source));
         uint geometry = directBakedGeometry(cell, material);
-        uint flags = directGeometryFlags(cell, material, geometry);
+        uint flags = directTraceGeometryFlags(cell, material, geometry, wide);
         if (flags != 0u) return RayResult(vec3(0.0), flags);
         if (geometry == directBakedCube) return RayResult(vec3(0.0), 0u);
 
         float exit = atSource ? 1.0 : min(time, 1.0);
+#ifdef VEILED_WIDE_LOCAL_LIGHTS_ACTIVE
+        if (wide) {
+            flags = wideCutoutSegmentFlags(origin, direction, entry, exit, work);
+            if (flags != 0u) return RayResult(vec3(0.0), flags);
+        }
+#endif
         if (geometry == directBakedMesh) {
             bool blocked;
             traceDirectBakedFaces(cell, origin, direction, max(entry, 1e-4), exit, entryAxes,
@@ -150,7 +214,10 @@ RayResult traceMaterialSegment(vec3 origin, vec3 direction, ivec3 cell, uint mat
             transmission *= lanternTransmission(origin, direction, cell, material, entry, exit);
         }
         if (hasCutouts && (!atSource || materialFaces(material) != 63u)) {
-            transmission *= blockCutoutTransmission(origin, direction, max(entry, cutoutBias), exit, work, flags);
+            float cutoutEntry = max(entry, cutoutBias);
+            if (!cutoutRegionCertifiedEmpty(origin, direction, cutoutEntry, exit, cutoutSummaryCurrent)) {
+                transmission *= blockCutoutTransmission(origin, direction, cutoutEntry, exit, work, flags);
+            }
         }
         if (flags != 0u || atSource || all(equal(transmission, vec3(0.0)))) return RayResult(transmission, flags);
 
@@ -164,7 +231,7 @@ RayResult traceMaterialSegment(vec3 origin, vec3 direction, ivec3 cell, uint mat
             if (all(equal(from, source))) continue;
             uint fromMaterial = crossed == 0 ? material : opticalMaterial(from);
             uint fromGeometry = crossed == 0 ? geometry : directBakedGeometry(from, fromMaterial);
-            flags = directGeometryFlags(from, fromMaterial, fromGeometry);
+            flags = directTraceGeometryFlags(from, fromMaterial, fromGeometry, wide);
             if (flags != 0u) return RayResult(vec3(0.0), flags);
             if (fromGeometry == directBakedCube) return RayResult(vec3(0.0), 0u);
             for (int axis = 0; axis < 3; ++axis) {
@@ -178,7 +245,7 @@ RayResult traceMaterialSegment(vec3 origin, vec3 direction, ivec3 cell, uint mat
                 if (all(equal(to, source))) continue;
                 uint toMaterial = opticalMaterial(to);
                 uint toGeometry = directBakedGeometry(to, toMaterial);
-                flags = directGeometryFlags(to, toMaterial, toGeometry);
+                flags = directTraceGeometryFlags(to, toMaterial, toGeometry, wide);
                 if (flags != 0u) return RayResult(vec3(0.0), flags);
                 if (toGeometry == directBakedCube || (toGeometry != directBakedMesh
                         && !materialFaceOpen(toMaterial, faces[axis] ^ 1))) return RayResult(vec3(0.0), 0u);
@@ -222,10 +289,12 @@ bool veiledDirectTerrainEmitterCovered(uvec4 emitterKey, vec3 receiver, vec3 geo
     if (dot(farthest, farthest) >= radius * radius * (1.0 - 16.0 / 16777216.0)
             || dot(geometricNormal, delta) <= 0.5 * dot(abs(geometricNormal), vec3(1.0))) return false;
 
-    ivec3 local = (cell + lpvLightBinOffset()) & (lpvLightBinSize - 1);
-    int index = local.x + lpvLightBinSize * (local.y + lpvLightBinSize * local.z);
+    int index = lpvLightSourceBit(cell);
     uint sources = lpvLightSourceMask(lpvLightBinRow(lpvLightBin(cell)), index / 32, false);
-    return (sources & (1u << uint(index & 31))) != 0u;
+    if ((sources & (1u << uint(index & 31))) == 0u) return false;
+    // The raw index keeps replaced proxies, which near direct light does not evaluate as terrain.
+    int lanternCount = veiledLanternCount();
+    return lanternCount >= 0 && !veiledLanternReplacesProxy(cell, lanternCount);
 }
 
 bool directSourceBehindReceiver(vec3 lower, vec3 upper, vec3 origin, vec3 normal, float errorScale) {
@@ -368,7 +437,7 @@ bool veiledBoundedDiffuse(DirectLightingResult result, out vec3 lower) {
 }
 
 DirectLightSample veiledSampleDirectEmitter(vec3 origin, vec3 point, ivec3 cell, uint receiver,
-        ivec3 source, uint emitter, vec3 emitterRadiance, float radius, bool hasCutouts, inout int work) {
+        ivec3 source, uint emitter, vec3 emitterRadiance, float radius, bool hasCutouts, bool wide, inout int work) {
     VEILED_DIRECT_PRECISE vec3 segment = point - origin;
     VEILED_DIRECT_PRECISE float distanceSquared = dot(segment, segment);
     DirectLightSample lightSample = DirectLightSample(vec3(0.0), sqrt(distanceSquared), vec3(0.0), 0u);
@@ -381,7 +450,7 @@ DirectLightSample veiledSampleDirectEmitter(vec3 origin, vec3 point, ivec3 cell,
     if (distanceSquared <= 0.0 || distanceSquared >= radiusSquared) return lightSample;
     lightSample.directionToSource = segment / lightSample.distance;
 
-    RayResult ray = traceMaterialSegment(origin, segment, cell, receiver, source, emitter, hasCutouts, work);
+    RayResult ray = traceMaterialSegment(origin, segment, cell, receiver, source, emitter, hasCutouts, wide, work);
     lightSample.flags = ray.flags;
     if (ray.flags == directWorkExhausted) recordDirectWorkLimit(directLimitTerrain);
     // With the same FP32 falloff, unit transmission bounds every supported material path.
@@ -483,6 +552,16 @@ uint finiteEmitterGeometry(vec3 origin, ivec3 source, uint emitter, out FiniteEm
     return 0u;
 }
 
+bool directTerrainSamplePoint(FiniteEmitter geometry, ivec3 source, vec3 origin, int index, out vec3 point) {
+    point = softenedEmitterPoint(geometry.center, geometry.spread, index);
+    if (geometry.box) {
+        if (all(equal(point, origin))) return false;
+        point = softenedBoxEmitterPoint(geometry.center, geometry.halfExtent, point, origin, geometry.faceOffset);
+    }
+    point = clamp(point, vec3(source), vec3(source) + 1.0 - bakedEmitterFaceOffset);
+    return true;
+}
+
 const int directSourceBudget = int(VEILED_LPV_DIRECT_CANDIDATE_LIMIT);
 
 struct DirectSourceBins {
@@ -536,7 +615,96 @@ bool nextDirectBinSource(inout DirectSourceBins bins, vec3 origin, vec3 normal, 
     return true;
 }
 
-DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver surface) {
+struct DirectSourceSelection {
+    DirectSourceBins bins;
+    bool listed;
+    uint listOffset;
+    uint listCount;
+    uint terrainIndex;
+    int uncertaintyWork;
+    int lanternIndex;
+    int lanternCount;
+    bool terrain;
+    uint flags;
+};
+
+struct DirectSource {
+    ivec3 cell;
+    vec3 point;
+    vec3 emitted;
+    uint material;
+    float radius;
+};
+
+bool nextDirectSource(inout DirectSourceSelection selection, vec3 origin, vec3 normal, out DirectSource source) {
+    while (selection.terrain) {
+        bool found;
+        if (selection.listed) {
+            found = selection.terrainIndex < selection.listCount;
+            if (found) source.cell = receiverListSource(selection.listOffset, selection.terrainIndex++);
+        } else {
+            found = nextDirectBinSource(selection.bins, origin, normal, selection.uncertaintyWork, source.cell);
+        }
+        if (!found) {
+            selection.flags = selection.bins.flags;
+            if (selection.flags != 0u) return false;
+            selection.terrain = false;
+            break;
+        }
+        vec3 lower = vec3(source.cell);
+        if (directSourceSupportExcluded(lower, lower + 1.0, origin, normal, directMaxEmitterRange)) continue;
+        if (!opticalCellKnown(source.cell)) {
+            selection.flags = directGenerationMismatch;
+            return false;
+        }
+        source.material = opticalMaterial(source.cell);
+        source.radius = materialEmitterRange(source.material);
+        if (source.radius < directMaxEmitterRange
+                && directSourceSupportExcluded(lower, lower + 1.0, origin, normal, source.radius)) continue;
+        // The raw index keeps analytic replacement proxies; the descriptor must be valid before it can reject one.
+        if (selection.lanternCount < 0) {
+            selection.flags = directGenerationMismatch;
+            return false;
+        }
+        if (veiledLanternReplacesProxy(source.cell, selection.lanternCount)) continue;
+        return true;
+    }
+    if (selection.lanternCount < 0) {
+        selection.flags = directGenerationMismatch;
+        return false;
+    }
+
+    while (selection.lanternIndex < selection.lanternCount) {
+        int index = selection.lanternIndex++;
+        ivec4 group = veiledLanternGroup(index);
+        vec4 lantern = veiledLanternSource(index);
+        source.point = lpvPosition(lantern.xyz);
+        vec3 offset = source.point - origin;
+        source.radius = opticalAnalyticLanternRange;
+        if (dot(offset, offset) >= source.radius * source.radius || dot(normal, offset) <= 0.0) continue;
+        if (!veiledLanternAdmitted(group, selection.lanternCount)) {
+            // Unknown lantern proxies can be outside the accepted terrain bins.
+            if (veiledLanternEvidenceMissing(group, selection.lanternCount)) {
+                selection.flags = directMissingBaseline;
+                return false;
+            }
+            continue;
+        }
+        source.cell = ivec3(floor(source.point));
+        source.material = opticalMaterial(source.cell);
+        source.emitted = veiledLanternHasProxy(group.xyz)
+            ? lantern.w * materialEmission(opticalMaterial(group.xyz - cameraPositionInt + lpvSize / 2))
+            : vec3(3.6 * lantern.w);
+        return true;
+    }
+    return false;
+}
+
+const int directPrimaryActorScope = -1;
+const int directNoActorScope = -2;
+
+DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver surface, int actorScope,
+        DirectSamplingPolicy sampling) {
     if (!opticalBaselineDescriptorMatches()) return veiledIncompleteDirectLight(directGenerationMismatch);
     if (directCoverageMargin(receiver) < 0.0 || dot(surface.geometricNormal, surface.geometricNormal) <= 1e-8) {
         return veiledIncompleteDirectLight(directMissingBaseline);
@@ -555,99 +723,64 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
     ivec3 first = lpvLightBin(ivec3(floor(origin - directDiscoveryRadius)));
     ivec3 last = lpvLightBin(ivec3(floor(origin + directDiscoveryRadius)));
     int candidates = 0;
-    int uncertaintyWork = directSourceBudget;
+    int terrainSamples = veiledDirectTerrainSampleCount(sampling);
     int geometryWork = int(VEILED_LPV_DIRECT_GEOMETRY_WORK_LIMIT);
     bool hasCutouts = readDirectStatus(directCutoutDependency) != 0u;
     DirectLightingResult direct = veiledDirectLightSum();
-#ifdef VEILED_ACTOR_BLOCKERS
-    vec3 actorOrigin = playerFromLpv(origin);
-    bool actorShadows = veiledSceneIncludesActors && (!veiledTraceSceneReady || !veiledActorTextureMatches()
-        || any(notEqual(veiledActorTexel(0, 0).xy, uvec2(0u))));
-#endif
     uint listOffset, listCount;
     bool listed = receiverSourceList(origin, listOffset, listCount);
     DirectSourceBins bins = DirectSourceBins(first, last, first - ivec3(1, 0, 0), 0,
         lpvLightSourceOccupancyWords, 0, 0u, 0u, 0u);
-    uint terrainIndex = 0u;
-    int lanternIndex = 0;
-    int lanternCount = -1;
-    bool terrain = true;
-    while (true) {
-        ivec3 source;
-        vec3 point;
-        vec3 emitted;
-        uint emitter;
-        float radius;
-        if (terrain) {
-            bool found;
-            if (listed) {
-                found = terrainIndex < listCount;
-                if (found) source = receiverListSource(listOffset, terrainIndex++);
-            } else {
-                found = nextDirectBinSource(bins, origin, surface.geometricNormal, uncertaintyWork, source);
-            }
-            if (!found) {
-                if (bins.flags != 0u) return veiledUnboundedDirectLight(direct, bins.flags);
-                terrain = false;
-                lanternCount = veiledLanternCount();
-                if (lanternCount < 0) return veiledUnboundedDirectLight(direct, directGenerationMismatch);
-                continue;
-            }
-            if (directSourceSupportExcluded(vec3(source), vec3(source) + 1.0, origin, surface.geometricNormal,
-                    directMaxEmitterRange)) continue;
-            if (!opticalCellKnown(source)) return veiledUnboundedDirectLight(direct, directGenerationMismatch);
-            emitter = opticalMaterial(source);
-            radius = materialEmitterRange(emitter);
-            if (radius < directMaxEmitterRange && directSourceSupportExcluded(vec3(source), vec3(source) + 1.0,
-                    origin, surface.geometricNormal, radius)) continue;
-        } else {
-            if (lanternIndex >= lanternCount) break;
-            ivec4 group = veiledLanternGroup(lanternIndex++);
-            vec4 lantern = veiledLanternSource(lanternIndex - 1);
-            point = lpvPosition(lantern.xyz);
-            vec3 offset = point - origin;
-            radius = opticalAnalyticLanternRange;
-            if (dot(offset, offset) >= radius * radius || dot(surface.geometricNormal, offset) <= 0.0)
-                continue;
-            if (!veiledLanternAdmitted(group, lanternCount)) {
-                // Source bins behind this receiver are skipped, so an unknown proxy must be reported here.
-                if (veiledLanternEvidenceMissing(group, lanternCount))
-                    return veiledUnboundedDirectLight(direct, directMissingBaseline);
-                continue;
-            }
-            source = ivec3(floor(point));
-            emitter = opticalMaterial(source);
-            // Share one proxy's energy between all its verified owners.
-            emitted = vec3(3.6 * lantern.w);
-            if (veiledLanternHasProxy(group.xyz)) {
-                emitted = lantern.w * materialEmission(opticalMaterial(group.xyz - cameraPositionInt + lpvSize / 2));
-            }
+    DirectSourceSelection selection = DirectSourceSelection(bins, listed, listOffset, listCount,
+        0u, directSourceBudget, 0, veiledLanternCount(), true, 0u);
+    DirectSource candidate;
+#ifdef VEILED_ACTOR_BLOCKERS
+    vec3 actorOrigin = playerFromLpv(origin);
+    bool actorReady = veiledTraceSceneReady && veiledActorTextureMatches();
+    bool actorShadows = veiledSceneIncludesActors && actorScope != directNoActorScope
+        && (!actorReady || any(notEqual(veiledActorTexel(0, 0).xy, uvec2(0u))));
+    int actorWork = actorReady && actorShadows ? veiledActorQueryWork(actorScope) : 0;
+    int actorSources = 0;
+    if (actorWork > 0) {
+        // The list and fallback walk both visit terrain in ascending world bin and cell order.
+        DirectSourceSelection countSelection = selection;
+        while (nextDirectSource(countSelection, origin, surface.geometricNormal, candidate)) {
+            if (++actorSources > directSourceBudget) break;
         }
+    }
+#endif
+    while (nextDirectSource(selection, origin, surface.geometricNormal, candidate)) {
         if (++candidates > directSourceBudget) {
             recordDirectWorkLimit(directLimitSources);
             return veiledUnboundedDirectLight(direct, directWorkExhausted);
         }
+        bool terrain = selection.terrain;
         FiniteEmitter geometry;
+        vec3 emitted;
         if (terrain) {
-            uint emitterFlags = finiteEmitterGeometry(origin, source, emitter, geometry);
+            uint emitterFlags = finiteEmitterGeometry(origin, candidate.cell, candidate.material, geometry);
             if (emitterFlags != 0u) return veiledUnboundedDirectLight(direct, emitterFlags);
-            emitted = 0.25 * materialEmission(emitter);
+            emitted = materialEmission(candidate.material) / float(terrainSamples);
+        } else {
+            emitted = candidate.emitted;
         }
 
-        int samples = terrain ? 4 : 1;
+        int samples = terrain ? terrainSamples : 1;
+#ifdef VEILED_ACTOR_BLOCKERS
+        int sourceWork = actorSources > 0 ? veiledActorWorkShare(actorWork, actorSources, candidates - 1) : 0;
+#endif
         for (int sampleIndex = 0; sampleIndex < samples; sampleIndex++) {
+            vec3 point;
             if (terrain) {
-                point = softenedEmitterPoint(geometry.center, geometry.spread, sampleIndex);
-                if (geometry.box) {
-                    if (all(equal(point, origin))) continue;
-                    point = softenedBoxEmitterPoint(geometry.center, geometry.halfExtent, point, origin, geometry.faceOffset);
-                }
-                // Supports touching the cell boundary keep their endpoints inside the emitter cell.
-                point = clamp(point, vec3(source), vec3(source) + 1.0 - bakedEmitterFaceOffset);
+                uvec4 key = veiledTerrainEmitterKey(candidate.cell, candidate.material);
+                int pointIndex = veiledDirectQuadraturePoint(sampling, key, sampleIndex);
+                if (!directTerrainSamplePoint(geometry, candidate.cell, origin, pointIndex, point)) continue;
                 if (dot(surface.geometricNormal, point - origin) <= 0.0) continue;
+            } else {
+                point = candidate.point;
             }
-            DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, material, source,
-                emitter, emitted, radius, hasCutouts, geometryWork);
+            DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, material, candidate.cell,
+                candidate.material, emitted, candidate.radius, hasCutouts, false, geometryWork);
             if (lightSample.flags != 0u) {
                 direct.flags |= lightSample.flags;
 #ifdef DIRECT_STATUS_WRITE
@@ -659,7 +792,8 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
             }
 #ifdef VEILED_ACTOR_BLOCKERS
             if (actorShadows) {
-                veiledResolveActorShadow(actorOrigin, lightSample, surface, direct);
+                int sampleWork = veiledActorWorkShare(sourceWork, samples, sampleIndex);
+                veiledResolveActorShadow(actorOrigin, lightSample, surface, sampleWork, direct);
             } else
 #endif
             {
@@ -668,6 +802,7 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
             if ((direct.flags & directInvalidNumeric) != 0u) return veiledUnboundedDirectLight(direct, directInvalidNumeric);
         }
     }
+    if (selection.flags != 0u) return veiledUnboundedDirectLight(direct, selection.flags);
     if (!veiledValidDiffuseNumber(direct.irradiance + direct.actorFallbackIrradiance)
             || !veiledValidDiffuseNumber(direct.specularRadiance + direct.actorFallbackSpecular)) {
         return veiledUnboundedDirectLight(direct, directInvalidNumeric);

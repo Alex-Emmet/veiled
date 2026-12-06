@@ -4,11 +4,31 @@
 #include "/lib/scene/actors.glsl"
 
 const float actorShadowStart = 0.002;
-int veiledActorShadowWork = ACTOR_SHADOW_WORK;
+uint veiledUsedActorShadowScopes = 0u;
 bool veiledActorShadowReactive = false;
 #if VEILED_RENDER_DEBUG == 35
 uvec3 veiledActorShadowSamples = uvec3(0u);
 #endif
+
+int veiledActorWorkShare(int total, int parts, int rank) {
+    return total / parts + int(rank < total % parts);
+}
+
+int veiledActorQueryWork(int reflectionBounce) {
+    int rank = reflectionBounce + 1;
+    if (rank < 0 || rank >= 32) return 0;
+    uint mask = 1u << uint(rank);
+    if ((veiledUsedActorShadowScopes & mask) != 0u) return 0;
+    veiledUsedActorShadowScopes |= mask;
+#ifdef VEILED_REFLECTIONS_ACTIVE
+    const int reflected = ACTOR_SHADOW_WORK / 4;
+    if (rank == 0) return ACTOR_SHADOW_WORK - reflected;
+    if (reflectionBounce < REFLECTION_DEPTH) return veiledActorWorkShare(reflected, REFLECTION_DEPTH, reflectionBounce);
+#else
+    if (rank == 0) return ACTOR_SHADOW_WORK;
+#endif
+    return 0;
+}
 
 void veiledActorShadowIncomplete(uint status) {
     veiledActorShadowReactive = true;
@@ -26,7 +46,7 @@ void veiledActorShadowIncomplete(uint status) {
     }
 }
 
-void veiledResolveActorShadow(vec3 origin, DirectLightSample incident, DirectLightReceiver surface,
+void veiledResolveActorShadow(vec3 origin, DirectLightSample incident, DirectLightReceiver surface, int work,
         inout DirectLightingResult direct) {
     vec3 weight = incident.incidentWeight * max(veiledDirectReceiverCosine(surface.shadingNormal, incident.directionToSource), 0.0);
     if (all(lessThanEqual(weight, vec3(0.0))) || incident.distance <= actorShadowStart) {
@@ -40,9 +60,9 @@ void veiledResolveActorShadow(vec3 origin, DirectLightSample incident, DirectLig
     uint status = VEILED_TRACE_UNKNOWN;
     if (veiledTraceSceneReady) {
         status = VEILED_TRACE_BUDGET;
-        if (veiledActorShadowWork > 0) {
+        if (work > 0) {
             status = veiledTraceActors(origin, incident.directionToSource, actorShadowStart,
-                incident.distance, 0.0, 0.0, true, veiledActorShadowWork).status;
+                incident.distance, 0.0, 0.0, true, work).status;
         }
     }
     if (status == VEILED_TRACE_HIT) {

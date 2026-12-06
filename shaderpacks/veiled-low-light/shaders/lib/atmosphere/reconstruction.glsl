@@ -17,14 +17,17 @@ bool reconstructAtmosphere(
     out float support,
     out uint reason
 ) {
-    ivec2 fullExtent = textureSize(ATMOSPHERE_DEPTH, 0);
-    ivec2 lowExtent = textureSize(contributionBuffer, 0);
-    ivec2 fullPixel = endpoint.pixel;
-    vec2 expectedGuide = endpoint.guide;
     contribution = vec4(0.0);
     auxiliary = 0.0;
     support = 0.0;
     reason = atmosphereDescriptorRejected;
+#ifdef VEILED_ATMOSPHERE_REFERENCE
+    return false;
+#else
+    ivec2 fullExtent = textureSize(ATMOSPHERE_DEPTH, 0);
+    ivec2 lowExtent = textureSize(contributionBuffer, 0);
+    ivec2 fullPixel = endpoint.pixel;
+    vec2 expectedGuide = endpoint.guide;
 
     if (any(isnan(expectedGuide)) || any(isinf(expectedGuide))
             || any(lessThan(fullPixel, ivec2(0)))
@@ -103,4 +106,5 @@ bool reconstructAtmosphere(
     contribution /= totalWeight;
     auxiliary /= totalWeight;
     return true;
+#endif
 }

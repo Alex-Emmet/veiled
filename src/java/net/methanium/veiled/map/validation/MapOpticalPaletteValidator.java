@@ -289,4 +289,9 @@ public final class MapOpticalPaletteValidator {
         var catalogue = Packaged.CATALOGUE_DATA;
         return catalogue != null && catalogue.fingerprint().equals(fingerprint);
     }
+
+    public static String catalogueFingerprint() {
+        var catalogue = Packaged.CATALOGUE_DATA;
+        return catalogue == null ? null : catalogue.fingerprint();
+    }
 }

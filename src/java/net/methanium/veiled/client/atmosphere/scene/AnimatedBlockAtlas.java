@@ -58,4 +58,8 @@ public final class AnimatedBlockAtlas {
 
         return revisions.getLong(sprites.get(sprite));
     }
+
+    static long current(TextureAtlasSprite sprite) {
+        return atlas == null ? 0 : current(atlas, sprite);
+    }
 }

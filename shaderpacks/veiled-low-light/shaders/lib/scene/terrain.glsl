@@ -24,7 +24,7 @@ vec4 veiledTerrainSpriteBounds(ivec2 quad) {
 }
 
 int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDistance, float maxDistance,
-        int entryAxes, float footprint, float spread, bool shadingFrame, inout int workBudget,
+        int entryAxes, float footprint, float spread, bool shadingFrame, bool anyHit, inout int workBudget,
         out float distance, out vec3 normal, out vec4 tangentFrame, out vec2 uv, out vec4 spriteBounds, out bool tinted) {
     distance = maxDistance;
     normal = vec3(0.0);
@@ -128,6 +128,7 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
                     uv1 - uv0, uv2 - uv0);
             }
             tinted = (first.w & VEILED_SCENE_TERRAIN_TINTED) != 0u;
+            if (anyHit) return 1;
         }
     }
     return status;

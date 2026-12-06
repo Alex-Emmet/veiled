@@ -7,17 +7,8 @@
 #include "/lib/temporal/validation.glsl"
 #include "/lib/pipeline/depth.glsl"
 #include "/lib/atmosphere.glsl"
-
-uniform bool veiledReflectionTargetsReady;
-uniform sampler2D colortex9;
-uniform sampler2D colortex25;
-uniform sampler2D colortex26;
-uniform sampler2D colortex27;
-uniform sampler2D colortex28;
-uniform sampler2D colortex29;
-uniform sampler2D colortex30;
-uniform sampler2D colortex31;
-uniform sampler2D depthtex1;
+#include "/lib/lighting/optical_history_inputs.glsl"
+#include "/lib/lighting/optical_history_ready.glsl"
 
 bool reflectionPixelInside(ivec2 pixel, ivec2 extent) {
     return all(greaterThanEqual(pixel, ivec2(0))) && all(lessThan(pixel, extent));
@@ -34,6 +25,15 @@ bool sameReflectionReceiver(vec4 a, vec4 b) {
 bool sameRoughPath(vec4 guide, vec4 path, vec4 otherGuide, vec4 otherPath) {
     return path.y > 0.0 && path.y == otherPath.y
         && abs(guide.z - otherGuide.z) <= max(0.05, 0.02 * guide.z);
+}
+
+bool sameEnvironmentPath(vec4 guide, vec4 path, vec4 otherGuide, vec4 otherPath) {
+    if (path.y <= 0.0 || path.y != floor(path.y) || path.y > float(VEILED_REFLECTION_EXACT_INTEGER)
+            || path.y != otherPath.y) return false;
+
+    float footprint = min(guide.z, otherGuide.z);
+    return footprint > 0.0
+        && length(decodeOctNormal(path.zw) - decodeOctNormal(otherPath.zw)) <= footprint;
 }
 
 vec3 reflectionViewPoint(ivec2 pixel, ivec2 extent) {

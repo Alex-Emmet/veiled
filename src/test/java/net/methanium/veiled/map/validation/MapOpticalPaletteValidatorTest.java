@@ -42,26 +42,19 @@ class MapOpticalPaletteValidatorTest extends MinecraftTestBootstrap {
 
     @Test
     void capturedOpticalMetadataValidatesCoverageAndWorldIdentity() throws Exception {
-        var map = MapFixtures.portableArena("optical", "Optical metadata", 7);
-        var palette = new MapOpticalPaletteValidator(map.playArea(), map.verticalBounds().minY(), map.verticalBounds().maxY());
-        palette.beginSection(0, 0, 0);
-        var air = Blocks.AIR.defaultBlockState();
-        var light = Blocks.GLOWSTONE.defaultBlockState();
-        fillSection(palette, (x, y, z) -> y == 5 && (x == 8 && z == 8 || x == 0 && z == 0) ? light : air);
-        palette.finishSection(ByteBuffer.wrap(new byte[] {1}));
-        var evidence = palette.report().staticEvidence();
-        assertNotNull(evidence);
+        var fixture = MapFixtures.portableOpticalArena();
+        var evidence = fixture.evidence();
         assertEquals(1, evidence.sections().size());
         assertTrue(evidence.sections().getFirst().coveredCells() < 4096);
         assertEquals(List.of(new StaticOpticalEvidence.Emitter(8, 5, 8, "minecraft:glowstone",
             MapOpticalPaletteValidator.Evidence.DECLARED, 6.0)), evidence.emitters());
 
         var snapshot = PublicationReceiptBinding.digest("optical", "world");
-        byte[] encoded = PublishedOpticalEvidence.encode(evidence, snapshot, map);
-        var decoded = PublishedOpticalEvidence.read(encoded, snapshot, map);
+        byte[] encoded = PublishedOpticalEvidence.encode(evidence, snapshot, fixture.map());
+        var decoded = PublishedOpticalEvidence.read(encoded, snapshot, fixture.map());
         assertEquals(PublishedOpticalEvidence.Status.AVAILABLE, decoded.status());
         assertEquals(evidence, decoded.capture());
-        var wrongWorld = PublishedOpticalEvidence.read(encoded, PublicationReceiptBinding.digest("replaced"), map);
+        var wrongWorld = PublishedOpticalEvidence.read(encoded, PublicationReceiptBinding.digest("replaced"), fixture.map());
         assertEquals(PublishedOpticalEvidence.Status.INCOMPATIBLE, wrongWorld.status());
         assertNull(wrongWorld.capture());
     }

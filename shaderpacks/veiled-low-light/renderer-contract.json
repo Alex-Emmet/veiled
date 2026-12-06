@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "rendererAbi": 11,
+  "rendererAbi": 13,
   "baseSnapshot": "28a6874a4658",
   "irisAdapterVersion": "1.11.7+mc26.3",
   "standaloneAtmosphereOptions": {
@@ -16,7 +16,8 @@
     "BLOOM_THRESHOLD": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledBloomThreshold", "uniformType": "float", "encoding": "percent", "historyDomains": [], "value": 72, "allowed": [32, 50, 72, 100, 150]},
     "BLOOM_KNEE": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledBloomKnee", "uniformType": "float", "encoding": "percent", "historyDomains": [], "value": 24, "allowed": [8, 16, 24, 32, 48]},
     "BLOOM_STRENGTH": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledBloomStrength", "uniformType": "float", "encoding": "percent", "historyDomains": [], "value": 32, "allowed": [10, 20, 32, 50, 75, 100]},
-    "UNDERWATER_FOG_STRENGTH": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledUnderwaterFogStrength", "uniformType": "float", "encoding": "percent", "historyDomains": ["sceneRadiance"], "value": 100, "allowed": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200]}
+    "UNDERWATER_FOG_STRENGTH": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledUnderwaterFogStrength", "uniformType": "float", "encoding": "percent", "historyDomains": ["sceneRadiance"], "value": 100, "allowed": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200]},
+    "SHADOW_NORMAL_BIAS_TEXELS": {"authority": "clientPresentation", "hostApply": "frameUniform", "standaloneApply": "programVariant", "uniform": "veiledShadowNormalBias", "uniformType": "float", "encoding": "percent", "unit": "texels", "historyDomains": ["sceneRadiance"], "value": 50, "allowed": [0, 25, 50, 75, 100]}
   },
   "resourceGraphSettings": [
     "DARK_ADAPTATION",
@@ -32,6 +33,9 @@
     "VEILED_COLORED_CELESTIAL_SHADOWS",
     "VEILED_CONTACT_SHADOWS",
     "VEILED_DIRECT_BLOCK_LIGHTS",
+    "VEILED_DIRECT_LIGHT_HISTORY",
+    "VEILED_SECONDARY_LIGHTS",
+    "VEILED_WIDE_LOCAL_LIGHTS",
     "VEILED_DIRECT_MATERIALS",
     "VEILED_FILTERED_BLOOM",
     "VEILED_FOG",
@@ -52,6 +56,7 @@
   ],
   "programVariantSettings": [
     "ACTOR_SHADOW_WORK",
+    "DIRECT_LIGHT_SAMPLES",
     "CONTACT_NORMAL_OFFSET_PIXELS",
     "DYNAMIC_SKYLIGHT",
     "EMISSIVE_BLOCKS",
@@ -62,8 +67,8 @@
     "REFLECTION_WORK",
     "SHADOW_FILTER_QUALITY",
     "SHADOW_LIGHT_BIAS_TEXELS",
-    "SHADOW_NORMAL_BIAS_TEXELS",
     "SHADOW_WARP_STRENGTH",
+    "VEILED_ATMOSPHERE_REFERENCE",
     "VEILED_DEBUG_CELESTIAL_LOD0",
     "VEILED_RENDER_DEBUG",
     "VEILED_ROUND_MOON",
@@ -72,6 +77,7 @@
   ],
   "hostOnlySettings": [
     "ACTOR_SHADOW_WORK",
+    "DIRECT_LIGHT_SAMPLES",
     "FOG_VOLUME_LAYOUT",
     "LPV_SIZE",
     "REFLECTION_DEPTH",
@@ -80,6 +86,7 @@
     "VEILED_ACTOR_SHADOWS",
     "VEILED_COLORED_CELESTIAL_SHADOWS",
     "VEILED_DIRECT_BLOCK_LIGHTS",
+    "VEILED_DIRECT_LIGHT_HISTORY",
     "VEILED_DIRECT_MATERIALS",
     "VEILED_FOG_VOLUME",
     "VEILED_LAYERED_ATMOSPHERE",
@@ -87,11 +94,14 @@
     "VEILED_LPV",
     "VEILED_REFLECTIONS",
     "VEILED_REFLECTION_DENOISE",
+    "VEILED_SECONDARY_LIGHTS",
     "VEILED_TAA",
     "VEILED_WATER_REFRACTION",
+    "VEILED_WIDE_LOCAL_LIGHTS",
     "VISUAL_PERSISTENCE"
   ],
   "diagnosticSettings": [
+    "VEILED_ATMOSPHERE_REFERENCE",
     "VEILED_DEBUG_CELESTIAL_LOD0",
     "VEILED_FULL_SIZE_GLARE",
     "VEILED_FULL_SIZE_TARGETS",
@@ -116,9 +126,35 @@
       "DARK_ADAPTATION": false,
       "FILM_GRAIN": false,
       "VISUAL_PERSISTENCE": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
       "VEILED_LAYERED_ATMOSPHERE": true,
       "VEILED_FOG_VOLUME": true,
       "VEILED_RENDER_DEBUG": 34
+    },
+    "atmosphere-clock": {
+      "DARK_ADAPTATION": false,
+      "FILM_GRAIN": false,
+      "VISUAL_PERSISTENCE": false,
+      "VEILED_ATMOSPHERE_REFERENCE": false,
+      "VEILED_LAYERED_ATMOSPHERE": true,
+      "VEILED_FOG_VOLUME": true,
+      "VEILED_TAA": true,
+      "VEILED_VISIBLE_CLOUDS": true,
+      "VEILED_RENDER_DEBUG": 0
+    },
+    "atmosphere-reference": {
+      "DARK_ADAPTATION": false,
+      "FILM_GRAIN": false,
+      "VISUAL_PERSISTENCE": false,
+      "VEILED_ATMOSPHERE_REFERENCE": true,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_LAYERED_ATMOSPHERE": true,
+      "VEILED_FOG_VOLUME": true,
+      "VEILED_TAA": false,
+      "VEILED_VISIBLE_CLOUDS": true,
+      "VEILED_RENDER_DEBUG": 0
     },
     "enclosure-baseline": {
       "DARK_ADAPTATION": false,
@@ -131,6 +167,7 @@
       "FILM_GRAIN": false,
       "VEILED_LPV": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": false,
       "VEILED_RENDER_DEBUG": 23
     },
     "enclosure-additivity": {
@@ -147,7 +184,46 @@
       "VEILED_REFLECTIONS": false,
       "VEILED_LPV": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": false,
       "VEILED_RENDER_DEBUG": 23
+    },
+    "opaque-local-history": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_FOG": false,
+      "VEILED_VISIBLE_CLOUDS": false,
+      "VEILED_LAYERED_ATMOSPHERE": false,
+      "VEILED_TAA": true,
+      "VEILED_CONTACT_SHADOWS": false,
+      "VEILED_ACTOR_AMBIENT_OCCLUSION": false,
+      "VEILED_ACTOR_SHADOWS": false,
+      "VEILED_REFLECTIONS": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": false,
+      "VEILED_WIDE_LOCAL_LIGHTS": false,
+      "VEILED_DIRECT_LIGHT_HISTORY": true,
+      "DIRECT_LIGHT_SAMPLES": 4
+    },
+    "wide-light-transition": {
+      "DARK_ADAPTATION": false,
+      "VISUAL_PERSISTENCE": false,
+      "FILM_GRAIN": false,
+      "VEILED_FOG": false,
+      "VEILED_VISIBLE_CLOUDS": false,
+      "VEILED_LAYERED_ATMOSPHERE": false,
+      "VEILED_TAA": false,
+      "VEILED_CONTACT_SHADOWS": false,
+      "VEILED_ACTOR_AMBIENT_OCCLUSION": false,
+      "VEILED_ACTOR_SHADOWS": false,
+      "VEILED_REFLECTIONS": false,
+      "VEILED_LPV": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": false,
+      "VEILED_WIDE_LOCAL_LIGHTS": true,
+      "LPV_SIZE": 32,
+      "VEILED_RENDER_DEBUG": 36
     },
     "exterior-continuation": {
       "DARK_ADAPTATION": false,
@@ -160,6 +236,7 @@
       "VEILED_LAYERED_ATMOSPHERE": false,
       "VEILED_LPV": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true,
       "VEILED_REFLECTIONS": true,
       "VEILED_ACTOR_SHADOWS": true,
       "VEILED_RENDER_DEBUG": 25
@@ -170,6 +247,7 @@
       "FILM_GRAIN": false,
       "VEILED_LPV": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true,
       "VEILED_RENDER_DEBUG": 0
     },
     "reflection-actor-translation": {
@@ -184,6 +262,7 @@
       "VEILED_ACTOR_SHADOWS": false,
       "VEILED_LPV": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true,
       "VEILED_REFLECTIONS": true,
       "VEILED_REFLECTION_DENOISE": true
     },
@@ -193,6 +272,7 @@
       "FILM_GRAIN": false,
       "VEILED_LPV": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true,
       "VEILED_REFLECTIONS": true,
       "VEILED_WATER_REFRACTION": true,
       "VEILED_LAYERED_ATMOSPHERE": true,
@@ -200,8 +280,12 @@
     }
   },
   "booleanDefaults": {
+    "VEILED_ATMOSPHERE_REFERENCE": false,
     "VEILED_LPV": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,
+    "VEILED_DIRECT_LIGHT_HISTORY": false,
+    "VEILED_SECONDARY_LIGHTS": false,
+    "VEILED_WIDE_LOCAL_LIGHTS": false,
     "VEILED_ACTOR_SHADOWS": false,
     "VEILED_ACTOR_AMBIENT_OCCLUSION": false,
     "VEILED_VARIABLE_PENUMBRA": false,
@@ -233,6 +317,10 @@
       "VEILED_LAYERED_ATMOSPHERE",
       "VEILED_ACTOR_AMBIENT_OCCLUSION",
       "VEILED_DIRECT_BLOCK_LIGHTS",
+      "VEILED_DIRECT_LIGHT_HISTORY",
+      "DIRECT_LIGHT_SAMPLES",
+      "VEILED_SECONDARY_LIGHTS",
+      "VEILED_WIDE_LOCAL_LIGHTS",
       "VEILED_ACTOR_SHADOWS",
       "ACTOR_SHADOW_WORK",
       "VEILED_REFLECTIONS",
@@ -251,7 +339,8 @@
       "VEILED_FOG_SHADOWS",
       "VEILED_VOLUMETRIC_CLOUDS"
     ],
-    "appearance": ["VEILED_ROUND_SUN", "VEILED_ROUND_MOON", "VEILED_DIRECT_MATERIALS"]
+    "appearance": ["VEILED_ROUND_SUN", "VEILED_ROUND_MOON", "VEILED_DIRECT_MATERIALS"],
+    "diagnostic": ["VEILED_ATMOSPHERE_REFERENCE"]
   },
   "profileBase": {
     "VEILED_LPV": true,
@@ -262,6 +351,10 @@
     "VEILED_LAYERED_ATMOSPHERE": false,
     "VEILED_ACTOR_AMBIENT_OCCLUSION": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,
+    "VEILED_DIRECT_LIGHT_HISTORY": false,
+    "DIRECT_LIGHT_SAMPLES": 4,
+    "VEILED_SECONDARY_LIGHTS": false,
+    "VEILED_WIDE_LOCAL_LIGHTS": false,
     "VEILED_ACTOR_SHADOWS": false,
     "ACTOR_SHADOW_WORK": 192,
     "VEILED_REFLECTIONS": false,
@@ -288,6 +381,16 @@
       "VEILED_LAYERED_ATMOSPHERE": true,
       "VEILED_ACTOR_AMBIENT_OCCLUSION": true
     },
+    "LOCAL_LIGHTING": {
+      "LPV_SIZE": 48,
+      "SHADOW_FILTER_QUALITY": 1,
+      "VEILED_FILTERED_BLOOM": true,
+      "VEILED_LAYERED_ATMOSPHERE": true,
+      "VEILED_ACTOR_AMBIENT_OCCLUSION": true,
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_DIRECT_LIGHT_HISTORY": true,
+      "DIRECT_LIGHT_SAMPLES": 2
+    },
     "MAX_SHADER": {
       "LPV_SIZE": 64,
       "SHADOW_FILTER_QUALITY": 2,
@@ -295,6 +398,7 @@
       "VEILED_LAYERED_ATMOSPHERE": true,
       "VEILED_ACTOR_AMBIENT_OCCLUSION": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true,
       "VEILED_ACTOR_SHADOWS": true,
       "VEILED_REFLECTIONS": true,
       "REFLECTION_DEPTH": 4,
@@ -304,7 +408,6 @@
       "FOG_VOLUME_LAYOUT": 1,
       "VEILED_WATER_REFRACTION": true,
       "VEILED_VARIABLE_PENUMBRA": true,
-      "VEILED_COLORED_CELESTIAL_SHADOWS": true,
       "VEILED_CONTACT_SHADOWS": true,
       "VEILED_LOCAL_FOG": true,
       "VEILED_FOG_SHADOWS": true,
@@ -314,7 +417,8 @@
   "gatedProfiles": {
     "LOCAL_LIGHT_REFERENCE": {
       "LPV_SIZE": 80,
-      "VEILED_DIRECT_BLOCK_LIGHTS": true
+      "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true
     },
     "DETAILED": {
       "LPV_SIZE": 48,
@@ -323,6 +427,7 @@
       "VEILED_LAYERED_ATMOSPHERE": true,
       "VEILED_ACTOR_AMBIENT_OCCLUSION": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true,
       "VEILED_ACTOR_SHADOWS": true,
       "VEILED_REFLECTIONS": true,
       "VEILED_REFLECTION_DENOISE": true,
@@ -337,6 +442,7 @@
       "VEILED_LAYERED_ATMOSPHERE": true,
       "VEILED_ACTOR_AMBIENT_OCCLUSION": true,
       "VEILED_DIRECT_BLOCK_LIGHTS": true,
+      "VEILED_SECONDARY_LIGHTS": true,
       "VEILED_ACTOR_SHADOWS": true,
       "ACTOR_SHADOW_WORK": 192,
       "VEILED_REFLECTIONS": true,
@@ -371,6 +477,7 @@
   "reflectionDepth": { "value": 1, "allowed": [0, 1, 2, 3, 4] },
   "reflectionWork": { "value": 96, "allowed": [32, 64, 96, 128, 192] },
   "actorShadowWork": { "value": 192, "allowed": [32, 64, 96, 128, 192] },
+  "directLightSamples": { "value": 4, "allowed": [1, 2, 4] },
   "fogVolume": {
     "extraSamplers": 2,
     "slices": 16,
@@ -404,11 +511,26 @@
       "computeImages": 7,
       "combinedImages": 8
     },
+    "secondary": {},
+    "wide": {
+      "fragmentSamplers": 26,
+      "combinedSamplers": 33
+    },
     "coloredCelestial": {
       "fragmentImages": 1,
       "combinedImages": 1
     }
   },
+  "resourceDegradation": [
+    "VEILED_WATER_REFRACTION",
+    "VEILED_WIDE_LOCAL_LIGHTS",
+    "VEILED_SECONDARY_LIGHTS",
+    "VEILED_COLORED_CELESTIAL_SHADOWS",
+    "VEILED_FOG_VOLUME",
+    "VEILED_DIRECT_MATERIALS",
+    "VEILED_DIRECT_BLOCK_LIGHTS",
+    "VEILED_LPV"
+  ],
   "sourceBinSize": 8,
   "lanternSourceCapacity": 16
 }

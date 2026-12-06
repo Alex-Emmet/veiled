@@ -19,6 +19,7 @@ ext.veiledValidateSettings = { Map raw, Map optionSpecs ->
         spec.authority != 'clientPresentation' || spec.hostApply != 'frameUniform'
             || spec.standaloneApply != 'programVariant' || !(spec.uniform ==~ /veiled[A-Z][A-Za-z]+/)
             || spec.uniformType != 'float' || spec.encoding != 'percent'
+            || !(spec.unit in [null, 'texels'])
             || !(spec.value instanceof Integer) || !(spec.allowed instanceof List) || !spec.allowed.contains(spec.value)
             || spec.allowed.size() < 2 || spec.allowed.any { !(it instanceof Integer) || it < 0 || (name == 'BLOOM_KNEE' && it == 0) }
             || spec.allowed.sort(false).unique() != spec.allowed
@@ -67,11 +68,20 @@ ext.veiledValidateRuntimeGraph = { Map runtime, Collection declarations, File so
     }
 }
 
+ext.veiledStandaloneParameterLiteral = { Map spec, int value ->
+    if (spec.unit != 'texels') return value.toString()
+    def decimal = BigDecimal.valueOf(value, 2).stripTrailingZeros()
+    decimal.setScale(Math.max(1, decimal.scale())).toPlainString()
+}
+
 ext.veiledRuntimeParameterHeader = { Map settings, boolean standalone ->
     def parameters = settings.collect { name, spec ->
         if (standalone) {
-            """#define ${name} ${spec.value} // [${spec.allowed.join(' ')}]
-float ${spec.uniform}Value() { return float(${name}) / 100.0; }"""
+            def value = veiledStandaloneParameterLiteral(spec, spec.value)
+            def allowed = spec.allowed.collect { veiledStandaloneParameterLiteral(spec, it) }.join(' ')
+            def decode = spec.unit == 'texels' ? name : "float(${name}) / 100.0"
+            """#define ${name} ${value} // [${allowed}]
+float ${spec.uniform}Value() { return ${decode}; }"""
         } else {
             """uniform float ${spec.uniform};
 float ${spec.uniform}Value() { return veiledHostCompatible() ? ${spec.uniform} : ${spec.value}.0 / 100.0; }"""
@@ -90,7 +100,7 @@ float waterExtinctionCoefficient() { return 0.065 * veiledUnderwaterFogStrengthV
 
 ext.veiledWriteRuntimeSettings = { File javaDirectory, Map settings ->
     def entries = settings.collect { name, spec ->
-        "${name}(\"${spec.uniform}\", ${spec.value}, List.of(${spec.allowed.join(', ')}), ${spec.historyDomains.contains('sceneRadiance')})"
+        "${name}(\"${spec.uniform}\", ${spec.value}, List.of(${spec.allowed.join(', ')}), ${spec.historyDomains.contains('sceneRadiance')}, Unit.${(spec.unit ?: 'percentage').toUpperCase(Locale.ROOT)})"
     }
     new File(javaDirectory, 'RendererRuntimeSetting.java').setText("""package net.methanium.veiled.client.atmosphere;
 
@@ -99,22 +109,27 @@ import java.util.List;
 public enum RendererRuntimeSetting {
     ${entries.join(',\n    ')};
 
+    public enum Unit { PERCENTAGE, TEXELS }
+
     private final String uniform;
     private final int defaultValue;
     private final List<Integer> allowed;
     private final boolean affectsRadiance;
+    private final Unit unit;
 
-    RendererRuntimeSetting(String uniform, int defaultValue, List<Integer> allowed, boolean affectsRadiance) {
+    RendererRuntimeSetting(String uniform, int defaultValue, List<Integer> allowed, boolean affectsRadiance, Unit unit) {
         this.uniform = uniform;
         this.defaultValue = defaultValue;
         this.allowed = allowed;
         this.affectsRadiance = affectsRadiance;
+        this.unit = unit;
     }
 
     public String uniform() { return uniform; }
     public int defaultValue() { return defaultValue; }
     public List<Integer> allowed() { return allowed; }
     public boolean affectsRadiance() { return affectsRadiance; }
+    public Unit unit() { return unit; }
 
     public int validate(int value) {
         if (!allowed.contains(value)) throw new IllegalArgumentException(name() + "=" + value);

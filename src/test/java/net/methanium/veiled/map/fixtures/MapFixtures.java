@@ -1,7 +1,9 @@
 package net.methanium.veiled.map.fixtures;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticCellType;
@@ -19,6 +21,8 @@ import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
+import net.methanium.veiled.map.validation.StaticOpticalEvidence;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -26,6 +30,8 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.Strategy;
 
 public final class MapFixtures {
+    public record OpticalArena(MapDefinition map, StaticOpticalEvidence evidence) {}
+
     public static java.util.concurrent.CompletableFuture<?> submitArtifact(Object[] arguments) {
         try { return java.util.concurrent.CompletableFuture.completedFuture(((java.util.concurrent.Callable<?>) arguments[1]).call()); }
         catch (Exception failure) { return java.util.concurrent.CompletableFuture.failedFuture(failure); }
@@ -48,6 +54,22 @@ public final class MapFixtures {
             new PositionRegion(7.5, 5, 8.5, 0, 0, .25), List.of(new PlayerSlot(house, seat)),
             List.of(new PositionRegion(8.5, 5, 9.5, 0, 0, .25)), GameConfigs.standard(), revision,
             new PositionRegion(8.5, 5, 8.5, 0, 0, 2), null, 4);
+    }
+
+    public static OpticalArena portableOpticalArena() {
+        var map = portableArena("optical", "Optical metadata", 7);
+        var palette = new MapOpticalPaletteValidator(map.playArea(), map.verticalBounds().minY(), map.verticalBounds().maxY());
+        palette.beginSection(0, 0, 0);
+        var inside = new BlockPos(8, 5, 8);
+        var outside = new BlockPos(0, 5, 0);
+        var air = Blocks.AIR.defaultBlockState();
+        var light = Blocks.GLOWSTONE.defaultBlockState();
+        for (var position : BlockPos.betweenClosed(0, 0, 0, 15, 15, 15)) {
+            var state = position.equals(inside) || position.equals(outside) ? light : air;
+            palette.accept(position.getX(), position.getY(), position.getZ(), state);
+        }
+        palette.finishSection(ByteBuffer.wrap(new byte[] {1}));
+        return new OpticalArena(map, Objects.requireNonNull(palette.report().staticEvidence(), "Missing fixture optical capture"));
     }
 
     public static AcousticTopology portableArenaAcoustics(MapDefinition map) {

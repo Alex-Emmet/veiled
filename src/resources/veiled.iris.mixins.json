@@ -28,6 +28,8 @@
     "client.atmosphere.IrisSamplerCacheMixin",
     "client.atmosphere.IrisSamplerDeletionMixin",
     "client.atmosphere.IrisLanternSamplerMixin",
+    "client.atmosphere.settings.IrisAppearanceNavigationMixin",
+    "client.atmosphere.settings.IrisAppearanceOptionMixin",
     "client.reflection.IrisReflectionSamplerMixin",
     "client.temporal.IrisHandTemporalMixin",
     "client.temporal.IrisTemporalPipelineMixin",

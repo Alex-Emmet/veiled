@@ -10,7 +10,7 @@ import net.minecraft.network.codec.StreamCodec;
 final class PayloadCodecAssertions {
     private PayloadCodecAssertions() {}
 
-    static <T> void assertRoundTrip(StreamCodec<RegistryFriendlyByteBuf, T> codec, T payload) {
+    static <T> void assertRoundTrip(StreamCodec<? super RegistryFriendlyByteBuf, T> codec, T payload) {
         var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             codec.encode(buffer, payload);

@@ -9,6 +9,7 @@ struct WaterTransmission {
     vec3 radiance;
     uint status;
     uint exteriorRevision;
+    float resolvedWeight;
 };
 
 float veiledMediumIor(uint medium) {
@@ -22,15 +23,19 @@ VeiledDielectricInterface veiledWaterOptics(vec3 incident, vec3 normal, vec3 sha
         leavingWater ? 1.0 : veiledWaterIor);
 }
 
+// Mixes the alpha fallback and resolved transmission in premultiplied form; reflection is already Fresnel-weighted.
 vec4 veiledComposeWater(vec3 layer, float opacity, float fresnel, WaterTransmission transmission, vec3 reflection) {
-    float transmissionWeight = 1.0 - fresnel;
-    if (transmission.status == VEILED_WATER_TRANSMISSION_HIT || transmission.status == VEILED_WATER_TRANSMISSION_ENVIRONMENT) {
-        return vec4(transmissionWeight * transmission.radiance + reflection, 1.0);
-    }
+    float f = clamp(fresnel, 0.0, 1.0);
+    float diffuseCoverage = clamp(opacity, 0.0, 1.0) * (1.0 - f);
+    float fallbackCoverage = diffuseCoverage + f;
+    vec3 fallbackPremultiplied = diffuseCoverage * layer + reflection;
 
-    float diffuseCoverage = opacity * transmissionWeight;
-    float coverage = diffuseCoverage + fresnel;
-    vec3 premultiplied = diffuseCoverage * layer + reflection;
+    bool complete = transmission.status == VEILED_WATER_TRANSMISSION_HIT
+        || transmission.status == VEILED_WATER_TRANSMISSION_ENVIRONMENT;
+    float weight = complete ? clamp(transmission.resolvedWeight, 0.0, 1.0) : 0.0;
+    vec3 resolvedPremultiplied = (1.0 - f) * transmission.radiance + reflection;
+    float coverage = mix(fallbackCoverage, 1.0, weight);
+    vec3 premultiplied = mix(fallbackPremultiplied, resolvedPremultiplied, weight);
     return vec4(coverage > 0.0 ? premultiplied / coverage : vec3(0.0), coverage);
 }
 

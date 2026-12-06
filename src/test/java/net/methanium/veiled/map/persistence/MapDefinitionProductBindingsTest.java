@@ -55,6 +55,7 @@ import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.map.packageio.MapPackageExporter;
 import net.methanium.veiled.map.packageio.MapPackageValidator;
 import net.methanium.veiled.map.packageio.PackageExportConfiguration;
+import net.methanium.veiled.map.publication.OpticalPublication;
 import net.methanium.veiled.map.publication.PublicationFaultInjector;
 import net.methanium.veiled.map.publication.PublicationOutcome;
 import net.methanium.veiled.map.publication.PublicationProducts;
@@ -243,7 +244,14 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
         stageWorld(templates, map.worldTemplateId(), candidate.revision() + 1, "changed terrain", cancellation);
         var differentIdentity = sealedIdentity(templates, map, candidate.revision() + 1, cancellation);
         var acoustics = new AcousticArtifactStore(directory.resolve("acoustics"));
-        var sections = Map.of(SectionPos.asLong(0, 0, 0), MapFixtures.portableArenaFloor());
+        var floor = MapFixtures.portableArenaFloor();
+        var sections = Map.of(SectionPos.asLong(0, 0, 0), floor);
+        var collector = new MapOpticalPaletteValidator(map.playArea(), map.verticalBounds().minY(), map.verticalBounds().maxY());
+        collector.beginSection(0, 0, 0);
+        floor.forEachState(collector::accept);
+        collector.finishSection(ByteBuffer.wrap(new byte[] {1}));
+        var optical = collector.report().staticEvidence();
+        assertNotNull(optical);
         var db = directory.resolve("database");
         var config = new PackageExportConfiguration(directory.resolve("export"), "build", "registry", false);
         var panoramas = new PanoramaStore(directory.resolve("panoramas"));
@@ -301,6 +309,7 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
                 try (var navigation = acoustics.navigationArtifacts().prepare(new CapturedMapGeometry(map, sections), input, cancellation::check)) {
                     navigation.installPublication(repo, previous, map.artifactRevision());
                 }
+                OpticalPublication.install(repo, previous, map, repo.installedArtifacts(previous).get(MATCH_TEMPLATE), optical);
                 MapDefinitionPublication.install(repo, previous, map);
                 assertEquals(State.COMMITTED, assertInstanceOf(Confirmed.class, repo.publish(previous)).outcome().state());
             }
@@ -313,8 +322,8 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
             try (var view = paths.pin(changed)) {
                 var identity = PinnedNavigationIdentity.capture(view, candidate, cancellation::check);
                 var plan = PublicationPlanner.plan(repo, changed, candidate, identity).orElseThrow();
-                assertEquals(staleRuntimeContract ? java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC)
-                    : java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, RUNTIME_PREP), plan.reused());
+                assertEquals(staleRuntimeContract ? java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, OPTICAL)
+                    : java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, RUNTIME_PREP, OPTICAL), plan.reused());
                 assertTrue(plan.rebuildsNavigation());
                 assertTrue(plan.matchesSealedWorld(equalIdentity));
                 assertFalse(plan.matchesSealedWorld(differentIdentity));
@@ -359,6 +368,11 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
                     assertNotEquals(old.artifacts().get(kind).bindingDigest(), mixed.artifacts().get(kind).bindingDigest());
                 }
                 assertNotEquals(old.artifacts().get(NAVIGATION).blob(), mixed.artifacts().get(NAVIGATION).blob());
+                try (var lease = repo.leasePublication(target.intent().id());
+                        var definition = MapDefinitionPublication.open(lease, map.id())) {
+                    assertEquals(4, definition.products().require(OPTICAL).encodedRevision());
+                    assertEquals(optical, definition.optical().capture());
+                }
                 if (staleRuntimeContract) {
                     assertNotEquals(old.artifacts().get(RUNTIME_PREP).blob(), mixed.artifacts().get(RUNTIME_PREP).blob());
                     assertEquals(target.intent().compatibility(RUNTIME_PREP), mixed.artifacts().get(RUNTIME_PREP).compatibility());
@@ -387,6 +401,7 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
             assertTrue(resolved.hasMatchTemplate());
             assertNotNull(navigation.pagedFile());
             assertNotNull(resolved.runtimePreparation(topology, cancellation));
+            assertNull(resolved.opticalHints());
         }
     }
 

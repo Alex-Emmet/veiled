@@ -4627,6 +4627,8 @@
   "screen.veiled.renderer.save_failed": "Shader-Einstellungen konnten nicht gespeichert werden. %s",
   "screen.veiled.renderer.restore_failed": "%s Die zuletzt gespeicherten Shader-Einstellungen konnten nicht wiederhergestellt werden. %s",
   "screen.veiled.renderer.percentage": "%s: %s %%",
+  "screen.veiled.renderer.texels": "%s: %s Texel",
+  "screen.veiled.renderer.SHADOW_NORMAL_BIAS_TEXELS": "Schattenversatz entlang der Normalen",
   "screen.veiled.renderer.BLOOM_THRESHOLD": "Überstrahlungsschwelle",
   "screen.veiled.renderer.BLOOM_KNEE": "Übergangsbreite der Überstrahlung",
   "screen.veiled.renderer.BLOOM_STRENGTH": "Stärke der Überstrahlung",

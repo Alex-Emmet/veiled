@@ -1,0 +1,6 @@
+#ifndef VEILED_OPTICAL_HISTORY_READY_GLSL
+#define VEILED_OPTICAL_HISTORY_READY_GLSL
+
+uniform bool veiledOpticalHistoryTargetsReady;
+
+#endif

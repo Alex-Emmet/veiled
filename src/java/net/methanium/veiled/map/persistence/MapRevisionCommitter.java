@@ -214,6 +214,9 @@ public final class MapRevisionCommitter {
                     return null;
                 })));
         }
+        if (publication.publishesOpticalCapture()) {
+            return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, products, reservation, trace));
+        }
         jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MAP_DEFINITION,
             () -> installDefinition(publication, products, reservation, trace)));
         return PublicationPreparationBatch.start(jobs);

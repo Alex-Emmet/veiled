@@ -27,6 +27,72 @@ public final class RendererOptionPolicy {
         return new Decision(Map.copyOf(requested), Map.copyOf(effective), Map.copyOf(disabled));
     }
 
+    public static Decision resolve(Map<String, Boolean> requested, Map<String, Integer> environment,
+            Map<String, String> structuralFailures, Map<String, Integer> limits) {
+        var failures = new HashMap<>(structuralFailures);
+        var decision = resolve(requested, environment, failures);
+        while (true) {
+            var required = RendererResourceRequirements.evaluate(effectiveMacros(decision, environment));
+            String field = exceededField(required, limits);
+            if (field == null) return decision;
+
+            String reason = limitFailure(field, required, limits);
+            Decision reduced = null;
+            for (String option : RendererResourceRequirements.DEGRADATION) {
+                if (!Boolean.TRUE.equals(decision.effective().get(option))) continue;
+
+                var candidateFailures = new HashMap<>(failures);
+                candidateFailures.put(option, reason);
+                var candidate = resolve(requested, environment, candidateFailures);
+                int candidateRequired = RendererResourceRequirements.evaluate(effectiveMacros(candidate, environment)).get(field);
+                if (candidateRequired >= required.get(field)) {
+                    for (String alternative : RendererResourceRequirements.DEGRADATION) {
+                        if (Boolean.TRUE.equals(candidate.effective().get(alternative))
+                                && !Boolean.TRUE.equals(decision.effective().get(alternative))) {
+                            candidateFailures.put(alternative, reason);
+                        }
+                    }
+                    candidate = resolve(requested, environment, candidateFailures);
+                    candidateRequired = RendererResourceRequirements.evaluate(effectiveMacros(candidate, environment)).get(field);
+                }
+                if (candidateRequired < required.get(field)) {
+                    failures = candidateFailures;
+                    reduced = candidate;
+                    break;
+                }
+            }
+            if (reduced == null) return decision;
+            decision = reduced;
+        }
+    }
+
+    public static String resourceFailure(Decision decision, Map<String, Integer> environment, Map<String, Integer> limits) {
+        var required = RendererResourceRequirements.evaluate(effectiveMacros(decision, environment));
+        String field = exceededField(required, limits);
+        return field == null ? null : limitFailure(field, required, limits);
+    }
+
+    static Map<String, Integer> effectiveMacros(Decision decision, Map<String, Integer> environment) {
+        var macros = new HashMap<>(environment);
+        decision.effective().forEach((name, enabled) -> {
+            if (enabled) macros.put(name, 1);
+        });
+        return macros;
+    }
+
+    private static String limitFailure(String field, Map<String, Integer> required, Map<String, Integer> limits) {
+        return "OpenGL " + field + ": " + limits.get(field) + " available, " + required.get(field) + " required";
+    }
+
+    private static String exceededField(Map<String, Integer> required, Map<String, Integer> limits) {
+        for (var entry : required.entrySet()) {
+            Integer available = limits.get(entry.getKey());
+            if (available == null) throw new IllegalArgumentException("Missing resource limit " + entry.getKey());
+            if (available < entry.getValue()) return entry.getKey();
+        }
+        return null;
+    }
+
     static Requirement option(String name) {
         String unavailable = switch (name) {
             case "VEILED_HOST_BUILD" -> "requires the Veiled host bridge";

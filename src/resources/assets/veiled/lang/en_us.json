@@ -4627,6 +4627,8 @@
   "screen.veiled.renderer.save_failed": "Could not save shader settings. %s",
   "screen.veiled.renderer.restore_failed": "%s Could not restore the last saved shader settings. %s",
   "screen.veiled.renderer.percentage": "%s: %s%%",
+  "screen.veiled.renderer.texels": "%s: %s texels",
+  "screen.veiled.renderer.SHADOW_NORMAL_BIAS_TEXELS": "Shadow normal bias",
   "screen.veiled.renderer.BLOOM_THRESHOLD": "Bloom threshold",
   "screen.veiled.renderer.BLOOM_KNEE": "Bloom transition width",
   "screen.veiled.renderer.BLOOM_STRENGTH": "Bloom strength",
