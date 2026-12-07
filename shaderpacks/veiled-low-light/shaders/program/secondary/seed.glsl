@@ -216,7 +216,7 @@ uint seedSurfacePatch(vec3 point, vec3 normal, vec3 reflectance, inout Secondary
     DirectLightReceiver surface = DirectLightReceiver(normal, normal, vec3(0.0), veiledPhysicalMaterial(0));
     DirectLightingResult incident = evaluateDirectLighting(playerFromLpv(point), surface, directNoActorScope,
         veiledReferenceDirectSampling());
-    if (incident.flags != 0u) return incident.flags | directIncompleteRay;
+    if ((incident.flags | incident.approximateFlags) != 0u) return incident.flags | incident.approximateFlags | directIncompleteRay;
     parts.localLight += reflectance * incident.irradiance / (veiledPi * 6.0);
     if (skyLevel == 15u) parts.skyWeight += reflectance * (0.5 + 0.5 * normal.y) / 6.0;
     return 0u;

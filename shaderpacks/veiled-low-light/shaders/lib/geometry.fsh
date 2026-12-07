@@ -329,7 +329,7 @@ void main() {
         DirectLightReceiver receiver = DirectLightReceiver(normalWorld, shadingNormal, -incident, physical);
         DirectLightEvaluation evaluation = evaluateDirectLightAtSurface(
             playerPosition + normalWorld * lightReceiverOffset, receiver, true, directPrimaryActorScope,
-            veiledReferenceDirectSampling());
+            veiledPixelDirectSampling(ivec2(gl_FragCoord.xy)));
         const bool requireVolumeDiagnostic = VEILED_RENDER_DEBUG == 4 || VEILED_RENDER_DEBUG == 5;
         localDiffuse = veiledComposeBlockLight(evaluation, lightLevels, playerPosition, normalWorld, shadingNormal,
             requireVolumeDiagnostic, volume);

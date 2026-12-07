@@ -57,6 +57,7 @@
             "net.methanium.veiled.client.atmosphere.ShaderAtmosphereClientGameTest",
             "net.methanium.veiled.client.atmosphere.ShaderExteriorClientGameTest",
             "net.methanium.veiled.client.atmosphere.ShaderLocalHistoryClientGameTest",
+            "net.methanium.veiled.client.atmosphere.ShaderLightBenchmarkClientGameTest",
             "net.methanium.veiled.client.atmosphere.ShaderLocalShadowClientGameTest",
             "net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest",
             "net.methanium.veiled.client.atmosphere.ShaderReflectionClientGameTest",

@@ -25,17 +25,21 @@ def sourceRadius = { String selector ->
     selector == lanternProxySelector ? lanternRadius : emitterRadii.getOrDefault(selector, defaultRadius)
 }
 double maximumRadius = ([defaultRadius] + emitterRadii.values()).max().doubleValue()
-def lightSupport = [emitterRange: maximumRadius, cutoutOverhang: 0.201, receiverOffset: 0.045, directFadeStart: 1.0, directFadeEnd: 4.0]
+// Traced light fades toward the volume edge over at least directFadeEnd cells, or an eighth of the volume when larger.
+def lightSupport = [emitterRange: maximumRadius, cutoutOverhang: 0.201, receiverOffset: 0.045, directFadeStart: 1, directFadeEnd: 4,
+    directFadeDivisor: 8]
 lightSupport.discoveryRadius = (float) (maximumRadius + lightSupport.cutoutOverhang + lightSupport.receiverOffset)
 lightSupport.supportGuard = Math.ceil(Math.nextUp(lightSupport.discoveryRadius as float)) as int
-lightSupport.fullWeightInset = lightSupport.supportGuard + (Math.ceil(lightSupport.directFadeEnd) as int)
+lightSupport.fullWeightInset = { int size ->
+    lightSupport.supportGuard + Math.max(lightSupport.directFadeEnd, size.intdiv(lightSupport.directFadeDivisor))
+}
 ext.veiledLightSupport = lightSupport
 ext.veiledLightingDomains = { Map domains, List sizes ->
     int interpolation = domains.secondaryInterpolationHalo
     double rayLength = lightSupport.emitterRange * (1.0 + 16.0 / 16777216.0)
     int solveInset = lightSupport.supportGuard
     int sampleInset = solveInset + interpolation
-    if (sizes.any { it <= 2 * lightSupport.fullWeightInset || it <= 2 * sampleInset }
+    if (sizes.any { it <= 2 * lightSupport.fullWeightInset(it) || it <= 2 * sampleInset }
             || interpolation != 1 || solveInset < lightSupport.discoveryRadius || rayLength > sizes.min()) {
         throw new GradleException("Light volumes cannot contain their direct and secondary support halos: ${sizes}")
     }
@@ -305,8 +309,9 @@ ${branches}
 const float cutoutOverhang = ${lightSupport.cutoutOverhang};
 const float lightReceiverOffset = ${lightSupport.receiverOffset};
 const float directDiscoveryRadius = ${lightSupport.discoveryRadius};
-const float directFadeStart = ${lightSupport.directFadeStart};
-const float directFadeEnd = ${lightSupport.directFadeEnd};
+#include "/lib/options.glsl"
+const float directFadeStart = ${lightSupport.directFadeStart}.0;
+const float directFadeEnd = float(max(${lightSupport.directFadeEnd}, LPV_SIZE / ${lightSupport.directFadeDivisor}));
 #endif
 """, 'UTF-8')
     File catalogue = new File(shaders, 'lib/lpv/catalogue.glsl')

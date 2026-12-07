@@ -36,10 +36,12 @@ struct DirectLightingResult {
     bool diffuseUpperKnown;
     int resolvedDiffuseTerms;
     uint flags;
+    // Rays that kept their unshadowed light; screen receivers accept them, cached consumers do not.
+    uint approximateFlags;
 };
 
 DirectLightingResult veiledDirectLightSum() {
-    return DirectLightingResult(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), true, 0, 0u);
+    return DirectLightingResult(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), true, 0, 0u, 0u);
 }
 
 DirectLightingResult veiledUnboundedDirectLight(DirectLightingResult result, uint flags) {

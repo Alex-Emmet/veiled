@@ -385,12 +385,16 @@ test('generated light support derives the guard, fade and described full-weight 
     assert.ok(codec('LPV_DIRECT_DDA_EVENTS') >= Math.ceil(Math.sqrt(3) * emitterRange) + 4);
     assert.match(read('lib/lpv/block_shadow.glsl'), /i < int\(VEILED_LPV_DIRECT_DDA_EVENTS\)/);
     assert.match(read('lib/lighting/local_query.glsl'), /smoothstep\(directFadeStart, directFadeEnd, directCoverageMargin/);
-    const inset = guard + value('directFadeEnd');
-    assert.equal(codec('LPV_DIRECT_FULL_WEIGHT_INSET'), inset);
+    const fadeEnd = codec('LPV_DIRECT_FADE_END');
+    const fadeDivisor = codec('LPV_DIRECT_FADE_DIVISOR');
+    assert.match(support, new RegExp(`const float directFadeEnd = float\\(max\\(${fadeEnd}, LPV_SIZE / ${fadeDivisor}\\)\\);`));
     const lang = read('lang/en_us.lang');
     const sizes = [...lang.matchAll(/^value\.LPV_SIZE\.(\d+)=\1 blocks, (\d+) at full traced light$/gm)];
     assert.ok(sizes.length > 0);
-    for (const [, size, width] of sizes) assert.equal(Number(width), Math.max(0, Number(size) - 2 * inset));
+    for (const [, size, width] of sizes) {
+        const inset = guard + Math.max(fadeEnd, Math.floor(Number(size) / fadeDivisor));
+        assert.equal(Number(width), Math.max(0, Number(size) - 2 * inset));
+    }
 });
 
 test('padded world bins and receiver addresses round trip across negative origins and region shifts', () => {

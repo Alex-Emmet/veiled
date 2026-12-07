@@ -142,9 +142,35 @@ bool fogSpatialLevels(FogRay ray, float distance, out vec2 levels) {
     levels = ray.access;
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
     if (!opticalBaselineDescriptorMatches()) return false;
-    ivec3 cell = ivec3(floor(lpvPosition(ray.playerOrigin + ray.worldDirection * distance)));
-    if (!opticalCellKnown(cell)) return false;
-    levels = veiledSceneLightLevels(opticalSceneCell(cell));
+    vec3 position = lpvPosition(ray.playerOrigin + ray.worldDirection * distance);
+    if (!opticalCellKnown(ivec3(floor(position)))) return false;
+
+    // Filtering cell centres keeps per-block light steps from showing as cubes in the medium.
+#ifdef VEILED_TAA_ACTIVE
+    // One randomly offset tap per frame averages to trilinear filtering under temporal resolve.
+    uvec3 bits = floatBitsToUint(vec3(ray.worldDirection.xy, distance));
+    uint hash = (bits.x * 0x9e3779b9u) ^ (bits.y * 0x85ebca6bu) ^ (bits.z * 0xc2b2ae35u) ^ uint(frameCounter) * 0x27d4eb2fu;
+    hash ^= hash >> 15u;
+    hash *= 0x2c1b3c6du;
+    hash ^= hash >> 12u;
+    ivec3 cell = ivec3(floor(position + vec3(uvec3(hash, hash >> 10u, hash >> 20u) & 1023u) / 1024.0 - 0.5));
+    levels = veiledSceneLightLevels(opticalSceneCell(opticalCellKnown(cell) ? cell : ivec3(floor(position))));
+#else
+    vec3 lower = floor(position - 0.5);
+    vec3 fraction = position - 0.5 - lower;
+    vec2 sum = vec2(0.0);
+    float weights = 0.0;
+    for (int corner = 0; corner < 8; ++corner) {
+        ivec3 offset = ivec3(corner & 1, (corner >> 1) & 1, corner >> 2);
+        ivec3 cell = ivec3(lower) + offset;
+        vec3 tap = mix(1.0 - fraction, fraction, vec3(offset));
+        float weight = tap.x * tap.y * tap.z;
+        if (weight <= 0.0 || !opticalCellKnown(cell)) continue;
+        sum += weight * veiledSceneLightLevels(opticalSceneCell(cell));
+        weights += weight;
+    }
+    levels = sum / weights;
+#endif
 #endif
     return true;
 }

@@ -552,8 +552,16 @@ uint finiteEmitterGeometry(vec3 origin, ivec3 source, uint emitter, out FiniteEm
     return 0u;
 }
 
-bool directTerrainSamplePoint(FiniteEmitter geometry, ivec3 source, vec3 origin, int index, out vec3 point) {
-    point = softenedEmitterPoint(geometry.center, geometry.spread, index);
+// Each stratum is one xz quadrant of the emitter extent, so jittered samples cover every point of the source.
+vec3 jitteredEmitterPoint(FiniteEmitter geometry, int stratum, vec3 offset) {
+    vec3 extent = geometry.box ? geometry.halfExtent : geometry.spread;
+    vec3 side = vec3((stratum & 1) == 0 ? -1.0 : 1.0, 2.0 * offset.y - 1.0, (stratum & 2) == 0 ? -1.0 : 1.0);
+    return geometry.center + extent * side * vec3(offset.x, 1.0, offset.z);
+}
+
+bool directTerrainSamplePoint(FiniteEmitter geometry, ivec3 source, vec3 origin, int index, bool jittered, vec3 offset,
+        out vec3 point) {
+    point = jittered ? jitteredEmitterPoint(geometry, index, offset) : softenedEmitterPoint(geometry.center, geometry.spread, index);
     if (geometry.box) {
         if (all(equal(point, origin))) return false;
         point = softenedBoxEmitterPoint(geometry.center, geometry.halfExtent, point, origin, geometry.faceOffset);
@@ -702,6 +710,8 @@ bool nextDirectSource(inout DirectSourceSelection selection, vec3 origin, vec3 n
 
 const int directPrimaryActorScope = -1;
 const int directNoActorScope = -2;
+// Rays that cannot resolve local geometry keep their unshadowed light instead of discarding every source.
+const uint directApproximateRayFlags = directMissingBaseline | directUnsupportedTopology | directWorkExhausted;
 
 DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver surface, int actorScope,
         DirectSamplingPolicy sampling) {
@@ -723,7 +733,6 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
     ivec3 first = lpvLightBin(ivec3(floor(origin - directDiscoveryRadius)));
     ivec3 last = lpvLightBin(ivec3(floor(origin + directDiscoveryRadius)));
     int candidates = 0;
-    int terrainSamples = veiledDirectTerrainSampleCount(sampling);
     int geometryWork = int(VEILED_LPV_DIRECT_GEOMETRY_WORK_LIMIT);
     bool hasCutouts = readDirectStatus(directCutoutDependency) != 0u;
     DirectLightingResult direct = veiledDirectLightSum();
@@ -734,20 +743,27 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
     DirectSourceSelection selection = DirectSourceSelection(bins, listed, listOffset, listCount,
         0u, directSourceBudget, 0, veiledLanternCount(), true, 0u);
     DirectSource candidate;
+    // The region list bounds the receiver's terrain sources from above without walking them.
+    int sourceEstimate = listed ? int(listCount) : 0;
 #ifdef VEILED_ACTOR_BLOCKERS
     vec3 actorOrigin = playerFromLpv(origin);
     bool actorReady = veiledTraceSceneReady && veiledActorTextureMatches();
     bool actorShadows = veiledSceneIncludesActors && actorScope != directNoActorScope
         && (!actorReady || any(notEqual(veiledActorTexel(0, 0).xy, uvec2(0u))));
     int actorWork = actorReady && actorShadows ? veiledActorQueryWork(actorScope) : 0;
-    int actorSources = 0;
-    if (actorWork > 0) {
-        // The list and fallback walk both visit terrain in ascending world bin and cell order.
+    if (actorWork > 0 && !listed) {
         DirectSourceSelection countSelection = selection;
         while (nextDirectSource(countSelection, origin, surface.geometricNormal, candidate)) {
-            if (++actorSources > directSourceBudget) break;
+            if (++sourceEstimate > directSourceBudget) break;
         }
     }
+#endif
+    bool jittered = sampling.seed != 0u;
+    int terrainSamples = veiledDirectEmitterSampleCount(sampling, length(receiver), sourceEstimate);
+#ifdef VEILED_ACTOR_BLOCKERS
+    // Actor work is pooled so rays that miss every actor bound leave their share to later samples.
+    const int actorSampleFloor = 24;
+    int actorSamplesLeft = max(sourceEstimate, 1) * terrainSamples;
 #endif
     while (nextDirectSource(selection, origin, surface.geometricNormal, candidate)) {
         if (++candidates > directSourceBudget) {
@@ -766,15 +782,16 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
         }
 
         int samples = terrain ? terrainSamples : 1;
-#ifdef VEILED_ACTOR_BLOCKERS
-        int sourceWork = actorSources > 0 ? veiledActorWorkShare(actorWork, actorSources, candidates - 1) : 0;
-#endif
         for (int sampleIndex = 0; sampleIndex < samples; sampleIndex++) {
+#ifdef VEILED_ACTOR_BLOCKERS
+            int actorRemaining = max(actorSamplesLeft--, 1);
+#endif
             vec3 point;
             if (terrain) {
                 uvec4 key = veiledTerrainEmitterKey(candidate.cell, candidate.material);
-                int pointIndex = veiledDirectQuadraturePoint(sampling, key, sampleIndex);
-                if (!directTerrainSamplePoint(geometry, candidate.cell, origin, pointIndex, point)) continue;
+                int pointIndex = veiledDirectQuadraturePoint(sampling, key, sampleIndex, samples);
+                vec3 offset = jittered ? veiledDirectStratumOffset(sampling, key, sampleIndex) : vec3(0.0);
+                if (!directTerrainSamplePoint(geometry, candidate.cell, origin, pointIndex, jittered, offset, point)) continue;
                 if (dot(surface.geometricNormal, point - origin) <= 0.0) continue;
             } else {
                 point = candidate.point;
@@ -782,18 +799,25 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
             DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, material, candidate.cell,
                 candidate.material, emitted, candidate.radius, hasCutouts, false, geometryWork);
             if (lightSample.flags != 0u) {
-                direct.flags |= lightSample.flags;
 #ifdef DIRECT_STATUS_WRITE
                 return veiledUnboundedDirectLight(direct, lightSample.flags);
 #else
-                veiledAddUnresolvedDiffuse(lightSample, surface, direct);
+                if ((lightSample.flags & ~directApproximateRayFlags) == 0u) {
+                    direct.approximateFlags |= lightSample.flags;
+                    veiledAccumulateDirectSample(lightSample, surface, false, direct);
+                } else {
+                    direct.flags |= lightSample.flags;
+                    veiledAddUnresolvedDiffuse(lightSample, surface, direct);
+                }
                 continue;
 #endif
             }
 #ifdef VEILED_ACTOR_BLOCKERS
             if (actorShadows) {
-                int sampleWork = veiledActorWorkShare(sourceWork, samples, sampleIndex);
+                int sampleWork = min(actorWork, max(actorWork / actorRemaining, actorSampleFloor));
+                int granted = sampleWork;
                 veiledResolveActorShadow(actorOrigin, lightSample, surface, sampleWork, direct);
+                actorWork -= granted - sampleWork;
             } else
 #endif
             {

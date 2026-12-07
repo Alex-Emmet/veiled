@@ -65,12 +65,19 @@ void main() {
 
     float previousDistance = 0.0;
     float previousTau = 0.0;
+#ifdef VEILED_TAA_ACTIVE
+    // Temporal resolve averages a moving sample point over each slice instead of a fixed midpoint.
+    float jitter = fract(52.9829189 * fract(dot(vec2(column) + float(frameCounter % 64) * vec2(5.588238, 3.143298),
+        vec2(0.06711056, 0.00583715))));
+#else
+    const float jitter = 0.5;
+#endif
     for (int slice = 1; slice < fogVolumeSlices; ++slice) {
         float distance = fogSliceDistance(slice, logLimit);
         float opticalDepth = max(previousTau, fogOpticalDepth(ray, extinction, distance));
         if (extinction > 0.0) {
             bool segmentKnown;
-            FogResult segment = evaluateFogSegment(ray, extinction, 0.5 * (previousDistance + distance),
+            FogResult segment = evaluateFogSegment(ray, extinction, mix(previousDistance, distance, jitter),
                 travelLimit, opticalDepth - previousTau, segmentKnown);
             fog = composeFog(fog, segment);
             ambientKnown = ambientKnown && segmentKnown;

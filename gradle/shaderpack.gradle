@@ -146,7 +146,7 @@ def opticalCodec = [
     LOCAL_HISTORY_APPEARANCE_BITS: 6, LOCAL_HISTORY_MAX_AGE: 8, LOCAL_HISTORY_REDUCED_SAMPLES: 16,
     LOCAL_HISTORY_RAW_RANGE_REJECTED: 32,
     LPV_DIRECT_SUPPORT_HALO: veiledLightSupport.supportGuard,
-    LPV_DIRECT_FULL_WEIGHT_INSET: veiledLightSupport.fullWeightInset,
+    LPV_DIRECT_FADE_END: veiledLightSupport.directFadeEnd, LPV_DIRECT_FADE_DIVISOR: veiledLightSupport.directFadeDivisor,
     LPV_DIRECT_DDA_EVENTS: lightingDomains.directDdaEvents,
     LPV_DIRECT_CANDIDATE_LIMIT: contract.lightingDomains.directCandidateLimit,
     LPV_DIRECT_GEOMETRY_WORK_LIMIT: contract.lightingDomains.directGeometryWorkLimit,
@@ -1041,7 +1041,7 @@ def generate = tasks.register('generateVeiledShaderEntries') {
                 'profile.comment=Performance uses the basic shadow filter. Balanced adds filtered bloom. Max Shader adds higher-quality celestial shadows, contact shadows, and volumetric clouds.')
         }
         lang.setText(localization + sizes.collect { size ->
-            int fullWeight = Math.max(0, size - 2 * veiledLightSupport.fullWeightInset)
+            int fullWeight = Math.max(0, size - 2 * veiledLightSupport.fullWeightInset(size))
             "value.LPV_SIZE.${size}=${size} blocks, ${fullWeight} at full traced light\n"
         }.join(''), 'UTF-8')
 

@@ -46,7 +46,7 @@ void veiledActorShadowIncomplete(uint status) {
     }
 }
 
-void veiledResolveActorShadow(vec3 origin, DirectLightSample incident, DirectLightReceiver surface, int work,
+void veiledResolveActorShadow(vec3 origin, DirectLightSample incident, DirectLightReceiver surface, inout int work,
         inout DirectLightingResult direct) {
     vec3 weight = incident.incidentWeight * max(veiledDirectReceiverCosine(surface.shadingNormal, incident.directionToSource), 0.0);
     if (all(lessThanEqual(weight, vec3(0.0))) || incident.distance <= actorShadowStart) {

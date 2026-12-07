@@ -29,7 +29,7 @@ bool traceWideSource(vec3 origin, ivec3 cell, ivec3 source, inout int candidates
     vec3 power = materialEmission(material) * 0.25;
     for (int sampleIndex = 0; sampleIndex < 4; ++sampleIndex) {
         vec3 point;
-        if (!directTerrainSamplePoint(emitter, source, origin, sampleIndex, point)) continue;
+        if (!directTerrainSamplePoint(emitter, source, origin, sampleIndex, false, vec3(0.0), point)) continue;
         DirectLightSample incident = veiledSampleDirectEmitter(origin, point, cell, 0u,
             source, material, power, radius, false, true, geometryWork);
         if (incident.flags != 0u || !veiledValidDiffuseNumber(incident.incidentWeight)) return false;

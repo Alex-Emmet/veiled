@@ -29,7 +29,9 @@ final class OpticalCoverageReport {
         }
         atlas.addCoverageEvidence(resident, fingerprint);
         int controls = ReflectionControlAtlas.addCoverageEvidence(fingerprint);
-        int fullWeightWidth = Math.max(0, extent - 2 * RendererContract.LPV_DIRECT_FULL_WEIGHT_INSET);
+        int fullWeightInset = RendererContract.LPV_DIRECT_SUPPORT_HALO
+            + Math.max(RendererContract.LPV_DIRECT_FADE_END, extent / RendererContract.LPV_DIRECT_FADE_DIVISOR);
+        int fullWeightWidth = Math.max(0, extent - 2 * fullWeightInset);
         int solveWidth = Math.max(0, extent - 2 * RendererContract.LPV_SECONDARY_SOLVE_HALO);
         int sampleWidth = Math.max(0, extent - 2 * RendererContract.LPV_SECONDARY_SAMPLE_HALO);
         String report = "Veiled client optical coverage, " + status + " asset evidence=" + fingerprint.hash()

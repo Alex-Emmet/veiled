@@ -26,15 +26,11 @@ void main() {
     OpaqueLocalHistory history;
     bool reuse = DIRECT_LIGHT_SAMPLES < 4 && veiledPreviousLocalHistory(receiver, extent, journal, region, history);
     uint phase = uint(frameCounter) + uint(pixel.x) * 17u + uint(pixel.y) * 11u;
-    DirectSamplingPolicy sampling = veiledReceiverDirectSampling(reuse, phase);
+    DirectSamplingPolicy sampling = veiledReceiverDirectSampling(reuse, phase, pixel);
     DirectLightReceiver surface = DirectLightReceiver(receiver.geometricNormal, receiver.shadingNormal,
         vec3(0.0), veiledPhysicalMaterial(0));
     vec3 lightingPoint = receiver.point + receiver.geometricNormal * lightReceiverOffset;
     DirectLightEvaluation direct = evaluateNearDirectLight(lightingPoint, surface, true, directPrimaryActorScope, sampling);
-    if (reuse && (direct.flags != 0u || direct.actorFlags != 0u)) {
-        reuse = false;
-        direct = evaluateNearDirectLight(lightingPoint, surface, true, directPrimaryActorScope, veiledReferenceDirectSampling());
-    }
     uint flags = reuse ? VEILED_LOCAL_HISTORY_REDUCED_SAMPLES : 0u;
 #ifdef VEILED_ACTOR_BLOCKERS
     if (veiledActorShadowReactive) flags |= localActorReactive;

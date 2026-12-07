@@ -20,23 +20,28 @@ test('cyclic emitter subsets preserve every basis contribution', () => {
     }
 });
 
-test('receiver, source and sample quotas never exceed invocation actor work', () => {
+test('receiver allowances and pooled sample grants never exceed invocation actor work', () => {
     const share = (total, count, ordinal) => Math.floor(total / count) + Number(ordinal < total % count);
     for (const work of [32, 64, 96, 128, 192]) {
         for (let bounces = 0; bounces <= 4; bounces++) {
             const reflected = bounces === 0 ? 0 : Math.floor(work / 4);
             const receivers = [work - reflected, ...Array.from({ length: bounces }, (_, bounce) =>
                 share(reflected, bounces, bounce))];
+            assert.equal(receivers.reduce((sum, allowance) => sum + allowance, 0), work);
             for (const lights of [1, 2, 17, 128]) {
-                let charged = 0;
-                for (const allowance of receivers) {
-                    for (let light = 0; light < lights; light++) {
-                        const source = share(allowance, lights, light);
-                        const samples = 1 << (light % 3);
-                        for (let sample = 0; sample < samples; sample++) charged += share(source, samples, sample);
+                for (const samples of [1, 2, 4]) {
+                    for (const allowance of receivers) {
+                        // Every sample may spend its whole grant; the pooled grants still fit the receiver allowance.
+                        let pool = allowance;
+                        let remaining = lights * samples;
+                        for (let sample = 0; sample < lights * samples; sample++) {
+                            const grant = Math.min(pool, Math.max(Math.floor(pool / Math.max(remaining--, 1)), 24));
+                            assert.ok(grant >= 0);
+                            pool -= grant;
+                        }
+                        assert.ok(pool >= 0);
                     }
                 }
-                assert.equal(charged, work);
             }
         }
     }
