@@ -4,7 +4,7 @@ import java.util.Map;
 import net.irisshaders.iris.Iris;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame.TransparencyMode;
 import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
-import net.methanium.veiled.infrastructure.compat.IrisAdapterPolicy;
+import net.methanium.veiled.compat.IrisAdapterCompatibility;
 import net.minecraft.client.Minecraft;
 
 public record ShaderRuntimeDiagnostics(boolean valid, long pipelineSerial, long viewSerial, int frameIndex,
@@ -24,7 +24,7 @@ public record ShaderRuntimeDiagnostics(boolean valid, long pipelineSerial, long 
         if (!Minecraft.getInstance().isSameThread()) {
             throw new IllegalStateException("Shader diagnostics require the client thread");
         }
-        return IrisAdapterPolicy.isPinned()
+        return IrisAdapterCompatibility.supported()
                 && Iris.getCurrentPack().isPresent()
                 && Iris.getPipelineManager().getPipelineNullable() instanceof IrisTemporalTargets targets
             ? targets.veiled$runtimeDiagnostics() : INVALID;

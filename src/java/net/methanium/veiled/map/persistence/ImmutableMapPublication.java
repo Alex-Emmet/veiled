@@ -21,6 +21,7 @@ import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace.St
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
+import net.methanium.veiled.map.publication.OpticalPublication;
 import net.methanium.veiled.map.publication.PublicationProducts;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationRequirements;
@@ -48,6 +49,10 @@ public final class ImmutableMapPublication {
 
     boolean rebuildsRuntimePreparation() {
         return reuse != null && reuse.products().get(ArtifactKind.RUNTIME_PREP) instanceof PublicationPlanner.ProductDecision.Rebuild;
+    }
+
+    boolean publishesOpticalCapture() {
+        return reuse == null && intent.optional().containsKey(ArtifactKind.OPTICAL);
     }
 
     public MapDefinition compilationDefinition() {
@@ -84,7 +89,11 @@ public final class ImmutableMapPublication {
             products.put(kind, new PublicationProducts.ProductRef(kind, receipt, definition.worldTemplateId(),
                 compilationDefinition().artifactRevision()));
         }
-        MapDefinitionPublication.install(repository, intent, definition, receipts, products);
+        if (reuse.optical() != null) {
+            MapDefinitionPublication.installOptical(repository, intent, definition, receipts, products, reuse.optical());
+        } else {
+            MapDefinitionPublication.install(repository, intent, definition, receipts, products);
+        }
     }
 
     private ImmutableMapPublication(PublicationRepository repository, MapDefinition definition, Intent intent,
@@ -122,6 +131,10 @@ public final class ImmutableMapPublication {
         var artifacts = MapPublicationArtifacts.forMap(definition, worldContract,
             AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, acoustics),
             navigationRequired, navigation, preparationSnapshot(repository, definition, worldSnapshot));
+        artifacts.requestAuthoredOptical(repository, definition, worldSnapshot);
+        artifacts.required().put(ArtifactKind.MAP_DEFINITION,
+            MapDefinitionPublication.compatibility(definition, artifacts.optional().containsKey(ArtifactKind.OPTICAL)
+                ? MapDefinitionEnvelope.BOUND_FORMAT : MapDefinitionEnvelope.OPTICAL_FORMAT));
         var head = repository.headId(source.mapId());
         var intent = new Intent(operation, actor, source, worldSnapshot, head, Policy.CURRENT_DRAFT,
             artifacts.required(), artifacts.optional());
@@ -161,10 +174,22 @@ public final class ImmutableMapPublication {
         }
     }
 
-    void installDefinition(PreparationTrace trace, long queued) throws IOException, SQLException {
+    void installDefinition(MapCompilationResult products, PreparationTrace trace, long queued) throws IOException, SQLException {
         try (var span = trace.enter(Stage.RECEIPT_VERIFICATION, queued, Stage.MEDIA_VALIDATION)) {
-            if (reuse == null) MapDefinitionPublication.install(repository, intent, definition);
-            else installBoundDefinition();
+            if (publishesOpticalCapture()) {
+                var report = products.opticalReport();
+                if (report != null && report.staticEvidence() != null) {
+                    var world = repository.installedArtifacts(intent).get(ArtifactKind.MATCH_TEMPLATE);
+                    OpticalPublication.install(repository, intent, definition, world, report.staticEvidence());
+                }
+                MapDefinitionPublication.install(repository, intent, definition);
+            } else if (reuse == null) {
+                var report = products.opticalReport();
+                MapDefinitionPublication.installOptical(repository, intent, definition, null, java.util.Map.of(),
+                    report == null ? null : report.staticEvidence());
+            } else {
+                installBoundDefinition();
+            }
             span.complete(1, 0);
         }
     }

@@ -15,7 +15,7 @@
 13	0	1	1	7	0	5	0	minecraft:redstone_torch:lit=true
 14	0	1	1	1	0	5	0	minecraft:brown_mushroom
 15	0	0	0	0	0	3	0	minecraft:wheat minecraft:carrots minecraft:potatoes minecraft:beetroots
-16	0	0	0	0	0	3	0	minecraft:short_grass minecraft:tall_grass minecraft:fern minecraft:large_fern minecraft:dandelion minecraft:poppy minecraft:dead_bush
+16	0	0	0	0	0	3	0	minecraft:short_grass minecraft:tall_grass minecraft:fern minecraft:large_fern minecraft:dandelion minecraft:poppy minecraft:dead_bush minecraft:short_dry_grass minecraft:tall_dry_grass
 17	0	0	1	14	0	5	1	minecraft:torch	floorTorch
 18	0	0	2	10	0	5	1	minecraft:soul_torch	floorTorch
 23	63	0	0	0	1	4	0	minecraft:deepslate minecraft:bedrock minecraft:obsidian	0.08,0.076,0.086

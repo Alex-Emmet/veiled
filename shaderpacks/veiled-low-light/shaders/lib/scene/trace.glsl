@@ -7,7 +7,9 @@
 #include "/lib/lpv/direct_status.glsl"
 #include "/lib/scene/cell_event.glsl"
 #include "/lib/scene/terrain.glsl"
+#include "/lib/reflection/hit_color.glsl"
 #include "/lib/scene/medium.glsl"
+#include "/lib/scene/water.glsl"
 #include "/lib/scene/light_levels.glsl"
 #endif
 #ifdef VEILED_ACTOR_SCENE_ACTIVE
@@ -16,8 +18,10 @@
 
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
 void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float end, int axes,
-        float footprint, float spread, inout int work, out uint data, inout VeiledSceneHit result) {
+        float footprint, float spread, uint expectedMedium, inout int work, out uint data, out uint glass,
+        inout VeiledSceneHit result) {
     data = 0u;
+    glass = 0u;
     result.distance = start;
     if (work <= 0) {
         result.status = VEILED_TRACE_BUDGET;
@@ -32,16 +36,42 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
     data = opticalSceneCell(cell);
     result.status = VEILED_TRACE_CLEAR_SEGMENT;
     result.distance = end;
-    uint waterHeight = (data >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
+    uint waterHeight = veiledWaterHeight(data);
+    if (waterHeight > 9u) {
+        result.status = VEILED_TRACE_UNKNOWN;
+        result.distance = start;
+        return;
+    }
     result.kind = VEILED_SCENE_HIT_TERRAIN;
+    bool empty = (data & VEILED_SCENE_EMPTY) != 0u;
+    uint medium = VEILED_SCENE_MEDIUM_AIR;
+    vec3 localOrigin = origin - vec3(cell);
+    vec3 lower, upper;
     if (waterHeight != 0u) {
-        if (waterHeight == 9u || direction.y == 0.0) return;
-        float surface = float(cell.y) + float(waterHeight) / 9.0;
-        float distance = (surface - origin.y) / direction.y;
-        if (distance < start || distance > end) return;
+        veiledWaterBounds(data, lower, upper);
+        if (veiledWaterContains(localOrigin + direction * start, lower, upper)) medium = VEILED_SCENE_MEDIUM_WATER;
+    }
+    if (expectedMedium != VEILED_SCENE_MEDIUM_UNKNOWN && medium != expectedMedium && (waterHeight != 0u || empty)) {
+        result.status = VEILED_TRACE_UNKNOWN;
+        result.distance = start;
+        return;
+    }
+    result.incidentMedium = expectedMedium == VEILED_SCENE_MEDIUM_UNKNOWN ? medium : expectedMedium;
+    result.transmittedMedium = VEILED_SCENE_MEDIUM_UNKNOWN;
+    if (waterHeight != 0u) {
+        float distance;
+        vec3 outward;
+        if (!veiledWaterBoundary(data, localOrigin, direction, lower, upper, start, end, distance, outward)) return;
+        float facing = dot(direction, outward);
+        if (facing == 0.0 || (facing > 0.0) != (medium == VEILED_SCENE_MEDIUM_WATER)) {
+            result.status = VEILED_TRACE_UNKNOWN;
+            result.distance = start;
+            return;
+        }
+        result.transmittedMedium = medium == VEILED_SCENE_MEDIUM_WATER ? VEILED_SCENE_MEDIUM_AIR : VEILED_SCENE_MEDIUM_WATER;
         result.status = VEILED_TRACE_HIT;
         result.distance = distance;
-        result.normal = vec3(0.0, -sign(direction.y), 0.0);
+        result.normal = facing < 0.0 ? outward : -outward;
         result.tangentFrame = vec4(0.0);
         result.kind = VEILED_SCENE_HIT_WATER_INTERFACE;
         result.surfaceId = opticalMaterialId(cell);
@@ -49,13 +79,27 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
         result.cell = cell;
         return;
     }
-    if ((data & VEILED_SCENE_EMPTY) != 0u) return;
+    if (empty) return;
+
+    uint material = opticalMaterial(cell);
+    if (materialShape(material) == OPTICAL_TRANSMITTING_VOLUME && veiledTerrainTranslucentCube(data)) {
+        if (result.incidentMedium != VEILED_SCENE_MEDIUM_AIR) {
+            result.status = VEILED_TRACE_UNKNOWN;
+            result.distance = start;
+        } else {
+            glass = material;
+        }
+        return;
+    }
 
     bool tinted;
     int terrain = veiledIntersectTerrain(data, origin - vec3(cell), direction, start, end, axes,
-        footprint, spread, true, work, result.distance, result.normal, result.tangentFrame, result.uv, tinted);
+        footprint, spread, true, false, work, result.distance, result.normal, result.tangentFrame, result.uv, result.spriteBounds, tinted);
     if (terrain < 0) {
         result.status = terrain == -2 ? VEILED_TRACE_BUDGET : VEILED_TRACE_UNKNOWN;
+        result.distance = start;
+    } else if (result.incidentMedium == VEILED_SCENE_MEDIUM_WATER && (terrain == 0 || result.distance > start)) {
+        result.status = VEILED_TRACE_UNKNOWN;
         result.distance = start;
     } else if (terrain > 0) {
         result.status = VEILED_TRACE_HIT;
@@ -64,6 +108,14 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
         result.lightLevels = veiledSceneLightLevels(data);
         result.cell = cell;
     }
+}
+
+void veiledScenePathMedium(inout VeiledSceneHit result, vec3 origin, vec3 direction, float start, float end, uint medium,
+        vec2 light, float worldHeight, float extinction, vec3 sky) {
+    FogResult segment = clearFog();
+    veiledSceneMedium(segment, origin, direction, start, end, medium, light, worldHeight, extinction, sky);
+    segment.radiance *= result.surfaceTransmission;
+    result.medium = composeFog(result.medium, segment);
 }
 
 bool veiledTraceIncomplete(uint status) {
@@ -77,10 +129,10 @@ vec3 veiledBoundaryTimes(ivec3 cell, ivec3 steps, vec3 origin, vec3 direction, f
 }
 
 void veiledTraceBoundaryCell(ivec3 cell, vec3 origin, vec3 direction, float start, float end, int axes,
-        float footprint, float spread, inout int work, inout VeiledSceneHit result) {
-    uint data;
+        float footprint, float spread, uint medium, inout int work, inout VeiledSceneHit result) {
+    uint data, glass;
     VeiledSceneHit boundary = result;
-    veiledTraceCell(cell, origin, direction, start, end, axes, footprint, spread, work, data, boundary);
+    veiledTraceCell(cell, origin, direction, start, end, axes, footprint, spread, medium, work, data, glass, boundary);
     if (boundary.status != VEILED_TRACE_CLEAR_SEGMENT
             && (result.status == VEILED_TRACE_CLEAR_SEGMENT || boundary.distance < result.distance
                 || (boundary.distance == result.distance && veiledTraceIncomplete(boundary.status)
@@ -88,9 +140,9 @@ void veiledTraceBoundaryCell(ivec3 cell, vec3 origin, vec3 direction, float star
 }
 #endif
 
-// CLEAR_SEGMENT covers both terrain and active actors from minDistance through maxDistance.
 VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, float maxDistance,
-        float footprint, float spread, inout int workBudget, inout int actorBudget) {
+        float footprint, float spread, uint medium, int translatedActor, vec3 translation,
+        inout int workBudget, inout int actorBudget) {
     VeiledSceneHit result = veiledEmptySceneHit(VEILED_TRACE_UNKNOWN, minDistance);
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
     if (!opticalBaselineDescriptorMatches() || !(minDistance >= 0.0 && maxDistance >= minDistance)
@@ -105,7 +157,8 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
     actor.distance = maxDistance;
 #ifdef VEILED_ACTOR_SCENE_ACTIVE
     if (!veiledTraceSceneReady) return result;
-    actor = veiledTraceActors(origin, direction, minDistance, maxDistance, footprint, spread, actorBudget);
+    actor = veiledTraceActors(origin, direction, minDistance, maxDistance, footprint, spread,
+        false, translatedActor, translation, actorBudget);
 #endif
     float terrainEnd = actor.distance;
     if (!(terrainEnd >= minDistance && terrainEnd <= maxDistance)
@@ -132,31 +185,34 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
     for (int i = 0; i < LPV_SIZE * 3 + 3; i++) {
         float crossing = cellEventTime(next);
         float end = min(crossing, terrainEnd);
-        uint data;
+        uint data, glass;
         veiledTraceCell(cell, opticalOrigin, direction, distance, end, axes,
-            footprint, spread, workBudget, data, result);
+            footprint, spread, medium, workBudget, data, glass, result);
         if (veiledTraceIncomplete(result.status)) return result;
 
+        medium = result.incidentMedium;
+        actor.incidentMedium = medium;
         // Check cells touched at the start and along any grid face the ray follows.
         int companions = i == 0 ? startBoundary : parallel;
         for (int subset = companions; subset != 0; subset = (subset - 1) & companions) {
             int entryAxes = axes & ~subset;
-            float companionEnd = (subset & ~parallel) != 0 ? distance : end;
+            bool startsBehind = (subset & ~parallel) != 0;
+            float companionEnd = startsBehind ? distance : end;
+            uint companionMedium = startsBehind ? VEILED_SCENE_MEDIUM_UNKNOWN : medium;
             veiledTraceBoundaryCell(cell - back * cellEventAxes(subset), opticalOrigin, direction,
-                distance, companionEnd, entryAxes, footprint, spread, workBudget, result);
+                distance, companionEnd, entryAxes, footprint, spread, companionMedium, workBudget, result);
         }
         if (veiledTraceIncomplete(result.status)) return result;
 
-        uint waterHeight = (data >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
         vec2 cellLight = veiledSceneLightLevels(data);
-        if (!veiledIntegrateKnownCellMedium(result.medium, opticalOrigin, direction, cell, distance, result.distance,
-                waterHeight, cellLight, originHeight, extinction, sky)) {
-            result.status = VEILED_TRACE_UNKNOWN;
-            result.distance = distance;
-            return result;
+        if (glass == 0u) {
+            veiledScenePathMedium(result, origin, direction, distance, result.distance, medium, cellLight, originHeight, extinction, sky);
+        } else if (result.distance > distance) {
+            // The authored volume filter applies once per crossed glass cell.
+            result.surfaceTransmission *= materialTransmission(glass);
         }
         if (result.status == VEILED_TRACE_HIT && result.distance < end) {
-            result.lightLevels = max(result.lightLevels, max(light, cellLight));
+            result.lightLevels = max(light, cellLight);
             return result;
         }
 
@@ -175,7 +231,7 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
             int side = parallel;
             for (;;) {
                 veiledTraceBoundaryCell(cell + steps * crossed - cellEventAxes(side), opticalOrigin, direction,
-                    entry, upper, subset, footprint, spread, workBudget, result);
+                    entry, upper, subset, footprint, spread, medium, workBudget, result);
                 if (side == 0) break;
                 side = (side - 1) & parallel;
             }
@@ -189,6 +245,7 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
         }
         if (crossing >= terrainEnd) {
             actor.medium = result.medium;
+            actor.surfaceTransmission = result.surfaceTransmission;
             return actor;
         }
 
@@ -203,13 +260,26 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
     return result;
 }
 
-vec3 veiledSceneAlbedo(VeiledSceneHit hit, float lod) {
+VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, float maxDistance,
+        float footprint, float spread, uint medium, inout int workBudget, inout int actorBudget) {
+    return veiledTraceScene(origin, direction, minDistance, maxDistance, footprint, spread, medium,
+        0, vec3(0.0), workBudget, actorBudget);
+}
+
+bool veiledSceneAlbedo(VeiledSceneHit hit, float lod, out vec3 albedo) {
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
-    if (hit.kind == VEILED_SCENE_HIT_ACTOR) return hit.tint.rgb;
-    return textureLod(veiledBlockAtlas, hit.uv, lod).rgb * hit.tint.rgb;
-#else
-    return vec3(0.0);
+    if (hit.kind == VEILED_SCENE_HIT_ACTOR) {
+        albedo = hit.tint.rgb;
+        return true;
+    }
+    vec4 color;
+    if (veiledReflectionAtlasColor(hit.spriteBounds, hit.uv, lod, color)) {
+        albedo = color.rgb * hit.tint.rgb;
+        return true;
+    }
 #endif
+    albedo = vec3(0.0);
+    return false;
 }
 
 #endif

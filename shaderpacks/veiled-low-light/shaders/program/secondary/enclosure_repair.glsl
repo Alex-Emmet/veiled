@@ -9,10 +9,10 @@ layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 layout(rgba32f) uniform image3D veiledSecondaryB;
 
 void main() {
-    if (readDirectStatus(directInflationFrame) != uint(frameCounter)) return;
+    if (readSecondaryWork(directInflationFrame) != uint(frameCounter)) return;
 
     ivec3 cell = ivec3(gl_GlobalInvocationID);
-    if (all(equal(cell, ivec3(0)))) writeDirectStatus(directRepairFrame, uint(frameCounter));
+    if (all(equal(cell, ivec3(0)))) writeLightingStatus(secondaryWorkRow, directRepairFrame, uint(frameCounter));
     if (!secondaryCellInSolveDomain(cell)) {
         imageStore(veiledSecondaryB, cell, vec4(0.0));
         return;
@@ -26,8 +26,8 @@ void main() {
         return;
     }
 
-    float lower = uintBitsToFloat(readDirectStatus(directLowerInflation));
-    float upper = uintBitsToFloat(readDirectStatus(directUpperInflation));
+    float lower = uintBitsToFloat(readSecondaryWork(directLowerInflation));
+    float upper = uintBitsToFloat(readSecondaryWork(directUpperInflation));
     precise vec3 difference = max(candidate.lower - vec3(lower), vec3(0.0));
     precise vec3 sum = candidate.upper + vec3(upper);
     RadianceInterval repaired = RadianceInterval(lowerSecondaryBound(difference),

@@ -27,10 +27,6 @@ ivec4 veiledLanternGroup(int index) {
     return ivec4(texelFetch(veiledLanternSourcesTex, ivec2(2 + veiledLanternSourceTexels * index, 0), 0));
 }
 
-uvec4 veiledLanternEmitterKey(int index) {
-    return texelFetch(veiledLanternSourcesTex, ivec2(3 + veiledLanternSourceTexels * index, 0), 0);
-}
-
 bool veiledLanternHasProxy(ivec3 position) {
     return position.y != (-2147483647 - 1);
 }
@@ -61,6 +57,30 @@ bool veiledLanternAdmitted(ivec4 group, int count) {
 
     uint material = opticalMaterial(cell);
     return materialEmitterKind(material) == OPTICAL_EMITTER_QUADRATURE && materialEmissionLevel(material) == 15u;
+}
+
+// True only when unknown cells, rather than a known rejection, kept the group from admission.
+bool veiledLanternEvidenceMissing(ivec4 group, int count) {
+    int first = veiledLanternGroupFirst(group);
+    int end = first + veiledLanternGroupCount(group);
+    if (first == end || end > count) return false;
+
+    bool missing = false;
+    for (int member = first; member < end; ++member) {
+        vec4 source = veiledLanternSource(member);
+        if (source.w <= 0.0) return false;
+        ivec3 cell = ivec3(floor(lpvPosition(source.xyz)));
+        if (!opticalCellKnown(cell)) missing = true;
+        else if ((opticalSceneCell(cell) & VEILED_SCENE_EMPTY) == 0u) return false;
+    }
+    if (!veiledLanternHasProxy(group.xyz)) return missing;
+
+    ivec3 cell = group.xyz - cameraPositionInt + lpvSize / 2;
+    if (!opticalCellKnown(cell)) return true;
+    uint material = opticalMaterial(cell);
+    if ((opticalSceneCell(cell) & VEILED_SCENE_EMPTY) == 0u || materialEmitterKind(material) != OPTICAL_EMITTER_QUADRATURE
+            || materialEmissionLevel(material) != 15u) return false;
+    return missing;
 }
 
 bool veiledLanternReplacesProxy(ivec3 cell, int count) {

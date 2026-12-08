@@ -5,18 +5,19 @@ import static net.methanium.veiled.client.atmosphere.scene.SceneActorGeometry.st
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.logging.LogUtils;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
 import net.irisshaders.iris.mixinterface.ModelStorage;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
-import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
-import net.methanium.veiled.client.atmosphere.scene.ActorCoveragePlan.Envelope;
 import net.methanium.veiled.client.atmosphere.scene.ActorAtlas.Position;
 import net.methanium.veiled.client.atmosphere.scene.SceneActorAssets.Asset;
+import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.mixin.client.atmosphere.SceneModelPartAccess;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
@@ -35,10 +36,14 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
@@ -57,6 +62,8 @@ final class SceneActorMeshes {
     private final ActorAtlas atlas;
     private final int[] rows = new int[INTS_PER_ROW * TRIANGLE_START];
     private final int[] parts = new int[PART_STRIDE * PART_CAPACITY];
+    private final ActorTextureRows meshRows = new ActorTextureRows(WIDTH, TRIANGLE_START);
+    private final ActorTextureRows partRows = new ActorTextureRows(PART_WIDTH, PART_CAPACITY);
     private final ActorSceneIndex index = new ActorSceneIndex();
     private final ActorJournalUpload journal = new ActorJournalUpload();
     private final SceneActorGeometry dynamic = new SceneActorGeometry();
@@ -67,23 +74,34 @@ final class SceneActorMeshes {
     private final List<Appearance> appearance = new ArrayList<>();
     private boolean appearanceKnown;
     private final Matrix4f inverse = new Matrix4f();
-    private final Matrix4f cameraRelativePose = new Matrix4f();
+    private final Matrix4f anchoredPose = new Matrix4f();
+    private final Vector3f actorOffset = new Vector3f();
     private final Vector3f cameraOffset = new Vector3f();
+    private final IdentityHashMap<Entity, Long> lastAttempt = new IdentityHashMap<>();
+    private final IdentityHashMap<Entity, Long> lastPublication = new IdentityHashMap<>();
+    private final List<Entity> captured = new ArrayList<>();
+    private BlockPos anchor;
+    private int anchorEpoch;
+    private long captureFrame;
     private final Vector3f partLower = new Vector3f(), partUpper = new Vector3f();
     private final SubmitNodeStorage storage = new SubmitNodeStorage();
     private PoseStack modelPose = new PoseStack();
     private final QuadInstance quadInstance = new QuadInstance();
-    private final Vertices vertices = new Vertices();
     private final Vector3f lower = new Vector3f(), upper = new Vector3f();
-    private int actorCount, partCount;
-    private boolean boundsOnly, unsupported, unbounded;
-    private int actorStarts, boundsOnlyCount, queueEvictions, unsupportedActors, atlasCapacity, geometryCapacity, transferDeferrals;
-    private boolean deferred, discoveryStopped, extractionStopped;
+    private final SceneActorVertices vertices;
+    private int actorCount, detailedCount, partCount;
+    private boolean boundsOnly, unsupported, overflow;
+    private boolean publicationFailureLogged;
+    private int actorStarts, boundsOnlyCount;
+    private boolean deferred;
     private long extractionNanos, geometryNanos;
+    private long planningNanos;
+    private int examinedActors;
 
     private SceneActorMeshes(int mesh, ActorAtlas atlas) {
         this.mesh = mesh;
         this.atlas = atlas;
+        vertices = new SceneActorVertices(atlas, dynamic, actorOffset, lower, upper);
     }
 
     static SceneActorMeshes allocate() {
@@ -103,6 +121,7 @@ final class SceneActorMeshes {
     long journalEpoch() { return journal.epoch(); }
     long journalRevision() { return journal.revision(); }
     boolean journalUnchangedSince(long revision) { return journal.unchangedSince(revision); }
+    void skipPublication() { journal.skip(); }
 
     int mesh() { return mesh; }
     int atlas() { return atlas.texture(); }
@@ -117,71 +136,121 @@ final class SceneActorMeshes {
         rigid.clear();
         identities.clear();
         journal.reset();
+        meshRows.reset();
+        partRows.reset();
+        index.reset();
+        lastAttempt.clear();
+        lastPublication.clear();
+        anchor = null;
     }
 
-    boolean capture(Minecraft client, CameraRenderState camera, int extent, int resourceEpoch, SceneCaptureBudget budget) {
-        actorCount = partCount = 0;
-        actorStarts = boundsOnlyCount = unsupportedActors = 0;
-        atlasCapacity = geometryCapacity = transferDeferrals = 0;
-        extractionNanos = geometryNanos = 0;
-        deferred = extractionStopped = false;
+    boolean capture(Minecraft client, CameraRenderState camera, int extent, int resourceEpoch,
+            boolean includeExterior, SceneCaptureBudget budget) {
+        updateAnchor(camera);
+        captureFrame++;
+        lastAttempt.entrySet().removeIf(entry -> entry.getKey().isRemoved() || captureFrame - entry.getValue() > 256);
+        lastPublication.keySet().retainAll(lastAttempt.keySet());
+        captured.clear();
+        actorCount = detailedCount = partCount = 0;
+        actorStarts = boundsOnlyCount = 0;
+        planningNanos = extractionNanos = geometryNanos = 0;
+        examinedActors = 0;
+        deferred = false;
         history.begin();
         journal.begin();
         boolean journalComplete = true;
         ActorChangeJournal.Bounds mergedBounds = null;
         dynamic.clear();
         rigid.beginFrame();
+        overflow = false;
         identities.pruneRemoved();
         atlas.beginFrame(budget, resourceEpoch);
 
         double radius = extent / 2.0 + 4.0;
         var level = client.level;
-        var plan = ActorDiscoveryIndex.scan(client, level.entitiesForRendering(), camera.pos, radius,
-            RendererContract.SCENE_ACTOR_BOUNDS, budget);
-        discoveryStopped = plan.discoveryStopped();
-        unbounded = discoveryStopped;
-        queueEvictions = plan.evicted().size();
-        deferred = discoveryStopped || queueEvictions > 0;
-        for (var candidate : plan.detailed()) {
-            var entity = candidate.source();
-            if (!ActorDiscoveryIndex.visibleToViewer(client, entity)) continue;
+        var dispatcher = client.getEntityRenderDispatcher();
+        long startPlanning = System.nanoTime();
+        var plan = ActorCandidatePlanner.plan(ClientActorMembership.forLevel(level), entity -> visibleToViewer(client, entity),
+            camera.pos, radius, RendererContract.SCENE_ACTOR_BOUNDS, budget,
+            entity -> lastAttempt.getOrDefault(entity, 0L), entity -> lastPublication.getOrDefault(entity, 0L));
+        planningNanos = System.nanoTime() - startPlanning;
+        examinedActors = plan.examined();
+        if (!plan.complete()) deferred = overflow = true;
+        for (int candidateIndex = 0; candidateIndex < plan.candidates().size(); candidateIndex++) {
+            var candidate = plan.candidates().get(candidateIndex);
+            boolean evicted = candidateIndex >= plan.detailed();
+            var entity = candidate.entity();
+            if (entity.isRemoved() || !visibleToViewer(client, entity)) continue;
             if (!budget.tryStartActor()) {
-                extractionStopped = deferred = unbounded = true;
+                deferred = overflow = true;
                 break;
             }
             actorStarts++;
+            if (!evicted) lastAttempt.put(entity, captureFrame);
 
             int firstTriangle = dynamic.count;
             int firstPart = partCount;
             int historyMark = history.beginActor();
-            boundsOnly = !candidate.near() || actorCount >= RendererContract.SCENE_ACTOR_LIMIT
+            // Bounds-only envelopes, such as invisible actors' equipment, do not use the detailed quota.
+            boundsOnly = evicted || !candidate.near() || detailedCount >= RendererContract.SCENE_ACTOR_LIMIT
                 || actorCount == RendererContract.SCENE_ACTOR_BOUNDS - 1;
-            var state = extractActor(client, camera, entity);
-
-            if (atlas.takeCapacityDeferred()) {
-                atlasCapacity++;
-                deferred = boundsOnly = true;
+            unsupported = false;
+            vertices.beginActor();
+            appearance.clear();
+            appearanceKnown = true;
+            lower.set(Float.POSITIVE_INFINITY);
+            upper.set(Float.NEGATIVE_INFINITY);
+            EntityRenderState state;
+            try {
+                long start = System.nanoTime();
+                float partialTick = client.getDeltaTracker().getGameTimeDeltaPartialTick(!level.tickRateManager().isEntityFrozen(entity));
+                state = dispatcher.extractEntity(entity, partialTick);
+                // Invisible actors can still submit held items, so their submitted geometry stays an unresolved envelope.
+                if (state.isInvisible) boundsOnly = true;
+                state.nameTag = null;
+                state.scoreText = null;
+                state.outlineColor = 0;
+                actorOffset.set((float) (state.x - anchor.getX()), (float) (state.y - anchor.getY()),
+                    (float) (state.z - anchor.getZ()));
+                // Submit in actor-local coordinates so camera translation cannot change the captured pose.
+                dispatcher.submit(state, camera, 0, 0, 0, new PoseStack(), storage);
+                long submitted = System.nanoTime();
+                extractionNanos += submitted - start;
+                storage.drainPhases(phase -> phase.sortInto((node, ordered) -> capture(client, node)));
+                geometryNanos += System.nanoTime() - submitted;
+            } catch (RuntimeException failure) {
+                state = null;
+                unsupported = true;
+                storage.getSubmitsPerOrder().clear();
+                modelPose = new PoseStack();
             }
+
             if (atlas.takeTransferDeferred()) {
-                transferDeferrals++;
                 deferred = true;
                 boundsOnly = true;
             }
 
-            if (unsupported) {
-                unsupportedActors++;
-                unbounded = true;
+            if (unsupported || vertices.unsupported() || !actorOffset.isFinite()) {
+                overflow = true;
                 discardActor(firstTriangle, firstPart, historyMark);
                 continue;
             }
 
             boolean hasDynamic = dynamic.count > firstTriangle;
-            var worldBounds = ActorEnvelopes.worldBounds(state, lower, upper);
-            if (worldBounds == null || !boundsOnly && !hasDynamic && partCount == firstPart) {
+            boolean outside = lower.x + actorOffset.x - cameraOffset.x > radius || upper.x + actorOffset.x - cameraOffset.x < -radius
+                    || lower.y + actorOffset.y - cameraOffset.y > radius || upper.y + actorOffset.y - cameraOffset.y < -radius
+                    || lower.z + actorOffset.z - cameraOffset.z > radius || upper.z + actorOffset.z - cameraOffset.z < -radius;
+            if (!lower.isFinite() || !upper.isFinite() || outside && !includeExterior
+                    || !boundsOnly && !hasDynamic && partCount == firstPart) {
                 discardActor(firstTriangle, firstPart, historyMark);
                 continue;
             }
-            if (actorCount == RendererContract.SCENE_ACTOR_BOUNDS - 1) {
+            var worldBounds = new ActorChangeJournal.Bounds(
+                Math.nextDown(state.x + lower.x), Math.nextDown(state.y + lower.y), Math.nextDown(state.z + lower.z),
+                Math.nextUp(state.x + upper.x), Math.nextUp(state.y + upper.y), Math.nextUp(state.z + upper.z));
+            if (!evicted) captured.add(entity);
+            if (outside) boundsOnly = true;
+            if (evicted || actorCount == RendererContract.SCENE_ACTOR_BOUNDS - 1) {
                 mergedBounds = mergedBounds == null ? worldBounds : mergedBounds.union(worldBounds);
                 boundsOnlyCount++;
                 discardActor(firstTriangle, firstPart, historyMark);
@@ -196,16 +265,14 @@ final class SceneActorMeshes {
             if (boundsOnly || hasDynamic || rows[identity + 1] == 0) {
                 history.rewind(historyMark);
             } else {
-                unchanged = history.finishActor(historyMark, partCount - firstPart, actorKey, rows[identity + 1],
-                    state.x, state.y, state.z);
+                unchanged = history.finishActor(historyMark, firstPart, partCount, actorKey, rows[identity + 1],
+                    state.x, state.y, state.z, rigid.generation(), parts, journal.followsCompletePublication());
             }
-            if (actorKey == 0) {
+            if (actorKey == 0 || !journal.add(actorKey, worldBounds, unchanged)) {
                 journalComplete = false;
-            } else {
-                journal.add(actorKey, worldBounds, unchanged);
             }
-            lower.add(cameraOffset);
-            upper.add(cameraOffset);
+            lower.add(actorOffset);
+            upper.add(actorOffset);
             store(rows, row, Math.nextDown(lower.x), Math.nextDown(lower.y), Math.nextDown(lower.z), 0);
             store(rows, row + 4, Math.nextUp(upper.x), Math.nextUp(upper.y), Math.nextUp(upper.z), 0);
             rows[row + 8] = boundsOnly ? 1 : 0;
@@ -214,6 +281,7 @@ final class SceneActorMeshes {
                 partCount = firstPart;
                 dynamic.count = firstTriangle;
             } else {
+                detailedCount++;
                 if (hasDynamic) {
                     long buildStart = System.nanoTime();
                     var root = dynamic.finish(firstTriangle);
@@ -226,72 +294,51 @@ final class SceneActorMeshes {
                 rows[row + 13] = partCount;
             }
         }
-        if (!unbounded && queueEvictions > 0) {
-            var remainder = plan.boundEvictions(entity -> probeEnvelope(client, camera, entity), budget::tryStartActor);
-            boundsOnlyCount += remainder.bounded();
-            unsupportedActors += remainder.unsupported();
-            extractionStopped = remainder.admissionStopped();
-            deferred |= extractionStopped;
-            unbounded = remainder.unbounded();
-            if (remainder.bounds() != null) {
-                mergedBounds = mergedBounds == null ? remainder.bounds() : mergedBounds.union(remainder.bounds());
-            }
-        }
         if (mergedBounds != null) {
             journal.add(0, mergedBounds, false);
-            ActorSceneIndex.writeAggregate(rows, ++actorCount, mergedBounds, camera.pos);
+            int row = ++actorCount * INTS_PER_ROW;
+            Arrays.fill(rows, row, row + INTS_PER_ROW, 0);
+            storeBounds(row, mergedBounds);
+            rows[row + 8] = 1;
         }
         long buildStart = System.nanoTime();
-        if (!unbounded && !index.build(rows, actorCount)) unbounded = true;
+        if (!index.prepare(rows, actorCount)) overflow = true;
         geometryNanos += System.nanoTime() - buildStart;
-        index.writeHeader(rows, actorCount, partCount, unbounded);
-        journal.prepare(journalComplete && !unbounded, camera.pos);
-        return client.level == level && resourceEpoch == ClientShaderHistory.opticalEpoch() && !identities.exhausted();
-    }
-
-    private Envelope probeEnvelope(Minecraft client, CameraRenderState camera, Entity entity) {
-        if (!ActorDiscoveryIndex.visibleToViewer(client, entity)) return Envelope.EMPTY;
-
-        actorStarts++;
-        boundsOnly = true;
-        var state = extractActor(client, camera, entity);
-        if (unsupported) return Envelope.UNBOUNDED;
-        var bounds = ActorEnvelopes.worldBounds(state, lower, upper);
-        return bounds == null ? Envelope.EMPTY : new Envelope(bounds, false);
-    }
-
-    private EntityRenderState extractActor(Minecraft client, CameraRenderState camera, Entity entity) {
-        unsupported = false;
-        appearance.clear();
-        appearanceKnown = !boundsOnly;
-        lower.set(Float.POSITIVE_INFINITY);
-        upper.set(Float.NEGATIVE_INFINITY);
-        try {
-            long start = System.nanoTime();
-            var dispatcher = client.getEntityRenderDispatcher();
-            boolean frozen = entity.level().tickRateManager().isEntityFrozen(entity);
-            float partialTick = client.getDeltaTracker().getGameTimeDeltaPartialTick(!frozen);
-            var state = dispatcher.extractEntity(entity, partialTick);
-            if (state.isInvisible) boundsOnly = true;
-            state.nameTag = null;
-            state.scoreText = null;
-            state.outlineColor = 0;
-            cameraOffset.set((float) (state.x - camera.pos.x), (float) (state.y - camera.pos.y),
-                (float) (state.z - camera.pos.z));
-            unsupported = !cameraOffset.isFinite();
-            // Submit in actor-local coordinates so camera translation cannot change the captured pose.
-            dispatcher.submit(state, camera, 0, 0, 0, new PoseStack(), storage);
-            long submitted = System.nanoTime();
-            extractionNanos += submitted - start;
-            storage.drainPhases(phase -> phase.sortInto((node, ordered) -> capture(client, node)));
-            geometryNanos += System.nanoTime() - submitted;
-            return state;
-        } catch (RuntimeException failure) {
-            unsupported = true;
-            storage.getSubmitsPerOrder().clear();
-            modelPose = new PoseStack();
-            return null;
+        index.writeHeader(rows, actorCount, partCount, overflow);
+        int anchorWord = RendererContract.SCENE_ACTOR_ANCHOR_TEXEL * 4;
+        rows[anchorWord] = anchor.getX();
+        rows[anchorWord + 1] = anchor.getY();
+        rows[anchorWord + 2] = anchor.getZ();
+        rows[anchorWord + 3] = anchorEpoch;
+        meshRows.prepare(rows, actorCount + 1);
+        partRows.prepare(parts, partCount);
+        journal.prepare(journalComplete && !overflow, camera.pos);
+        if (identities.exhausted()) {
+            identities.clear();
+            journal.reset();
+            return false;
         }
+        return true;
+    }
+
+    private void updateAnchor(CameraRenderState camera) {
+        int radius = RendererContract.SCENE_ACTOR_ANCHOR_RADIUS;
+        var cell = BlockPos.containing(camera.pos);
+        if (anchor == null || Math.abs(cell.getX() - anchor.getX()) > radius
+                || Math.abs(cell.getY() - anchor.getY()) > radius || Math.abs(cell.getZ() - anchor.getZ()) > radius) {
+            anchor = cell;
+            if (++anchorEpoch == 0) anchorEpoch = 1;
+            index.reset();
+        }
+        cameraOffset.set((float) (camera.pos.x - anchor.getX()), (float) (camera.pos.y - anchor.getY()),
+            (float) (camera.pos.z - anchor.getZ()));
+    }
+
+    private void storeBounds(int row, ActorChangeJournal.Bounds bounds) {
+        store(rows, row, Math.nextDown((float) (bounds.minX() - anchor.getX())),
+            Math.nextDown((float) (bounds.minY() - anchor.getY())), Math.nextDown((float) (bounds.minZ() - anchor.getZ())), 0);
+        store(rows, row + 4, Math.nextUp((float) (bounds.maxX() - anchor.getX())),
+            Math.nextUp((float) (bounds.maxY() - anchor.getY())), Math.nextUp((float) (bounds.maxZ() - anchor.getZ())), 0);
     }
 
     private void discardActor(int firstTriangle, int firstPart, int historyMark) {
@@ -300,55 +347,89 @@ final class SceneActorMeshes {
         history.rewind(historyMark);
     }
 
+    private static boolean visibleToViewer(Minecraft client, Entity entity) {
+        if (client.player == null) return false;
+        if (entity instanceof Player player && ClientAudienceState.isObserving(player.getUUID())) {
+            return ClientAudienceState.inObservedMatch() && ClientAudienceState.isOrdinaryObserver(player.getUUID());
+        }
+        if (entity.isSpectator()) return false;
+        if (!entity.isInvisibleTo(client.player)) return true;
+        // Invisible actors draw only their equipment; ones with none would only crowd the candidate budget.
+        if (!(entity instanceof LivingEntity living)) return true;
+        for (var slot : EquipmentSlot.values()) {
+            if (!living.getItemBySlot(slot).isEmpty()) return true;
+        }
+        return false;
+    }
+
+    boolean publish(Minecraft client, CameraRenderState camera, int extent, int epoch, boolean includeExterior,
+            SceneCaptureBudget budget) {
+        try {
+            long phase = budget.startPhase();
+            boolean captured = capture(client, camera, extent, epoch, includeExterior, budget);
+            budget.endPhase(SceneCaptureBudget.Phase.ACTOR_CAPTURE, phase);
+            if (captured) {
+                phase = budget.startPhase();
+                try (var unpack = new OpticalPixelUnpack()) {
+                    return upload(budget);
+                } finally {
+                    budget.endPhase(SceneCaptureBudget.Phase.ACTOR_UPLOAD, phase);
+                }
+            }
+        } catch (RuntimeException failure) {
+            reset();
+            if (!publicationFailureLogged) {
+                LogUtils.getLogger().warn("Unable to publish Veiled's actor scene", failure);
+                publicationFailureLogged = true;
+            }
+        }
+        return false;
+    }
+
     boolean upload(SceneCaptureBudget budget) {
-        long bytes = ((long) INTS_PER_ROW * (actorCount + 1) + (long) PART_STRIDE * partCount) * Integer.BYTES
-            + dynamic.uploadBytes() + rigid.geometry.uploadBytes() + (unbounded ? 0 : index.uploadBytes()) + journal.uploadBytes();
+        long bytes = meshRows.uploadBytes() + partRows.uploadBytes()
+            + dynamic.uploadBytes() + rigid.geometry.uploadBytes() + index.uploadBytes() + journal.uploadBytes();
         if (!budget.reserveTransfer(bytes)) {
-            deferred = true;
+            deferred = overflow = true;
             return false;
         }
-        if (GL45C.glGetError() != GL45C.GL_NO_ERROR || !uploadRows()) {
+        boolean uploaded = GL45C.glGetError() == GL45C.GL_NO_ERROR && uploadRows();
+        budget.actorUpload(bytes, uploaded);
+        if (!uploaded) {
             reset();
             return false;
         }
 
+        index.commit();
+        meshRows.commit(rows, actorCount + 1);
+        partRows.commit(parts, partCount);
         history.commit();
         journal.commit();
+        for (var entity : captured) lastPublication.put(entity, captureFrame);
         return true;
     }
 
     private boolean uploadRows() {
         dynamic.upload(mesh, 0, TRIANGLE_START);
         rigid.geometry.upload(mesh, RendererContract.SCENE_ACTOR_RIGID_COLUMN, 0);
-        if (partCount > 0) {
-            GL45C.glTextureSubImage2D(mesh, 0, RendererContract.SCENE_ACTOR_PART_COLUMN, 0, PART_WIDTH, partCount,
-                GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, parts);
-        }
-        if (!unbounded) index.upload(mesh);
+        partRows.upload(mesh, RendererContract.SCENE_ACTOR_PART_COLUMN, parts);
+        index.upload(mesh);
         journal.upload(mesh);
-        GL45C.glTextureSubImage2D(mesh, 0, 0, 0, WIDTH, actorCount + 1,
-            GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, rows);
+        meshRows.upload(mesh, 0, rows);
         return GL45C.glGetError() == GL45C.GL_NO_ERROR;
     }
 
     void recordTimings(ShaderGpuTimings timings) {
-        timings.recordCpu("actor extraction", extractionNanos);
-        timings.recordCpu("actor geometry", Math.max(0, geometryNanos - atlas.copyNanos()));
-        timings.recordCpu("actor atlas copy", atlas.copyNanos());
+        timings.recordCpu("actor candidate planning", planningNanos, "entities checked", examinedActors);
+        timings.recordCpu("actor extraction", extractionNanos, "actors started", actorStarts);
+        timings.recordCpu("actor geometry", Math.max(0, geometryNanos - atlas.copyNanos()), "triangle rows", dynamic.count);
+        timings.recordCpu("actor atlas copy", atlas.copyNanos(), "texels copied", atlas.copiedPixels());
     }
 
     String captureStatus() {
         return " actors=" + actorStarts + " envelopes=" + boundsOnlyCount
-            + " queueEvictions=" + queueEvictions + " unsupportedActors=" + unsupportedActors
-            + " geometryCapacity=" + geometryCapacity + " atlasCapacity=" + atlasCapacity
-            + " transferDeferrals=" + transferDeferrals
-            + " discoveryStopped=" + discoveryStopped + " extractionStopped=" + extractionStopped
-            + " deferred=" + deferred + " unbounded=" + unbounded
+            + " deferred=" + deferred + " unbounded=" + overflow
             + journal.captureStatus();
-    }
-
-    boolean coverageComplete() {
-        return !unbounded && boundsOnlyCount == 0;
     }
 
     private void capture(Minecraft client, SubmitNode node) {
@@ -361,9 +442,9 @@ final class SceneActorMeshes {
             }
             case CustomFeatureRenderer.Submit custom -> {
                 appearanceKnown = false;
-                if (vertices.begin(custom.renderType(), null)) {
+                if (vertices.begin(custom.renderType(), null, boundsOnly)) {
                     custom.customGeometryRenderer().render(custom.pose(), vertices);
-                    vertices.end();
+                    boundsOnly = vertices.end();
                 }
             }
             case MovingBlockFeatureRenderer.Submit moving -> {
@@ -379,7 +460,7 @@ final class SceneActorMeshes {
                 unsupported |= !envelopes.leash(leash, lower, upper);
             }
             case ShadowFeatureRenderer.Submit ignored -> {}
-            default -> unsupported = true;
+            default -> appearanceKnown = false;
         }
     }
 
@@ -398,10 +479,10 @@ final class SceneActorMeshes {
         }
 
         appearanceKnown = false;
-        if (!vertices.begin(submit.renderType(), null)) return;
+        if (!vertices.begin(submit.renderType(), null, boundsOnly)) return;
         VertexConsumer consumer = submit.uvMapping() == null ? vertices : submit.uvMapping().wrap(vertices);
         model.renderToBuffer(modelPose, consumer, submit.lightCoords(), submit.overlayCoords(), submit.tintedColor());
-        vertices.end();
+        boundsOnly = vertices.end();
     }
 
     private <S> void capturePart(ModelPart part, ModelFeatureRenderer.Submit<S> submit, Position texture,
@@ -418,12 +499,12 @@ final class SceneActorMeshes {
             if (asset == null || !place(asset, modelPose.last().pose(), submit.renderType(), texture, spriteMapped,
                     submit.tintedColor(), submit.lightCoords(), 0)) {
                 var sprite = (TextureAtlasSprite) submit.uvMapping();
-                if (vertices.begin(submit.renderType(), sprite)) {
+                if (vertices.begin(submit.renderType(), sprite, boundsOnly)) {
                     VertexConsumer consumer = sprite == null ? vertices : sprite.wrap(vertices);
                     for (var cube : cubes) {
                         cube.compile(modelPose.last(), consumer, submit.lightCoords(), submit.overlayCoords(), submit.tintedColor());
                     }
-                    vertices.end();
+                    boundsOnly = vertices.end();
                 }
             }
         }
@@ -434,7 +515,7 @@ final class SceneActorMeshes {
     }
 
     private void captureItem(ItemFeatureRenderer.Submit submit) {
-        int itemMaterial = boundsOnly ? 0 : itemMaterial(submit);
+        int itemMaterial = itemMaterial(submit);
         quadInstance.setLightCoords(submit.lightCoords());
         quadInstance.setOverlayCoords(submit.overlayCoords());
         for (var quad : submit.quads()) {
@@ -485,13 +566,13 @@ final class SceneActorMeshes {
         if (boundsOnly) return true;
         if (partCount == PART_CAPACITY) return false;
         float determinant = pose.determinant3x3();
-        if (determinant == 0 || !cameraRelativePose.set(pose)
-                .translateLocal(cameraOffset).invertAffine(inverse).isFinite()) return false;
+        if (determinant == 0 || !anchoredPose.set(pose)
+                .translateLocal(actorOffset).invertAffine(inverse).isFinite()) return false;
 
         rigid.used(asset);
-        history.part(pose, light);
-        partLower.add(cameraOffset);
-        partUpper.add(cameraOffset);
+        history.part(pose, light, asset.root.left(), asset.root.right());
+        partLower.add(actorOffset);
+        partUpper.add(actorOffset);
         int offset = partCount++ * PART_STRIDE;
         store(parts, offset, Math.nextDown(partLower.x), Math.nextDown(partLower.y), Math.nextDown(partLower.z),
             asset.root.left());
@@ -514,6 +595,7 @@ final class SceneActorMeshes {
         parts[offset + 28] = color;
         parts[offset + 29] = light;
         parts[offset + 30] = determinant < 0 ? 1 : 0;
+        parts[offset + 31] = 0;
         return true;
     }
 
@@ -533,12 +615,12 @@ final class SceneActorMeshes {
     }
 
     private void captureQuad(BakedQuad quad, RenderType type, PoseStack.Pose pose, int[] tints, int baseColor, int itemMaterial) {
-        if (!vertices.begin(type, quad.materialInfo().sprite())) return;
-        vertices.flags |= ActorSurface.material(vertices.texture, itemMaterial, quad.materialInfo().lightEmission());
+        if (!vertices.begin(type, quad.materialInfo().sprite(), boundsOnly)) return;
+        vertices.material(itemMaterial, quad.materialInfo().lightEmission());
         int tint = quad.materialInfo().tintIndex();
         quadInstance.setColor(tint >= 0 && tint < tints.length ? ARGB.multiply(baseColor, tints[tint]) : baseColor);
         vertices.putBakedQuad(pose, quad, quadInstance);
-        vertices.end();
+        boundsOnly = vertices.end();
     }
 
     private record Appearance(Object geometry, RenderType type, ActorAtlas.ContentStamp texture, int tint, int overlay, int flags) {}
@@ -550,98 +632,5 @@ final class SceneActorMeshes {
         } else {
             appearance.add(new Appearance(geometry, type, texture.content(), tint, overlay, flags));
         }
-    }
-
-    private final class Vertices implements VertexConsumer {
-        private final float[] x = new float[4], y = new float[4], z = new float[4];
-        private final float[] u = new float[4], v = new float[4];
-        private final int[] color = new int[4], light = new int[4];
-        private final Vector3f position = new Vector3f();
-        private int index, size, flags;
-        private float alphaThreshold;
-        private Position texture;
-
-        boolean begin(RenderType type, TextureAtlasSprite sprite) {
-            if (type.isOutline()) return false;
-            var topology = type.primitiveTopology();
-            if (topology != PrimitiveTopology.QUADS && topology != PrimitiveTopology.TRIANGLES) {
-                unsupported = true;
-                return false;
-            }
-            index = -1;
-            size = topology.primitiveLength;
-            texture = boundsOnly ? null : atlas.region(type, sprite);
-            flags = ActorSurface.flags(type, texture);
-            alphaThreshold = ActorSurface.alphaThreshold(type);
-            return true;
-        }
-
-        void end() {
-            if (index + 1 == size) flush();
-            else if (index >= 0) unsupported = true;
-            index = -1;
-        }
-
-        private void flush() {
-            triangle(0, 1, 2);
-            if (size == 4) triangle(2, 3, 0);
-        }
-
-        private void triangle(int a, int b, int c) {
-            if (boundsOnly) return;
-            if (dynamic.count == SceneActorGeometry.CAPACITY) {
-                geometryCapacity++;
-                boundsOnly = true;
-                return;
-            }
-            int offset = dynamic.append(x[a] + cameraOffset.x, y[a] + cameraOffset.y, z[a] + cameraOffset.z,
-                x[b] + cameraOffset.x, y[b] + cameraOffset.y, z[b] + cameraOffset.z,
-                x[c] + cameraOffset.x, y[c] + cameraOffset.y, z[c] + cameraOffset.z);
-            vertex(offset, a);
-            vertex(offset + 8, b);
-            vertex(offset + 16, c);
-            dynamic.rows[offset + 24] = flags;
-            dynamic.rows[offset + 25] = Float.floatToRawIntBits(alphaThreshold);
-            dynamic.rows[offset + 26] = texture == null ? 0 : texture.min();
-            dynamic.rows[offset + 27] = texture == null ? 0 : texture.max();
-        }
-
-        private void vertex(int offset, int vertex) {
-            float s = texture == null ? 0 : u[vertex] * texture.width() + texture.offsetX();
-            float t = texture == null ? 0 : v[vertex] * texture.height() + texture.offsetY();
-            store(dynamic.rows, offset, x[vertex] + cameraOffset.x, y[vertex] + cameraOffset.y,
-                z[vertex] + cameraOffset.z, Float.floatToRawIntBits(s));
-            dynamic.rows[offset + 4] = Float.floatToRawIntBits(t);
-            dynamic.rows[offset + 5] = color[vertex];
-            dynamic.rows[offset + 6] = light[vertex];
-        }
-
-        @Override
-        public VertexConsumer addVertex(float x, float y, float z) {
-            if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) unsupported = true;
-            if (++index == size) {
-                flush();
-                index = 0;
-            }
-            this.x[index] = x;
-            this.y[index] = y;
-            this.z[index] = z;
-            u[index] = v[index] = 0;
-            color[index] = -1;
-            light[index] = 0;
-            position.set(x, y, z);
-            lower.min(position);
-            upper.max(position);
-            return this;
-        }
-
-        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return setColor(ARGB.color(a, r, g, b)); }
-        @Override public VertexConsumer setColor(int color) { this.color[index] = color; return this; }
-        @Override public VertexConsumer setUv(float u, float v) { this.u[index] = u; this.v[index] = v; return this; }
-        @Override public VertexConsumer setUv1(int u, int v) { return this; }
-        @Override public VertexConsumer setUv2(int u, int v) { light[index] = (u & 65535) | v << 16; return this; }
-        @Override public VertexConsumer setUv3(float u, float v) { return this; }
-        @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
-        @Override public VertexConsumer setLineWidth(float width) { return this; }
     }
 }

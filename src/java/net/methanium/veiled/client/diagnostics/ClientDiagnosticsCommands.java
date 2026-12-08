@@ -6,7 +6,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
-import net.methanium.veiled.infrastructure.compat.IrisAdapterPolicy;
+import net.methanium.veiled.compat.IrisAdapterCompatibility;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
@@ -26,7 +26,7 @@ final class ClientDiagnosticsCommands {
                 context.getSource().sendFeedback(Component.literal(ClientDiagnostics.status()));
                 return 1;
             }));
-            if (IrisAdapterPolicy.isPinned()) {
+            if (IrisAdapterCompatibility.supported()) {
                 root.then(ClientCommands.literal("shader-coverage").executes(context -> {
                     context.getSource().sendFeedback(Component.literal(IrisOpticalScene.localCoverageReport()));
                     return 1;

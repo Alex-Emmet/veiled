@@ -28,7 +28,7 @@ float activeCloudTransmission(
         float transmission = cloudLightTransmission(
             layer, point, directionWorld, cloudTraceLimit
         );
-        return mix(1.0, transmission, cloudOpacity);
+        return mix(1.0, transmission, cloudPresentationMultiplier());
     }
 
     float travelToBase =
@@ -39,7 +39,7 @@ float activeCloudTransmission(
         + directionWorld.xz * travelToBase;
     float transmission = sampleCloudField(colortex8, patternPosition, layer.period);
 
-    float weight = cloudOpacity * (
+    float weight = cloudPresentationMultiplier() * (
         1.0 - smoothstep(800.0, cloudTraceLimit, travelToBase)
     );
     return mix(1.0, transmission, weight);

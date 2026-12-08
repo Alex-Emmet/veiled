@@ -31,6 +31,10 @@ public final class ShaderGpuTimings implements AutoCloseable {
 
     private ShaderGpuTimings() {}
 
+    public long pipeline() {
+        return pipeline;
+    }
+
     public boolean beginWorld() {
         checkThread();
         if (closed || inWorld) return false;
@@ -91,7 +95,11 @@ public final class ShaderGpuTimings implements AutoCloseable {
     }
 
     public void recordCpu(String stage, long elapsed) {
-        record("cpu", stage, elapsed, frame, view, opticalEpoch);
+        recordCpu(stage, elapsed, null, 0);
+    }
+
+    public void recordCpu(String stage, long elapsed, String workUnit, long work) {
+        record("cpu", stage, elapsed, frame, view, opticalEpoch, workUnit, work);
         LogUtils.getLogger().info("Veiled shader CPU frame {} stage {} time {} ns", frame, stage, elapsed);
     }
 
@@ -146,13 +154,18 @@ public final class ShaderGpuTimings implements AutoCloseable {
         }
 
         public void phase(String phase, long elapsedNanos) {
-            record("capture phase", phase, elapsedNanos, sampledFrame, sampledView, sampledEpoch);
+            record("capture phase", phase, elapsedNanos, sampledFrame, sampledView, sampledEpoch, null, 0);
         }
     }
 
-    private void record(String scope, String stage, long elapsed, long sampledFrame, long sampledView, int sampledEpoch) {
+    private void record(String scope, String stage, long elapsed, long sampledFrame, long sampledView, int sampledEpoch,
+            String workUnit, long work) {
         var event = event(scope, stage, elapsed, sampledFrame, sampledView, sampledEpoch);
-        if (event.isEnabled()) event.commit();
+        if (!event.isEnabled()) return;
+
+        event.workUnit = workUnit;
+        event.work = work;
+        event.commit();
     }
 
     private ShaderTimingEvent event(String scope, String stage, long elapsed, long sampledFrame, long sampledView,
@@ -234,7 +247,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
                     long start = GL33C.glGetQueryObjectui64(queries[head * 2], GL15C.GL_QUERY_RESULT);
                     long end = GL33C.glGetQueryObjectui64(queries[head * 2 + 1], GL15C.GL_QUERY_RESULT);
                     long elapsed = end - start;
-                    record(scope, stages[head], elapsed, frames[head], views[head], epochs[head]);
+                    record(scope, stages[head], elapsed, frames[head], views[head], epochs[head], null, 0);
                     LogUtils.getLogger().info("Veiled shader GPU frame {} stage {} time {} ns", frames[head], stages[head], elapsed);
                 }
                 head = (head + 1) % stages.length;

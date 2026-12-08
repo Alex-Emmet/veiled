@@ -16,9 +16,8 @@ import net.methanium.veiled.client.atmosphere.IrisShaderOptionsAccess;
 import net.methanium.veiled.client.atmosphere.OpenGlResourceLimit;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.RendererOptionPolicy;
-import net.methanium.veiled.client.atmosphere.RendererResourceRequirements;
+import net.methanium.veiled.client.atmosphere.RendererPreferencesStore;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
-import net.methanium.veiled.infrastructure.compat.IrisAdapterPolicy;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL43C;
 import org.spongepowered.asm.mixin.Mixin;
@@ -32,6 +31,7 @@ import org.spongepowered.asm.mixin.injection.invoke.arg.Args;
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.shaderpack.ShaderPack", remap = false)
 abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
+    @Unique private boolean veiled$hostSettings;
     @Unique private ShaderPackOptions veiled$requestedOptions;
     @Unique private Map<String, String> veiled$optionFailures = Map.of();
 
@@ -42,6 +42,13 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         IncludeGraph graph = arguments.get(0);
         var identity = VeiledPackIdentity.inspect(graph);
         if (identity == VeiledPackIdentity.OTHER) return;
+        if (identity == VeiledPackIdentity.UNSUPPORTED) {
+            throw new IllegalArgumentException("The selected Veiled shaderpack is incompatible with renderer ABI "
+                + RendererContract.ABI);
+        }
+
+        veiled$hostSettings = identity == VeiledPackIdentity.HOST;
+        if (veiled$hostSettings) RendererPreferencesStore.observeLegacy(savedOptions);
 
         var parsed = new ShaderPackOptions(graph, savedOptions);
         var requestedValues = parsed.getOptionValues();
@@ -58,11 +65,7 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
             requested.put("VEILED_LPV_REPLACE", requestedValues.getBooleanValueOrDefault("VEILED_LPV_REPLACE"));
         }
 
-        String bridgeFailure = switch (identity) {
-            case HOST -> IrisAdapterPolicy.isPinned() ? null : "unsupported Iris bridge version";
-            case STANDALONE -> "standalone shader build";
-            default -> "unsupported Veiled shader ABI";
-        };
+        String bridgeFailure = identity == VeiledPackIdentity.STANDALONE ? "standalone shader build" : null;
         var environment = new HashMap<String, Integer>();
         for (var define : environmentDefines) {
             if (define.key().equals("MC_GLSL_VERSION") || define.key().equals("MAX_COLOR_BUFFERS")) {
@@ -80,59 +83,56 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
 
         String lpvFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"))
             ? veiled$lpvFailure(parsed) : null;
-        String directFailure = bridgeFailure == null && lpvFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"))
-                && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS"))
-            ? veiled$directFailure(parsed) : null;
-        String materialFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_MATERIALS"))
-            ? veiled$directMaterialFailure() : null;
+        boolean lpv = bridgeFailure == null && lpvFailure == null && Boolean.TRUE.equals(requested.get("VEILED_LPV"));
+        boolean directRequested = lpv && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS"));
+        String directFailure = directRequested ? veiled$directFailure(parsed) : null;
+        boolean direct = directRequested && directFailure == null;
+        boolean secondaryRequested = direct && Boolean.TRUE.equals(requested.get("VEILED_SECONDARY_LIGHTS"));
+        String secondaryFailure = secondaryRequested ? veiled$secondaryFailure(parsed) : null;
+        boolean secondary = secondaryRequested && secondaryFailure == null;
+        boolean wideRequested = direct && Boolean.TRUE.equals(requested.get("VEILED_WIDE_LOCAL_LIGHTS"));
+        String wideFailure = wideRequested ? veiled$wideFailure(parsed, secondary) : null;
         boolean actorsRequested = Boolean.TRUE.equals(requested.get("VEILED_ACTOR_SHADOWS"))
             || Boolean.TRUE.equals(requested.get("VEILED_REFLECTIONS"));
         String actorFailure = bridgeFailure == null && actorsRequested ? veiled$actorFailure() : null;
         String coloredCelestialFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_COLORED_CELESTIAL_SHADOWS"))
-            ? veiled$coloredCelestialFailure(
-                Boolean.TRUE.equals(requested.get("VEILED_LPV")) && lpvFailure == null
-                    ? Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS")) && directFailure == null
-                        ? RendererResourceRequirements.DIRECT : RendererResourceRequirements.LPV
-                    : RendererResourceRequirements.BASE)
-            : null;
+            ? veiled$coloredCelestialFailure() : null;
 
-        String denoiseFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_REFLECTION_DENOISE"))
+        boolean denoiseRequested = Boolean.TRUE.equals(requested.get("VEILED_REFLECTION_DENOISE"));
+        boolean localHistoryRequested = Boolean.TRUE.equals(requested.get("VEILED_DIRECT_LIGHT_HISTORY"));
+        String historyTargetFailure = bridgeFailure == null && (denoiseRequested || localHistoryRequested)
             ? veiled$firstLimitFailure(
                 new OpenGlResourceLimit("draw buffers", GL43C.GL_MAX_DRAW_BUFFERS, 8),
                 new OpenGlResourceLimit("color attachments", GL43C.GL_MAX_COLOR_ATTACHMENTS, 8))
             : null;
-
         String fogVolumeFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_FOG_VOLUME"))
-            ? veiled$fogVolumeFailure(parsed, Boolean.TRUE.equals(requested.get("VEILED_LPV")) && lpvFailure == null
-                && Boolean.TRUE.equals(requested.get("VEILED_DIRECT_BLOCK_LIGHTS")) && directFailure == null)
-            : null;
-
-        String waterRefractionFailure = bridgeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_WATER_REFRACTION"))
-            ? veiled$waterRefractionFailure(fogVolumeFailure == null && Boolean.TRUE.equals(requested.get("VEILED_FOG_VOLUME"))
-                && Boolean.TRUE.equals(requested.get("VEILED_FOG")))
-            : null;
+            ? veiled$fogVolumeFailure(parsed) : null;
 
         var failures = new HashMap<String, String>();
         veiled$addFailure(failures, "VEILED_HOST_BUILD", bridgeFailure);
         veiled$addFailure(failures, "VEILED_LPV", lpvFailure);
         veiled$addFailure(failures, "VEILED_DIRECT_BLOCK_LIGHTS", directFailure);
+        veiled$addFailure(failures, "VEILED_SECONDARY_LIGHTS", secondaryFailure);
+        veiled$addFailure(failures, "VEILED_WIDE_LOCAL_LIGHTS", wideFailure);
         veiled$addFailure(failures, "VEILED_ACTOR_SHADOWS", actorFailure);
-        veiled$addFailure(failures, "VEILED_DIRECT_MATERIALS", materialFailure);
         veiled$addFailure(failures, "VEILED_REFLECTIONS", actorFailure);
         veiled$addFailure(failures, "VEILED_COLORED_CELESTIAL_SHADOWS", coloredCelestialFailure);
-        veiled$addFailure(failures, "VEILED_REFLECTION_DENOISE", denoiseFailure);
+        if (denoiseRequested) veiled$addFailure(failures, "VEILED_REFLECTION_DENOISE", historyTargetFailure);
+        if (localHistoryRequested) veiled$addFailure(failures, "VEILED_DIRECT_LIGHT_HISTORY", historyTargetFailure);
         veiled$addFailure(failures, "VEILED_FOG_VOLUME", fogVolumeFailure);
-        veiled$addFailure(failures, "VEILED_WATER_REFRACTION", waterRefractionFailure);
-        var decision = RendererOptionPolicy.resolve(requested, environment, failures);
+        var limits = veiled$resourceLimits();
+        var decision = RendererOptionPolicy.resolve(requested, environment, failures, limits);
+        String unsupported = RendererOptionPolicy.resourceFailure(decision, environment, limits);
+        if (unsupported != null) {
+            throw new IllegalArgumentException("Veiled shader pack " + identity + " requires " + unsupported);
+        }
         veiled$optionFailures = decision.disabled();
         boolean diagnostics = RendererContract.DIAGNOSTIC_OPTIONS.stream()
             .anyMatch(name -> Boolean.TRUE.equals(requested.get(name)) || !"0".equals(stringOptions.getOrDefault(name, "0")));
-        LogUtils.getLogger().info("Veiled shader pack {} ABI {} Iris {} requested {} values {}, compile options {}, unavailable {}, diagnostics {}",
-            identity, RendererContract.ABI, IrisAdapterPolicy.SUPPORTED_FRIENDLY_VERSION, veiled$enabledOptions(decision.requested()), stringOptions,
+        LogUtils.getLogger().info("Veiled shader pack {} ABI {} requested {} values {}, compile options {}, unavailable {}, diagnostics {}",
+            identity, RendererContract.ABI, veiled$enabledOptions(decision.requested()), stringOptions,
             veiled$enabledOptions(decision.effective()), veiled$optionFailures, diagnostics);
-        if (diagnostics && identity == VeiledPackIdentity.HOST && IrisAdapterPolicy.isPinned()) {
-            LogUtils.getLogger().info("Veiled active scheduled passes {}", RendererOptionPolicy.activePasses(decision, environment));
-        }
+        LogUtils.getLogger().info("Veiled active scheduled passes {}", RendererOptionPolicy.activePasses(decision, environment));
         if (!veiled$optionFailures.isEmpty()) {
             veiled$requestedOptions = parsed;
             arguments.set(1, decision.apply(savedOptions));
@@ -150,6 +150,11 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         index = 1)
     private ShaderPackOptions veiled$requestedMenuOptions(ShaderPackOptions effective) {
         return veiled$requestedOptions == null ? effective : veiled$requestedOptions;
+    }
+
+    @Override
+    public boolean veiled$hostSettings() {
+        return veiled$hostSettings;
     }
 
     @Override
@@ -183,23 +188,11 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         var grid = RendererContract.LPV_SIZES.stream().filter(value -> value.toString().equals(size)).findFirst();
         if (grid.isEmpty()) return "invalid LPV_SIZE " + size;
 
-        var resourceFailure = veiled$resourceFailure(RendererResourceRequirements.LPV);
-        if (resourceFailure != null) return resourceFailure;
         if (GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < grid.get()) {
             return "OpenGL 3D texture extent cannot allocate LPV_SIZE " + size;
         }
 
         return null;
-    }
-
-    @Unique
-    private static String veiled$directMaterialFailure() {
-        var limits = RendererResourceRequirements.BASE;
-        int extra = RendererContract.DIRECT_MATERIAL_EXTRA_SAMPLERS;
-        return veiled$firstLimitFailure(
-            new OpenGlResourceLimit("fragment samplers", GL43C.GL_MAX_TEXTURE_IMAGE_UNITS, limits.fragmentSamplers() + extra),
-            new OpenGlResourceLimit("combined samplers", GL43C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
-                limits.combinedSamplers() + extra));
     }
 
     @Unique
@@ -211,17 +204,10 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
     }
 
     @Unique
-    private static String veiled$coloredCelestialFailure(RendererResourceRequirements base) {
-        if (!GL.getCapabilities().OpenGL42 || !FeatureFlags.CUSTOM_IMAGES.isUsable()
-                || GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < RendererContract.CELESTIAL_SHADOW_RESOLUTION) {
-            return "insufficient OpenGL image support for colored celestial shadows";
-        }
-        var extra = RendererResourceRequirements.COLORED_CELESTIAL;
-        return veiled$firstLimitFailure(
-            new OpenGlResourceLimit("fragment images", GL43C.GL_MAX_FRAGMENT_IMAGE_UNIFORMS,
-                base.fragmentImages() + extra.fragmentImages()),
-            new OpenGlResourceLimit("combined images", GL43C.GL_MAX_COMBINED_IMAGE_UNIFORMS,
-                Math.max(base.combinedImages(), extra.combinedImages())));
+    private static String veiled$coloredCelestialFailure() {
+        return !GL.getCapabilities().OpenGL42 || !FeatureFlags.CUSTOM_IMAGES.isUsable()
+                || GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < RendererContract.CELESTIAL_SHADOW_RESOLUTION
+            ? "insufficient OpenGL image support for colored celestial shadows" : null;
     }
 
     @Unique
@@ -231,53 +217,58 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         if (GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < size + RendererContract.SCENE_TILE_SIZE) {
             return "OpenGL 3D texture extent cannot allocate the optical scene for LPV_SIZE " + size;
         }
-        return veiled$resourceFailure(RendererResourceRequirements.DIRECT);
+        return null;
     }
 
     @Unique
-    private static String veiled$fogVolumeFailure(ShaderPackOptions options, boolean direct) {
+    private static String veiled$secondaryFailure(ShaderPackOptions parsed) {
+        int size = Integer.parseInt(parsed.getOptionValues().getStringValueOrDefault("LPV_SIZE"));
+        if (GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE) < 3 * size) {
+            return "OpenGL 3D texture extent cannot allocate the secondary seed volume for LPV_SIZE " + size;
+        }
+        return null;
+    }
+
+    @Unique
+    private static String veiled$wideFailure(ShaderPackOptions parsed, boolean secondary) {
+        int size = Integer.parseInt(parsed.getOptionValues().getStringValueOrDefault("LPV_SIZE"));
+        int captureSize = size + RendererContract.WIDE_LOCAL_CAPTURE_EXTRA + RendererContract.SCENE_TILE_SIZE;
+        int storageWidth = RendererContract.lightingDataWidth(size, secondary, true);
+        int maximum = GL43C.glGetInteger(GL43C.GL_MAX_3D_TEXTURE_SIZE);
+        if (maximum < captureSize) {
+            return "OpenGL 3D texture extent cannot allocate the wide optical scene for LPV_SIZE " + size;
+        }
+        return maximum < storageWidth
+            ? "OpenGL 3D texture extent cannot allocate the wide lighting data for LPV_SIZE " + size : null;
+    }
+
+    @Unique
+    private static String veiled$fogVolumeFailure(ShaderPackOptions options) {
         if (!GL.getCapabilities().OpenGL43 || !FeatureFlags.COMPUTE_SHADERS.isUsable()) {
             return "fog volume requires Iris compute shaders";
         }
 
         int width = "1".equals(options.getOptionValues().getStringValueOrDefault("FOG_VOLUME_LAYOUT"))
             ? RendererContract.FOG_VOLUME_WIDTH_1 : RendererContract.FOG_VOLUME_WIDTH_0;
-        var limits = RendererResourceRequirements.DIRECT;
-        int extra = RendererContract.FOG_VOLUME_EXTRA_SAMPLERS;
-        return veiled$firstLimitFailure(
-            new OpenGlResourceLimit("2D texture extent", GL43C.GL_MAX_TEXTURE_SIZE, width),
-            new OpenGlResourceLimit("fragment samplers", GL43C.GL_MAX_TEXTURE_IMAGE_UNITS,
-                direct ? limits.fragmentSamplers() + extra : 0),
-            new OpenGlResourceLimit("combined samplers", GL43C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
-                direct ? limits.combinedSamplers() + extra : 0),
-            new OpenGlResourceLimit("compute images", GL43C.GL_MAX_COMPUTE_IMAGE_UNIFORMS, 2),
-            new OpenGlResourceLimit("combined images", GL43C.GL_MAX_COMBINED_IMAGE_UNIFORMS, 2),
-            new OpenGlResourceLimit("image units", GL43C.GL_MAX_IMAGE_UNITS, 2));
+        return veiled$firstLimitFailure(new OpenGlResourceLimit("2D texture extent", GL43C.GL_MAX_TEXTURE_SIZE, width));
     }
 
     @Unique
-    private static String veiled$waterRefractionFailure(boolean fogVolume) {
-        var limits = RendererResourceRequirements.DIRECT;
-        int extra = RendererContract.WATER_REFRACTION_EXTRA_SAMPLERS;
-        if (fogVolume) extra += RendererContract.FOG_VOLUME_EXTRA_SAMPLERS;
-        return veiled$firstLimitFailure(
-            new OpenGlResourceLimit("fragment samplers", GL43C.GL_MAX_TEXTURE_IMAGE_UNITS, limits.fragmentSamplers() + extra),
-            new OpenGlResourceLimit("combined samplers", GL43C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, limits.combinedSamplers() + extra));
-    }
-
-    @Unique
-    private static String veiled$resourceFailure(RendererResourceRequirements limits) {
-        return veiled$firstLimitFailure(
-            new OpenGlResourceLimit("vertex samplers", GL43C.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, limits.vertexSamplers()),
-            new OpenGlResourceLimit("fragment samplers", GL43C.GL_MAX_TEXTURE_IMAGE_UNITS, limits.fragmentSamplers()),
-            new OpenGlResourceLimit("compute samplers", GL43C.GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS, limits.computeSamplers()),
-            new OpenGlResourceLimit("combined samplers", GL43C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, limits.combinedSamplers()),
-            new OpenGlResourceLimit("vertex images", GL43C.GL_MAX_VERTEX_IMAGE_UNIFORMS, limits.vertexImages()),
-            new OpenGlResourceLimit("fragment images", GL43C.GL_MAX_FRAGMENT_IMAGE_UNIFORMS, limits.fragmentImages()),
-            new OpenGlResourceLimit("compute images", GL43C.GL_MAX_COMPUTE_IMAGE_UNIFORMS, limits.computeImages()),
-            new OpenGlResourceLimit("combined images", GL43C.GL_MAX_COMBINED_IMAGE_UNIFORMS, limits.combinedImages()),
-            new OpenGlResourceLimit("image units", GL43C.GL_MAX_IMAGE_UNITS, limits.combinedImages()),
-            new OpenGlResourceLimit("draw buffers", GL43C.GL_MAX_DRAW_BUFFERS, limits.drawBuffers()));
+    private static Map<String, Integer> veiled$resourceLimits() {
+        var capabilities = GL.getCapabilities();
+        boolean images = capabilities.OpenGL42;
+        boolean compute = capabilities.OpenGL43;
+        return Map.of(
+            "vertexSamplers", GL43C.glGetInteger(GL43C.GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS),
+            "fragmentSamplers", GL43C.glGetInteger(GL43C.GL_MAX_TEXTURE_IMAGE_UNITS),
+            "computeSamplers", compute ? GL43C.glGetInteger(GL43C.GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS) : 0,
+            "combinedSamplers", GL43C.glGetInteger(GL43C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS),
+            "vertexImages", images ? GL43C.glGetInteger(GL43C.GL_MAX_VERTEX_IMAGE_UNIFORMS) : 0,
+            "fragmentImages", images ? GL43C.glGetInteger(GL43C.GL_MAX_FRAGMENT_IMAGE_UNIFORMS) : 0,
+            "computeImages", compute ? GL43C.glGetInteger(GL43C.GL_MAX_COMPUTE_IMAGE_UNIFORMS) : 0,
+            "combinedImages", images ? Math.min(GL43C.glGetInteger(GL43C.GL_MAX_COMBINED_IMAGE_UNIFORMS),
+                GL43C.glGetInteger(GL43C.GL_MAX_IMAGE_UNITS)) : 0,
+            "drawBuffers", GL43C.glGetInteger(GL43C.GL_MAX_DRAW_BUFFERS));
     }
 
     @Unique

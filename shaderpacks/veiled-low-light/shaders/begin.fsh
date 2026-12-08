@@ -19,6 +19,7 @@ void main() {
 #ifdef VEILED_ROUND_MOON
     moonWidth = fwidth(length(moonDiscPoint(direction, worldDirectionFromView(moonPosition))));
 #endif
-    vec3 sky = isEyeInWater != 0 ? toLinear(fogColor) : evaluateSkyRadiance(direction, sunWidth, moonWidth);
+    vec3 sky = isEyeInWater != 0 ? toLinear(fogColor)
+        : evaluateSkyRadiance(direction, sunWidth, moonWidth, veiledSkyCelestialDiscs, false);
     background = vec4(sky, 1.0);
 }

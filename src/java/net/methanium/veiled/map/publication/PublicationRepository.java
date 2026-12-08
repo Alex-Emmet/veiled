@@ -13,7 +13,7 @@ import java.util.UUID;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 
 public interface PublicationRepository {
-    enum ArtifactKind { ACOUSTIC, NAVIGATION, MATCH_TEMPLATE, MAP_DEFINITION, RUNTIME_PREP }
+    enum ArtifactKind { ACOUSTIC, NAVIGATION, MATCH_TEMPLATE, MAP_DEFINITION, RUNTIME_PREP, OPTICAL }
     enum Policy { CURRENT_DRAFT, HISTORICAL }
     enum State { PENDING, COMMITTED, HEAD_CONFLICT, SOURCE_CONFLICT, CANCELLED }
 
@@ -113,7 +113,9 @@ public interface PublicationRepository {
         void encode(Path ownedFile) throws IOException;
     }
 
-    default boolean supports(ArtifactKind kind) { return kind != ArtifactKind.RUNTIME_PREP; }
+    default boolean supports(ArtifactKind kind) {
+        return kind != ArtifactKind.RUNTIME_PREP && kind != ArtifactKind.OPTICAL;
+    }
 
     Outcome begin(Intent intent) throws SQLException;
     void install(Intent intent, ArtifactKind kind, Path encoded, Validator validator) throws IOException, SQLException;

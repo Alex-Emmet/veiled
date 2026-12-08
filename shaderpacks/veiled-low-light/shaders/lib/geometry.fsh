@@ -1,4 +1,8 @@
 #include "/lib/pipeline/features.glsl"
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(MC_GL_ARB_gpu_shader5)
+#extension GL_ARB_gpu_shader5 : require
+#define VEILED_DIRECT_PRECISE_BOUNDS
+#endif
 #include "/lib/color.glsl"
 #include "/lib/optics/coverage.glsl"
 #include "/lib/skylight.glsl"
@@ -6,6 +10,7 @@
 
 #if defined(LIT) && !defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE)
 #include "/lib/atmosphere/immersion.glsl"
+#include "/lib/optics/water_primary.glsl"
 #endif
 
 #if defined(VEILED_LAYERED_ATMOSPHERE_ACTIVE) && (defined(VEILED_FORWARD_ALPHA) || defined(VEILED_FORWARD_ADDITIVE))
@@ -78,7 +83,18 @@ in vec3 actorPreviousNormal;
 #endif
 #endif
 #ifdef VEILED_REFLECTION_DENOISE_ACTIVE
-uniform bool veiledReflectionTargetsReady;
+#include "/lib/lighting/optical_history_ready.glsl"
+#endif
+#if defined(VEILED_DIRECT_LIGHT_HISTORY_ACTIVE) && defined(TERRAIN) && defined(OPAQUE_CONTACT_RECEIVER) && VEILED_RENDER_DEBUG == 0
+#define VEILED_LOCAL_HISTORY_RECEIVER
+#include "/lib/lighting/local_history_descriptor.glsl"
+#ifdef VEILED_REFLECTIONS_ACTIVE
+bool veiledAuthoredMatteReceiver(int materialId) {
+    vec3 reflection = veiledConstantReflection(materialId);
+    return veiledPhysicalMaterial(materialId).kind == 0
+        && veiledReflectionSprites(materialId).y == 0 && reflection.x + reflection.y == 0.0;
+}
+#endif
 #endif
 
 in vec4 vertexColor;
@@ -202,6 +218,8 @@ void main() {
     bool reflectionTerminal = false;
     bool reconstructReflection = false;
     vec4 rawReflection = vec4(0.0);
+    vec4 localAlbedo = vec4(0.0);
+    vec4 localReceiver = vec4(0.0);
     vec4 reflectionGuide = vec4(0.0);
     vec4 reflectionPath = vec4(0.0);
 
@@ -236,9 +254,9 @@ void main() {
 #elif defined LIT
     float skyAccess = lightLevels.y * lightLevels.y;
     vec4 volume;
-    vec3 localDiffuse = veiledSurfaceBlockLight(lightLevels, playerPosition, normalWorld, volume);
+    vec3 localDiffuse;
     vec3 localIndirect = vec3(0.0);
-#if defined(VEILED_SURFACE_RECEIVER) || (defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL))
+#if defined(VEILED_SURFACE_RECEIVER) || (defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL))
     VeiledPhysicalMaterial physical = veiledPhysicalMaterial(0);
     vec3 shadingNormal = normalWorld;
     vec3 incident = vec3(0.0);
@@ -279,16 +297,47 @@ void main() {
 #endif
     vec3 localSpecular = vec3(0.0);
 #endif
-#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL)
     float lanternReplacementWeight = 0.0;
-    if (hasNormal) {
-#if VEILED_RENDER_DEBUG == 29
-        sampleSecondaryRadiance(playerPosition + normalWorld * lightReceiverOffset);
-#else
-        DirectLightReceiver receiver = DirectLightReceiver(normalWorld, shadingNormal, -incident, physical);
-        localDiffuse = resolveSecondaryBlockLight(playerPosition + normalWorld * lightReceiverOffset, receiver,
-            localDiffuse, true, localSpecular, lanternReplacementWeight, localIndirect);
+    bool deferLocal = false;
+#ifdef VEILED_LOCAL_HISTORY_RECEIVER
+    vec3 lightingPoint = playerPosition + normalWorld * lightReceiverOffset;
+    ivec3 receiverCell = ivec3(floor(lpvPosition(playerPosition - normalWorld * lightReceiverOffset)));
+    deferLocal = hasNormal && surface.a >= 1.0 && physical.kind == 0
+#ifdef VEILED_REFLECTIONS_ACTIVE
+        && veiledAuthoredMatteReceiver(surfaceMaterial)
 #endif
+        && surfaceMaterial >= 0 && uint(surfaceMaterial) <= VEILED_SCENE_ID_MASK
+        && renderStage == MC_RENDER_STAGE_TERRAIN_SOLID && veiledLocalHistoryView()
+        && directScenePublished(frameCounter) && directCoverageMargin(lightingPoint) > directFadeStart
+        && opticalCellKnown(receiverCell) && opticalMaterialId(receiverCell) == uint(surfaceMaterial);
+    if (deferLocal) {
+        localAlbedo = vec4(albedo, materialAo);
+#ifdef VEILED_SHARED_OPTICAL_HISTORY_ACTIVE
+        localReceiver = vec4(-float(VEILED_LOCAL_HISTORY_RECEIVER_BIT | uint(surfaceMaterial)),
+            encodeOctNormal(shadingNormal), lightLevels.x);
+#else
+        localReceiver = vec4(encodeOctNormal(shadingNormal),
+            float(VEILED_LOCAL_HISTORY_RECEIVER_BIT | uint(surfaceMaterial)), lightLevels.x);
+#endif
+    }
+#endif
+    if (deferLocal) {
+        volume = vec4(0.0);
+        localDiffuse = vec3(0.0);
+    } else if (hasNormal) {
+        DirectLightReceiver receiver = DirectLightReceiver(normalWorld, shadingNormal, -incident, physical);
+        DirectLightEvaluation evaluation = evaluateDirectLightAtSurface(
+            playerPosition + normalWorld * lightReceiverOffset, receiver, true, directPrimaryActorScope,
+            veiledPixelDirectSampling(ivec2(gl_FragCoord.xy)));
+        const bool requireVolumeDiagnostic = VEILED_RENDER_DEBUG == 4 || VEILED_RENDER_DEBUG == 5;
+        localDiffuse = veiledComposeBlockLight(evaluation, lightLevels, playerPosition, normalWorld, shadingNormal,
+            requireVolumeDiagnostic, volume);
+        localSpecular = evaluation.coveredSpecularRadiance;
+        localIndirect = evaluation.coveredIndirectOverPi;
+        lanternReplacementWeight = evaluation.replacementWeight;
+    } else {
+        localDiffuse = veiledSurfaceBlockLight(lightLevels, playerPosition, normalWorld, volume);
     }
 #if VEILED_RENDER_DEBUG == 23
     vec3 directDebug = veiledDirectDebugIrradiance;
@@ -298,11 +347,17 @@ void main() {
     uint directDebugFlags = veiledDirectReceiverFlags;
 #elif VEILED_RENDER_DEBUG == 32
     uint directWorkLimit = veiledDirectWorkLimit;
+#elif VEILED_RENDER_DEBUG == 35 && defined(VEILED_ACTOR_BLOCKERS)
+    vec2 actorTerrainOnly = vec2(veiledActorShadowSamples.gb) / float(max(1u, veiledActorShadowSamples.r));
+#elif VEILED_RENDER_DEBUG == 36
+    vec3 wideLightingDiagnostic = veiledWideLightingDiagnostic;
 #endif
+#else
+    localDiffuse = veiledSurfaceBlockLight(lightLevels, playerPosition, normalWorld, volume);
 #endif
-#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL)
     uint analyticHands = lanternReplacementWeight > 0.0 ? veiledAnalyticLanternHands() : 0u;
-    vec3 heldDirect = heldIrradiance(viewPosition, lanternReplacementWeight, analyticHands);
+    vec3 heldDirect = deferLocal ? vec3(0.0) : heldIrradiance(viewPosition, lanternReplacementWeight, analyticHands);
 #else
     vec3 heldDirect = heldIrradiance(viewPosition);
 #endif
@@ -380,21 +435,22 @@ void main() {
         const bool transparent = false;
 #endif
         bool water = transparent && veiledWaterInterface(surfaceMaterial);
+        float angularFootprint = max(length(positionDx), length(positionDy)) / max(length(viewPosition), 0.001);
         VeiledDielectricInterface optics = VeiledDielectricInterface(vec3(0.0), vec3(0.0), 0.0, 1.0, false);
         if (water) optics = veiledWaterOptics(incident, normalWorld, shadingNormal);
         WaterTransmission transmission = WaterTransmission(vec3(0.0),
-            optics.totalInternalReflection ? VEILED_WATER_TRANSMISSION_INACTIVE : VEILED_WATER_TRANSMISSION_DISABLED);
+            optics.totalInternalReflection ? VEILED_WATER_TRANSMISSION_INACTIVE : VEILED_WATER_TRANSMISSION_DISABLED, 0u, 0.0);
 #ifdef VEILED_SAMPLE_WATER_REFRACTION
         if (veiledForwardPass != 0 && water) {
             transmission = veiledWaterTransmission(viewPosition, playerPosition, normalWorld, incident,
-                surfaceMaterial, optics);
+                surfaceMaterial, optics, angularFootprint);
 #if VEILED_RENDER_DEBUG == 31
             transmissionStatus = transmission.status;
 #endif
         }
 #endif
 #if defined(VEILED_REFLECTION_DENOISE_ACTIVE) && defined(OPAQUE_CONTACT_RECEIVER) && VEILED_RENDER_DEBUG == 0
-        reconstructReflection = !water && veiledReflectionTargetsReady && taaActiveView() && isEyeInWater == 0;
+        reconstructReflection = !water && veiledOpticalHistoryTargetsReady && taaActiveView() && isEyeInWater == 0;
 #endif
         float strength, roughness;
         VeiledReflection reflection;
@@ -403,13 +459,13 @@ void main() {
 #endif
         reflectiveReceiver = veiledReceiverReflection(surfaceMaterial, physical, uv, materialLod,
             playerPosition, normalWorld, shadingNormal, incident, water, optics, reconstructReflection,
-            lanternReplacementWeight, strength, roughness, reflection);
+            lanternReplacementWeight, angularFootprint, water ? 0u : terms.analyticalEmitters, strength, roughness, reflection);
 #ifdef VEILED_ACTOR_BLOCKERS
         if (reconstructReflection) veiledActorShadowReactive = primaryActorShadowReactive;
 #endif
         reflectionStatus = reflection.status;
         bool complete = reflectiveReceiver && veiledReflectionComplete(reflectionStatus);
-        vec3 contribution = complete ? reflection.radiance : vec3(0.0);
+        vec3 contribution = complete ? reflection.knownRadiance : vec3(0.0);
         reflectionTerminal = complete && reflection.terminalApproximation;
         if (complete && reflection.planarHistoryValid) {
             reflectionVirtualPoint = reflection.virtualPoint;
@@ -418,23 +474,29 @@ void main() {
 #ifdef VEILED_REFLECTION_DENOISE_ACTIVE
         if (reconstructReflection && complete) {
             uint flags = veiledReflectionFlags(reflection, roughness);
-            rawReflection = vec4(contribution, float(flags));
-            if ((flags & veiledReflectionReuseMask) != 0u) {
+            if ((flags & (VEILED_REFLECTION_ENVIRONMENT | VEILED_REFLECTION_HISTORY_ELIGIBLE))
+                    == (VEILED_REFLECTION_ENVIRONMENT | VEILED_REFLECTION_HISTORY_ELIGIBLE)) {
+                uint guideBits = (uint(surfaceMaterial) & VEILED_SCENE_ID_MASK) | VEILED_REFLECTION_GUIDE_ENVIRONMENT;
+                reflectionGuide = vec4(float(guideBits), roughness, angularFootprint, 0.0);
+                reflectionPath = vec4(0.0, float(reflection.exteriorRevision),
+                    encodeOctNormal(normalize(reflect(incident, shadingNormal))));
+                veiledEncodeDependencies(reflection.dependencies, veiledReflectionActorJournal(), reflectionGuide, reflectionPath);
+                if (reflectionGuide.w < 0.0) flags &= ~VEILED_REFLECTION_HISTORY_ELIGIBLE;
+            } else if ((flags & (VEILED_REFLECTION_HISTORY_ELIGIBLE | VEILED_REFLECTION_SPATIAL_ELIGIBLE)) != 0u) {
                 uint mode = reflection.planarHistoryValid ? VEILED_REFLECTION_GUIDE_PLANAR : VEILED_REFLECTION_GUIDE_ROUGH;
                 uint guideBits = uint(surfaceMaterial) & VEILED_SCENE_ID_MASK;
                 guideBits |= mode | (reflection.hasFirstHit ? VEILED_REFLECTION_GUIDE_HAS_HIT : 0u);
+                bool actorTranslation = reflection.translatedActorPath != 0u;
+                guideBits |= reflection.actorGuideFlags;
                 float distance = reflection.hasFirstHit ? length(reflection.firstHit - playerPosition) : 0.0;
                 reflectionGuide = vec4(float(guideBits), reflection.planarHistoryValid ? 0.0 : roughness,
                     reflection.planarHistoryValid ? dot(normalWorld, playerPosition) : distance, 0.0);
-                if (reflection.planarHistoryValid) {
-                    reflectionPath = vec4(reflection.virtualPoint, float(reflection.planarPathKey));
-                } else {
-                    uint kind = !reflection.hasFirstHit && (flags & VEILED_REFLECTION_ENVIRONMENT) != 0u
-                        ? VEILED_REFLECTION_FIRST_HIT_ENVIRONMENT : reflection.firstHitKind;
-                    reflectionPath = vec4(0.0, float(kind), veiledEncodeReflectionActorKey(reflection.firstSourceKey));
-                }
+                reflectionPath = reflection.planarHistoryValid
+                    ? vec4(reflection.virtualPoint, float(actorTranslation ? reflection.translatedActorPath : reflection.planarPathKey))
+                    : vec4(0.0, float(reflection.firstSurfaceKey), veiledEncodeReflectionActorKey(reflection.roughActorKey));
                 veiledEncodeDependencies(reflection.dependencies, veiledReflectionActorJournal(), reflectionGuide, reflectionPath);
             }
+            rawReflection = vec4(contribution, float(flags));
             contribution = vec3(0.0);
         }
 #endif
@@ -471,11 +533,11 @@ void main() {
 #endif
     radiance += emission;
 #ifndef VEILED_LAYERED_ATMOSPHERE_ACTIVE
-    if (isImmersed()) {
-        vec3 source = isEyeInWater == 1
-            ? vec3(0.05, 0.17, 0.25) * (sky * skyAccess + localDiffuse + heldDirect)
-            : toLinear(fogColor);
-        radiance = mix(source, radiance, immersionTransmittance(viewPosition));
+    if (isEyeInWater == 1) {
+        VeiledPrimaryWater water = veiledPrimaryWater(viewPosition);
+        radiance = applyAtmosphere(water.transfer, radiance);
+    } else if (isImmersed()) {
+        radiance = mix(toLinear(fogColor), radiance, immersionTransmittance(viewPosition));
     }
 #endif
 #if VEILED_RENDER_DEBUG == 1
@@ -501,7 +563,7 @@ void main() {
 #elif VEILED_RENDER_DEBUG == 22
     radiance = celestialIrradiance;
 #elif VEILED_RENDER_DEBUG == 23
-#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL)
     radiance = directDebug;
 #else
     radiance = vec3(0.0);
@@ -518,11 +580,13 @@ void main() {
     else if (reflectionStatus == VEILED_TRACE_ENVIRONMENT_ESCAPE) radiance = vec3(0.1, 0.5, 1.0);
     else if (reflectionStatus == VEILED_TRACE_BUDGET) radiance = vec3(1.0, 0.4, 0.0);
     else if (reflectionStatus == VEILED_TRACE_UNKNOWN) radiance = vec3(1.0, 0.0, 0.6);
+    else if (reflectionStatus == VEILED_TRACE_HIT) radiance = vec3(0.6);
 #elif VEILED_RENDER_DEBUG == 26
     radiance = vec3(0.0);
-#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL)
     uint flags = directDebugFlags;
     if (flags == 0u) radiance = vec3(0.12, 0.8, 0.2);
+    else if ((flags & VEILED_DIRECT_DIFFUSE_BOUNDED_FLAG) != 0u) radiance = vec3(0.1, 0.8, 0.8);
     else if ((flags & directGenerationMismatch) != 0u) radiance = vec3(1.0, 0.0, 1.0);
     else if ((flags & directActorUnavailable) != 0u) radiance = vec3(0.2, 0.1, 1.0);
     else if ((flags & directWorkExhausted) != 0u) radiance = vec3(1.0, 0.4, 0.0);
@@ -532,7 +596,7 @@ void main() {
 #endif
 #elif VEILED_RENDER_DEBUG == 32
     radiance = vec3(0.0);
-#if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL)
     radiance = vec3(equal(uvec3(directWorkLimit), uvec3(directLimitSources, directLimitTerrain, directLimitActors)));
 #endif
 #elif VEILED_RENDER_DEBUG == 33
@@ -541,9 +605,20 @@ void main() {
     if (materialStatus == VEILED_RECEIVER_MATERIAL_VALID) radiance = vec3(0.12, 0.8, 0.2);
     else if (materialStatus == VEILED_RECEIVER_MAP_UNAVAILABLE) radiance = vec3(1.0, 0.0, 0.6);
 #endif
+#elif VEILED_RENDER_DEBUG == 35
+    radiance = vec3(0.0);
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL) && defined(VEILED_ACTOR_BLOCKERS)
+    radiance = vec3(actorTerrainOnly.x, 0.0, actorTerrainOnly.y);
+#endif
+#elif VEILED_RENDER_DEBUG == 36
+    radiance = vec3(0.0);
+#if defined(VEILED_BLOCK_SHADOWS_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    radiance = wideLightingDiagnostic;
+#endif
 #elif VEILED_RENDER_DEBUG == 29
     radiance = vec3(0.0);
 #if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
+    if (hasNormal) sampleSecondaryRadiance(playerPosition + normalWorld * lightReceiverOffset);
     radiance = secondaryCertificationDebugColor();
 #endif
 #elif VEILED_RENDER_DEBUG == 30
@@ -552,6 +627,8 @@ void main() {
     radiance = vec3(0.0);
 #ifdef VEILED_SAMPLE_WATER_REFRACTION
     if (transmissionStatus == VEILED_WATER_TRANSMISSION_HIT) radiance = vec3(0.12, 0.8, 0.2);
+    else if (transmissionStatus == VEILED_WATER_TRANSMISSION_ENVIRONMENT) radiance = vec3(0.05, 0.85, 0.95);
+    else if (transmissionStatus == VEILED_WATER_TRANSMISSION_BUDGET) radiance = vec3(1.0, 0.4, 0.0);
     else if (transmissionStatus == VEILED_WATER_TRANSMISSION_UNKNOWN) radiance = vec3(1.0, 0.0, 0.6);
     else if (transmissionStatus == VEILED_WATER_TRANSMISSION_NO_SCREEN_HIT) radiance = vec3(0.1, 0.5, 1.0);
 #endif
@@ -634,5 +711,5 @@ void main() {
     }
 #endif
     writeGeometryOutputs(vec4(radiance, surface.a), direct, metadata, reactive, motion,
-        rawReflection, reflectionGuide, reflectionPath);
+        rawReflection, reflectionGuide, reflectionPath, localAlbedo, localReceiver);
 }

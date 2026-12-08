@@ -4,26 +4,17 @@
 #include "/lib/reflection/surface.glsl"
 #include "/lib/scene/block_atlas.glsl"
 
+bool veiledReflectionAtlasColor(vec4 bounds, vec2 atlasUv, float lod, out vec4 color) {
+    if (any(lessThanEqual(bounds.zw, bounds.xy))) return false;
+    return veiledSampleBlockSprite(bounds, veiledBlockSpriteSize(bounds),
+        (atlasUv - bounds.xy) / (bounds.zw - bounds.xy), lod, veiledBlockAtlasMip, color);
+}
+
 bool veiledReflectionSpriteColor(int slot, vec2 spriteUv, float lod, out vec4 color) {
     vec4 descriptor = texelFetch(veiledSurfaceControls, ivec2(1, slot + 1), 0);
     vec4 bounds = texelFetch(veiledSurfaceControls, ivec2(0, slot + 1), 0);
-    ivec2 extent = textureSize(veiledBlockAtlas, 0);
-    ivec2 start = ivec2(round(bounds.xy * vec2(extent)));
-    ivec2 finish = ivec2(round(bounds.zw * vec2(extent)));
-    ivec2 size = ivec2(descriptor.xy);
-    int topMip = veiledReflectionSpriteTopMip(descriptor);
-    if (topMip < 0 || any(notEqual(finish - start, size))
-            || any(lessThan(start, ivec2(0))) || any(greaterThan(finish, extent))) return false;
-
-    float level = clamp(lod, 0.0, float(topMip));
-    int lower = int(level);
-    color = veiledReflectionBilinear(veiledBlockAtlas, start >> lower, max(size >> lower, ivec2(1)), spriteUv, lower);
-    if (lower < topMip) {
-        int upper = lower + 1;
-        vec4 next = veiledReflectionBilinear(veiledBlockAtlas, start >> upper, max(size >> upper, ivec2(1)), spriteUv, upper);
-        color = mix(color, next, fract(level));
-    }
-    return true;
+    return veiledSampleBlockSprite(bounds, ivec2(descriptor.xy), spriteUv, lod,
+        veiledReflectionSpriteTopMip(descriptor), color);
 }
 
 #endif

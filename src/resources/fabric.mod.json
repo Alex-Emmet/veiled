@@ -12,10 +12,16 @@
 	"environment": "*",
 	"mixins": [
 		"veiled.mixins.json",
-		"veiled.iris.mixins.json",
-		"veiled.itemphysic.mixins.json"
+		"veiled.itemphysic.mixins.json",
+		{
+			"config": "veiled.iris.mixins.json",
+			"environment": "client"
+		}
 	],
 	"entrypoints": {
+		"preLaunch": [
+			"net.methanium.veiled.compat.IrisAdapterCompatibility"
+		],
 		"main": [
 			"net.methanium.veiled.Veiled"
 		],
@@ -25,6 +31,9 @@
 		"voicechat": [
 			"net.methanium.veiled.infrastructure.voice.VeiledVoicechatPlugin"
 		]
+	},
+	"custom": {
+		"veiled:iris_adapter_version": "${irisAdapterVersion}"
 	},
 	"depends": {
 		"fabricloader": ">=0.19.5",

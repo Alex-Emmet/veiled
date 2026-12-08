@@ -75,10 +75,14 @@ const bool colortex16Clear = false;
 const int colortex24Format = RGBA32F;
 const vec4 colortex24ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 #endif
-#ifdef VEILED_REFLECTION_DENOISE_ACTIVE
+#if defined(VEILED_REFLECTION_DENOISE_ACTIVE) || defined(VEILED_DIRECT_LIGHT_HISTORY_ACTIVE)
 const int colortex25Format = RGBA16F;
 const int colortex26Format = RGBA32F;
+#if defined(VEILED_DIRECT_LIGHT_HISTORY_ACTIVE) && !defined(VEILED_REFLECTION_DENOISE_ACTIVE)
+const int colortex27Format = RGBA16F;
+#else
 const int colortex27Format = RGBA32F;
+#endif
 const int colortex28Format = RGBA16F;
 const int colortex29Format = RGBA32F;
 const int colortex30Format = RGBA32F;

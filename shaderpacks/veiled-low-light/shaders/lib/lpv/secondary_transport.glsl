@@ -3,7 +3,7 @@
 #include "/lib/lpv/secondary_domain.glsl"
 #include "/lib/lpv/interval.glsl"
 
-uniform sampler3D veiledSecondarySeedTex;
+uniform sampler3D veiledLightingDataTex;
 uniform sampler3D SECONDARY_INPUT;
 
 vec3 readSecondaryInput(ivec3 cell) {
@@ -47,7 +47,7 @@ vec3 iterateSecondary(ivec3 cell) {
         if (secondaryTransportDonor(donor, receiver, face)) gathered += readSecondaryInput(donor);
     }
     return secondaryUpdate(gathered, secondaryTransportCoefficient(receiver),
-        texelFetch(veiledSecondarySeedTex, cell, 0).rgb);
+        texelFetch(veiledLightingDataTex, cell, 0).rgb);
 }
 
 bool currentSecondaryImage(ivec3 cell, float bound, bool verifyRow, out RadianceInterval sum) {
@@ -62,7 +62,7 @@ bool currentSecondaryImage(ivec3 cell, float bound, bool verifyRow, out Radiance
     }
     if (materialFaces(receiver) == 63u) return true;
 
-    vec4 seed = texelFetch(veiledSecondarySeedTex, cell, 0);
+    vec4 seed = texelFetch(veiledLightingDataTex, cell, 0);
     if (!validStoredSecondaryInterval(seed)) return false;
     vec3 coefficient = secondaryTransportCoefficient(receiver);
     if (verifyRow && !secondaryTransportRowBoundValid(coefficient)) return false;

@@ -9,7 +9,7 @@ import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.GuidanceTemporalUniform;
 import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
-import net.methanium.veiled.infrastructure.compat.IrisAdapterPolicy;
+import net.methanium.veiled.compat.IrisAdapterCompatibility;
 import net.methanium.veiled.mixin.client.temporal.GuidanceRenderPassAccess;
 import org.lwjgl.opengl.GL30C;
 
@@ -17,7 +17,7 @@ public final class IrisGuidancePass {
     private IrisGuidancePass() {}
 
     public static void render(RenderPass pass) {
-        if (!IrisAdapterPolicy.isPinned() || !IrisPass.render(pass)) {
+        if (!IrisAdapterCompatibility.supported() || !IrisPass.render(pass)) {
             draw(pass);
         }
     }

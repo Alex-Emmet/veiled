@@ -303,13 +303,10 @@ test('staged reciprocal and directed primitives bound FP32 error with an exact o
 });
 
 test('staged passes require a current descriptor and valid repair before publishing coverage', { skip: !shaderRoot }, () => {
-    const domain = shader('lib/lpv/secondary_domain.glsl');
-    for (const field of ['Frame', 'Abi', 'WorldLow', 'WorldHigh', 'Material', 'Scene', 'OriginX', 'OriginY', 'OriginZ', 'Domain']) {
-        assert.match(domain, new RegExp(`readDirectStatus\\(directSeed${field}\\) ==`));
-    }
-    const publish = shader('program/secondary_publish.glsl');
-    assert.match(publish, /seedsMatch && currentSecondaryRepairMatches\(\)[\s\S]*readDirectStatus\(directEnclosureFailure\) == 0u/);
-    const certify = shader('program/secondary_certify.glsl');
+    const publish = shader('program/secondary/publish.glsl');
+    assert.match(publish, /if \(!directScenePublished\(frameCounter\)\) return;/);
+    assert.match(publish, /readSecondaryWork\(directRepairFrame\) == uint\(frameCounter\)\s*&& readSecondaryWork\(directEnclosureFailure\) == 0u/);
+    const certify = shader('program/secondary/certify.glsl');
     assert.match(certify, /currentSecondarySolveIsPublished\(\)/);
     assert.match(certify, /validStoredSecondaryInterval\(field\) && error <= secondaryRadianceBudget/);
 
@@ -324,8 +321,8 @@ test('staged passes require a current descriptor and valid repair before publish
 });
 
 test('exact reuse requires celestial seeds to be inactive in both frames', { skip: !shaderRoot }, () => {
-    const clear = shader('program/lpv_direct_clear.glsl');
-    assert.match(clear, /!secondaryCelestialActive\(\)\s*&& readDirectStatus\(directPublishedCelestial\) == 0u[\s\S]*reuse \|= directReuseSecondary/);
-    const publish = shader('program/secondary_publish.glsl');
-    assert.match(publish, /writeDirectStatus\(directPublishedCelestial, uint\(secondaryCelestialActive\(\)\)\)/);
+    const clear = shader('program/secondary/clear.glsl');
+    assert.match(clear, /!secondaryCelestialActive\(\)\s*&& previousSecondary\(directPublishedCelestial\) == 0u[\s\S]*reuse \|= directReuseSecondary/);
+    const publish = shader('program/secondary/publish.glsl');
+    assert.match(publish, /writeLightingStatus\(row, directPublishedCelestial, uint\(secondaryCelestialActive\(\)\)\)/);
 });

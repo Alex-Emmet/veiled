@@ -33,6 +33,7 @@ final class ActorJournalUpload {
         changes = new ActorChangeJournal(CAPACITY);
         origin = null;
         complete = capturePublished = false;
+        epoch++;
     }
 
     void begin() {
@@ -41,9 +42,19 @@ final class ActorJournalUpload {
         changes.begin();
     }
 
-    void add(int actor, ActorChangeJournal.Bounds bounds, boolean unchanged) {
-        changes.add(actor, bounds, followsPublication && unchanged);
+    void skip() {
+        capturePublished = false;
     }
+
+    boolean add(int actor, ActorChangeJournal.Bounds bounds, boolean unchanged) {
+        return changes.add(actor, bounds, followsPublication && unchanged);
+    }
+
+    long revision() { return changes.revision(); }
+
+    boolean unchangedSince(long revision) { return complete && changes.unchangedSince(revision); }
+
+    boolean followsCompletePublication() { return followsPublication && complete; }
 
     void prepare(boolean complete, Vec3 camera) {
         proposedChanges = changes.propose(complete);
@@ -96,6 +107,7 @@ final class ActorJournalUpload {
         rows[offset + 4] = (int) x1;
         rows[offset + 5] = (int) y1;
         rows[offset + 6] = (int) z1;
+        rows[offset + 7] = region.actor();
         return true;
     }
 
@@ -120,12 +132,6 @@ final class ActorJournalUpload {
     long epoch() { return epoch; }
 
     boolean complete() { return complete; }
-
-    long revision() { return changes.revision(); }
-
-    boolean unchangedSince(long revision) {
-        return complete && capturePublished && changes.unchangedSince(revision);
-    }
 
     String captureStatus() {
         return " actorRevision=" + changes.revision() + " actorChanges=" + changes.retainedChanges();

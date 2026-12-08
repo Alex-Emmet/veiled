@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
+
+const staged = process.env.VEILED_SHADER_DIRECTORY ?? 'build/staged/veiled-shaderpack/shaders';
 
 test('water interface opacity composes Fresnel reflection with tinted transmission', () => {
     const reflectance = (cosine, incident, transmitted) => {
@@ -81,120 +85,6 @@ test('reflection moments accumulate only complete samples from the same receiver
     assert.equal(integrate(4, 'gold', 1, estimate).age, 1);
 });
 
-const reflectionFlags = { complete: 1, history: 2, hit: 4, planar: 8, environment: 16, spatial: 64 };
-const reflectionReuse = reflectionFlags.history | reflectionFlags.spatial;
-const reflectionGuide = { rough: 1 << 16, planar: 2 << 16, hit: 4 << 16 };
-
-function splitReflectionKey(key) {
-    return [Math.fround(key & 0xffff), Math.fround(key >>> 16)];
-}
-
-function validReflectionGuide(flags, guide, path) {
-    if (![...guide, ...path].every(Number.isFinite) || !Number.isInteger(guide[0])
-            || guide[0] < 0 || guide[0] > 0x7ffff) return false;
-    const mode = guide[0] & (reflectionGuide.rough | reflectionGuide.planar);
-    const hasHit = Boolean(guide[0] & reflectionGuide.hit);
-    if (hasHit !== Boolean(flags & reflectionFlags.hit)) return false;
-    if (mode === reflectionGuide.planar) {
-        return hasHit && Boolean(flags & reflectionFlags.planar) && Boolean(flags & reflectionFlags.history)
-            && !(flags & (reflectionFlags.spatial | reflectionFlags.environment));
-    }
-    if (mode !== reflectionGuide.rough || flags & reflectionFlags.planar || guide[1] < 0) return false;
-    const [, kind, low, high] = path;
-    const emptyKey = low === 0 && high === 0;
-    const environment = Boolean(flags & reflectionFlags.environment);
-    if (environment && flags & reflectionFlags.history) return false;
-    if (!hasHit) return guide[2] === 0 && emptyKey && kind === (environment ? 3 : 0);
-    if (guide[2] <= 0) return false;
-    if (kind === 1) {
-        return !(flags & reflectionFlags.history) && !emptyKey
-            && [low, high].every(half => Number.isInteger(half) && half >= 0 && half <= 0xffff);
-    }
-    return emptyKey && (kind === 0 || kind === 2);
-}
-
-test('reflection bootstrap replaces retained estimates before temporal validation', () => {
-    const { complete, hit, history, planar, spatial } = reflectionFlags;
-    const roughGuide = [reflectionGuide.rough | reflectionGuide.hit | 7, 0.3, 5, -1];
-    const actorPath = [0, 1, ...splitReflectionKey(0x01000001)];
-    const actor = { flags: complete | hit | spatial, radiance: 4, guide: roughGuide, path: actorPath };
-    const stale = { radiance: 99, age: 12, moments: [99, 99 ** 2, 14, 8] };
-    const bootstrap = ({ flags, radiance, guide, path }, retained, serial, sequence, canReuse) => {
-        if (!(flags & complete) || !(flags & reflectionReuse) || !Number.isFinite(radiance)
-                || !validReflectionGuide(flags, guide, path)) return null;
-        const historySequence = flags & history ? sequence : -1;
-        const current = { radiance, age: 1, moments: [radiance, radiance ** 2, historySequence, serial], guide, path };
-        return historySequence >= 0 && canReuse && retained?.moments[3] === serial ? retained : current;
-    };
-
-    assert.deepEqual(bootstrap(actor, stale, 8, 14, true), {
-        radiance: 4, age: 1, moments: [4, 16, -1, 8], guide: roughGuide, path: actorPath
-    });
-    assert.equal(bootstrap({ ...actor, flags: actor.flags | history }, stale, 8, 14, true), null);
-    assert.equal(bootstrap({ ...actor, guide: [roughGuide[0] | reflectionGuide.planar, ...roughGuide.slice(1)] },
-        stale, 8, 14, true), null);
-    assert.equal(bootstrap({ ...actor, path: [0, 1, 1, 65536] }, stale, 8, 14, true), null);
-    assert.equal(bootstrap({ ...actor, radiance: NaN }, stale, 8, 14, true), null);
-    assert.equal(bootstrap({ ...actor, flags: spatial | hit }, stale, 8, 14, true), null);
-
-    const terrain = { ...actor, flags: actor.flags | history, path: [5, 0, 0, 0] };
-    assert.equal(bootstrap(terrain, stale, 8, 14, true), stale);
-    assert.deepEqual(bootstrap(terrain, stale, 8, 14, false).moments, [4, 16, 14, 8]);
-    assert.deepEqual(bootstrap(terrain, stale, 9, 14, true).moments, [4, 16, 14, 9]);
-    assert.equal(bootstrap(terrain, stale, 8, -1, true).age, 1);
-
-    const mirror = { ...actor, flags: complete | hit | planar | history,
-        guide: [reflectionGuide.planar | reflectionGuide.hit | 7, 5, -3, 0], path: [100, 25, -12, 42] };
-    assert.equal(bootstrap(mirror, stale, 8, 14, true), stale);
-    assert.equal(bootstrap(mirror, stale, 9, 14, true).path, mirror.path);
-
-    const carry = ({ flags, radiance }, estimate) => {
-        if (!(flags & complete) || !Number.isFinite(radiance)) return 0;
-        return flags & reflectionReuse && estimate?.age >= 1 && Number.isFinite(estimate.radiance)
-            ? estimate.radiance : radiance;
-    };
-    assert.equal(carry(actor, { radiance: 3, age: 1 }), 3);
-    assert.equal(carry(actor, { radiance: Infinity, age: 1 }), 4);
-    assert.equal(carry(actor, null), 4);
-    assert.equal(carry({ ...actor, flags: complete }, stale), 4);
-    assert.equal(carry({ ...actor, flags: spatial }, stale), 0);
-});
-
-test('rough reflection donors preserve exact actor identity and environment boundaries', () => {
-    for (const key of [0, 1, 0x01000001, 0xffffffff]) {
-        const [low, high] = splitReflectionKey(key);
-        assert.equal(((high << 16) | low) >>> 0, key >>> 0);
-    }
-
-    const { complete, hit, history, environment, spatial } = reflectionFlags;
-    const guide = [reflectionGuide.rough | reflectionGuide.hit | 7, 0.3, 5, -1];
-    const actor = { flags: complete | hit | spatial, guide, path: [0, 1, ...splitReflectionKey(0x01000001)] };
-    const admits = (center, donor) => {
-        if (!(donor.flags & complete) || !(donor.flags & spatial) || !validReflectionGuide(donor.flags, donor.guide, donor.path)
-                || (center.flags ^ donor.flags) & (environment | hit)) return false;
-        const distance = Math.abs(center.guide[2] - donor.guide[2]);
-        const tolerance = Math.max(0.02, 0.005 * Math.max(center.guide[2], donor.guide[2]));
-        return distance <= tolerance && center.path.slice(1).every((part, i) => part === donor.path[i + 1]);
-    };
-    assert.equal(Math.fround(0x01000000), Math.fround(0x01000001));
-    assert.ok(admits(actor, { ...actor, guide: [guide[0], guide[1], 5.02, guide[3]] }));
-    assert.ok(!admits(actor, { ...actor, path: [0, 1, ...splitReflectionKey(0x01000000)] }));
-    assert.ok(!admits(actor, { ...actor, path: [0, 1, ...splitReflectionKey(1)] }));
-    assert.ok(!admits(actor, { ...actor, guide: [guide[0], guide[1], 5.03, guide[3]] }));
-    assert.ok(!admits(actor, { ...actor, flags: complete | hit }));
-    const terrain = { flags: complete | hit | spatial | history, guide, path: [0, 0, 0, 0] };
-    const continuation = { ...terrain, flags: complete | hit | spatial | environment };
-    assert.ok(admits(terrain, terrain));
-    assert.ok(!admits(actor, terrain));
-    assert.ok(admits(continuation, continuation));
-    assert.ok(!admits(terrain, continuation));
-    const sky = { flags: complete | spatial | environment, guide: [reflectionGuide.rough | 7, 0.3, 0, -1],
-        path: [0, 3, 0, 0] };
-    assert.ok(admits(sky, sky));
-    assert.ok(!admits(sky, { ...sky, path: terrain.path }));
-    assert.ok(!admits(sky, continuation));
-});
-
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
 const add = (a, b) => a.map((value, i) => value + b[i]);
 const subtract = (a, b) => a.map((value, i) => value - b[i]);
@@ -240,8 +130,11 @@ test('water preserves each admitted branch and reserves Fresnel energy across mi
     const opacity = 0.4;
     const fresnel = 0.2;
     const reflection = 0.12;
-    const transmission = 0.5;
-    const compose = (f, reflected, hit) => {
+    const eta = 1.333;
+    const incidentRadiance = 0.5;
+    const transmission = eta ** 2 * incidentRadiance;
+    const compose = (f, reflected, status) => {
+        const hit = status === 'hit' || status === 'environment';
         const diffuseCoverage = opacity * (1 - f);
         const coverage = hit ? 1 : diffuseCoverage + f;
         const premultiplied = reflected + (hit ? (1 - f) * transmission : diffuseCoverage * layer);
@@ -249,14 +142,77 @@ test('water preserves each admitted branch and reserves Fresnel energy across mi
     };
 
     for (const admitted of [0, reflection]) {
-        const [hit, hitOpacity] = compose(fresnel, admitted, true);
-        near(hit, admitted + (1 - fresnel) * transmission);
-        assert.equal(hitOpacity, 1);
-        const [fallback, fallbackOpacity] = compose(fresnel, admitted, false);
-        near(fallback, admitted + (1 - fresnel) * (opacity * layer + (1 - opacity) * background));
-        near(fallbackOpacity, opacity * (1 - fresnel) + fresnel);
-        assert.deepEqual(compose(1, admitted, false), [admitted, 1]);
+        for (const status of ['hit', 'environment']) {
+            const [hit, hitOpacity] = compose(fresnel, admitted, status);
+            near(hit, admitted + (1 - fresnel) * eta ** 2 * incidentRadiance);
+            assert.equal(hitOpacity, 1);
+        }
+        for (const status of ['unknown', 'no-screen-hit', 'budget']) {
+            const [fallback, fallbackOpacity] = compose(fresnel, admitted, status);
+            near(fallback, admitted + (1 - fresnel) * (opacity * layer + (1 - opacity) * background));
+            near(fallbackOpacity, opacity * (1 - fresnel) + fresnel);
+        }
+        assert.deepEqual(compose(1, admitted, 'total-internal-reflection'), [admitted, 1]);
     }
+});
+
+test('certified exterior radiance uses disjoint medium intervals and one owner per emitter', () => {
+    const airSource = 0.3;
+    const fog = distance => {
+        const transmission = Math.exp(-0.02 * distance);
+        return scene => airSource * (1 - transmission) + transmission * scene;
+    };
+    const sky = 0.4;
+    for (const endOfPrefix of [4, 17, 26]) {
+        near(fog(endOfPrefix)(fog(80 - endOfPrefix)(sky)), fog(80)(sky));
+    }
+
+    const lobe = 0.4;
+    const emitters = [0.8, 0.12];
+    for (const analytical of [0, 1, 2, 3]) {
+        const analytic = emitters.reduce((sum, value, index) => sum + ((analytical & (1 << index)) ? value : 0), 0);
+        const sampled = emitters.reduce((sum, value, index) => sum + ((analytical & (1 << index)) ? 0 : value), sky);
+        near(lobe * (sampled + analytic), lobe * (sky + emitters[0] + emitters[1]));
+    }
+});
+
+test('direct diffuse bounds retain known irradiance and charge unresolved source samples', () => {
+    const bits = new DataView(new ArrayBuffer(4));
+    const up = value => {
+        if (value === 0) return 0;
+        bits.setFloat32(0, value);
+        bits.setUint32(0, bits.getUint32(0) + 1);
+        return bits.getFloat32(0);
+    };
+    const exact = 0.1;
+    const sourceUpper = [0.2, 0.3].reduce((sum, value) => up(sum + up(value)), 0);
+    assert.ok(sourceUpper >= 0.5);
+    const totalUpper = up(sourceUpper + up(exact / 8192));
+    assert.ok(totalUpper > sourceUpper);
+    const canAccept = (upperKnown, upper, budget) => upperKnown && Number.isFinite(upper) && upper <= budget;
+    assert.equal(canAccept(true, totalUpper, 0), false);
+    assert.equal(canAccept(false, 0, 0), false);
+    assert.equal(canAccept(true, 0, 0), true);
+    assert.equal(canAccept(true, totalUpper, 0.51), true);
+    assert.equal(exact, 0.1);
+});
+
+test('a water side splits the air and water intervals at the rendered face', () => {
+    const inset = 0.001;
+    const face = 6 + inset;
+    const origin = 2.5;
+    const receiver = 9;
+    const outside = face - origin;
+    const inside = receiver - face;
+    near(outside + inside, receiver - origin);
+    assert.ok(outside > 3.5);
+    assert.ok(inside < 3);
+    const airExtinction = 0.045;
+    const waterExtinction = 0.4;
+    const transmittance = Math.exp(-outside * airExtinction) * Math.exp(-inside * waterExtinction);
+    near(transmittance, Math.exp(-outside * airExtinction - inside * waterExtinction));
+    assert.ok(transmittance > Math.exp(-(receiver - origin) * waterExtinction));
+    assert.ok(transmittance < Math.exp(-(receiver - origin) * airExtinction));
 });
 
 test('captured UV orientation determines the shading normal', () => {
@@ -432,101 +388,33 @@ test('current ownership can seed after old history rejects, and reactive overlay
 });
 
 test('normalized bloom filters preserve constant fields', () => {
-    const tentWeights = [];
-    for (let y = -1; y <= 1; y++) {
-        for (let x = -1; x <= 1; x++) {
-            tentWeights.push((x === 0 ? 2 : 1) * (y === 0 ? 2 : 1) / 16);
-        }
+  const weights = [];
+  for (let y = -1; y <= 1; y++) {
+    for (let x = -1; x <= 1; x++) {
+      weights.push((x === 0 ? 2 : 1) * (y === 0 ? 2 : 1) / 16);
     }
-
-    const mipWeights = [0.18, 0.14, 0.07];
-    const mipWeightSum = mipWeights.reduce((sum, weight) => sum + weight, 0);
-    for (const weights of [tentWeights, [0.45, 0.55], scale(mipWeights, 1 / mipWeightSum)]) {
-        assert.ok(weights.every(weight => weight >= 0));
-        near(weights.reduce((sum, weight) => sum + weight, 0), 1);
-        for (const value of [0, 0.01, 1, 16]) {
-            near(weights.reduce((sum, weight) => sum + weight * value, 0), value);
-        }
+  }
+  near(weights.reduce((sum, weight) => sum + weight, 0), 1);
+  for (const value of [0, 0.01, 1, 16]) {
+    near(weights.reduce((sum, weight) => sum + weight * value, 0), value);
+    for (const coarseWeight of [0, 0.25, 0.5, 1]) {
+      near(value * (1 - coarseWeight) + value * coarseWeight, value);
     }
+  }
 });
 
-test('area extraction preserves every source impulse across both bloom grids', () => {
-    for (const [source, destination] of [
-        [3840, 512], [2160, 256], [855, 512], [1, 512],
-        [1920, 480], [1919, 479], [1081, 270], [11, 2], [4, 1], [3, 3]
-    ]) {
+test('area extraction preserves every source impulse across the bloom grid', () => {
+    for (const [source, destination] of [[3840, 512], [2160, 256], [855, 512], [1, 512]]) {
         const extent = source / destination;
         const weights = Array(source).fill(0);
         for (let pixel = 0; pixel < destination; pixel++) {
             const lo = pixel * extent;
             const hi = Math.min(lo + extent, source);
-            let constant = 0;
-            for (let sample = Math.floor(lo); sample < Math.min(source, Math.ceil(hi)); sample++) {
-                const overlap = Math.max(0, Math.min(hi, sample + 1) - Math.max(lo, sample));
-                const contribution = overlap / (hi - lo);
-                constant += contribution;
-                weights[sample] += contribution * (hi - lo);
+            for (let sample = Math.floor(lo); sample < Math.ceil(hi); sample++) {
+                weights[sample] += Math.max(0, Math.min(hi, sample + 1) - Math.max(lo, sample));
             }
-            near(constant, 1);
         }
         for (const weight of weights) near(weight, 1);
-    }
-});
-
-test('inexpensive bloom radii use display height and stay inside the allocated mip chain', () => {
-    const radii = [0.004, 0.016, 0.064];
-    for (const [width, height] of [[1, 1], [2, 4], [4, 2], [480, 270], [1919, 1081]]) {
-        const maxLod = Math.floor(Math.log2(Math.max(width, height)));
-        assert.equal(Math.max(width, height) >> maxLod, 1);
-        assert.equal(Math.max(width, height) >> (maxLod + 1), 0);
-        for (const radius of radii) {
-            const lod = Math.min(Math.max(Math.log2(2 * radius * height), 0), maxLod);
-            assert.ok(lod >= 0 && lod <= maxLod);
-            if (lod > 0) near(2 ** lod / height, 2 * radius);
-        }
-    }
-});
-
-test('bloom response preserves bright saturated radiance and treats shaft light separately', () => {
-    const smoothstep = (lo, hi, value) => {
-        const t = Math.min(Math.max((value - lo) / (hi - lo), 0), 1);
-        return t * t * (3 - 2 * t);
-    };
-    const extract = (radiance, signedShaft, gaze) => {
-        const color = radiance.map(value => Math.max(value, 0));
-        const brightness = dot(color, [0.2126, 0.7152, 0.0722]);
-        const threshold = 0.72 * (1 - 0.55 * gaze);
-        const knee = 0.24;
-        const soft = Math.min(Math.max(brightness - threshold + knee, 0), 2 * knee);
-        const excess = Math.max(brightness - threshold, soft ** 2 / (4 * knee));
-        const light = Math.abs(signedShaft);
-        const shaft = signedShaft < 0
-            ? 0.32 * light * smoothstep(0.0002, 0.005, light)
-            : Math.min(light, 1) * smoothstep(0.012, 0.15, light);
-        return [...scale(color, excess / Math.max(brightness, 1e-6)), shaft];
-    };
-    const compose = (response, [r, g, b, shaft]) =>
-        add(response, scale(add([r, g, b], scale([0.87, 0.94, 1], 0.32 * shaft)), 0.32));
-
-    const response = [0.4, 0.3, 0.2];
-    const emitters = [[50, 0, 0], [0, 50, 0], [0, 0, 100]];
-    for (const [channel, radiance] of emitters.entries()) {
-        for (const gaze of [0, 0.5, 1]) {
-            const extracted = extract(radiance, 0, gaze);
-            const brightness = dot(radiance, [0.2126, 0.7152, 0.0722]);
-            near(extracted[channel], radiance[channel] * (1 - 0.72 * (1 - 0.55 * gaze) / brightness));
-            const result = compose(response, extracted);
-            for (const [i, value] of result.entries()) {
-                near(value, response[i] + (i === channel ? 0.32 * extracted[channel] : 0));
-            }
-        }
-    }
-
-    const shafts = [extract([0, 0, 0], 2, 0), extract([0, 0, 0], -2, 1)];
-    assert.deepEqual(shafts, [[0, 0, 0, 1], [0, 0, 0, 0.64]]);
-    for (const extracted of shafts) {
-        const gain = subtract(compose(response, extracted), response);
-        gain.forEach((value, i) => near(value, [0.87, 0.94, 1][i] * extracted[3] * 0.32 ** 2));
     }
 });
 
@@ -619,56 +507,6 @@ test('constant-source absorption is accurate for optically thin air', () => {
     }
 });
 
-function mediumSegment(tau, sourceRadiance, signedShaftSource = 0) {
-    tau = Math.max(tau, 0);
-    const transmission = Math.exp(-tau);
-    const absorbed = tau < 1e-3 ? tau * (1 - tau * (0.5 - tau / 6)) : 1 - transmission;
-    return [sourceRadiance * absorbed, transmission, signedShaftSource * absorbed];
-}
-
-function composeMedium([nearRadiance, nearTransmission, nearShaft], [farRadiance, farTransmission, farShaft]) {
-    return [nearRadiance + nearTransmission * farRadiance, nearTransmission * farTransmission,
-        nearShaft + nearTransmission * farShaft];
-}
-
-test('homogeneous medium agrees for a primary interval and reflected cell splits with the same source', () => {
-    const sameTransfer = (actual, expected) => actual.forEach((value, i) => {
-        assert.ok(Math.abs(value - expected[i]) <= 1e-10 * Math.abs(expected[i]), `${value} != ${expected[i]}`);
-    });
-
-    for (const tau of [0, 1e-10, 0.0009, 0.001, 0.7, 30]) {
-        const primary = mediumSegment(tau, 0.73);
-        const reflected = [0.2, 0.3, 0.5].map(fraction => mediumSegment(tau * fraction, 0.73))
-            .reduce(composeMedium);
-        sameTransfer(reflected, primary);
-
-        const fullPrefix = mediumSegment(tau, 0.73, -0.29);
-        const splitPrefix = composeMedium(mediumSegment(0.7 * tau, 0.73, -0.29),
-            mediumSegment(0.3 * tau, 0.73, -0.29));
-        sameTransfer(splitPrefix, fullPrefix);
-        if (tau > 0) assert.ok(splitPrefix[2] < 0);
-    }
-});
-
-test('known water and air intervals compose in ray order', () => {
-    const surface = 5 / 9;
-    const airTau = (0.9 - surface) * 0.025;
-    const waterTau = (surface - 0.1) * 0.065;
-    const airSource = 0.72;
-    const waterSource = 0.16;
-    const water = mediumSegment(waterTau, waterSource);
-    const air = mediumSegment(airTau, airSource);
-    const upward = composeMedium(water, air);
-    const downward = composeMedium(air, water);
-    const background = 1.4;
-    const apply = ([radiance, transmission]) => radiance + transmission * background;
-    const through = (tau, source, far) => -Math.expm1(-tau) * source + Math.exp(-tau) * far;
-    near(apply(upward), through(waterTau, waterSource, through(airTau, airSource, background)));
-    near(apply(downward), through(airTau, airSource, through(waterTau, waterSource, background)));
-    near(upward[1], downward[1]);
-    assert.ok(upward[0] < downward[0]);
-});
-
 test('fog prefixes recover partial homogeneous slices using optical depth', () => {
     const source = 0.73;
     const shaft = -0.29;
@@ -729,6 +567,56 @@ test('large-origin camera displacement and cloud drift preserve relative coordin
     const wrap = value => (value % period + period) % period;
     near(wrap(visiblePoint + currentCamera + currentDrift),
         wrap(previousPoint + previousCamera + previousDrift));
+});
+
+test('cloud advection preserves world positions across signed wrap and midnight', () => {
+    const period = 768;
+    const wrap = index => {
+        const magnitude = index < 0 ? -(index + 1) + 1 : index;
+        const remainder = magnitude % period;
+        return index < 0 && remainder !== 0 ? period - remainder : remainder;
+    };
+    const sampledPosition = (camera, point, day, tick) => {
+        const block = Math.floor(camera);
+        const phase = wrap(day) * 720 % period;
+        return (wrap(block) + (camera - block) + point + phase + tick * 0.03) / period;
+    };
+    const worldPosition = (camera, point, day, tick) => {
+        const world = BigInt(Math.round((camera + point) * 100)) + BigInt(day) * 72_000n + BigInt(tick) * 3n;
+        const repeat = BigInt(period * 100);
+        return Number((world % repeat + repeat) % repeat) / Number(repeat);
+    };
+
+    for (const boundary of [-29_999_232, -768, 0, 768, 29_999_232]) {
+        for (const [day, tick] of [[-2, 23999], [-1, 0], [1, 23999], [2, 0]]) {
+            for (const camera of [boundary - 0.25, boundary + 0.25]) {
+                const point = boundary + 7.5 - camera;
+                const fieldPosition = sampledPosition(camera, point, day, tick);
+                near(fieldPosition - Math.floor(fieldPosition), worldPosition(camera, point, day, tick));
+            }
+        }
+    }
+});
+
+test('cloud history accepts ordinary midnight drift and rejects wrapped time jumps', () => {
+    const cloud = readFileSync(join(staged, 'lib/clouds.glsl'), 'utf8');
+    const history = readFileSync(join(staged, 'program/cloud_integrate.glsl'), 'utf8');
+    const tickDrift = Number(cloud.match(/const float cloudDriftPerTick = ([.\d]+);/)[1]);
+    const valid = (previousDay, previousTick, day, tick) => {
+        const elapsed = (day - previousDay) * 24_000 + tick - previousTick;
+        return elapsed >= 0 && elapsed * tickDrift <= 1;
+    };
+    assert.equal(valid(-1, 23_999, 0, 0), true);
+    assert.equal(valid(0, 23_999, 1, 32), true);
+    assert.equal(valid(0, 23_999, 1, 33), false);
+    assert.equal(valid(1, 0, 0, 23_999), false);
+    assert.equal((16 * 720) % 768, 0);
+    assert.equal(valid(0, 0, 16, 0), false);
+    assert.equal(Math.fround(16_777_217), 16_777_216);
+    assert.match(readFileSync(join(staged, 'program/taa_state.glsl'), 'utf8'), /cloudHistoryClockValid\(worldDay, worldTime\)/);
+    assert.match(history, /!cloudHistoryClockValid\(worldDay, worldTime\)/);
+    assert.match(history, /elapsedDays = worldDay - int\(previous\.z\)/);
+    assert.match(history, /if \(elapsedTicks < 0 \|\| drift > 1\.0\) return cloud/);
 });
 
 test('bare-hand motion projects the previous arm pose in HUD space', () => {
@@ -845,4 +733,177 @@ test('low-light softening skips depth work at fully rejected contrast', () => {
     const filtered = run(true);
     assert.equal(filtered.result, reference.result);
     assert.equal(filtered.reads, reference.reads - 2);
+});
+
+const f32 = Math.fround;
+const waterTint = [0.05, 0.17, 0.25];
+const absorbedFraction = tau => f32(tau < 1e-3 ? tau * (1 - tau * (0.5 - tau / 6)) : 1 - Math.exp(-tau));
+const waterSegment = (distance, extinction, incident) => {
+    const tau = f32(Math.max(distance, 0) * Math.max(extinction, 0));
+    const absorbed = absorbedFraction(tau);
+    return { radiance: incident.map((light, i) => f32(waterTint[i] * Math.max(light, 0) * absorbed)), transmittance: f32(Math.exp(-tau)) };
+};
+const composeFog = (near, far) => ({
+    radiance: near.radiance.map((value, i) => f32(value + f32(near.transmittance * far.radiance[i]))),
+    transmittance: f32(near.transmittance * far.transmittance),
+});
+const clearFog = () => ({ radiance: [0, 0, 0], transmittance: 1 });
+// Each float32 operation in the segment and composition chain contributes at most one half-ulp.
+const float32Bound = (operations, magnitude) => operations * 2 ** -24 * Math.max(1, magnitude);
+
+test('water segments scatter only incident light and compose homogeneous splits', () => {
+    const lit = [0.4, 0.9, 1.3];
+    assert.deepEqual(waterSegment(6, 0.3, [0, 0, 0]).radiance, [0, 0, 0]);
+    for (const segment of [waterSegment(0, 0.3, lit), waterSegment(5, 0, lit)]) {
+        assert.deepEqual(segment, clearFog());
+    }
+
+    for (const [distance, extinction, parts] of [[0.002, 0.3, 2], [3, 0.3, 4], [24, 0.45, 7]]) {
+        const whole = waterSegment(distance, extinction, lit);
+        let split = clearFog();
+        for (let i = 0; i < parts; i++) split = composeFog(split, waterSegment(distance / parts, extinction, lit));
+        const bound = float32Bound(12 * parts, 1);
+        assert.ok(Math.abs(split.transmittance - whole.transmittance) <= bound);
+        split.radiance.forEach((value, i) => assert.ok(Math.abs(value - whole.radiance[i]) <= bound * lit[i]));
+    }
+});
+
+test('primary, nonlayered and sampled water share one source for equal light and length', () => {
+    const extinction = 0.3;
+    const length = 5.5;
+    const sky = [0.2, 0.25, 0.32];
+    const incident = ([block, skyLevel], held) => sky.map((value, i) =>
+        value * skyLevel * skyLevel + 1.3 * block ** 3.5 * [0.73, 0.86, 1.02][i] + held[i]);
+    const levels = [0.4, 0.8];
+    const held = [0.1, 0.12, 0.14];
+    const light = incident(levels, held);
+    const primary = waterSegment(length, extinction, light);
+    const nonlayered = waterSegment(length, extinction, light);
+    let sampled = clearFog();
+    for (const cell of [0.7, 1, 1, 1, 1, 0.8]) sampled = composeFog(sampled, waterSegment(cell, extinction, light));
+    const bound = float32Bound(72, 1);
+    assert.deepEqual(primary, nonlayered);
+    assert.ok(Math.abs(sampled.transmittance - primary.transmittance) <= bound);
+    sampled.radiance.forEach((value, i) => assert.ok(Math.abs(value - primary.radiance[i]) <= bound * light[i]));
+
+    // A held-light change moves every path by the same adapter delta; no path adds a second lantern term.
+    const brighter = incident(levels, held.map(value => 2 * value));
+    const delta = waterSegment(length, extinction, brighter).radiance.map((value, i) => value - primary.radiance[i]);
+    const expected = held.map((value, i) => f32(waterTint[i] * value * absorbedFraction(f32(length * extinction))));
+    delta.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= float32Bound(8, brighter[i])));
+});
+
+test('water coverage transitions mix fallback and resolved terms in premultiplied form', () => {
+    const HIT = 1;
+    const UNKNOWN = 0;
+    const compose = (layer, opacity, fresnel, transmission, reflection) => {
+        const f = Math.min(Math.max(fresnel, 0), 1);
+        const diffuseCoverage = Math.min(Math.max(opacity, 0), 1) * (1 - f);
+        const fallbackCoverage = diffuseCoverage + f;
+        const fallback = diffuseCoverage * layer + reflection;
+        const weight = transmission.status === HIT ? Math.min(Math.max(transmission.weight, 0), 1) : 0;
+        const resolved = (1 - f) * transmission.radiance + reflection;
+        const coverage = fallbackCoverage + (1 - fallbackCoverage) * weight;
+        const premultiplied = fallback + (resolved - fallback) * weight;
+        return { color: coverage > 0 ? premultiplied / coverage : 0, alpha: coverage };
+    };
+    const over = (result, background) => result.alpha * result.color + (1 - result.alpha) * background;
+    const layer = 0.6;
+    const opacity = 0.35;
+    const fresnel = 0.08;
+    const reflection = fresnel * 2;
+    const radiance = 0.9;
+    const background = 0.3;
+
+    const fallback = (1 - fresnel) * opacity;
+    const fallbackExpected = reflection + fallback * layer + (1 - fallback - fresnel) * background;
+    const resolvedExpected = (1 - fresnel) * radiance + reflection;
+    for (const weight of [0, 0.25, 0.5, 1]) {
+        const result = over(compose(layer, opacity, fresnel, { status: HIT, weight, radiance }, reflection), background);
+        const expected = fallbackExpected + (resolvedExpected - fallbackExpected) * weight;
+        assert.ok(Math.abs(result - expected) < 1e-12);
+    }
+    assert.ok(Math.abs(over(compose(layer, opacity, fresnel, { status: HIT, weight: 0, radiance }, reflection), background)
+        - fallbackExpected) < 1e-12);
+    assert.ok(Math.abs(over(compose(layer, opacity, fresnel, { status: HIT, weight: 1, radiance }, reflection), background)
+        - resolvedExpected) < 1e-12);
+
+    // Total internal reflection gives full coverage, so neither background nor retained radiance leaks through.
+    for (const weight of [0, 0.3, 1]) {
+        const tir = compose(layer, opacity, 1, { status: HIT, weight, radiance: 50 }, 1.7);
+        assert.equal(tir.alpha, 1);
+        assert.ok(Math.abs(tir.color - 1.7) < 1e-12);
+    }
+
+    const unknown = compose(layer, opacity, fresnel, { status: UNKNOWN, weight: 1, radiance: 1e6 }, reflection);
+    const fallbackOnly = compose(layer, opacity, fresnel, { status: HIT, weight: 0, radiance }, reflection);
+    assert.deepEqual(unknown, fallbackOnly);
+});
+
+const moonCoefficients = [0.0, 1.0, 0.0, 0.0, 0.21, 1.0, 0.10, 0.42, -0.35, 0.29, 0.17, 1.0, 0.08, 0.34, 0.29, 0.24,
+    0.16, 1.0, 0.05, 0.28, 0.03, -0.21, 0.11, 1.0, 0.02, 0.08, -0.28, -0.48, 0.0017, 1.0, 0.24, 0.65, 1.0];
+const moonSmoothstep = (lo, hi, value) => {
+    const t = Math.max(0, Math.min(1, (value - lo) / (hi - lo)));
+    return t * t * (3 - 2 * t);
+};
+const moonProfile = (phaseIndex, x, y) => {
+    const phase = phaseIndex * 0.78539816;
+    const fraction = phaseIndex === 4 ? 0 : 0.5 + 0.5 * Math.cos(phase);
+    const z = Math.sqrt(Math.max(0, 1 - x * x - y * y));
+    const incidence = Math.max(-x * Math.sin(phase) + z * Math.cos(phase), 0);
+    const spot = (cx, cy, inner, outer, weight) => weight * (1 - moonSmoothstep(inner, outer, Math.hypot(x - cx, y - cy)));
+    const maria = spot(-0.35, 0.29, 0.10, 0.42, 0.21) + spot(0.29, 0.24, 0.08, 0.34, 0.17) + spot(0.03, -0.21, 0.05, 0.28, 0.16);
+    const crater = spot(-0.28, -0.48, 0.02, 0.08, 0.11);
+    return (0.24 * incidence ** 0.65 + 0.0017 * (1 - fraction)) * (1 - maria - crater);
+};
+// Composite 8-point Gauss-Legendre panels over r = sin(phi) and angle, independent of the generator's midpoint rule.
+const gauss = [[0.1834346424956498, 0.3626837833783620], [0.5255324099163290, 0.3137066458778873],
+    [0.7966664774136267, 0.2223810344533745], [0.9602898564975363, 0.1012285362903763]];
+const moonIntegral = (phaseIndex, panels) => {
+    const s2 = Math.sin(2.7 * Math.PI / 180) ** 2;
+    const nodes = count => {
+        const result = [];
+        for (let panel = 0; panel < count; panel++) {
+            for (const [x, w] of gauss) {
+                for (const sign of [-1, 1]) result.push([(panel + 0.5 + 0.5 * sign * x) / count, w / (2 * count)]);
+            }
+        }
+        return result;
+    };
+    let sum = 0;
+    const radial = nodes(panels);
+    const angular = nodes(4 * panels);
+    for (const [t, wt] of radial) {
+        const phi = 0.5 * Math.PI * t;
+        const r = Math.sin(phi);
+        const wr = wt * 0.5 * Math.PI * Math.cos(phi);
+        const jacobian = r * s2 / Math.sqrt(1 - s2 * r * r);
+        for (const [u, wu] of angular) {
+            const theta = 2 * Math.PI * u;
+            sum += wr * wu * jacobian * moonProfile(phaseIndex, r * Math.cos(theta), r * Math.sin(theta));
+        }
+    }
+    return sum * 2 * Math.PI;
+};
+
+test('shared moon profile keeps the authored coefficients', () => {
+    const source = readFileSync(join(staged, 'lib/moon.glsl'), 'utf8');
+    const body = source.slice(source.indexOf('float veiledMoonProfile('), source.indexOf('vec4 roundMoon('));
+    const literals = body.replace(/vec[234]/g, '').match(/-?\d+\.\d+/g).map(Number);
+    assert.deepEqual(literals, moonCoefficients);
+});
+
+test('generated moon profile integrals match an independent quadrature for every phase', () => {
+    const header = readFileSync(join(staged, 'lib/moon_profile_integral.glsl'), 'utf8');
+    const generated = header.match(/float\[8\]\(([^)]*)\)/)[1].split(',').map(Number);
+    const generatorErrors = header.match(/per phase: ([^\n]*)/)[1].trim().split(/\s+/).map(Number);
+    assert.equal(generated.length, 8);
+    generated.forEach((value, phase) => {
+        const coarse = moonIntegral(phase, 32);
+        const fine = moonIntegral(phase, 64);
+        // Both estimates carry their own convergence error; the literal adds one float32 rounding.
+        const bound = Math.abs(fine - coarse) + generatorErrors[phase] + float32Bound(1, 0) * value;
+        assert.ok(value > 0);
+        assert.ok(Math.abs(value - fine) <= bound, `phase ${phase}: ${value} vs ${fine} within ${bound}`);
+    });
 });

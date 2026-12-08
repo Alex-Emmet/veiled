@@ -3,7 +3,6 @@ package net.methanium.veiled.client.atmosphere.scene;
 import net.irisshaders.iris.uniforms.CameraUniforms;
 import net.methanium.veiled.client.atmosphere.ClientLanternFrame;
 import net.methanium.veiled.client.atmosphere.LanternSourceTexture;
-import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
 import net.methanium.veiled.client.panorama.minecraft.MinecraftPanoramaCapture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -24,7 +23,7 @@ final class OpticalCaptureViews implements AutoCloseable {
         this.lanternSupport = lanternSupport;
     }
 
-    void bind(IrisOpticalScene scene, ClientRenderView view, ShaderGpuTimings.Capture capture) {
+    void bind(IrisOpticalScene scene, ClientRenderView view) {
         var client = Minecraft.getInstance();
         if (!view.camera.initialized || client.level == null) return;
 
@@ -60,31 +59,19 @@ final class OpticalCaptureViews implements AutoCloseable {
             epoch = snapshot.epoch();
             if (actors != null) actors.reset();
         }
-        SceneCaptureBudget.publish(capture, budget -> {
-            SceneActorMeshes captured = null;
-            if (actors != null) {
-                long start = budget.startPhase();
-                boolean ready = actors.capture(client, view.camera, extent, epoch, budget);
-                budget.endPhase(SceneCaptureBudget.Phase.ACTOR_CAPTURE, start);
-                if (ready) {
-                    start = budget.startPhase();
-                    try (var unpack = new OpticalPixelUnpack()) {
-                        if (IrisOpticalScene.uploadActors(actors, budget)) captured = actors;
-                    }
-                    budget.endPhase(SceneCaptureBudget.Phase.UPLOAD, start);
-                }
+        var budget = SceneCaptureBudget.forPublication();
+        SceneActorMeshes captured = null;
+        if (actors != null && actors.capture(client, view.camera, extent, epoch, false, budget)) {
+            try (var unpack = new OpticalPixelUnpack()) {
+                if (actors.upload(budget)) captured = actors;
             }
-            long start = budget.startPhase();
-            if (budget.hasCpuTime() && budget.reserveTransfer(LanternSourceTexture.MAX_UPLOAD_BYTES)) {
-                ClientLanternFrame.prepare(client, view.camera, lanterns, budget.profiling() ? budget::submitted : null);
-            }
-            budget.endPhase(SceneCaptureBudget.Phase.LANTERN, start);
-            view.optical = new Binding(snapshot, captured, lanterns);
-            view.opticalStatus = captured == null ? "terrain ready, actor meshes unavailable"
-                : "geometry ready, indirect history disabled";
-            return snapshot.covered() && (!actorSupport || captured != null && captured.coverageComplete())
-                && (!lanternSupport || ClientLanternFrame.sourceHistoryComplete());
-        }, () -> scene.captureStatus() + (actors == null ? "" : actors.captureStatus()));
+        }
+        if (budget.hasCpuTime() && budget.reserveTransfer(LanternSourceTexture.MAX_UPLOAD_BYTES)) {
+            ClientLanternFrame.prepare(client, view.camera, lanterns, null);
+        }
+        view.optical = new Binding(snapshot, captured, lanterns);
+        view.opticalStatus = captured == null ? "terrain ready, actor meshes unavailable"
+            : "geometry ready, indirect history disabled";
     }
 
     @Override public void close() {

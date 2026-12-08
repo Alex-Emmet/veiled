@@ -1,3 +1,5 @@
+#include "/lib/lpv/secondary_publication.glsl"
+
 shared float workgroupMaximum[64];
 
 void reduceSecondaryMaximum(float value, int field) {
@@ -9,7 +11,7 @@ void reduceSecondaryMaximum(float value, int field) {
         barrier();
     }
     if (thread == 0u) {
-        imageAtomicMax(veiledDirectStatus, ivec2(field, 0), floatBitsToUint(workgroupMaximum[0]));
+        imageAtomicMax(veiledDirectStatus, ivec2(field, secondaryWorkRow), floatBitsToUint(workgroupMaximum[0]));
     }
 }
 

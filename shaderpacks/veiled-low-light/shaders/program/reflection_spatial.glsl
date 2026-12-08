@@ -7,19 +7,25 @@ layout(location = 2) out vec4 pathOut;
 
 void main() {
     radianceOut = guideOut = pathOut = vec4(0.0);
-    if (!veiledReflectionTargetsReady) return;
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    ivec2 extent = textureSize(colortex25, 0);
     vec4 center = texelFetch(colortex28, pixel, 0);
+#ifdef VEILED_SHARED_OPTICAL_HISTORY_ACTIVE
+    if (finiteVector(center) && center.a < 0.0) {
+        radianceOut = center;
+        guideOut = texelFetch(colortex30, pixel, 0);
+        pathOut = texelFetch(colortex31, pixel, 0);
+        return;
+    }
+#endif
+    if (!veiledOpticalHistoryTargetsReady) return;
+    ivec2 extent = textureSize(colortex25, 0);
     radianceOut = center;
     vec4 guide = texelFetch(colortex30, pixel, 0);
     guideOut = guide;
     pathOut = texelFetch(colortex31, pixel, 0);
-    float encodedFlags = texelFetch(colortex25, pixel, 0).a;
-    uint flags = veiledReflectionSampleFlags(encodedFlags);
-    if (!veiledReflectionSpatialEligible(encodedFlags)
+    if (!veiledReflectionSpatialEligible(texelFetch(colortex25, pixel, 0).a)
             || !finiteVector(center) || center.a < 1.0
-            || !validCurrentReflectionGuide(flags, guide, pathOut)) return;
+            || veiledReflectionGuideMode(guide) != VEILED_REFLECTION_GUIDE_ROUGH) return;
 
     vec3 point = reflectionViewPoint(pixel, extent);
     vec4 receiver = texelFetch(colortex9, pixel, 0);
@@ -38,7 +44,7 @@ void main() {
             if (x == 0 && y == 0) continue;
             ivec2 tap = pixel + REFLECTION_STEP * ivec2(x, y);
             float distance, agreement;
-            if (!sameRoughSurface(flags, guide, pathOut, point, normal, tap, extent, distance, agreement)) continue;
+            if (!sameRoughSurface(guide, pathOut, point, normal, tap, extent, distance, agreement)) continue;
 
             vec4 value = texelFetch(colortex28, tap, 0);
             if (value.a < 1.0 || !finiteVector(value)) continue;

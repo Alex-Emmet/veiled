@@ -1,9 +1,8 @@
 package net.methanium.veiled.client.atmosphere;
 
-import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.captureWithDiagnostics;
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.configureShader;
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.inShaderWorld;
-import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.requireOptions;
+import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.requireVeiledShader;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -55,7 +54,8 @@ public final class ShaderIntervalConvergenceClientGameTest implements FabricClie
         });
         try {
             var options = new Properties();
-            for (String option : Set.of("VEILED_LPV", "VEILED_DIRECT_BLOCK_LIGHTS", "DIRECTIONAL_LIGHTING",
+            for (String option : Set.of("VEILED_LPV", "VEILED_DIRECT_BLOCK_LIGHTS", "VEILED_SECONDARY_LIGHTS",
+                    "DIRECTIONAL_LIGHTING",
                     "VEILED_CELESTIAL_SHADOWS")) options.setProperty(option, "true");
             options.setProperty("VEILED_CLOUD_SHADOWS", "false");
             options.setProperty("VEILED_TAA", "false");
@@ -70,7 +70,7 @@ public final class ShaderIntervalConvergenceClientGameTest implements FabricClie
                     && client.level.getBrightness(LightLayer.SKY, RECEIVER.west()) == 15
                     && client.level.getBlockState(UNSUPPORTED).is(Blocks.OAK_FENCE)
                     && client.levelRenderer.hasRenderedAllSections(), 600);
-                requireOptions(test, options);
+                requireVeiledShader(test, options);
                 awaitCertificate(test, "celestial", options, 0);
 
                 world.runOnServer(server -> server.overworld().setBlockAndUpdate(CUTOUT, Blocks.DANDELION.defaultBlockState()));
@@ -124,13 +124,14 @@ public final class ShaderIntervalConvergenceClientGameTest implements FabricClie
         int dependencies = CELESTIAL_INTERVAL_WITH_UNSUPPORTED_TOPOLOGY | additionalDependencies;
         long start = test.computeOnClient(client -> client.level.getGameTime());
         String name = "shader-interval-" + phase;
-        Path screenshot = captureWithDiagnostics(test, name + "-first", options);
+        ShaderFixtureCapture.write(test, name, options);
+        Path screenshot = test.takeScreenshot(name + "-first");
         var capture = countReceivers(screenshot, dependencies);
         for (int waited = 0; capture.mature() != capture.samples() && waited < CAPTURE_TIMEOUT_TICKS
                 && test.computeOnClient(client -> client.level.getGameTime()) - start < CAPTURE_TIMEOUT_TICKS;
                 waited += CAPTURE_POLL_TICKS) {
             test.waitTicks(CAPTURE_POLL_TICKS);
-            screenshot = captureWithDiagnostics(test, name + "-current", options);
+            screenshot = test.takeScreenshot(name + "-current");
             capture = countReceivers(screenshot, dependencies);
         }
         if (capture.mature() != capture.samples()) {

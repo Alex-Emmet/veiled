@@ -1,7 +1,7 @@
 #ifndef VEILED_REFLECTION_GUIDE_GLSL
 #define VEILED_REFLECTION_GUIDE_GLSL
 
-#include "/lib/reflection/dependencies.glsl"
+#include "/lib/scene/actor_dependencies.glsl"
 
 uint veiledReflectionGuideBits(vec4 guide) {
     float encoded = guide.x;
@@ -18,30 +18,33 @@ bool veiledReflectionGuideHasHit(vec4 guide) {
     return (veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_HAS_HIT) != 0u;
 }
 
-uint veiledReflectionGuideMode(vec4 guide) {
-    uint mode = veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_MODE_MASK;
-    if (mode == VEILED_REFLECTION_GUIDE_PLANAR && veiledReflectionGuideHasHit(guide)) return mode;
-    return mode == VEILED_REFLECTION_GUIDE_ROUGH ? mode : 0u;
+bool veiledReflectionGuideActorTranslation(vec4 guide) {
+    return (veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_ACTOR_TRANSLATION) != 0u;
+}
+
+uint veiledReflectionActorPath(uint part, uint primitive) {
+    return (part - 1u) * VEILED_REFLECTION_ACTOR_PRIMITIVE_STRIDE + primitive + 1u;
+}
+
+uint veiledReflectionActorPart(uint path) {
+    return (path - 1u) / VEILED_REFLECTION_ACTOR_PRIMITIVE_STRIDE + 1u;
+}
+
+uint veiledReflectionActorPrimitive(uint path) {
+    return (path - 1u) % VEILED_REFLECTION_ACTOR_PRIMITIVE_STRIDE;
 }
 
 vec2 veiledEncodeReflectionActorKey(uint key) {
     return vec2(float(key & 65535u), float(key >> 16u));
 }
 
-float veiledPackDependencyCell(uvec3 cell) {
-    return float(cell.x | (cell.y << VEILED_REFLECTION_DEPENDENCY_AXIS_BITS)
-        | (cell.z << (2u * VEILED_REFLECTION_DEPENDENCY_AXIS_BITS)));
-}
-
-ivec3 veiledUnpackDependencyCell(float encoded) {
-    uint bits = uint(encoded);
-    return ivec3(uvec3(bits, bits >> VEILED_REFLECTION_DEPENDENCY_AXIS_BITS,
-        bits >> (2u * VEILED_REFLECTION_DEPENDENCY_AXIS_BITS)) & VEILED_REFLECTION_DEPENDENCY_AXIS_MASK);
-}
-
-bool veiledValidDependencyCell(float encoded) {
-    return !isnan(encoded) && encoded >= 0.0 && encoded <= float(VEILED_REFLECTION_DEPENDENCY_MASK)
-        && encoded == floor(encoded);
+uint veiledReflectionGuideMode(vec4 guide) {
+    uint mode = veiledReflectionGuideBits(guide) & VEILED_REFLECTION_GUIDE_MODE_MASK;
+    if (mode == VEILED_REFLECTION_GUIDE_PLANAR && veiledReflectionGuideHasHit(guide)) return mode;
+    if (mode == VEILED_REFLECTION_GUIDE_ROUGH) return mode;
+    if (mode == VEILED_REFLECTION_GUIDE_ENVIRONMENT && !veiledReflectionGuideHasHit(guide)
+            && !veiledReflectionGuideActorTranslation(guide)) return mode;
+    return 0u;
 }
 
 ReflectionDependencies veiledDecodeDependencies(vec4 guide, vec4 path, ReflectionActorJournal journal) {

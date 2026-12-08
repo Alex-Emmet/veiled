@@ -9,7 +9,6 @@ uniform float cloudHeight;
 uniform float veiledCloudScale;
 
 #include "/lib/cloud/constants.glsl"
-const float cloudOpacity = CLOUD_OPACITY / 100.0;
 
 struct CloudLayer {
     float density;
@@ -19,19 +18,28 @@ struct CloudLayer {
     vec2 period;
 };
 
+int cloudWrappedIndex(int index, int period) {
+    uint magnitude = index < 0 ? uint(-(index + 1)) + 1u : uint(index);
+    uint remainder = magnitude % uint(period);
+    return index < 0 && remainder != 0u ? period - int(remainder) : int(remainder);
+}
+
+const float cloudDriftPerTick = 0.03;
+
 float cloudDrift(int period, int day, int time) {
-    return float((day % period) * 720 % period) + float(time) * 0.03;
+    return float((uint(cloudWrappedIndex(day, period)) * 720u) % uint(period)) + float(time) * cloudDriftPerTick;
 }
 
 CloudLayer cloudLayer() {
     float density = veiledAtmosphere.y > 0.0 ? veiledAtmosphere.y - 1.0 : 0.65;
     density = dailyDensity(density, 0.085, 0x97a3fb2fu);
-    if (cloudOpacity <= 0.0 || !hasSkylight || isnan(cloudHeight)) density = 0.0;
+    if (cloudPresentationMultiplier() <= 0.0 || !hasSkylight || isnan(cloudHeight)) density = 0.0;
 
     float scale = veiledCloudScale > 0.0 ? veiledCloudScale : 1.0;
     ivec2 textureExtent = textureSize(colortex7, 0);
     ivec2 period = max(ivec2(1), ivec2(round(vec2(textureExtent) * (12.0 * scale))));
-    vec2 offset = vec2(cameraPositionInt.xz % period) + cameraPositionFract.xz;
+    vec2 offset = vec2(cloudWrappedIndex(cameraPositionInt.x, period.x), cloudWrappedIndex(cameraPositionInt.z, period.y))
+        + cameraPositionFract.xz;
     float drift = cloudDrift(period.x, worldDay, worldTime);
     offset += vec2(drift, 3.96);
     return CloudLayer(density, cloudHeight - 5.0 * scale, 14.0 * scale,
@@ -176,7 +184,7 @@ CloudResult visibleCloud(CloudLayer layer, vec3 origin, vec3 direction, float li
     float height = clamp((point.y - layer.base) / layer.thickness, 0.0, 1.0);
     float ambient = mix(0.38, 0.63, height);
     vec3 radiance = skyIrradiance() * ambient + directLight * direct * (0.20 + 0.64 * forward);
-    opacity = clamp(opacity * cloudOpacity * (1.0 - smoothstep(310.0, 800.0, distance)), 0.0, 1.0);
+    opacity = clamp(opacity * cloudPresentationMultiplier() * (1.0 - smoothstep(310.0, 800.0, distance)), 0.0, 1.0);
     return CloudResult(radiance * opacity, opacity, distance);
 }
 

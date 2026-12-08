@@ -14,8 +14,6 @@ uniform sampler2D depthtex1;
 #define ATMOSPHERE_DEPTH depthtex0
 #endif
 
-uniform float far;
-
 struct AtmosphereEndpoint {
     ivec2 pixel;
     vec2 fullUv;

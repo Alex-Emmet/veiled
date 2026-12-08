@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 
 const staged = process.env.VEILED_SHADER_DIRECTORY ?? 'build/staged/veiled-shaderpack/shaders';
 const read = name => readFileSync(join(staged, name), 'utf8');
-const { fields, descriptors, emitterMaximum, emitterRange } = JSON.parse(read('optical-catalogue.json'));
+const { fields, descriptors, emitterMaximum, emitterRange, defaultEmitterRange, analyticLanternRange } =
+    JSON.parse(read('optical-catalogue.json'));
 const blockProperties = new Map(read('block.properties').trim().split('\n').map(line => {
     const [material, ...selectors] = line.replace('=', ' ').split(' ');
     return [Number(material.slice('block.'.length)), selectors];
@@ -18,59 +19,6 @@ const unpack = (word, field) => {
     return (word >>> shift) & ((1 << bits) - 1);
 };
 
-test('actor shadow history checks both ray outcomes and rejects incomplete direct lighting', () => {
-    const shadow = read('lib/lpv/block_shadow.glsl');
-    const direct = read('lib/lpv/secondary_sample.glsl');
-    const geometry = read('lib/geometry.fsh');
-
-    assert.match(shadow, /bool resolved = status == VEILED_TRACE_HIT \|\| status == VEILED_TRACE_CLEAR_SEGMENT;/);
-    assert.match(shadow, /if \(!resolved \|\| !historyEligible\) veiledActorShadowReactive = true;/);
-    assert.match(shadow, /recordActorShadowQuery\(actor.status, actorShadowHistoryEligible\);\s*if \(actor.status == VEILED_TRACE_HIT\)/);
-    assert.match(shadow, /if \(!veiledLanternAdmitted\(group, lanternCount\)\) \{\s*#ifdef VEILED_ACTOR_BLOCKERS\s*veiledActorShadowReactive = true;/);
-    assert.match(direct, /actorShadowHistoryEligible = primaryReceiver && veiledActorShadowHistoryStable\s*&& readDirectStatus\(directCutoutDependency\) == 0u;/);
-    assert.match(direct, /if \(direct.flags != 0u\) \{\s*#ifdef VEILED_ACTOR_BLOCKERS\s*veiledActorShadowReactive = true;/);
-    assert.match(geometry, /if \(reconstructReflection\) veiledActorShadowReactive = primaryActorShadowReactive;/);
-    assert.match(geometry, /if \(veiledActorShadowReactive\) reactive = 1\.0;/);
-});
-
-test('shadow-map and cloud-shadow samples independently reject reflection history', () => {
-    const trace = read('lib/reflection/trace.glsl');
-    for (const option of ['VEILED_SURFACE_SHADOWS', 'VEILED_CLOUD_SHADOWS']) {
-        assert.match(trace, new RegExp(`#ifdef ${option}\\s*dependencies.complete = false;`));
-    }
-});
-
-test('reflection targets share the generated raw flags and consume them before forward blending', () => {
-    const flags = [...read('lib/pipeline/generated_contract.glsl').matchAll(
-        /^#define VEILED_REFLECTION_(SAMPLE_COMPLETE|HISTORY_ELIGIBLE|HAS_FIRST_HIT|PLANAR_VALID|ENVIRONMENT|TERMINAL_APPROXIMATION|SPATIAL_ELIGIBLE) (\d+)u$/gm
-    )].map(match => Number(match[2]));
-    assert.deepEqual(flags, [1, 2, 4, 8, 16, 32, 64]);
-    assert.match(read('lib/pipeline/generated_contract.glsl'), /^#define VEILED_REFLECTION_FLAG_MASK 127u$/m);
-    assert.match(read('lib/reflection/sample_flags.glsl'),
-        /veiledReflectionReuseMask = VEILED_REFLECTION_HISTORY_ELIGIBLE \| VEILED_REFLECTION_SPATIAL_ELIGIBLE/);
-    const geometry = read('lib/geometry.fsh');
-    assert.ok(geometry.indexOf('radiance * retainedDiffuse + terms.emission + terms.directSpecular')
-        < geometry.indexOf('reflectiveReceiver = veiledReceiverReflection('));
-    assert.match(geometry, /reflection\.hasFirstHit \? length/);
-    assert.match(geometry, /flags & veiledReflectionReuseMask/);
-    assert.match(geometry, /reflectionPath = vec4\(0\.0, float\(kind\), veiledEncodeReflectionActorKey\(reflection\.firstSourceKey\)\)/);
-    const trace = read('lib/reflection/trace.glsl');
-    assert.match(trace, /actorSpatial = result\.segments == 1 && result\.hasFirstHit\s*&& result\.firstHitKind == VEILED_SCENE_HIT_ACTOR && result\.firstSourceKey != 0u/);
-    assert.match(trace, /result\.staticPath && !environment && \(rough \|\| result\.planarHistoryValid\)/);
-    const temporal = read('program/reflection_temporal.glsl');
-    assert.match(temporal, /flags & veiledReflectionReuseMask[\s\S]*radianceOut = vec4\(raw.rgb, 1.0\)[\s\S]*pathOut = path;\s*if \(!veiledReflectionHistoryEligible\(raw.a\)\) return;/);
-    assert.match(temporal, /sameRoughSurface\(flags, guide, path,/);
-    const reconstruction = read('lib/reflection/reconstruction.glsl');
-    assert.match(reconstruction, /veiledReflectionSpatialEligible\(raw.a\)/);
-    assert.match(reconstruction, /notEqual\(path.yzw, donorPath.yzw\)/);
-    const spatial = read('program/reflection_spatial.glsl');
-    assert.match(spatial, /veiledReflectionSpatialEligible\(encodedFlags\)/);
-    assert.match(spatial, /sameRoughSurface\(flags, guide, pathOut,/);
-    const composite = read('program/reflection_composite.glsl');
-    assert.match(composite, /flags & VEILED_REFLECTION_SAMPLE_COMPLETE[\s\S]*flags & veiledReflectionReuseMask/);
-    assert.doesNotMatch(read('program/taa_resolve.glsl'), /veiledReflectionSampleFlags/);
-});
-
 test('reflection flags and packed metadata survive their texture formats', () => {
     const fixture = fileURLToPath(new URL('./ReflectionCodecCheck.java', import.meta.url));
     const contract = read('lib/pipeline/generated_contract.glsl');
@@ -79,13 +27,36 @@ test('reflection flags and packed metadata survive their texture formats', () =>
     execFileSync('java', [fixture, ...values]);
 });
 
+test('reflection targets share the generated raw flags and consume them before forward blending', () => {
+    const flags = [...read('lib/pipeline/generated_contract.glsl').matchAll(
+        /^#define VEILED_REFLECTION_(SAMPLE_COMPLETE|HISTORY_ELIGIBLE|HAS_FIRST_HIT|PLANAR_VALID|ENVIRONMENT|TERMINAL_APPROXIMATION|SPATIAL_ELIGIBLE) (\d+)u$/gm
+    )].map(match => Number(match[2]));
+    assert.deepEqual(flags, [1, 2, 4, 8, 16, 32, 64]);
+    assert.ok(flags.reduce((all, bit) => all | bit, 0) <= 2048);
+    const geometry = read('lib/geometry.fsh');
+    assert.ok(geometry.indexOf('radiance * retainedDiffuse + terms.emission + terms.directSpecular')
+        < geometry.indexOf('reflectiveReceiver = veiledReceiverReflection('));
+    assert.match(geometry, /reflection\.hasFirstHit \? length/);
+    assert.match(geometry, /veiledEncodeReflectionActorKey\(reflection\.roughActorKey\)/);
+    const trace = read('lib/reflection/trace.glsl');
+    assert.match(trace, /firstActorSegment = actor && bounce == 0/);
+    assert.match(trace, /roughSpatial && result\.roughActorKey == 0u/);
+    assert.match(read('lib/reflection/reconstruction.glsl'), /all\(equal\(path\.yzw, otherPath\.yzw\)\)/);
+    assert.match(read('program/reflection_temporal.glsl'), /veiledReflectionHistoryEligible\(raw.a\)/);
+    assert.match(read('lib/reflection/reconstruction.glsl'), /veiledReflectionSpatialEligible\(raw.a\)/);
+    assert.match(read('program/reflection_spatial.glsl'), /veiledReflectionSpatialEligible\(texelFetch\(colortex25/);
+    assert.match(read('program/reflection_composite.glsl'), /flags & VEILED_REFLECTION_SAMPLE_COMPLETE/);
+    assert.doesNotMatch(read('program/taa_resolve.glsl'), /veiledReflectionSampleFlags/);
+});
+
 test('direct material variants leave the public presets and scene sampler requirements alone', () => {
     const properties = read('shaders.properties');
-    assert.match(properties, /^screen\.LIGHTING = .*\bVEILED_DIRECT_MATERIALS\b/m);
+    const host = /^#define VEILED_HOST_BUILD 1$/m.test(read('lib/pipeline/generated_contract.glsl'));
+    assert.equal(/^screen\.LIGHTING = .*\bVEILED_DIRECT_MATERIALS\b/m.test(properties), host);
     assert.doesNotMatch(properties, /^profile\..*VEILED_DIRECT_MATERIALS/m);
     const features = read('lib/pipeline/generated_features.glsl');
     assert.match(features, /defined\(VEILED_REFLECTIONS_ACTIVE\) \|\| defined\(VEILED_DIRECT_MATERIALS_ACTIVE\)/);
-    assert.doesNotMatch(read('lib/reflection/surface.glsl'), /lib\/scene\//);
+    assert.doesNotMatch(read('lib/reflection/surface.glsl'), /lib\/scene\/(?:trace|terrain|actors)\.glsl/);
     assert.match(read('lib/reflection/surface.glsl'), /all\(equal\(texelFetch\(veiledSurfaceControls, ivec2\(0\), 0\), veiledSurfaceCatalogueStamp\)\)/);
 });
 
@@ -134,9 +105,12 @@ test('optical catalogue preserves generated families and rejects unvalidated top
 
 test('interactive Performance and Balanced presets leave traced lighting disabled', () => {
     const properties = read('shaders.properties');
+    const standalone = read('lib/pipeline/generated_contract.glsl').includes('flavor=standalone');
     for (const profile of ['PERFORMANCE', 'BALANCED']) {
         const definition = properties.split('\n').find(line => line.startsWith(`profile.${profile} = `));
-        assert.match(definition, /\s!VEILED_DIRECT_BLOCK_LIGHTS(?:\s|$)/);
+        assert.ok(definition);
+        if (standalone) assert.doesNotMatch(definition, /\bVEILED_DIRECT_BLOCK_LIGHTS\b/);
+        else assert.match(definition, /\s!VEILED_DIRECT_BLOCK_LIGHTS(?:\s|$)/);
     }
     assert.doesNotMatch(properties, /^profile\.(DETAILED|CAPTURE)\s*=/m);
 });
@@ -266,7 +240,9 @@ test('packed source bins keep admitted and uncertain sources disjoint across ori
     assert.equal(maskStart, 1 + occupancyWords);
     assert.equal(sourceWords * 32, size ** 3);
     assert.equal(uncertaintyOffset, occupancyWords + sourceWords);
-    assert.equal(rowWidth, 1 + 2 * uncertaintyOffset);
+    const summaryStart = Number(contract.match(/#define VEILED_LPV_LIGHT_SOURCE_SUMMARY_START (\d+)u/)[1]);
+    assert.equal(summaryStart, 1 + 2 * uncertaintyOffset);
+    assert.equal(rowWidth, summaryStart + 8);
 
     for (const origin of [[-9, -17, -33], [-8, -15, -29], [17, 7, 9]]) {
         const offset = origin.map(coordinate => coordinate & (size - 1));
@@ -351,10 +327,11 @@ test('bounded source uncertainty requires current geometry and retains the secon
     const support = read('lib/lpv/emitter_bounds.glsl');
     const receiver = read('lib/lpv/block_shadow.glsl');
     assert.match(registration, /boundedUncertainty = flags == 0u && !bakedEmitterHasVolume/);
-    assert.match(registration, /if \(boundedUncertainty\) \{\s*registerLpvLightSource\(cell, true\);\s*countDirectPossibleEmitter\(\);\s*\} else if \(flags != 0u\) \{\s*flagLpvLightBin\(lpvLightBin\(cell\), flags\);\s*flagDirectSourceStatus\(flags\);/);
+    assert.match(registration, /if \(boundedUncertainty\) \{\s*registerLpvLightSource\(cell, true\);\s*\} else if \(flags != 0u\) \{\s*flagLpvLightBin\(bin, flags, outer\);/);
+    assert.match(read('lib/lpv/light_sources.glsl'), /imageAtomicAdd\(veiledLightSources, ivec2\(lpvLightSourceCount, row\), 1u\)/);
     assert.match(support, /if \(record\.b != generation\) return directGenerationMismatch/);
     assert.match(receiver, /if \(!opticalCellKnown\(cell\)\) return directGenerationMismatch/);
-    assert.match(receiver, /#ifdef DIRECT_STATUS_WRITE\s*\/\/[^\n]+\s*return directIncompleteRay;/);
+    assert.match(receiver, /origin, normal, materialEmitterRange\(material\)\)\) continue;\s*#ifdef DIRECT_STATUS_WRITE\s*return directIncompleteRay;/);
     assert.match(read('lib/lpv/secondary_domain.glsl'), /readDirectStatus\(directSourceFlags\) == 0u/);
 });
 
@@ -398,24 +375,111 @@ test('bounded unknown emitters fit the secondary seed and transport intervals', 
     assert.ok(emitterMaximum * possibleCount + sky > Math.ceil(emitterMaximum * knownEmitters + sky));
     assert.equal(lower[2], upper[2]);
     assert.match(read('lib/lpv/secondary_domain.glsl'), /directPossibleEmitterCount\)\) \* opticalEmitterMaximum/);
-    assert.match(read('program/lpv_direct_clear.glsl'),
-        /if \(\(reuse & directReuseSources\) == 0u\) \{[^}]*writeDirectStatus\(directPossibleEmitterCount, 0u\)/);
+    assert.match(read('program/lpv_direct_publish.glsl'), /writeDirectStatus\(directPossibleEmitterCount, emitters\)/);
 });
 
 test('generated light support derives the guard, fade and described full-weight width once', () => {
     const support = read('lib/lpv/generated_support.glsl');
     const value = name => Number(support.match(new RegExp(`const float ${name} = ([.\\d]+);`))[1]);
-    const guard = Math.ceil(emitterRange + value('cutoutOverhang') + value('lightReceiverOffset'));
-    assert.equal(value('directGuard'), guard);
-    assert.equal(guard, 7);
-    assert.doesNotMatch(read('lib/lpv/secondary_domain.glsl'), /const float directGuard/);
-    assert.match(read('lib/lpv/secondary_sample.glsl'), /smoothstep\(directFadeStart, directFadeEnd, directCoverageMargin/);
-    const inset = guard + value('directFadeEnd');
+    const contract = read('lib/pipeline/generated_contract.glsl');
+    const codec = name => Number(contract.match(new RegExp(`^#define VEILED_${name} (\\d+)u$`, 'm'))[1]);
+    const discovery = emitterRange + value('cutoutOverhang') + value('lightReceiverOffset');
+    const guard = codec('LPV_DIRECT_SUPPORT_HALO');
+    assert.equal(Math.fround(value('directDiscoveryRadius')), Math.fround(discovery));
+    assert.ok(guard >= discovery && guard < discovery + 2.0);
+    assert.ok(emitterRange >= defaultEmitterRange);
+    assert.ok(descriptors.every(descriptor => descriptor.emitterRange > 0 && descriptor.emitterRange <= emitterRange));
+    assert.equal(select('veiled:lantern').emitterRange, analyticLanternRange);
+    assert.equal(select('minecraft:light:level=15:waterlogged=false').emitterRange, analyticLanternRange);
+    assert.match(read('lib/lpv/catalogue.glsl'), /float materialEmitterRange\(uint word\)/);
+    assert.match(read('lib/lpv/block_shadow.glsl'), /radius = opticalAnalyticLanternRange;/);
+    const solveHalo = codec('LPV_SECONDARY_SOLVE_HALO');
+    const sampleHalo = codec('LPV_SECONDARY_SAMPLE_HALO');
+    assert.ok(solveHalo >= guard);
+    assert.equal(sampleHalo, solveHalo + codec('LPV_SECONDARY_INTERPOLATION_HALO'));
+    assert.ok(codec('LPV_DIRECT_DDA_EVENTS') >= Math.ceil(Math.sqrt(3) * emitterRange) + 4);
+    assert.match(read('lib/lpv/block_shadow.glsl'), /i < int\(VEILED_LPV_DIRECT_DDA_EVENTS\)/);
+    assert.match(read('lib/lighting/local_query.glsl'), /smoothstep\(directFadeStart, directFadeEnd, directCoverageMargin/);
+    const fadeEnd = codec('LPV_DIRECT_FADE_END');
+    const fadeDivisor = codec('LPV_DIRECT_FADE_DIVISOR');
+    assert.match(support, new RegExp(`const float directFadeEnd = float\\(max\\(${fadeEnd}, LPV_SIZE / ${fadeDivisor}\\)\\);`));
     const lang = read('lang/en_us.lang');
     const sizes = [...lang.matchAll(/^value\.LPV_SIZE\.(\d+)=\1 blocks, (\d+) at full traced light$/gm)];
     assert.ok(sizes.length > 0);
-    for (const [, size, width] of sizes) assert.equal(Number(width), Math.max(0, Number(size) - 2 * inset));
-    assert.ok(sizes.some(([, size, width]) => Number(size) - Number(width) === 22));
+    for (const [, size, width] of sizes) {
+        const inset = guard + Math.max(fadeEnd, Math.floor(Number(size) / fadeDivisor));
+        assert.equal(Number(width), Math.max(0, Number(size) - 2 * inset));
+    }
+});
+
+test('padded world bins and receiver addresses round trip across negative origins and region shifts', () => {
+    const contract = read('lib/pipeline/generated_contract.glsl');
+    const constant = name => Number(contract.match(new RegExp(`^#define VEILED_${name} (\\d+)u$`, 'm'))[1]);
+    const binSize = constant('LPV_LIGHT_BIN_SIZE');
+    const extra = constant('WIDE_LOCAL_CAPTURE_EXTRA');
+    const offset = -extra / 2;
+    const extent = 80 + extra;
+    const bins = extent / binSize + 1;
+    const modulo = (value, period) => ((value % period) + period) % period;
+
+    for (const origin of [-513, -33, -17, -16, -15, -1, 0, 1, 257]) {
+        const domain = origin + offset;
+        const alignment = modulo(domain, binSize);
+        const firstWorldBin = Math.floor(domain / binSize);
+        const slots = new Map();
+        for (let cell = offset; cell < offset + extent; cell++) {
+            const world = origin + cell;
+            const bin = Math.floor((cell - offset + alignment) / binSize);
+            const withinBin = modulo(cell - offset + alignment, binSize);
+            const worldBin = firstWorldBin + bin;
+            const slot = modulo(worldBin, bins);
+            assert.equal(worldBin, Math.floor(world / binSize));
+            assert.equal(worldBin * binSize + withinBin, world);
+            assert.equal(offset + ((modulo(world, 256) - origin - offset) & 255), cell);
+            assert.equal(slots.get(slot) ?? worldBin, worldBin, 'two live bins alias a row');
+            slots.set(slot, worldBin);
+        }
+    }
+
+    const sources = read('lib/lpv/light_sources.glsl');
+    assert.match(sources, /near != previousNear/);
+    assert.match(sources, /!opticalBoundsChanged\(clippedFirst, clippedLast\)/);
+    assert.match(read('lib/lpv/receiver_sources.glsl'), /lpvLightSourceFirstCell\s*\+[^;]*&\s*(?:ivec3\()?255/);
+});
+
+test('the wide sparse walk falls back on uncertain bins and keeps lantern proxies in raw terrain', () => {
+    const producer = read('program/lpv_sources.glsl');
+    const near = read('lib/lpv/block_shadow.glsl');
+    const wide = read('program/wide_local/build.glsl');
+    assert.doesNotMatch(producer, /veiledLanternReplacesProxy/);
+    assert.match(near, /veiledLanternReplacesProxy\(source\.cell, selection\.lanternCount\)\) continue/);
+    assert.doesNotMatch(wide, /veiledLanternReplacesProxy/);
+    assert.match(wide, /if \(!wideSourceBinCertified\(bin, row\)\) \{[^}]*traceWideCells/);
+    assert.match(wide, /!lpvLightBinMatches\(bin, row\) \|\| lpvLightSourceDomainFlags\(row\) != 0u/);
+    assert.match(wide, /lpvLightSourceOccupancy\(row, group, true\) != 0u/);
+    assert.match(wide, /if \(\+\+candidates > directSourceBudget\) return false/);
+});
+
+test('a terminal DDA tie enters its endpoint cell without crossing a completed axis', () => {
+    const shader = read('lib/lpv/block_shadow.glsl');
+    assert.match(shader, /next = mix\(abs\(boundary - origin\) \* delta, vec3\(1e10\), equal\(cell, source\)\)/);
+    assert.match(shader, /next = mix\(next \+ delta \* vec3\(crossedAxes\), vec3\(1e10\), equal\(cell, source\)\)/);
+    const d = [-3, -3, 1];
+    const delta = d.map(value => Math.fround(1 / Math.abs(value)));
+    for (const origin of [-63, -1, 0, 63]) {
+        const cell = [origin, origin, origin];
+        const source = d.map(value => origin + value);
+        const next = [0, 0, 1];
+        for (let i = 0; i < 4; i++) {
+            const time = Math.min(...next);
+            for (let axis = 0; axis < 3; axis++) {
+                if (next[axis] !== time) continue;
+                cell[axis] += Math.sign(d[axis]);
+                next[axis] = cell[axis] === source[axis] ? 1e10 : Math.fround(next[axis] + delta[axis]);
+            }
+        }
+        assert.deepEqual(cell, source);
+    }
 });
 
 test('receiver source lists keep the reference candidates and order for every receiver in a region', () => {
@@ -439,9 +503,10 @@ test('receiver source lists keep the reference candidates and order for every re
         for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
         return 0;
     });
+    const sourceRadius = s => ((s[0] + s[1] + s[2]) & 1) === 0 ? emitterRange : emitterRange * 0.625;
     const passes = (origin, s) => {
         const nearest = s.map((v, i) => Math.fround(Math.min(Math.max(origin[i], v), v + 1) - origin[i]));
-        return Math.fround(nearest.reduce((sum, v) => sum + Math.fround(v * v), 0)) < emitterRange ** 2;
+        return Math.fround(nearest.reduce((sum, v) => sum + Math.fround(v * v), 0)) < sourceRadius(s) ** 2;
     };
     let compared = 0;
     for (let region = 0; region < 200; region++) {
@@ -450,7 +515,7 @@ test('receiver source lists keep the reference candidates and order for every re
         if (lower.some(v => Math.floor(v - discovery) < 0) || upper.some(v => Math.floor(v + discovery) >= size)) continue;
         const list = ordered.filter(s => {
             const gap = s.map((v, i) => Math.max(lower[i] - v - 1, v - upper[i], 0));
-            return gap.reduce((sum, v) => sum + v * v, 0) < emitterRange ** 2;
+            return gap.reduce((sum, v) => sum + v * v, 0) < sourceRadius(s) ** 2;
         });
         for (let sample = 0; sample < 20; sample++) {
             const origin = lower.map(v => Math.fround(v + random() * edge * 0.999999));
@@ -470,14 +535,21 @@ test('receiver source lists keep the reference candidates and order for every re
         const index = Number(name.replace(/^\D+/, '') || 0);
         return name.startsWith('prepare') ? 100 + index : index;
     };
-    const order = ['lpv_sources', 'lpv_receiver_count', 'lpv_receiver_prefix', 'lpv_receiver_fill',
-        'lpv_receiver_publish', 'secondary_seed', 'secondary_certify'].map(slot);
+    const order = ['lpv_sources', 'lpv_receiver_count', 'lpv_receiver_fill', 'lpv_receiver_publish',
+        'lpv_cutout_occupancy', 'lpv_direct_publish', 'secondary/seed', 'secondary/certify', 'wide_local/build', 'wide_local/publish'].map(slot);
     assert.deepEqual([...order].sort((a, b) => a - b), order);
-    assert.ok(slot('secondary_seed') > 101, 'seeding follows the prepare1 cloud-transmission pass');
+    assert.ok(slot('secondary/seed') > 101, 'seeding follows the prepare1 cloud-transmission pass');
     const shadow = read('lib/lpv/block_shadow.glsl');
+    const producer = read('lib/lpv/receiver_sources.glsl');
+    assert.match(producer, /float radius = materialEmitterRange\(opticalMaterial\(source\)\);/);
+    const scan = producer.slice(producer.indexOf('uint scanReceiverRegion'));
+    assert.ok(scan.indexOf('lightSourceBinOutsideReach(') < scan.indexOf('lpvLightSourceFlags('));
+    const iterator = shadow.slice(shadow.indexOf('bool nextDirectBinSource'));
+    assert.ok(iterator.indexOf('lightSourceBinOutsideReach(') < iterator.indexOf('lpvLightSourceFlags('));
+        const selection = shadow.slice(shadow.indexOf('bool nextDirectSource'));
     const evaluator = shadow.slice(shadow.indexOf('DirectLightingResult evaluateDirectLighting'));
-    assert.match(evaluator, /receiverListSource\(listOffset, terrainIndex\+\+\)/);
-    assert.match(evaluator, /nextDirectBinSource\(bins, origin, surface\.geometricNormal, uncertaintyWork, source\)/);
+    assert.match(selection, /receiverListSource\(selection\.listOffset, selection\.terrainIndex\+\+\)/);
+    assert.match(selection, /nextDirectBinSource\(selection\.bins, origin, normal, selection\.uncertaintyWork, source\.cell\)/);
     assert.equal(evaluator.match(/veiledSampleDirectEmitter\(/g)?.length, 1);
 });
 
@@ -490,8 +562,8 @@ test('dirty seed reuse excludes every cell that can receive an affected baked em
     const seedGuard = Math.ceil(emitterRange + overhang + receiverOffset) + 2;
     const radiusAllowance = (16 / 16777216) * emitterRange ** 2;
     const conservativeRadius = Math.sqrt(emitterRange ** 2 + radiusAllowance);
-    const seed = read('program/secondary_seed.glsl');
-    assert.match(seed, /const int seedGuard = int\(directGuard\) \+ 2;/);
+    const seed = read('program/secondary/seed.glsl');
+    assert.match(read('lib/lpv/secondary_domain.glsl'), /const int secondarySeedDependencyGuard = int\(directCaptureHalo\) \+ 2;/);
     assert.match(seed, /vec3 offset = vec3\(0\.5\) \+ 0\.5 \* normal;/);
     assert.match(seed, /vec3\(solid\) \+ offset \+ lightReceiverOffset \* normal/);
     for (const worldOrigin of [-29_999_998, -7, 0, 29_999_997]) {
@@ -504,8 +576,10 @@ test('dirty seed reuse excludes every cell that can receive an affected baked em
             assert.ok(gap > conservativeRadius);
         }
     }
-    assert.match(read('program/lpv_direct_clear.glsl'), /previousGeneration == generation/);
-    assert.match(seed, /reuse & directReuseCleanSeeds\) != 0u && \(unchanged \|\| outsideChanges\)/);
+    assert.match(read('program/secondary/clear.glsl'), /previousGeneration == generation/);
+    assert.match(seed, /inPreviousSolve && outsideChanges && !cutoutDependent/);
+    assert.match(seed, /refreshChangedFootprint = inPreviousSolve && !outsideChanges/);
+    assert.match(seed, /pending = !attempted && !refreshChangedFootprint/);
 });
 
 function halfPositive(value) {
@@ -546,8 +620,8 @@ test('FP32 storage meets the irradiance bound where the FP16 fixed point stalls'
     const exact = [seed / (1 - k * k), k * seed / (1 - k * k)];
     assert.ok(maxDelta(exact, full) <= errorBound);
     assert.ok(Math.PI * errorBound <= budget);
-    for (const name of ['Seed', 'A', 'B']) {
-        assert.match(read('shaders.properties'), new RegExp(`image.veiledSecondary${name}=\\S+ rgba rgba32f float `));
+    for (const name of ['veiledLightingData', 'veiledSecondaryA', 'veiledSecondaryB']) {
+        assert.match(read('shaders.properties'), new RegExp(`image.${name}=\\S+ rgba rgba32f float `));
     }
 });
 
@@ -601,11 +675,13 @@ test('negative world bricks map without collisions across the active grid and fr
     const contract = read('lib/pipeline/generated_contract.glsl');
     const edge = Number(contract.match(/#define VEILED_LPV_BRICK_EDGE (\d+)u/)[1]);
     const texels = Number(contract.match(/#define VEILED_LPV_BRICK_FIELDS (\d+)u/)[1]);
-    const bricks = 64 / edge + 1;
+    const bricks = 80 / edge + 1;
+    const occupancy = Number(contract.match(/#define VEILED_LPV_CUTOUT_OCCUPANCY_ROW (\d+)u/)[1]);
+    const certificates = occupancy + bricks ** 2;
     const origin = [-102, 79, -85].map(cell => Math.floor(cell / edge));
     const address = ([x, y, z], parity) => {
         const mod = value => ((value % bricks) + bricks) % bricks;
-        return [mod(x) * texels, 1 + mod(y) + bricks * (mod(z) + bricks * parity)].join(',');
+        return [mod(x) * texels, certificates + mod(y) + bricks * (mod(z) + bricks * parity)].join(',');
     };
     const addresses = new Set();
     for (const parity of [0, 1]) {
@@ -619,6 +695,24 @@ test('negative world bricks map without collisions across the active grid and fr
     }
     assert.equal(addresses.size, 2 * bricks ** 3);
     assert.notEqual(address(origin, 0), address(origin, 1));
+});
+
+test('secondary certification keeps staggered cell ages independent', () => {
+    const ageAt = (word, cell) => (word >>> (4 * cell)) & 15;
+    const advance = (previous, covered) => {
+        let word = 0;
+        for (let cell = 0; cell < 8; ++cell) {
+            if ((covered & (1 << cell)) !== 0) word |= Math.min(ageAt(previous, cell) + 1, 7) << (4 * cell);
+        }
+        return word;
+    };
+    let ages = 0;
+    for (let frame = 0; frame < 8; ++frame) ages = advance(ages, 1);
+    ages = advance(ages, 0b10000001);
+    ages = advance(ages, 0b10000011);
+    assert.deepEqual([ageAt(ages, 0), ageAt(ages, 1), ageAt(ages, 7)], [7, 1, 2]);
+    ages = advance(advance(ages, 0b10000010), 0b10000011);
+    assert.deepEqual([ageAt(ages, 0), ageAt(ages, 1), ageAt(ages, 7)], [1, 3, 4]);
 });
 
 test('wall torches register bounded quadrature without admitting transport or mixed-row emitters', () => {
@@ -646,7 +740,7 @@ test('wall torches register bounded quadrature without admitting transport or mi
 test('softened box emitter samples stay on clear receiver segments across face boundaries', () => {
     const source = read('lib/lpv/block_shadow.glsl');
     assert.match(source, /vec3 softenedBoxEmitterPoint\(/);
-    assert.match(source, /0\.25 \* materialEmission\(emitter\)/);
+    assert.match(source, /materialEmission\(candidate\.material\) \/ float\(terrainSamples\)/);
     const signs = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];
     function quadrature(lower, upper, toReceiver, offset = 1e-4) {
         const center = lower.map((value, i) => (value + upper[i]) / 2);
@@ -766,4 +860,79 @@ test('a covered coplanar overlay wins over its solid face in either sight-ray or
     assert.equal(choose([overlay, base]), overlay);
     assert.equal(choose([base, { ...overlay, alpha: 0.49 }]), base);
     assert.equal(choose([base, { ...overlay, distance: 5.0 }]), base);
+});
+
+test('visibility returns after the first covered mesh hit and shading still searches for the nearest face', () => {
+    const terrain = read('lib/scene/terrain.glsl');
+    assert.ok(terrain.indexOf('continue;', terrain.indexOf('veiledCoveredByCutout')) < terrain.indexOf('if (anyHit) return 1;'));
+    assert.match(read('lib/lpv/block_shadow.glsl'), /axes, 1\.0, 0\.0, false, true, work/);
+    assert.match(read('lib/scene/trace.glsl'), /footprint, spread, true, false, work/);
+});
+
+test('cutout summaries cannot certify an unknown owner or a cross-plane with a missing record', () => {
+    const owner = (known, plane, captured) => !known ? 2 : plane ? captured ? 1 : 5 : 0;
+    const occupancy = cells => cells.reduce((flags, cell) => flags | owner(...cell), 0);
+    const clear = [true, false, false];
+    assert.equal(occupancy([clear, clear]), 0);
+    assert.notEqual(occupancy([clear, [false, false, false]]), 0);
+    assert.notEqual(occupancy([clear, [true, true, false]]), 0);
+    assert.notEqual(occupancy([clear, [true, true, true]]), 0);
+
+    const producer = read('program/lpv_cutout_occupancy.glsl');
+    assert.match(producer, /!opticalCellKnown\(cell\)[^}]*cutoutBrickUnknown/);
+    assert.match(producer, /!blockCutoutRecordUsable\(cell\)[^}]*cutoutBrickMissingRecord/);
+    assert.match(read('lib/lpv/cutout_occupancy.glsl'), /if \(!summaryCurrent\) return false/);
+});
+
+test('world-relative receiver list entries survive near-window moves including wrapped negative coordinates', () => {
+    const pack = position => position.reduce((bits, value, axis) => bits | ((value & 255) << (axis * 8)), 0);
+    const unpack = (bits, origin, firstCell) => origin.map(
+        (value, axis) => firstCell + (((bits >>> (axis * 8)) - value - firstCell) & 255));
+    const coordinate = [-256, 257, -1];
+    const packed = pack(coordinate);
+    for (const origin of [[-262, 251, -15], [-258, 256, -8], [-260, 253, -2]]) {
+        assert.deepEqual(unpack(packed, origin, 0), coordinate.map((value, axis) => value - origin[axis]));
+    }
+    for (const origin of [[-247, 264, 10], [-261, 261, -15], [-256, 257, -1]]) {
+        assert.deepEqual(unpack(packed, origin, -16), coordinate.map((value, axis) => value - origin[axis]));
+    }
+    const lists = read('lib/lpv/receiver_sources.glsl');
+    assert.match(lists, /!receiverHeaderMatches/);
+    assert.match(lists, /lpvLightSourceDirty/);
+});
+
+test('reflection clock limbs distinguish signed days and adjacent days beyond float integer precision', () => {
+    const limbs = value => [Math.fround(value & 65535), Math.fround(value >>> 16)];
+    for (const value of [-2147483648, -16777217, -1, 0, 1, 16777216, 16777217, 2147483647]) {
+        const [low, high] = limbs(value);
+        assert.equal(high << 16 | low, value);
+        assert.notDeepEqual(limbs(value), limbs(value + 1));
+    }
+    const descriptor = read('lib/reflection/environment_descriptor.glsl');
+    assert.match(descriptor, /vec4\(veiledExactClockLimbs\(worldDay\), veiledExactClockLimbs\(worldTime\)\)/);
+});
+
+test('direct publication owns its descriptor while secondary reprojection retains the previous origin', () => {
+    const direct = read('lib/lpv/direct_publication.glsl');
+    const secondary = read('lib/lpv/secondary_publication.glsl');
+    assert.match(direct, /VEILED_LPV_DIRECT_DESCRIPTOR_ROW/);
+    assert.match(secondary, /VEILED_LPV_SECONDARY_DESCRIPTOR_ROW/);
+    assert.match(read('program/secondary/reproject.glsl'), /cell \+ cameraPositionInt - previousSecondaryOrigin\(\)/);
+    assert.match(secondary, /currentSecondary\(secondaryPendingSeeds\) == 0u/);
+});
+
+test('directional probes preserve axis response and reproduce a constant field on a diagonal', () => {
+    const reconstruct = (response, normal) => normal.reduce(
+        (result, value, axis) => result + response[2 * axis + Number(value < 0)] * value ** 2, 0);
+    const response = [3, 5, 7, 11, 13, 17];
+    for (let axis = 0; axis < 3; axis++) {
+        const normal = [0, 0, 0];
+        normal[axis] = 1;
+        assert.equal(reconstruct(response, normal), response[2 * axis]);
+        normal[axis] = -1;
+        assert.equal(reconstruct(response, normal), response[2 * axis + 1]);
+    }
+    const diagonal = [1, -1, 1].map(value => value / Math.sqrt(3));
+    assert.ok(Math.abs(reconstruct(Array(6).fill(2), diagonal) - 2) < 1e-12);
+    assert.match(read('lib/lighting/wide_field.glsl'), /path.flags != 0u/);
 });

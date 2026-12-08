@@ -52,8 +52,8 @@ void captureBlockMaterial() {
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
     if (opticalBaselineDescriptorMatches() && opticalCellKnown(cell)) {
         uint baseline = opticalMaterial(cell);
-        if ((renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED)
-                && materialShape(baseline) == OPTICAL_CROSS_PLANE
+        // Cross models do not reliably arrive in a cutout stage here; the descriptor match selects their vertices.
+        if (materialShape(baseline) == OPTICAL_CROSS_PLANE
                 && materialDescriptorIndex(baseline) == materialDescriptorIndex(word)) {
             captureCutout(cell, lpvPosition(position) - vec3(cell));
         }

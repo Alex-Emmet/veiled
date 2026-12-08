@@ -125,6 +125,7 @@ final class AcousticCaptureSpool {
                 if (opticalPalette != null) opticalPalette.accept(x, y, z, state);
             });
             bytes.flip();
+            if (opticalPalette != null) opticalPalette.finishSection(bytes.asReadOnlyBuffer());
             long started = System.nanoTime();
             try {
                 scratch.requireRemaining(RECORD_BYTES);

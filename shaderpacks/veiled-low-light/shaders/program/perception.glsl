@@ -1,8 +1,8 @@
 #include "/lib/color.glsl"
-
 #ifdef LIGHT_GLARE
 #include "/lib/bloom/response.glsl"
 #endif
+
 #if defined(LIGHT_GLARE) && !defined(VEILED_FILTERED_BLOOM_ACTIVE)
 const bool colortex5MipmapEnabled = true;
 #endif

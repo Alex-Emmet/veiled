@@ -36,6 +36,8 @@ public final class VeiledClient
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> VeiledDiscordPresence.close());
         VeiledClientNetworking.register();
         net.methanium.veiled.client.atmosphere.ClientShaderAtmosphere.register();
+        net.methanium.veiled.client.atmosphere.scene.ClientActorMembership.register();
+        net.methanium.veiled.client.atmosphere.RendererPreferencesStore.register();
         net.minecraft.client.renderer.entity.EntityRenderers.register(
             net.methanium.veiled.block.VeiledBlocks.MOUNTED_DEVICE,
             net.methanium.veiled.client.item.MountedDeviceRenderer::new);

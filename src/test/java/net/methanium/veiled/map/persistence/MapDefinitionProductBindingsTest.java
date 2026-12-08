@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +19,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
+import net.methanium.veiled.MinecraftTestBootstrap;
 import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
@@ -52,6 +54,7 @@ import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.map.packageio.MapPackageExporter;
 import net.methanium.veiled.map.packageio.PackageExportConfiguration;
+import net.methanium.veiled.map.publication.OpticalPublication;
 import net.methanium.veiled.map.publication.PublicationFaultInjector;
 import net.methanium.veiled.map.publication.PublicationOutcome;
 import net.methanium.veiled.map.publication.PublicationProducts;
@@ -60,21 +63,42 @@ import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 import net.methanium.veiled.map.publication.PublicationRepository.*;
 import net.methanium.veiled.map.publication.PublicationRequirements;
 import net.methanium.veiled.map.publication.PublishedMapFiles;
+import net.methanium.veiled.map.publication.PublishedOpticalEvidence;
+import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.Blocks;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-final class MapDefinitionProductBindingsTest {
+final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
     @TempDir Path directory;
 
     @Test
     void metadataOnlyReuseWritesTheTargetReceiptsIntoThePublishedDefinition() throws Exception {
+        verifyMetadataReuse(false);
+    }
+
+    @Test
+    void metadataOnlyReuseKeepsOpticalEvidenceBoundToTheSameWorld() throws Exception {
+        verifyMetadataReuse(true);
+    }
+
+    private void verifyMetadataReuse(boolean withOptical) throws Exception {
         var map = MapFixtures.map("reuse", 7);
         var draft = net.methanium.veiled.map.authoring.MapDraft.from(map);
         draft.setDisplayName("Renamed");
         var renamed = draft.build(8).withArtifactRevision(7);
         var worldSnapshot = PublicationReceiptBinding.digest("world");
+        var collector = new MapOpticalPaletteValidator(map.playArea(), map.verticalBounds().minY(), map.verticalBounds().maxY());
+        collector.beginSection(0, 64, 0);
+        var emitter = new BlockPos(1, 0, 1);
+        for (var pos : BlockPos.betweenClosed(0, 0, 0, 15, 15, 15)) {
+            var block = pos.equals(emitter) ? Blocks.GLOWSTONE : Blocks.AIR;
+            collector.accept(pos.getX(), pos.getY(), pos.getZ(), block.defaultBlockState());
+        }
+        collector.finishSection(ByteBuffer.wrap(new byte[] {1}));
+        var optical = withOptical ? collector.report().staticEvidence() : null;
         try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("database")), 3)) {
             var source = db.repository().createMap(UUID.randomUUID());
             var repository = db.publications();
@@ -92,20 +116,24 @@ final class MapDefinitionProductBindingsTest {
                         return new ValidatedArtifact(new Blob(digest, Files.size(path), mediaKind), entry.getValue(), digest);
                     });
                 }
-                MapDefinitionPublication.install(repository, intent, map);
+                MapDefinitionPublication.installOptical(repository, intent, map, null, Map.of(), optical);
                 assertEquals(State.COMMITTED, assertInstanceOf(Confirmed.class, previous.commit()).outcome().state());
 
                 var plan = PublicationPlanner.plan(repository, source, renamed, navigation).orElseThrow();
                 assertNull(plan.sealedWorldIdentity());
                 var next = ImmutableMapPublication.beginReuse(repository, plan, UUID.randomUUID(), UUID.randomUUID());
                 next.installReused();
-                next.installDefinition(new PreparationTrace(next.intent().id()), 0);
+                next.installDefinition(null, new PreparationTrace(next.intent().id()), 0);
                 assertEquals(State.COMMITTED, assertInstanceOf(Confirmed.class, next.commit()).outcome().state());
                 try (var lease = repository.leasePublication(next.intent().id());
                         var opened = MapDefinitionPublication.open(lease, map.id())) {
                     assertEquals(renamed, opened.definition());
                     var manifest = lease.checked().manifest();
-                    assertEquals(MapDefinitionEnvelope.BOUND_FORMAT, manifest.artifacts().get(MAP_DEFINITION).compatibility().formatVersion());
+                    int format = withOptical ? MapDefinitionEnvelope.OPTICAL_FORMAT : MapDefinitionEnvelope.BOUND_FORMAT;
+                    assertEquals(format, manifest.artifacts().get(MAP_DEFINITION).compatibility().formatVersion());
+                    assertEquals(withOptical ? PublishedOpticalEvidence.Status.AVAILABLE : PublishedOpticalEvidence.Status.UNPUBLISHED,
+                        opened.optical().status());
+                    assertEquals(optical, opened.optical().capture());
                     assertEquals(manifest.artifacts().get(ACOUSTIC), opened.products().require(ACOUSTIC).receipt());
                     assertEquals(7, opened.products().require(ACOUSTIC).encodedRevision());
                 }
@@ -160,6 +188,7 @@ final class MapDefinitionProductBindingsTest {
             try (var lease = repository.leasePublication(operation);
                     var checked = MapDefinitionPublication.open(lease, map.id())) {
                 assertEquals(acousticRevision, checked.products().require(ACOUSTIC).encodedRevision());
+                assertEquals(PublishedOpticalEvidence.UNPUBLISHED, checked.optical());
             }
             var damaged = bindings.clone();
             damaged[Integer.BYTES + Short.BYTES + MATCH_TEMPLATE.name().length()] ^= 1;
@@ -214,7 +243,14 @@ final class MapDefinitionProductBindingsTest {
         stageWorld(templates, map.worldTemplateId(), candidate.revision() + 1, "changed terrain", cancellation);
         var differentIdentity = sealedIdentity(templates, map, candidate.revision() + 1, cancellation);
         var acoustics = new AcousticArtifactStore(directory.resolve("acoustics"));
-        var sections = Map.of(SectionPos.asLong(0, 0, 0), MapFixtures.portableArenaFloor());
+        var floor = MapFixtures.portableArenaFloor();
+        var sections = Map.of(SectionPos.asLong(0, 0, 0), floor);
+        var collector = new MapOpticalPaletteValidator(map.playArea(), map.verticalBounds().minY(), map.verticalBounds().maxY());
+        collector.beginSection(0, 0, 0);
+        floor.forEachState(collector::accept);
+        collector.finishSection(ByteBuffer.wrap(new byte[] {1}));
+        var optical = collector.report().staticEvidence();
+        assertNotNull(optical);
         var db = directory.resolve("database");
         var config = new PackageExportConfiguration(directory.resolve("export"), "build", "registry", false);
         var panoramas = new PanoramaStore(directory.resolve("panoramas"));
@@ -272,6 +308,7 @@ final class MapDefinitionProductBindingsTest {
                 try (var navigation = acoustics.navigationArtifacts().prepare(new CapturedMapGeometry(map, sections), input, cancellation::check)) {
                     navigation.installPublication(repo, previous, map.artifactRevision());
                 }
+                OpticalPublication.install(repo, previous, map, repo.installedArtifacts(previous).get(MATCH_TEMPLATE), optical);
                 MapDefinitionPublication.install(repo, previous, map);
                 assertEquals(State.COMMITTED, assertInstanceOf(Confirmed.class, repo.publish(previous)).outcome().state());
             }
@@ -284,8 +321,8 @@ final class MapDefinitionProductBindingsTest {
             try (var view = paths.pin(changed)) {
                 var identity = PinnedNavigationIdentity.capture(view, candidate, cancellation::check);
                 var plan = PublicationPlanner.plan(repo, changed, candidate, identity).orElseThrow();
-                assertEquals(staleRuntimeContract ? java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC)
-                    : java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, RUNTIME_PREP), plan.reused());
+                assertEquals(staleRuntimeContract ? java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, OPTICAL)
+                    : java.util.Set.of(MATCH_TEMPLATE, ACOUSTIC, RUNTIME_PREP, OPTICAL), plan.reused());
                 assertTrue(plan.rebuildsNavigation());
                 assertTrue(plan.matchesSealedWorld(equalIdentity));
                 assertFalse(plan.matchesSealedWorld(differentIdentity));
@@ -330,6 +367,11 @@ final class MapDefinitionProductBindingsTest {
                     assertNotEquals(old.artifacts().get(kind).bindingDigest(), mixed.artifacts().get(kind).bindingDigest());
                 }
                 assertNotEquals(old.artifacts().get(NAVIGATION).blob(), mixed.artifacts().get(NAVIGATION).blob());
+                try (var lease = repo.leasePublication(target.intent().id());
+                        var definition = MapDefinitionPublication.open(lease, map.id())) {
+                    assertEquals(4, definition.products().require(OPTICAL).encodedRevision());
+                    assertEquals(optical, definition.optical().capture());
+                }
                 if (staleRuntimeContract) {
                     assertNotEquals(old.artifacts().get(RUNTIME_PREP).blob(), mixed.artifacts().get(RUNTIME_PREP).blob());
                     assertEquals(target.intent().compatibility(RUNTIME_PREP), mixed.artifacts().get(RUNTIME_PREP).compatibility());
@@ -358,6 +400,7 @@ final class MapDefinitionProductBindingsTest {
             assertTrue(resolved.hasMatchTemplate());
             assertNotNull(navigation.pagedFile());
             assertNotNull(resolved.runtimePreparation(topology, cancellation));
+            assertNull(resolved.opticalHints());
         }
     }
 

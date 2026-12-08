@@ -75,12 +75,6 @@ public final class MapRevisionCommitter {
 
     public CanonicalMapFork reserveFork(MapRepository repository,
             net.methanium.veiled.infrastructure.world.PublishedMatchSource source, String target,
-            java.util.UUID workspace, java.util.UUID actor) {
-        return new CanonicalMapFork(storage, worlds, server, repository, source, target, workspace, actor);
-    }
-
-    public CanonicalMapFork reserveFork(MapRepository repository,
-            net.methanium.veiled.infrastructure.world.PublishedMatchSource source, String target,
             java.util.UUID workspace, java.util.UUID actor, MapStorageCoordinator.Reservation reservation) {
         return new CanonicalMapFork(storage, worlds, server, repository, source, target, workspace, actor, reservation);
     }
@@ -195,7 +189,7 @@ public final class MapRevisionCommitter {
                         return null;
                     })));
             }
-            return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, reservation, trace));
+            return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, products, reservation, trace));
         }
 
         var worldTopology = products.topology().requiringMatchTemplate();
@@ -220,8 +214,11 @@ public final class MapRevisionCommitter {
                     return null;
                 })));
         }
+        if (publication.publishesOpticalCapture()) {
+            return PublicationPreparationBatch.start(jobs).thenCompose(ignored -> installDefinition(publication, products, reservation, trace));
+        }
         jobs.add(new PublicationPreparationBatch.Operation(PublicationRepository.ArtifactKind.MAP_DEFINITION,
-            () -> installDefinition(publication, reservation, trace)));
+            () -> installDefinition(publication, products, reservation, trace)));
         return PublicationPreparationBatch.start(jobs);
     }
 
@@ -236,11 +233,11 @@ public final class MapRevisionCommitter {
         });
     }
 
-    private CompletableFuture<Void> installDefinition(ImmutableMapPublication publication, MapStorageCoordinator.Reservation reservation,
-            PreparationTrace trace) {
+    private CompletableFuture<Void> installDefinition(ImmutableMapPublication publication, MapCompilationResult products,
+            MapStorageCoordinator.Reservation reservation, PreparationTrace trace) {
         long queued = trace.now();
         return storage.submit(reservation, () -> {
-            publication.installDefinition(trace, queued);
+            publication.installDefinition(products, trace, queued);
             return null;
         });
     }

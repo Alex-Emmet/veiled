@@ -23,6 +23,7 @@ import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 import net.methanium.veiled.map.publication.PublicationProducts.ProductRef;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationRequirements;
+import net.methanium.veiled.map.validation.StaticOpticalEvidence;
 
 /** Decides each publication product independently from the exact previous head lease. */
 public final class PublicationPlanner {
@@ -34,7 +35,7 @@ public final class PublicationPlanner {
 
     public record Plan(Revision source, MapDefinition definition, UUID previousPublication, Digest worldSnapshot,
             Map<ArtifactKind, Compatibility> required, Map<ArtifactKind, Compatibility> optional,
-            Map<ArtifactKind, ProductDecision> products, Digest sealedWorldIdentity) {
+            Map<ArtifactKind, ProductDecision> products, Digest sealedWorldIdentity, StaticOpticalEvidence optical) {
         public Plan {
             required = Map.copyOf(required);
             optional = Map.copyOf(optional);
@@ -76,10 +77,14 @@ public final class PublicationPlanner {
             boolean sameSource = previous.intent().source().equals(source);
             if (!sameSource && candidate.kind() != MapKind.MATCH) return Optional.empty();
             Map<ArtifactKind, ProductRef> products = new EnumMap<>(ArtifactKind.class);
+            StaticOpticalEvidence optical;
             try (var opened = MapDefinitionPublication.open(lease, candidate.id())) {
                 var definition = opened.definition();
                 if (!candidate.sameGeometryAs(definition) || candidate.artifactRevision() != definition.artifactRevision())
                     return Optional.empty();
+                boolean separateOptical = previous.artifacts().containsKey(ArtifactKind.OPTICAL);
+                if (separateOptical && opened.optical().capture() == null) return Optional.empty();
+                optical = separateOptical ? null : opened.optical().capture();
                 for (var kind : ArtifactKind.values()) {
                     var product = opened.products().find(kind);
                     if (product != null) products.put(kind, product);
@@ -107,10 +112,12 @@ public final class PublicationPlanner {
                 NavigationValidationReceipt.publicationCompatibility(navigationFormat,
                     PagedNavigationFile.movement(navigationFormat).id(), navigation),
                 ImmutableMapPublication.preparationSnapshot(repository, candidate, world));
+            artifacts.requestAuthoredOptical(repository, candidate, world);
 
             var required = new EnumMap<ArtifactKind, Compatibility>(artifacts.required());
             required.put(ArtifactKind.MAP_DEFINITION,
-                MapDefinitionPublication.compatibility(candidate, MapDefinitionEnvelope.BOUND_FORMAT));
+                MapDefinitionPublication.compatibility(candidate,
+                    optical == null ? MapDefinitionEnvelope.BOUND_FORMAT : MapDefinitionEnvelope.OPTICAL_FORMAT));
             var decisions = new EnumMap<ArtifactKind, ProductDecision>(ArtifactKind.class);
             decisions.put(ArtifactKind.MAP_DEFINITION, new ProductDecision.Rebuild(required.get(ArtifactKind.MAP_DEFINITION)));
             for (var kind : ArtifactKind.values()) {
@@ -123,7 +130,9 @@ public final class PublicationPlanner {
                 if (kind == ArtifactKind.RUNTIME_PREP && !RuntimePreparationPublication.matchesReceipt(previousReceipt, expected)) {
                     previousReceipt = null;
                 }
-                var decision = decide(expected, needed, previous.intent().id(), previousReceipt, products.get(kind));
+                boolean requested = kind == ArtifactKind.OPTICAL
+                    && !expected.equals(previous.intent().compatibility(kind));
+                var decision = decide(expected, needed || requested, previous.intent().id(), previousReceipt, products.get(kind));
                 if (decision instanceof ProductDecision.Rebuild) {
                     boolean canRebuild = needed && candidate.kind() == MapKind.MATCH && switch (kind) {
                         case NAVIGATION -> navigationFormat == navigation.formatVersion();
@@ -136,7 +145,7 @@ public final class PublicationPlanner {
                 decisions.put(kind, decision);
             }
             return Optional.of(new Plan(source, candidate, previous.intent().id(), world, required, artifacts.optional(),
-                decisions, sealed ? previousWorld.validationResult() : null));
+                decisions, sealed ? previousWorld.validationResult() : null, optical));
         }
     }
 }

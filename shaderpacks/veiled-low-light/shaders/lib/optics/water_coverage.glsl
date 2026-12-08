@@ -18,6 +18,8 @@ uniform mat4 veiledWaterTextModelView;
 uniform mat4 gbufferModelView;
 uniform vec4 veiledWaterTextBounds[VEILED_WATER_TEXT_RECTS];
 
+const float waterRasterFootprint = 2.0;
+
 bool waterLayersMatch(ivec2 extent) {
     if (veiledWaterLayerClear != 0) return true;
     return veiledWaterTextCount > 0 && veiledWaterTextCount <= int(VEILED_WATER_TEXT_RECTS)
@@ -43,7 +45,7 @@ bool waterTextIntersects(vec2 start, vec2 end, vec4 bounds) {
 bool waterForwardClear(vec2 start, vec2 end, ivec2 extent) {
     if (veiledWaterLayerClear != 0) return true;
     // Include the jitter, raster footprint, and the texel center used by the depth/radiance query.
-    vec2 padding = 2.0 / vec2(extent) + 1e-5;
+    vec2 padding = waterRasterFootprint / vec2(extent) + 1e-5;
     for (int index = 0; index < veiledWaterTextCount; index++) {
         vec4 bounds = veiledWaterTextBounds[index];
         if (waterTextIntersects(start, end, bounds + vec4(-padding, padding))) return false;

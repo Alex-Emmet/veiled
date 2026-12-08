@@ -1,141 +1,132 @@
 package net.methanium.veiled.client.atmosphere.scene;
 
 import java.util.function.LongSupplier;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
 import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.ShaderGpuTimings;
 
 final class SceneCaptureBudget {
-    record CpuBudgetSample(long elapsedNanos, long limitNanos, long overshootNanos) {}
+    enum Phase { TERRAIN_DISCOVERY, MODEL_PUBLICATION, TERRAIN_CAPTURE, UPLOAD, LANTERN, ACTOR_CAPTURE, ACTOR_UPLOAD }
 
-    enum Phase {
-        TERRAIN_DISCOVERY, MODEL_PUBLICATION, TERRAIN_CAPTURE, TERRAIN_SPRITE_CAPTURE,
-        ACTOR_DISCOVERY, ACTOR_CAPTURE, ACTOR_SPRITE_COPY, UPLOAD, LANTERN
-    }
-
+    static final int ACTOR_START_LIMIT = 2 * RendererContract.SCENE_ACTOR_BOUNDS;
     private static final long PUBLICATION_NANOS = 4_000_000;
+    private static final long ACTOR_NANOS = 2_000_000;
     private static final long TRANSFER_BYTES = 8L * 1024 * 1024;
     private final LongSupplier clock;
     private final long started;
     private final long cpuNanos;
-    private final long[] phaseNanos;
     private int actorStarts;
-    private long transferBytes;
-    private Phase crossingPhase;
-    private int phases, actorsAdmitted, actorsNotAdmitted, transferDenied;
-    private long bytesReserved, bytesSubmitted, actorBytesUnconfirmed;
+    private final Transfer transfer;
+    private final Profile profile;
 
-    static void publish(ShaderGpuTimings.Capture capture, Predicate<SceneCaptureBudget> operation, Supplier<String> status) {
-        if (capture != null) capture.admission(PUBLICATION_NANOS, RendererContract.SCENE_ACTOR_BOUNDS, TRANSFER_BYTES);
-        var budget = new SceneCaptureBudget(System::nanoTime, PUBLICATION_NANOS,
-            RendererContract.SCENE_ACTOR_BOUNDS, TRANSFER_BYTES, capture != null);
-        boolean complete = false;
-        try {
-            complete = operation.test(budget);
-        } finally {
-            if (capture != null) budget.record(capture, budget.sample(), complete, status.get());
+    private static final class Profile {
+        final long[] phaseNanos = new long[Phase.values().length];
+        Phase crossingPhase;
+        int phases, actorsAdmitted, actorsNotAdmitted, transferDenied;
+        long bytesReserved, bytesSubmitted, actorBytesUnconfirmed;
+    }
+
+    private static final class Transfer {
+        private long bytes;
+
+        private Transfer(long bytes) {
+            this.bytes = bytes;
         }
     }
 
-    SceneCaptureBudget(LongSupplier clock, long cpuNanos, int actorStarts, long transferBytes) {
-        this(clock, cpuNanos, actorStarts, transferBytes, false);
+    static SceneCaptureBudget forPublication() {
+        return forPublication(null);
     }
 
-    SceneCaptureBudget(LongSupplier clock, long cpuNanos, int actorStarts, long transferBytes, boolean profile) {
-        if (cpuNanos < 0 || actorStarts < 0 || transferBytes < 0) {
+    static SceneCaptureBudget forPublication(ShaderGpuTimings.Capture capture) {
+        if (capture != null) capture.admission(PUBLICATION_NANOS, ACTOR_START_LIMIT, TRANSFER_BYTES);
+        return new SceneCaptureBudget(System::nanoTime, PUBLICATION_NANOS, ACTOR_START_LIMIT,
+            new Transfer(TRANSFER_BYTES), capture == null ? null : new Profile());
+    }
+
+    SceneCaptureBudget(LongSupplier clock, long cpuNanos, int actorStarts, long transferBytes) {
+        this(clock, cpuNanos, actorStarts, new Transfer(transferBytes), null);
+    }
+
+    private SceneCaptureBudget(LongSupplier clock, long cpuNanos, int actorStarts, Transfer transfer, Profile profile) {
+        if (cpuNanos < 0 || actorStarts < 0 || transfer.bytes < 0) {
             throw new IllegalArgumentException("Negative capture budget");
         }
         this.clock = clock;
         this.started = clock.getAsLong();
         this.cpuNanos = cpuNanos;
         this.actorStarts = actorStarts;
-        this.transferBytes = transferBytes;
-        this.phaseNanos = profile ? new long[Phase.values().length] : null;
+        this.transfer = transfer;
+        this.profile = profile;
+    }
+
+    SceneCaptureBudget forActors() {
+        return new SceneCaptureBudget(clock, ACTOR_NANOS, ACTOR_START_LIMIT, transfer, profile);
     }
 
     boolean hasCpuTime() {
         return clock.getAsLong() - started < cpuNanos;
     }
 
+    boolean hasActorDiscoveryTime() {
+        return clock.getAsLong() - started < cpuNanos / 2;
+    }
+
     boolean tryStartActor() {
         if (actorStarts == 0 || !hasCpuTime()) {
-            if (profiling()) actorsNotAdmitted++;
+            if (profile != null) profile.actorsNotAdmitted++;
             return false;
         }
         actorStarts--;
-        if (profiling()) actorsAdmitted++;
+        if (profile != null) profile.actorsAdmitted++;
         return true;
     }
 
     boolean reserveTransfer(long bytes) {
-        if (bytes < 0 || bytes > transferBytes) {
-            if (profiling()) transferDenied++;
+        if (bytes < 0 || bytes > transfer.bytes) {
+            if (profile != null) profile.transferDenied++;
             return false;
         }
-        transferBytes -= bytes;
-        if (profiling()) bytesReserved += bytes;
+        transfer.bytes -= bytes;
+        if (profile != null) profile.bytesReserved += bytes;
         return true;
     }
 
-    boolean profiling() {
-        return phaseNanos != null;
-    }
-
-    long elapsedNanos() {
-        return Math.max(0L, clock.getAsLong() - started);
-    }
-
-    long remainingNanos() {
-        return Math.max(0L, cpuNanos - elapsedNanos());
-    }
-
-    CpuBudgetSample sample() {
-        long elapsed = elapsedNanos();
-        return new CpuBudgetSample(elapsed, cpuNanos, Math.max(0L, elapsed - cpuNanos));
-    }
-
     long startPhase() {
-        return profiling() ? elapsedNanos() : -1;
+        return profile == null ? -1 : elapsedNanos();
     }
 
     void endPhase(Phase phase, long start) {
         if (start < 0) return;
 
         long end = elapsedNanos();
-        phases |= 1 << phase.ordinal();
-        phaseNanos[phase.ordinal()] += Math.max(0L, end - start);
-        if (crossingPhase == null && start <= cpuNanos && end > cpuNanos) crossingPhase = phase;
+        profile.phases |= 1 << phase.ordinal();
+        profile.phaseNanos[phase.ordinal()] += end - start;
+        if (profile.crossingPhase == null && start <= cpuNanos && end > cpuNanos) profile.crossingPhase = phase;
     }
 
-    Phase crossingPhase() {
-        return crossingPhase;
-    }
-
-    long phaseNanos(Phase phase) {
-        return profiling() ? phaseNanos[phase.ordinal()] : 0;
-    }
-
-    long bytesReserved() {
-        return bytesReserved;
-    }
-
-    void actorUpload(long before, boolean complete) {
-        long bytes = bytesReserved - before;
-        if (complete) bytesSubmitted += bytes;
-        else actorBytesUnconfirmed += bytes;
+    private long elapsedNanos() {
+        return Math.max(0L, clock.getAsLong() - started);
     }
 
     void submitted(long bytes) {
-        if (profiling()) bytesSubmitted += bytes;
+        if (profile != null) profile.bytesSubmitted += bytes;
     }
 
-    void record(ShaderGpuTimings.Capture capture, CpuBudgetSample sample, boolean complete, String status) {
-        capture.completion(sample.elapsedNanos(), sample.limitNanos(), sample.overshootNanos(),
-            crossingPhase == null ? null : crossingPhase.name(), complete, actorsAdmitted, actorsNotAdmitted,
-            transferDenied, bytesReserved, bytesSubmitted, actorBytesUnconfirmed, status);
+    void actorUpload(long bytes, boolean complete) {
+        if (profile == null) return;
+
+        if (complete) profile.bytesSubmitted += bytes;
+        else profile.actorBytesUnconfirmed += bytes;
+    }
+
+    void record(ShaderGpuTimings.Capture capture, boolean complete, String status) {
+        long elapsed = elapsedNanos();
+        capture.completion(elapsed, cpuNanos, Math.max(0L, elapsed - cpuNanos),
+            profile.crossingPhase == null ? null : profile.crossingPhase.name(), complete, profile.actorsAdmitted,
+            profile.actorsNotAdmitted, profile.transferDenied, profile.bytesReserved, profile.bytesSubmitted,
+            profile.actorBytesUnconfirmed, status);
         for (var phase : Phase.values()) {
-            if ((phases & (1 << phase.ordinal())) != 0) capture.phase(phase.name(), phaseNanos(phase));
+            if ((profile.phases & (1 << phase.ordinal())) != 0) capture.phase(phase.name(), profile.phaseNanos[phase.ordinal()]);
         }
     }
 }

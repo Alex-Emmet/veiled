@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import net.methanium.veiled.client.atmosphere.RendererPreferencesStore;
 import net.methanium.veiled.client.hosting.PrivateHosting;
 import net.methanium.veiled.client.onboarding.ClientOnboarding;
 import net.methanium.veiled.client.recap.ClientMatchRecapStore;
@@ -51,7 +52,7 @@ public final class ClientTelemetryShutdown {
         var result = new CompletableFuture<Void>();
         producers = result;
         var cleanup = List.<Supplier<CompletableFuture<Void>>>of(PrivateHosting::quiesce, ClientMatchRecapStore::quiesce,
-            ClientOnboarding::quiesce).stream().map(ClientTelemetryShutdown::startCleanup).toArray(CompletableFuture[]::new);
+            ClientOnboarding::quiesce, RendererPreferencesStore::quiesce).stream().map(ClientTelemetryShutdown::startCleanup).toArray(CompletableFuture[]::new);
         CompletableFuture.allOf(cleanup).whenComplete((ignored, failure) -> {
             if (failure == null) result.complete(null);
             else result.completeExceptionally(failure);

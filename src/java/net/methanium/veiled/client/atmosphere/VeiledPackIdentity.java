@@ -14,7 +14,7 @@ public enum VeiledPackIdentity {
     private static final String NAMESPACE = "net.methanium.veiled.low_light";
     private static final Pattern CONTRACT = Pattern.compile("// " + MARKER
         + " namespace=" + Pattern.quote(NAMESPACE) + " schema=" + RendererContract.SCHEMA
-        + " abi=" + RendererContract.ABI + " flavor=(veiled|standalone)");
+        + " abi=([1-9][0-9]*) flavor=(veiled|standalone)");
 
     public static VeiledPackIdentity inspect(IncludeGraph graph) {
         var nodes = graph.getNodes();
@@ -33,6 +33,10 @@ public enum VeiledPackIdentity {
             return UNSUPPORTED;
         }
 
-        return contract.group(1).equals("veiled") ? HOST : STANDALONE;
+        boolean host = contract.group(2).equals("veiled");
+        if (host != lines.contains("#define VEILED_HOST_BUILD 1")) return UNSUPPORTED;
+        if (!host) return STANDALONE;
+
+        return contract.group(1).equals(Integer.toString(RendererContract.ABI)) ? HOST : UNSUPPORTED;
     }
 }

@@ -6,6 +6,7 @@ import net.methanium.veiled.client.session.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import net.methanium.veiled.client.atmosphere.RendererReloadDiagnostics;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.editor.ClientMapEditorState;
 import net.methanium.veiled.debug.client.*;
@@ -33,6 +34,7 @@ final class ClientFrameDiagnostics {
     private boolean previousEligible;
     private DiagnosticWorkload previousWorkload = DiagnosticWorkload.INELIGIBLE;
     private long previousSceneRevision, previousConnectionGeneration;
+    private long previousRendererReload;
     private ClientDiagnosticObservation.Observation previousObservation;
     private boolean previousSprinting, previousMoving;
     private String previousPhase = "NO_MATCH", previousScreen = "menu";
@@ -102,6 +104,11 @@ final class ClientFrameDiagnostics {
             cap >= net.minecraft.client.Options.UNLIMITED_FRAMERATE_CUTOFF ? 0 : cap, client.options.enableVsync().get());
         boolean eligible = coverage == FrameWindowAccumulator.Coverage.ACTIVE_WORLD || coverage == FrameWindowAccumulator.Coverage.ACTIVE_UI;
         watchdog.heartbeat(now, eligible);
+        long rendererReload = RendererReloadDiagnostics.revision();
+        if (rendererReload != previousRendererReload) {
+            configurationChanging(now);
+            previousRendererReload = rendererReload;
+        }
         var workload = RoomDiagnosticScene.classify(client.gui.screen());
         long revision = RoomDiagnosticScene.revision();
         long connectionGeneration = net.methanium.veiled.client.session.ClientRoomSession.token().generation();

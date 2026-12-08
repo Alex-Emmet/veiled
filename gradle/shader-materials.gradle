@@ -1,15 +1,59 @@
 apply from: 'gradle/shader-surfaces.gradle'
 
-def lightSupport = [emitterRange: 6.0, cutoutOverhang: 0.201, receiverOffset: 0.045, directFadeStart: 1.0, directFadeEnd: 4.0]
-lightSupport.supportGuard = Math.ceil(lightSupport.emitterRange + lightSupport.cutoutOverhang + lightSupport.receiverOffset) as int
-lightSupport.fullWeightInset = lightSupport.supportGuard + (Math.ceil(lightSupport.directFadeEnd) as int)
+def emitterReach = new groovy.json.JsonSlurper().parse(file('shaderpacks/veiled-low-light/materials/emitter-reach.json'))
+if (!(emitterReach instanceof Map) || emitterReach.keySet() != (['defaultRadius', 'overrides'] as Set)
+        || !(emitterReach.overrides instanceof Map)) {
+    throw new GradleException('Invalid optical emitter reach file')
+}
+def authoredRadius = { String source, value ->
+    float radius = value instanceof Number ? value.floatValue() : Float.NaN
+    float squared = radius * radius
+    if (!Float.isFinite(radius) || !Float.isFinite(squared) || squared < Float.MIN_NORMAL || radius <= 0.0f) {
+        throw new GradleException("Expected a finite, positive optical radius for ${source}")
+    }
+    return radius
+}
+float defaultRadius = authoredRadius('defaultRadius', emitterReach.defaultRadius)
+Map<String, Float> emitterRadii = emitterReach.overrides.collectEntries { selector, value ->
+    [(selector): authoredRadius(selector, value)]
+}
+String lanternSelector = 'veiled:lantern'
+String lanternProxySelector = 'minecraft:light:level=15:waterlogged=false'
+if (emitterRadii.containsKey(lanternProxySelector)) throw new GradleException("Author ${lanternSelector}'s reach for its shared proxy")
+float lanternRadius = emitterRadii.getOrDefault(lanternSelector, defaultRadius)
+def sourceRadius = { String selector ->
+    selector == lanternProxySelector ? lanternRadius : emitterRadii.getOrDefault(selector, defaultRadius)
+}
+double maximumRadius = ([defaultRadius] + emitterRadii.values()).max().doubleValue()
+// Traced light fades toward the volume edge over at least directFadeEnd cells, or an eighth of the volume when larger.
+def lightSupport = [emitterRange: maximumRadius, cutoutOverhang: 0.201, receiverOffset: 0.045, directFadeStart: 1, directFadeEnd: 4,
+    directFadeDivisor: 8]
+lightSupport.discoveryRadius = (float) (maximumRadius + lightSupport.cutoutOverhang + lightSupport.receiverOffset)
+lightSupport.supportGuard = Math.ceil(Math.nextUp(lightSupport.discoveryRadius as float)) as int
+lightSupport.fullWeightInset = { int size ->
+    lightSupport.supportGuard + Math.max(lightSupport.directFadeEnd, size.intdiv(lightSupport.directFadeDivisor))
+}
 ext.veiledLightSupport = lightSupport
+ext.veiledLightingDomains = { Map domains, List sizes ->
+    int interpolation = domains.secondaryInterpolationHalo
+    double rayLength = lightSupport.emitterRange * (1.0 + 16.0 / 16777216.0)
+    int solveInset = lightSupport.supportGuard
+    int sampleInset = solveInset + interpolation
+    if (sizes.any { it <= 2 * lightSupport.fullWeightInset(it) || it <= 2 * sampleInset }
+            || interpolation != 1 || solveInset < lightSupport.discoveryRadius || rayLength > sizes.min()) {
+        throw new GradleException("Light volumes cannot contain their direct and secondary support halos: ${sizes}")
+    }
+    int events = (Math.ceil(Math.sqrt(3.0) * rayLength) as int) + 4
+    return [directDdaEvents: Math.max(domains.directDdaEventFloor, events), secondarySolveInset: solveInset,
+        secondarySampleInset: sampleInset, secondaryInterpolationHalo: interpolation]
+}
 
 ext.generateVeiledMaterials = { File source, File shaders ->
     Map<Integer, Map> records = [:]
     def air = [shape: 'air', transmission: [1.0, 1.0, 1.0], emissionColor: [0.0, 0.0, 0.0],
         reflectance: [0.0, 0.0, 0.0], fullCube: false, glow: 0, sourceHeight: 0.5,
-        supported: true, celestialThinSheet: false, blocks: ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air']]
+        supported: true, celestialThinSheet: false, emitterRange: defaultRadius,
+        blocks: ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air']]
     def shapes = ['unknown', 'air', 'opaqueCube', 'boundaryPlane', 'crossPlane', 'transmittingVolume',
         'slabApproximation', 'stairApproximation', 'invisibleLight', 'waterloggedLight', 'unsupported',
         'standingLanternApproximation', 'hangingLanternApproximation', 'floorTorch', 'wallTorch']
@@ -18,7 +62,7 @@ ext.generateVeiledMaterials = { File source, File shaders ->
     def transmission = [[1.0, 1.0, 1.0], [0.85, 0.85, 0.85], [0.52, 0.73, 0.89], [0.85, 0.35, 0.28]]
     def palettes = [[0.73, 0.86, 1.02], [1.0, 0.63, 0.32], [0.48, 0.80, 1.0], [1.0, 0.54, 0.85]]
     def unknown = air + [shape: 'unknown', transmission: [0.0, 0.0, 0.0], emissionColor: palettes[0],
-        supported: false, blocks: []]
+        supported: false, emitterRange: maximumRadius as float, blocks: []]
     def visibilityKinds = ['unknown', 'voxel', 'baked', 'cutout', 'volume', 'bounded']
     def transportKinds = ['unknown', 'exact', 'bounded']
     def emitterKinds = ['unknown', 'quadrature']
@@ -85,7 +129,7 @@ ext.generateVeiledMaterials = { File source, File shaders ->
             List<String> blocks = columns[8].split(' ') as List
             if (numbers[0] == 16) {
                 def validated = ['minecraft:short_grass', 'minecraft:fern', 'minecraft:dandelion',
-                    'minecraft:poppy', 'minecraft:dead_bush']
+                    'minecraft:poppy', 'minecraft:dead_bush', 'minecraft:short_dry_grass', 'minecraft:tall_dry_grass']
                 add(*numbers, blocks.intersect(validated), false, 'crossPlane')
                 add(19, *numbers[1..7], blocks - validated, false, 'unsupported')
             } else if (numbers[0] in [8, 9, 10]) {
@@ -148,23 +192,26 @@ ext.generateVeiledMaterials = { File source, File shaders ->
     def surfaces = readVeiledSurfaces(file('src/asset-source'))
     def unknownSelectors = surfaces.bindings.keySet() - mappings
     if (unknownSelectors) throw new GradleException("Unmapped reflection material selectors: ${unknownSelectors}")
+    def unknownEmitters = emitterRadii.keySet() - mappings
+    if (unknownEmitters) throw new GradleException("Unmapped optical emitter selectors: ${unknownEmitters}")
 
     Map<Integer, Map> reflectionMaterials = [:]
     int nextKey = 999
     records.keySet().toList().each { int key ->
-        def groups = records[key].blocks.groupBy { block -> surfaces.bindings[block] }
+        def groups = records[key].blocks.groupBy { block -> [surfaces.bindings[block], sourceRadius(block)] }
         def initial = descriptors[key + 2]
         boolean first = true
-        groups.each { surface, blocks ->
+        groups.each { bindings, blocks ->
+            def (surface, radius) = bindings
             int target = key
             if (!first) {
                 while (records.containsKey(nextKey)) nextKey--
-                if (nextKey < 0) throw new GradleException('Surface partition exceeds the optical material limit')
+                if (nextKey < 0) throw new GradleException('Descriptor partition exceeds the optical material limit')
                 target = nextKey--
             }
             first = false
             long word = (initial.word & ~(1023L << fields.DescriptorIndex[0])) | ((long) (target + 2) << fields.DescriptorIndex[0])
-            descriptors[target + 2] = initial + [word: word, blocks: blocks]
+            descriptors[target + 2] = initial + [word: word, blocks: blocks, emitterRange: radius]
             records[target] = [word: word, blocks: blocks]
             if (surface != null) reflectionMaterials[target] = surfaces.authors[surface]
         }
@@ -198,6 +245,10 @@ ext.generateVeiledMaterials = { File source, File shaders ->
         descriptor.reflectanceKnown = shape in ['air', 'opaqueCube', 'boundaryPlane', 'transmittingVolume', 'invisibleLight']
         descriptor.emitterKind = descriptor.supported || shape in ['floorTorch', 'wallTorch'] ? 'quadrature' : 'unknown'
         descriptor.emitterGeometry = shape == 'wallTorch' ? 'bakedBounds' : 'legacy'
+        if (descriptor.blocks.any { emitterRadii.containsKey(it) }
+                && (descriptor.emitterKind != 'quadrature' || ((descriptor.word >> fields.EmissionLevel[0]) & 15L) == 0L)) {
+            throw new GradleException("Authored reach requires an admitted emitter: ${descriptor.blocks}")
+        }
         ['transmission', 'reflectance', 'emissionColor'].each { field ->
             if (descriptor[field].any { !Double.isFinite(it as double) || it < 0 || (field != 'emissionColor' && it > 1) }) {
                 throw new GradleException("Invalid optical descriptor ${index} ${field}: ${descriptor[field]}")
@@ -209,11 +260,12 @@ ext.generateVeiledMaterials = { File source, File shaders ->
             throw new GradleException("Invalid capabilities for optical descriptor ${index}")
         }
     }
-    int schemaVersion = 4
-    double emitterRange = lightSupport.emitterRange
+    int schemaVersion = 5
+    float emitterRange = lightSupport.emitterRange
     double emitterMaximum = Math.ceil(palettes.flatten().max().doubleValue() * 3.6 * 1000.0) / 1000.0 + 0.001
     def manifest = [schemaVersion: schemaVersion, surfaceFingerprint: surfaces.fingerprint, fields: fields,
-        emitterRange: emitterRange, emitterMaximum: emitterMaximum, descriptors: descriptors.collect { index, descriptor ->
+        emitterRange: emitterRange, defaultEmitterRange: defaultRadius, analyticLanternRange: lanternRadius,
+        emitterMaximum: emitterMaximum, descriptors: descriptors.collect { index, descriptor ->
         [index: index, materialId: index < 2 ? null : index + 10998] + descriptor
     }]
     String fingerprint = java.security.MessageDigest.getInstance('SHA-256')
@@ -256,9 +308,10 @@ ${branches}
 #define VEILED_GENERATED_LIGHT_SUPPORT_GLSL
 const float cutoutOverhang = ${lightSupport.cutoutOverhang};
 const float lightReceiverOffset = ${lightSupport.receiverOffset};
-const float directGuard = ${lightSupport.supportGuard}.0;
-const float directFadeStart = ${lightSupport.directFadeStart};
-const float directFadeEnd = ${lightSupport.directFadeEnd};
+const float directDiscoveryRadius = ${lightSupport.discoveryRadius};
+#include "/lib/options.glsl"
+const float directFadeStart = ${lightSupport.directFadeStart}.0;
+const float directFadeEnd = float(max(${lightSupport.directFadeEnd}, LPV_SIZE / ${lightSupport.directFadeDivisor}));
 #endif
 """, 'UTF-8')
     File catalogue = new File(shaders, 'lib/lpv/catalogue.glsl')
@@ -275,7 +328,8 @@ uint lpvMaterialStamp() {
 ${shapeConstants}
 ${capabilityConstants}
 
-const float opticalEmitterRange = ${emitterRange};
+const float opticalMaxEmitterRange = ${emitterRange};
+const float opticalAnalyticLanternRange = ${lanternRadius};
 const float opticalEmitterMaximum = ${emitterMaximum};
 
 uint materialRecord(int id) {
@@ -293,6 +347,7 @@ ${descriptorAccessor('TransportKind', 'uint') { transportKinds.indexOf(it.transp
 ${descriptorAccessor('ReflectanceKnown', 'bool') { it.reflectanceKnown }}
 ${descriptorAccessor('EmitterKind', 'uint') { emitterKinds.indexOf(it.emitterKind) + 'u' }}
 ${descriptorAccessor('EmitterGeometry', 'uint') { emitterGeometries.indexOf(it.emitterGeometry) + 'u' }}
+${descriptorAccessor('EmitterRange', 'float') { it.emitterRange }}
 ${descriptorAccessor('FullCube', 'bool') { it.fullCube }}
 ${descriptorAccessor('Glow', 'uint') { it.glow + 'u' }}
 ${descriptorAccessor('Reflectance', 'vec3') { vector(it.reflectance) }}

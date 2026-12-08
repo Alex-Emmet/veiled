@@ -41,7 +41,11 @@ public final class H2PublicationRepository implements PublicationRepository {
 
     @Override
     public boolean supports(ArtifactKind kind) {
-        return kind != ArtifactKind.RUNTIME_PREP || database.sourceSchemaVersion() >= 3;
+        return switch (kind) {
+            case RUNTIME_PREP -> database.sourceSchemaVersion() >= 3;
+            case OPTICAL -> database.sourceSchemaVersion() >= 5;
+            default -> true;
+        };
     }
 
     @Override
@@ -307,7 +311,10 @@ public final class H2PublicationRepository implements PublicationRepository {
         if (manifest == null) return Optional.empty();
 
         String unavailable = null;
-        for (var receipt : manifest.artifacts().values()) {
+        for (var entry : manifest.artifacts().entrySet()) {
+            // Optical readers validate the payload and fall back to live capture.
+            if (entry.getKey() == ArtifactKind.OPTICAL && manifest.intent().optional().containsKey(ArtifactKind.OPTICAL)) continue;
+            var receipt = entry.getValue();
             try {
                 PublicationFiles.verify(files.path(receipt.blob().digest()), receipt.blob());
             } catch (InterruptedIOException failure) {

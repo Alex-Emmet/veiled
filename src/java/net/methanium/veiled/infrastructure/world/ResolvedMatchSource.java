@@ -17,8 +17,10 @@ import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.map.publication.PublicationProducts;
+import net.methanium.veiled.map.publication.PublishedOpticalEvidence;
 import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.map.publication.PublicationRepository.PublicationLease;
+import net.methanium.veiled.server.presentation.PublishedOpticalHints;
 
 public final class ResolvedMatchSource implements AutoCloseable {
     private static final class Files {
@@ -32,12 +34,13 @@ public final class ResolvedMatchSource implements AutoCloseable {
         final PublicationProducts products;
         final long navigationRevision;
         final RuntimePreparationCompiler.Plan runtimePreparation;
+        final PublishedOpticalHints opticalHints;
         final Supplier<CompletableFuture<Void>> release;
         int users = 1;
 
         Files(String namespace, UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation,
-                PublicationLease publication, PublicationProducts products, long navigationRevision,
-                RuntimePreparationCompiler.Plan runtimePreparation, Supplier<CompletableFuture<Void>> release) {
+                PublicationLease publication, PublicationProducts products, long navigationRevision, RuntimePreparationCompiler.Plan runtimePreparation,
+                PublishedOpticalEvidence optical, Supplier<CompletableFuture<Void>> release) {
             this.namespace = namespace;
             this.publicationId = publicationId;
             this.definition = definition;
@@ -48,6 +51,8 @@ public final class ResolvedMatchSource implements AutoCloseable {
             this.products = products;
             this.navigationRevision = navigationRevision;
             this.runtimePreparation = runtimePreparation;
+            this.opticalHints = PublishedOpticalHints.prepare(publicationId, optical,
+                products == null ? null : products.find(ArtifactKind.OPTICAL));
             this.release = release;
         }
     }
@@ -60,13 +65,13 @@ public final class ResolvedMatchSource implements AutoCloseable {
     public ResolvedMatchSource(InstalledPackageRegistry.Lease lease) {
         this(new Files(Objects.requireNonNull(lease).selection().archiveSha256(), null, lease.definition(),
             lease.root().resolve("payload/worlds"), lease.navigation(), null, null, lease.navigationRevision(),
-            lease.runtimePreparation(), lease::requestRelease));
+            lease.runtimePreparation(), PublishedOpticalEvidence.UNPUBLISHED, lease::requestRelease));
     }
 
     ResolvedMatchSource(UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation,
-            PublicationLease publication, PublicationProducts products, Runnable release) {
+            PublicationLease publication, PublicationProducts products, PublishedOpticalEvidence optical, Runnable release) {
         this(new Files("publication:" + publicationId, publicationId, definition, worlds, navigation, publication, products,
-            definition.artifactRevision(), null, () -> {
+            definition.artifactRevision(), null, optical, () -> {
                 release.run();
                 return CompletableFuture.completedFuture(null);
             }));
@@ -83,6 +88,7 @@ public final class ResolvedMatchSource implements AutoCloseable {
     public AcousticArtifactStore acoustics() { return files.acoustics; }
     public PublishedNavigationInput navigation() { return files.navigation; }
     public PublicationProducts products() { return files.products; }
+    public PublishedOpticalHints opticalHints() { return files.opticalHints; }
 
     public long encodedRevision(ArtifactKind kind) {
         var product = files.products == null ? null : files.products.find(kind);

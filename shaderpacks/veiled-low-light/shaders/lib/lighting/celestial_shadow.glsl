@@ -3,6 +3,7 @@
 
 #include "/lib/shadow/filter.glsl"
 #include "/lib/shadow/bias.glsl"
+#include "/lib/pipeline/generated_runtime_parameters.glsl"
 
 vec3 celestialMapVisibility(vec3 position, vec3 normal, vec3 light, vec3 raster,
         vec3 dx, vec3 dy, vec3 shadowDx, vec3 shadowDy, vec3 center, bool fullCube,
@@ -17,7 +18,7 @@ vec3 celestialMapVisibility(vec3 position, vec3 normal, vec3 light, vec3 raster,
     float coverage = shadowCasterCoverage(position);
     if (texel <= 0.0 || coverage <= 0.0) return vec3(1.0);
 
-    float normalOffset = texel * SHADOW_NORMAL_BIAS_TEXELS * sqrt(1.0 - facing * facing);
+    float normalOffset = texel * veiledShadowNormalBiasValue() * sqrt(1.0 - facing * facing);
     float lightOffset = texel * SHADOW_LIGHT_BIAS_TEXELS;
     vec3 offset = normal * normalOffset + light * lightOffset;
     float scale = min(1.0, 0.12 / max(length(offset), 1e-6));

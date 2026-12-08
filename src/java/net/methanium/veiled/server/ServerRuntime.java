@@ -100,6 +100,7 @@ public final class ServerRuntime {
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             GameManager manager = MANAGERS.get(newPlayer.level().getServer());
             if (manager == null) return;
+            boolean pending = manager.connections().replacePendingPlayer(oldPlayer, newPlayer);
             boolean restricted = manager.connections().restrictedPlayer(newPlayer);
             boolean managedScene = manager.spatialContexts().hasAttachment(oldPlayer)
                 || manager.scenes().hasPendingPlacement(oldPlayer)
@@ -116,7 +117,7 @@ public final class ServerRuntime {
             }
 
             if (restricted || managedScene) PlayerSafetyPolicy.enforce(newPlayer);
-            manager.playerReplaced(oldPlayer, newPlayer, restricted || managedScene);
+            manager.playerReplaced(oldPlayer, newPlayer, (restricted || managedScene) && !pending);
         });
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {

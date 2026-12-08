@@ -299,6 +299,10 @@ public final class RuntimeCreator {
             if (failure == null) failure = workFailure;
             try {
                 if (source != null) {
+                    if (failure == null && !cancelled && attached && completed.purpose() == WorldPurpose.MATCH
+                            && source.opticalHints() != null) {
+                        source.opticalHints().attach(completed.level());
+                    }
                     if (keepSource && attached) {
                         if (runtimeSources.putIfAbsent(id, source) != null)
                             throw new IllegalStateException("Runtime source already attached: " + id);

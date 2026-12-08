@@ -2,7 +2,6 @@ package net.methanium.veiled.client.atmosphere.scene;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.ModelBlockRenderer;
-import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.FlameFeatureRenderer;
 import net.minecraft.client.renderer.feature.LeashFeatureRenderer;
 import net.minecraft.client.renderer.feature.MovingBlockFeatureRenderer;
@@ -14,13 +13,6 @@ final class ActorEnvelopes {
     private final Vector3f lower = new Vector3f();
     private final Vector3f upper = new Vector3f();
     private ModelBlockRenderer movingBlocks;
-
-    static ActorChangeJournal.Bounds worldBounds(EntityRenderState state, Vector3f minimum, Vector3f maximum) {
-        if (!minimum.isFinite() || !maximum.isFinite()) return null;
-        return new ActorChangeJournal.Bounds(
-            Math.nextDown(state.x + minimum.x), Math.nextDown(state.y + minimum.y), Math.nextDown(state.z + minimum.z),
-            Math.nextUp(state.x + maximum.x), Math.nextUp(state.y + maximum.y), Math.nextUp(state.z + maximum.z));
-    }
 
     boolean flame(FlameFeatureRenderer.Submit flame, Vector3f minimum, Vector3f maximum) {
         var state = flame.entityRenderState();

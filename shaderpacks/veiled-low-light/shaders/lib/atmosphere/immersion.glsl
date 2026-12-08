@@ -3,6 +3,7 @@
 
 #include "/lib/atmosphere/environment.glsl"
 #include "/lib/pipeline/coordinates.glsl"
+#include "/lib/pipeline/generated_runtime_parameters.glsl"
 
 bool isImmersed() {
     return isEyeInWater >= 1 && isEyeInWater <= 3;
@@ -10,7 +11,7 @@ bool isImmersed() {
 
 float immersionTransmittance(vec3 pointView) {
     if (isEyeInWater == 1) {
-        float extinction = 0.065 * (UNDERWATER_FOG_STRENGTH / 100.0);
+        float extinction = waterExtinctionCoefficient();
         return exp(-extinction * length(pointView));
     }
 

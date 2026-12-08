@@ -11,12 +11,15 @@ import net.irisshaders.iris.pipeline.IrisRenderingPipeline;
 import net.irisshaders.iris.shaderpack.properties.PackDirectives;
 import net.irisshaders.iris.uniforms.FrameUpdateNotifier;
 import net.methanium.veiled.client.atmosphere.ClientLanternProxy;
+import net.methanium.veiled.client.atmosphere.ClientRendererParameters;
 import net.methanium.veiled.client.atmosphere.ClientShaderAtmosphere;
 import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
 import net.methanium.veiled.client.atmosphere.RendererContract;
+import net.methanium.veiled.client.atmosphere.RendererRuntimeSetting;
 import net.methanium.veiled.client.atmosphere.reflection.ReflectionControlAtlas;
 import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene;
+import net.methanium.veiled.client.atmosphere.scene.OpticalChangePublication;
 import net.methanium.veiled.client.panorama.minecraft.MinecraftPanoramaCapture;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.HandTemporalFrame;
@@ -60,6 +63,7 @@ abstract class IrisAtmosphereUniformMixin {
             ReflectionControlAtlas::onAlbedoChanged);
         // Feature preparation publishes water coverage after Iris samples its per-frame uniforms.
         uniforms.uniform1i("veiledWaterLayerClear", () -> ClientRenderView.waterLayerClear() ? 1 : 0, draw);
+        uniforms.uniform4i("veiledSceneExterior", IrisOpticalScene::exteriorDescriptor, draw);
         uniforms.uniform1i("veiledWaterTextCount", ClientRenderView::waterTextCount, draw);
         uniforms.uniform4i("veiledWaterTextDescriptor", ClientRenderView::waterTextDescriptor, draw);
         uniforms.uniform2f("veiledWaterTextRevision", ClientRenderView::waterTextRevision, draw);
@@ -72,11 +76,16 @@ abstract class IrisAtmosphereUniformMixin {
     }
 
     @Inject(method = "generalCommonUniforms(Lnet/irisshaders/iris/gl/uniform/UniformHolder;Lnet/irisshaders/iris/uniforms/FrameUpdateNotifier;Lnet/irisshaders/iris/shaderpack/properties/PackDirectives;)V",
-        at = @At("TAIL"), require = 0)
+        at = @At("TAIL"))
     private static void veiled$registerAtmosphere(UniformHolder uniforms, FrameUpdateNotifier notifier,
             PackDirectives directives, CallbackInfo callback) {
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledAtmosphere", ClientShaderAtmosphere::uniform);
         uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, "veiledCloudScale", ClientShaderAtmosphere::cloudScale);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledBlockAtlasMip", ReflectionControlAtlas::blockAtlasMip);
+        for (var setting : RendererRuntimeSetting.values()) {
+            uniforms.uniform1f(UniformUpdateFrequency.PER_FRAME, setting.uniform(),
+                () -> ClientRendererParameters.uniform(setting));
+        }
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledPanoramaMoonPhase", () -> {
             var atmosphere = MinecraftPanoramaCapture.atmosphere();
             return atmosphere == null ? 0 : atmosphere.moonPhase() + 1;
@@ -84,6 +93,7 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledRenderEpoch", ClientShaderHistory::uniform);
         uniforms.uniform1i(UniformUpdateFrequency.ONCE, "veiledRendererAbi", () -> RendererContract.ABI);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledOpticalSceneReady", IrisOpticalScene::ready);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledCasterIndependentTerrain", IrisOpticalScene::casterIndependentTerrain);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledOpticalSceneAnchor", IrisOpticalScene::viewAnchor);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledOpticalAnimatedAtlas", IrisOpticalScene::usesAnimatedAtlas);
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledOpticalWorldHeight", IrisOpticalScene::worldHeightRange);
@@ -92,9 +102,22 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorJournalUnavailable", IrisOpticalScene::actorJournalUnavailable);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorShadowHistoryStable", IrisOpticalScene::actorShadowHistoryStable);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledReflectionSceneSerial", IrisOpticalScene::reflectionSceneSerial);
-        uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMin", IrisOpticalScene::dirtySeedMin);
-        uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMax", IrisOpticalScene::dirtySeedMax);
+        for (var stream : OpticalChangePublication.Stream.values()) {
+            var name = stream.uniformPrefix();
+            uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, name + "Min", () -> OpticalChangePublication.minimum(stream));
+            uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, name + "Max", () -> OpticalChangePublication.maximum(stream));
+            uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, name + "SectionCount",
+                () -> OpticalChangePublication.sectionCount(stream));
+            for (int slot = 0; slot < OpticalChangePublication.SECTIONS; slot++) {
+                int index = slot;
+                uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, name + "Sections[" + slot + "]",
+                    () -> OpticalChangePublication.section(stream, index));
+            }
+        }
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledOpticalVisibilityRevision",
+            OpticalChangePublication::visibilityRevision);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledOpticalHistoryGeneration", IrisOpticalScene::historyGeneration);
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledOpticalSourceGeneration", IrisOpticalScene::sourceGeneration);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledHeldLanternProxyHands", ClientLanternProxy::proxyHands);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledHeldLanternFillHands", ClientLanternProxy::fillHands);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledLanternGeneration", IrisOpticalScene::lanternGeneration);
@@ -105,8 +128,16 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniformMatrix(UniformUpdateFrequency.PER_FRAME, "veiledHandPreviousProjection", () -> HandTemporalFrame.motion().previousProjection());
         uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledCameraDelta", () -> ClientTemporalFrame.current().cameraDelta());
         uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledTaaJitterUv", () -> ClientTemporalFrame.current().jitter());
-        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledReflectionTargetsReady",
-            () -> ClientTemporalFrame.current().reflectionTargetsReady());
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledOpticalHistoryTargetsReady",
+            () -> ClientTemporalFrame.current().opticalHistoryTargetsReady());
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledLocalHistoryOpticalEpoch",
+            () -> ClientTemporalFrame.current().localHistory().opticalEpoch());
+        uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledLocalHistoryViewEpoch",
+            () -> ClientTemporalFrame.current().localHistory().viewEpoch());
+        uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledLocalHistoryPreviousJitter",
+            () -> ClientTemporalFrame.current().localHistory().previousJitter());
+        uniforms.uniform4f(UniformUpdateFrequency.PER_FRAME, "veiledLocalHistoryCameraDelta",
+            () -> ClientTemporalFrame.current().localHistory().cameraDelta());
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledFogVolumeTargetsReady",
             () -> ClientTemporalFrame.current().fogVolumeTargetsReady());
         uniforms.uniform2f(UniformUpdateFrequency.PER_FRAME, "veiledTaaEpoch", () -> ClientTemporalFrame.current().epoch());

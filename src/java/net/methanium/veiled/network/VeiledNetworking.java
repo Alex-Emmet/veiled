@@ -25,6 +25,7 @@ public final class VeiledNetworking {
     public static void registerPayloadTypes() {
         AssetReceipt.registerTypes();
         ShaderAtmospherePayload.register();
+        net.methanium.veiled.server.presentation.PublishedOpticalHints.register();
         net.methanium.veiled.network.compatibility.ReleaseCompatibility.registerTypes();
         net.methanium.veiled.network.receiver.observer.ObserverNetworking.registerTypes();
         net.methanium.veiled.network.recap.RecapNetworking.registerTypes();

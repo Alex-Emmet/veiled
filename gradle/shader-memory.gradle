@@ -31,8 +31,7 @@ Totals are declared logical storage in bytes.
 ## Traced local-light support
 
 Emitter range `${lightSupport.emitterRange}`, cutout overhang `${lightSupport.cutoutOverhang}`, receiver offset `${lightSupport.receiverOffset}`,
-fade start `${lightSupport.directFadeStart}`, fade end `${lightSupport.directFadeEnd}`, guard `${lightSupport.supportGuard}`,
-full-weight inset `${lightSupport.fullWeightInset}` on each side.
+fade start `${lightSupport.directFadeStart}`, minimum fade end `${lightSupport.directFadeEnd}`, and guard `${lightSupport.supportGuard}`.
 
 | LPV size | Full-weight span per axis before additional caster restrictions |
 | ---: | ---: |
@@ -41,7 +40,7 @@ full-weight inset `${lightSupport.fullWeightInset}` on each side.
 
     def probe = java.nio.file.Files.createTempFile('veiled-renderer-memory-', '.frag').toFile()
     try {
-        resolveVeiledShaderVariants(shaders, contract, contract.profiles).each { variant ->
+        resolveVeiledShaderVariants(shaders, contract).variants.each { variant ->
             Map macros = variant.activeMacros
             Map predicates = activePredicates(macros)
             def definitions = macros.collect { name, value -> "#define ${name} ${value}" }.join('\n')

@@ -3,8 +3,6 @@
 
 #include "/lib/pipeline/generated_contract.glsl"
 
-const uint veiledReflectionReuseMask = VEILED_REFLECTION_HISTORY_ELIGIBLE | VEILED_REFLECTION_SPATIAL_ELIGIBLE;
-
 uint veiledReflectionSampleFlags(float encoded) {
     if (isnan(encoded) || isinf(encoded) || encoded < 0.0
             || encoded > float(VEILED_REFLECTION_FLAG_MASK) || encoded != floor(encoded)) return 0u;

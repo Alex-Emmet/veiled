@@ -27,7 +27,7 @@ final class ActorChangeJournal {
         }
     }
 
-    record ChangedRegion(long revision, Bounds bounds) {}
+    record ChangedRegion(long revision, Bounds bounds, int actor) {}
 
     record Snapshot(long revision, long oldestRetained, boolean complete, List<ChangedRegion> regions) {
         Snapshot {
@@ -36,7 +36,7 @@ final class ActorChangeJournal {
     }
 
     private final int capacity;
-    private final List<Bounds> pendingChanges = new ArrayList<>();
+    private final List<ChangedRegion> pendingChanges = new ArrayList<>();
     private Map<Integer, Bounds> publishedBounds = new HashMap<>();
     private Map<Integer, Bounds> pendingBounds = new HashMap<>();
     private Snapshot published = new Snapshot(0, 0, false, List.of());
@@ -51,12 +51,13 @@ final class ActorChangeJournal {
         pendingChanges.clear();
     }
 
-    void add(int actor, Bounds bounds, boolean unchanged) {
+    boolean add(int actor, Bounds bounds, boolean unchanged) {
         var old = publishedBounds.get(actor);
-        pendingBounds.put(actor, bounds);
+        if (pendingBounds.putIfAbsent(actor, bounds) != null) return false;
         if (old == null || !unchanged || !old.equals(bounds)) {
-            pendingChanges.add(old == null ? bounds : old.union(bounds));
+            pendingChanges.add(new ChangedRegion(published.revision() + 1, old == null ? bounds : old.union(bounds), actor));
         }
+        return true;
     }
 
     void finish(boolean complete) {
@@ -68,11 +69,11 @@ final class ActorChangeJournal {
         if (!complete) return new Snapshot(revision, revision, false, List.of());
 
         var regions = new ArrayList<>(published.regions());
-        for (var bounds : pendingChanges) {
-            regions.add(new ChangedRegion(revision, bounds));
-        }
+        regions.addAll(pendingChanges);
         for (var entry : publishedBounds.entrySet()) {
-            if (!pendingBounds.containsKey(entry.getKey())) regions.add(new ChangedRegion(revision, entry.getValue()));
+            if (!pendingBounds.containsKey(entry.getKey())) {
+                regions.add(new ChangedRegion(revision, entry.getValue(), entry.getKey()));
+            }
         }
         int dropped = Math.max(0, regions.size() - capacity);
         long oldest = dropped == 0 ? published.oldestRetained() : regions.get(dropped - 1).revision();
@@ -96,7 +97,7 @@ final class ActorChangeJournal {
 
     boolean unchangedSince(long validated) {
         return published.complete() && validated >= published.oldestRetained() && validated <= published.revision()
-            && (published.regions().isEmpty() || published.regions().getLast().revision() <= validated);
+            && published.regions().stream().noneMatch(change -> change.revision() > validated);
     }
 
     long revision() { return published.revision(); }

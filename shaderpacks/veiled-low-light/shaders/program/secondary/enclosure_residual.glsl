@@ -32,6 +32,6 @@ void main() {
     reduceSecondaryMaximum(lowerViolation, directLowerViolation);
     barrier();
     reduceSecondaryMaximum(upperViolation, directUpperViolation);
-    if (all(equal(cell, ivec3(0)))) writeDirectStatus(directResidualFrame, uint(frameCounter));
+    if (all(equal(cell, ivec3(0)))) writeLightingStatus(secondaryWorkRow, directResidualFrame, uint(frameCounter));
 }
 #endif

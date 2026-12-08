@@ -4,27 +4,15 @@
 #include "/lib/reflection/surface_catalogue.glsl"
 #include "/lib/reflection/ggx.glsl"
 #include "/lib/optics/tangent_frame.glsl"
+#include "/lib/scene/block_atlas.glsl"
 
 uniform sampler2D veiledSurfaceControls;
 uniform int veiledReflectionBlockAtlas;
 
-vec4 veiledReflectionBilinear(sampler2D source, ivec2 origin, ivec2 size, vec2 uv, int mip) {
-    vec2 position = uv * vec2(size) - 0.5;
-    ivec2 corner = ivec2(floor(position));
-    ivec2 low = clamp(corner, ivec2(0), size - 1);
-    ivec2 high = clamp(corner + 1, ivec2(0), size - 1);
-    vec2 blend = fract(position);
-    vec4 top = mix(texelFetch(source, origin + low, mip),
-        texelFetch(source, origin + ivec2(high.x, low.y), mip), blend.x);
-    vec4 bottom = mix(texelFetch(source, origin + ivec2(low.x, high.y), mip),
-        texelFetch(source, origin + high, mip), blend.x);
-    return mix(top, bottom, blend.y);
-}
-
 vec4 veiledSurfaceSpriteMip(ivec2 dimensions, int atlasY, vec2 uv, int mip) {
     int atlasX = 0;
     for (int level = 0; level < mip; ++level) atlasX += max(dimensions.x >> level, 1);
-    return veiledReflectionBilinear(veiledSurfaceControls, ivec2(atlasX, atlasY),
+    return veiledSpriteBilinear(veiledSurfaceControls, ivec2(atlasX, atlasY),
         max(dimensions >> mip, ivec2(1)), uv, 0);
 }
 
@@ -85,6 +73,19 @@ vec4 veiledSurfaceAtlasControls(int materialId, vec2 atlasUv, float lod) {
     return vec4(0.0);
 }
 
+vec4 veiledSurfaceTerrainControls(int materialId, vec4 sprite, vec2 atlasUv, float lod) {
+    ivec2 slots = veiledReflectionSprites(materialId);
+    if (slots.y == 0 || !veiledReflectionControlsReady(slots.x + slots.y)) return vec4(0.0);
+
+    for (int slot = slots.x; slot < slots.x + slots.y; ++slot) {
+        vec4 bounds = texelFetch(veiledSurfaceControls, ivec2(0, slot + 1), 0);
+        if (all(equal(sprite, bounds)) && all(greaterThan(bounds.zw, bounds.xy))) {
+            return veiledSurfaceSpriteControls(slot, (atlasUv - bounds.xy) / (bounds.zw - bounds.xy), lod);
+        }
+    }
+    return vec4(0.0);
+}
+
 vec3 veiledReflectionMoments(int materialId, vec2 atlasUv, float lod) {
     if (veiledPhysicalMaterial(materialId).lookup == veiledMappedMaterialLookup) return vec3(0.0);
     if (veiledReflectionSprites(materialId).y == 0) return veiledConstantReflection(materialId);
@@ -120,7 +121,7 @@ vec3 veiledGgxReflectance(VeiledPhysicalMaterial material, float nv) {
     if (material.lookup == veiledMappedMaterialLookup) {
         int firstRow = int(texelFetch(veiledSurfaceControls, ivec2(1, 0), 0).g);
         float alpha = veiledMappedGgxRow(material.alpha);
-        basis = veiledReflectionBilinear(veiledSurfaceControls, ivec2(0, firstRow),
+        basis = veiledSpriteBilinear(veiledSurfaceControls, ivec2(0, firstRow),
             ivec2(veiledGgxBasisIntervals + 1, veiledMappedGgxIntervals + 1),
             (vec2(cosine, alpha) + 0.5) / vec2(veiledGgxBasisIntervals + 1, veiledMappedGgxIntervals + 1), 0).rg;
     } else {

@@ -3,6 +3,7 @@ package net.methanium.veiled.client.atmosphere.temporal;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.minecraft.core.BlockPos;
 
 public final class ClientLightingChanges {
@@ -64,7 +65,8 @@ public final class ClientLightingChanges {
         for (var change : pending) {
             var pos = BlockPos.of(change.position());
             // Vanilla block light attenuates by at least one per block; allow adjacent samples and interpolation.
-            int radius = Math.max(change.previousEmission(), change.nextEmission()) + 2;
+            int vanillaRadius = Math.max(change.previousEmission(), change.nextEmission()) + 2;
+            int radius = Math.max(vanillaRadius, RendererContract.LPV_DIRECT_SUPPORT_HALO);
             minX = Math.min(minX, pos.getX() - radius);
             minY = Math.min(minY, pos.getY() - radius);
             minZ = Math.min(minZ, pos.getZ() - radius);

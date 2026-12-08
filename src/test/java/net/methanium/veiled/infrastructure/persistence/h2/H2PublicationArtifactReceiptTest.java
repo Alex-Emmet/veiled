@@ -9,13 +9,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import net.methanium.veiled.config.model.GameConfigs;
+import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticBounds;
@@ -49,10 +52,14 @@ import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapRevisionCommitter;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStorageCoordinator;
+import net.methanium.veiled.map.fixtures.MapFixtures;
+import net.methanium.veiled.map.publication.OpticalPublication;
 import net.methanium.veiled.map.publication.PublicationFaultInjector;
 import net.methanium.veiled.map.publication.PublicationOutcome;
+import net.methanium.veiled.map.publication.PublicationProducts;
 import net.methanium.veiled.map.publication.PublicationProgress;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
+import net.methanium.veiled.map.publication.PublishedOpticalEvidence;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.block.Block;
@@ -64,6 +71,60 @@ import org.junit.jupiter.api.io.TempDir;
 
 final class H2PublicationArtifactReceiptTest {
     @TempDir Path directory;
+
+    @Test
+    void sealsOpticalEvidenceAgainstTheWorldReceiptAndFallsBackIfTheBlobIsMissing() throws Exception {
+        net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest.loadActualClassificationTags();
+        var fixture = MapFixtures.portableOpticalArena();
+        var map = fixture.map();
+        var evidence = fixture.evidence();
+
+        var snapshot = PublicationReceiptBinding.digest("world snapshot");
+        var sealed = PublicationReceiptBinding.digest("sealed editor");
+        var worldContract = PublishedWorldSnapshot.sealedCompatibility(map.worldTemplateId(), map.artifactRevision(), snapshot);
+        var opticalContract = OpticalPublication.compatibility(map, snapshot);
+        var root = Files.createDirectory(directory.resolve("db"));
+        try (var db = H2SourceDatabase.create(root, 2)) {
+            var source = db.repository().createMap(id(30));
+            var repo = db.publications();
+            var intent = new Intent(id(31), id(32), source, snapshot, Optional.empty(), Policy.CURRENT_DRAFT,
+                Map.of(ArtifactKind.MATCH_TEMPLATE, worldContract), Map.of(ArtifactKind.OPTICAL, opticalContract));
+            repo.begin(intent);
+            repo.install(intent, ArtifactKind.MATCH_TEMPLATE, owned -> Files.writeString(owned, "sealed world bytes"),
+                persisted -> new ValidatedArtifact(new Blob(new Digest(PackageHashes.sha256(persisted)), Files.size(persisted),
+                    PublishedWorldSnapshot.MEDIA_KIND), worldContract, sealed));
+            var worldReceipt = repo.installedArtifacts(intent).get(ArtifactKind.MATCH_TEMPLATE);
+            OpticalPublication.install(repo, intent, map, worldReceipt, evidence);
+            assertEquals(State.COMMITTED, confirmed(repo.publish(intent)).state());
+
+            var manifest = repo.head(source.mapId()).orElseThrow().manifest();
+            var opticalReceipt = manifest.artifacts().get(ArtifactKind.OPTICAL);
+            var optical = new PublicationProducts.ProductRef(ArtifactKind.OPTICAL, opticalReceipt, map.worldTemplateId(), map.artifactRevision());
+            var world = new PublicationProducts.ProductRef(ArtifactKind.MATCH_TEMPLATE, worldReceipt, map.worldTemplateId(), map.artifactRevision());
+            var products = Map.of(ArtifactKind.OPTICAL, optical, ArtifactKind.MATCH_TEMPLATE, world);
+            byte[] bindings = PublicationProducts.bind(manifest.artifacts(), products);
+            PublicationProducts.resolve(manifest, map, bindings).requireIdentities(products);
+            assertThrows(IOException.class, () -> PublicationProducts.resolve(manifest, map, null));
+            try (var lease = repo.leasePublication(intent.id())) {
+                assertEquals(evidence, OpticalPublication.read(optical, world, map, snapshot,
+                    () -> lease.open(ArtifactKind.OPTICAL)).capture());
+                assertEquals(PublishedOpticalEvidence.Status.INCOMPATIBLE,
+                    OpticalPublication.read(optical, world, map, PublicationReceiptBinding.digest("different world"),
+                        () -> lease.open(ArtifactKind.OPTICAL)).status());
+                var otherSeal = new Receipt(worldReceipt.blob(), worldReceipt.compatibility(),
+                    PublicationReceiptBinding.digest("different sealed editor"), worldReceipt.bindingDigest());
+                var otherWorld = new PublicationProducts.ProductRef(ArtifactKind.MATCH_TEMPLATE, otherSeal,
+                    map.worldTemplateId(), map.artifactRevision());
+                assertEquals(PublishedOpticalEvidence.Status.INCOMPATIBLE,
+                    OpticalPublication.read(optical, otherWorld, map, snapshot, () -> lease.open(ArtifactKind.OPTICAL)).status());
+            }
+            Files.delete(new PublicationFiles(root.resolve("publication-blobs")).path(opticalReceipt.blob().digest()));
+            try (var lease = repo.leasePublication(intent.id())) {
+                assertEquals(PublishedOpticalEvidence.Status.INCOMPATIBLE,
+                    OpticalPublication.read(optical, world, map, snapshot, () -> lease.open(ArtifactKind.OPTICAL)).status());
+            }
+        }
+    }
 
     @Test
     void publishesRealValidatedAcousticsAndNavigationFromOneIntent() throws Exception {
@@ -206,7 +267,8 @@ final class H2PublicationArtifactReceiptTest {
             assertFalse(storage.busy());
             var head = repo.head(source.mapId()).orElseThrow();
             assertEquals(publication.intent(), head.manifest().intent());
-            assertEquals(java.util.EnumSet.allOf(ArtifactKind.class), head.manifest().artifacts().keySet());
+            assertEquals(Set.of(ArtifactKind.ACOUSTIC, ArtifactKind.NAVIGATION, ArtifactKind.MATCH_TEMPLATE,
+                ArtifactKind.MAP_DEFINITION, ArtifactKind.RUNTIME_PREP), head.manifest().artifacts().keySet());
             assertTrue(head.unavailableReason().isEmpty());
 
             var selected = new PublishedMatchSource(map, source.mapId(), binding.publicationId(), repo);
@@ -234,8 +296,10 @@ final class H2PublicationArtifactReceiptTest {
                 var navigation = net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity.capture(pinned, map, () -> {});
                 var previous = ImmutableMapPublication.begin(repo, source, map, id(10), id(2), PublicationReceiptBinding.digest("world"),
                     PublishedWorldSnapshot.compatibility(map.worldTemplateId(), map.artifactRevision(), PublicationReceiptBinding.digest("world")), navigation);
-                for (var kind : ArtifactKind.values()) {
-                    if (kind == ArtifactKind.MAP_DEFINITION) continue;
+                var products = EnumSet.copyOf(previous.intent().required().keySet());
+                products.addAll(previous.intent().optional().keySet());
+                products.remove(ArtifactKind.MAP_DEFINITION);
+                for (var kind : products) {
                     repo.install(previous.intent(), kind, path -> Files.writeString(path, kind.name()), persisted -> {
                         var digest = new Digest(net.methanium.veiled.hosting.catalogue.archive.PackageHashes.sha256(persisted));
                         String mediaKind = kind == ArtifactKind.ACOUSTIC ? "application/vnd.veiled.acoustic" : "application/test";

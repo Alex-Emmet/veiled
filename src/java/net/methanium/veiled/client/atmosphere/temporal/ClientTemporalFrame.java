@@ -18,7 +18,8 @@ import org.joml.Vector4f;
 
 public final class ClientTemporalFrame {
     private static final Frame INACTIVE = new Frame(false, false, false, false, false, new Vector4f(0.0f), new Vector2f(), 0, 0, 0.0f,
-        new LightingInvalidationPlan(false, List.of(), null), new Vector4f(0.0f), new Vector4f(0.0f), new Vector4f(0.0f));
+        new LightingInvalidationPlan(false, List.of(), null), new Vector4f(0.0f), new Vector4f(0.0f), new Vector4f(0.0f),
+        new LocalHistoryView(0, 0, new Vector2f(), new Vector4f()));
     private static final ClientLightingChanges LIGHTING_CHANGES = new ClientLightingChanges(256);
     private static final ArrayDeque<View> VIEWS = new ArrayDeque<>();
     private static Frame primaryFrame = INACTIVE;
@@ -30,6 +31,7 @@ public final class ClientTemporalFrame {
     private static Vector2f previousRenderEpoch = new Vector2f();
     private static int previousFrame = -1;
     private static int epoch = 1;
+    private static int localHistoryEpoch = 1;
     private static long previousLightingRevision;
     private static final AtomicLong LIGHTING_REVISION = new AtomicLong();
 
@@ -38,6 +40,7 @@ public final class ClientTemporalFrame {
     public enum TransparencyMode { CLASSIC, IMPROVED, WIREFRAME }
 
     public static void enter(CameraRenderState state, boolean alternate, TransparencyMode transparency) {
+        if (alternate && ++localHistoryEpoch == 0) localHistoryEpoch = 1;
         VIEWS.push(new View(state, alternate, transparency));
     }
 
@@ -46,13 +49,14 @@ public final class ClientTemporalFrame {
     }
 
     public static void freeze(Object currentPipeline, boolean compatible, boolean localEmissionSupported,
-            boolean reflectionTargetsReady, boolean fogVolumeTargetsReady, int frameIndex,
+            boolean opticalHistoryTargetsReady, boolean fogVolumeTargetsReady, int frameIndex,
             int width, int height, float shadowCoverage) {
         var view = VIEWS.peek();
         if (view == null || view.alternate()) return;
 
         var camera = view.camera();
         Vector2f renderEpoch = ClientShaderHistory.uniform();
+        int opticalEpoch = ClientShaderHistory.opticalEpoch();
         var client = Minecraft.getInstance();
         var lightingWork = client.level instanceof ClientLightingWork work
             ? work.veiled$snapshotLightWork() : ClientLightingWork.Snapshot.EMPTY;
@@ -63,16 +67,26 @@ public final class ClientTemporalFrame {
             && width > 0 && height > 0 && camera.projectionMatrix.isFinite()
             && Math.abs(camera.projectionMatrix.determinant()) > 1e-8f;
         Vec3 displacement = camera.pos.subtract(previousCamera);
-        boolean cameraContinuous = interactive && primaryFrame.interactive() && currentPipeline == pipeline.get()
-            && frameIndex == previousFrame + 1 && renderEpoch.equals(previousRenderEpoch)
+        boolean viewContinuous = interactive && primaryFrame.interactive() && currentPipeline == pipeline.get()
+            && frameIndex == previousFrame + 1
             && displacement.lengthSqr() <= 64.0;
-        boolean consecutive = active && primaryFrame.active() && cameraContinuous
+        boolean sameProjection = active && primaryFrame.active() && viewContinuous
             && width == primaryFrame.width() && height == primaryFrame.height()
-            && !lighting.globalReset() && previousLightingRevision == lightingRevision
             && shadowCoverage == primaryFrame.shadowCoverage()
             && previousProjection.equals(camera.projectionMatrix, 1e-5f)
             && Math.abs(camera.xRot - previousPitch) < 65.0f
             && Math.abs(Mth.wrapDegrees(camera.yRot - previousYaw)) < 65.0f;
+        boolean cameraContinuous = viewContinuous && renderEpoch.equals(previousRenderEpoch);
+        boolean consecutive = sameProjection && cameraContinuous && !lighting.globalReset()
+            && previousLightingRevision == lightingRevision;
+        boolean localConsecutive = sameProjection && opticalHistoryTargetsReady && primaryFrame.opticalHistoryTargetsReady()
+            && primaryFrame.localHistory().opticalEpoch() == opticalEpoch
+            && primaryFrame.localHistory().viewEpoch() == localHistoryEpoch;
+        if (!localConsecutive && ++localHistoryEpoch == 0) localHistoryEpoch = 1;
+        var localJitter = localConsecutive ? new Vector2f(primaryFrame.jitter().x, primaryFrame.jitter().y) : new Vector2f();
+        var localCameraDelta = localConsecutive
+            ? new Vector4f((float) displacement.x, (float) displacement.y, (float) displacement.z, 1.0f) : new Vector4f();
+        var localHistory = new LocalHistoryView(opticalEpoch, localHistoryEpoch, localJitter, localCameraDelta);
 
         if (!consecutive) {
             if (++epoch == 0) epoch = 1;
@@ -108,8 +122,8 @@ public final class ClientTemporalFrame {
             max.set((float) (region.maxX() - camera.pos.x), (float) (region.maxY() - camera.pos.y),
                 (float) (region.maxZ() - camera.pos.z), 1.0f);
         }
-        primaryFrame = new Frame(active, consecutive, interactive, active && reflectionTargetsReady, interactive && fogVolumeTargetsReady, jitter, new Vector2f(epoch & 0xffff, epoch >>> 16),
-            width, height, shadowCoverage, lighting, min, max, cameraDelta);
+        primaryFrame = new Frame(active, consecutive, interactive, active && opticalHistoryTargetsReady, interactive && fogVolumeTargetsReady, jitter, new Vector2f(epoch & 0xffff, epoch >>> 16),
+            width, height, shadowCoverage, lighting, min, max, cameraDelta, localHistory);
     }
 
     public static Frame current() {
@@ -146,9 +160,9 @@ public final class ClientTemporalFrame {
             min.min(frame.localLightMin());
             max.max(frame.localLightMax());
         }
-        primaryFrame = new Frame(frame.active(), frame.consecutive(), frame.interactive(), frame.reflectionTargetsReady(),
+        primaryFrame = new Frame(frame.active(), frame.consecutive(), frame.interactive(), frame.opticalHistoryTargetsReady(),
             frame.fogVolumeTargetsReady(), frame.jitter(), frame.epoch(), frame.width(), frame.height(), frame.shadowCoverage(),
-            frame.lighting(), min, max, frame.cameraDelta());
+            frame.lighting(), min, max, frame.cameraDelta(), frame.localHistory());
     }
 
     public static void invalidateLighting() { LIGHTING_REVISION.incrementAndGet(); }
@@ -164,11 +178,13 @@ public final class ClientTemporalFrame {
         return value;
     }
 
-    public record Frame(boolean active, boolean consecutive, boolean interactive, boolean reflectionTargetsReady,
+    public record Frame(boolean active, boolean consecutive, boolean interactive, boolean opticalHistoryTargetsReady,
                         boolean fogVolumeTargetsReady,
                         Vector4f jitter, Vector2f epoch,
                         int width, int height, float shadowCoverage, LightingInvalidationPlan lighting,
-                        Vector4f localLightMin, Vector4f localLightMax, Vector4f cameraDelta) {}
+                        Vector4f localLightMin, Vector4f localLightMax, Vector4f cameraDelta, LocalHistoryView localHistory) {}
+
+    public record LocalHistoryView(int opticalEpoch, int viewEpoch, Vector2f previousJitter, Vector4f cameraDelta) {}
 
     private record View(CameraRenderState camera, boolean alternate, TransparencyMode transparency) {}
 }

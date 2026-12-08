@@ -9,13 +9,28 @@
 #include "/lib/optics/coverage.glsl"
 #include "/lib/optics/tangent_frame.glsl"
 
+bool veiledTerrainTranslucentCube(uint data) {
+    uint model = (data >> VEILED_SCENE_CUBE_SHIFT) & VEILED_SCENE_CUBE_MASK;
+    if (model == 0u || model > VEILED_SCENE_CUBE_CAPACITY) return false;
+    uvec3 record = texelFetch(veiledSceneCubeFacesTex, ivec2(int(VEILED_SCENE_TERRAIN_HEADER), int(model) - 1), 0).rgb;
+    return record.b == ((data >> VEILED_SCENE_CUBE_GENERATION_SHIFT) & VEILED_SCENE_CUBE_GENERATION_MASK)
+        && (record.g & VEILED_SCENE_TERRAIN_TRANSLUCENT_CUBE) != 0u;
+}
+
+vec4 veiledTerrainSpriteBounds(ivec2 quad) {
+    return uintBitsToFloat(uvec4(
+        texelFetch(veiledSceneCubeFacesTex, quad + ivec2(int(VEILED_SCENE_TERRAIN_QUAD_SPRITE_MIN), 0), 0).zw,
+        texelFetch(veiledSceneCubeFacesTex, quad + ivec2(int(VEILED_SCENE_TERRAIN_QUAD_SPRITE_MAX), 0), 0).zw));
+}
+
 int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDistance, float maxDistance,
-        int entryAxes, float footprint, float spread, bool shadingFrame, inout int workBudget,
-        out float distance, out vec3 normal, out vec4 tangentFrame, out vec2 uv, out bool tinted) {
+        int entryAxes, float footprint, float spread, bool shadingFrame, bool anyHit, inout int workBudget,
+        out float distance, out vec3 normal, out vec4 tangentFrame, out vec2 uv, out vec4 spriteBounds, out bool tinted) {
     distance = maxDistance;
     normal = vec3(0.0);
     tangentFrame = vec4(0.0);
     uv = vec2(0.0);
+    spriteBounds = vec4(0.0);
     tinted = false;
     int model = int((data >> VEILED_SCENE_CUBE_SHIFT) & VEILED_SCENE_CUBE_MASK);
     if (model == 0 || model > int(VEILED_SCENE_CUBE_CAPACITY)) return -1;
@@ -23,7 +38,8 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
     uint enabledFaces = (data >> VEILED_SCENE_TERRAIN_CULL_SHIFT) & 63u;
     ivec2 header = ivec2(int(VEILED_SCENE_TERRAIN_HEADER), model - 1);
     uvec3 record = texelFetch(veiledSceneCubeFacesTex, header, 0).rgb;
-    if (record.b != ((data >> VEILED_SCENE_CUBE_GENERATION_SHIFT) & VEILED_SCENE_CUBE_GENERATION_MASK)) return -1;
+    if (record.b != ((data >> VEILED_SCENE_CUBE_GENERATION_SHIFT) & VEILED_SCENE_CUBE_GENERATION_MASK)
+            || (record.g & VEILED_SCENE_TERRAIN_TRANSLUCENT_CUBE) != 0u) return -1;
     uint quadCount = record.r;
     if (quadCount == 0u) {
         if (entryAxes == 0) return -1;
@@ -38,6 +54,7 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             mat3x2 uvFrame = veiledSceneUvFrame(face, model, false);
             uv = uvFrame * vec3(1.0, tangents);
             if (shadingFrame) {
+                spriteBounds = veiledTerrainSpriteBounds(header + ivec2(1 + face * int(VEILED_SCENE_TERRAIN_QUAD_TEXELS), 0));
                 vec3 edgeU = axis == 0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
                 vec3 edgeV = axis == 2 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
                 tangentFrame = veiledTangentFrame(normal, edgeU, edgeV, uvFrame[1], uvFrame[2]);
@@ -86,11 +103,17 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             vec2 uv1 = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, base + ivec2(2 * b + 1, 0), 0).xy);
             vec2 uv2 = uintBitsToFloat(texelFetch(veiledSceneCubeFacesTex, base + ivec2(2 * c + 1, 0), 0).xy);
             vec2 candidateUv = mat3x2(uv0, uv1, uv2) * weights;
+            vec4 candidateSprite = veiledTerrainSpriteBounds(base);
             if (cutout) {
                 if (workBudget <= 0) return -2;
                 workBudget--;
                 float lod = log2(max(footprint + candidate * spread, 1.0));
-                if (!veiledCoveredByCutout(textureLod(veiledBlockAtlas, candidateUv, lod).a, veiledTerrainCutout)) continue;
+                vec2 span = candidateSprite.zw - candidateSprite.xy;
+                vec4 sampleColor;
+                if (any(lessThanEqual(span, vec2(0.0))) || !veiledSampleBlockSprite(candidateSprite,
+                        veiledBlockSpriteSize(candidateSprite), (candidateUv - candidateSprite.xy) / span,
+                        lod, veiledBlockAtlasMip, sampleColor)) return -1;
+                if (!veiledCoveredByCutout(sampleColor.a, veiledTerrainCutout)) continue;
             }
 
             status = 1;
@@ -99,11 +122,13 @@ int veiledIntersectTerrain(uint data, vec3 origin, vec3 direction, float minDist
             hitCutout = cutout;
             normal = candidateNormal;
             uv = candidateUv;
+            spriteBounds = candidateSprite;
             if (shadingFrame) {
                 tangentFrame = veiledTangentFrame(normal, positions[b] - positions[0], positions[c] - positions[0],
                     uv1 - uv0, uv2 - uv0);
             }
             tinted = (first.w & VEILED_SCENE_TERRAIN_TINTED) != 0u;
+            if (anyHit) return 1;
         }
     }
     return status;

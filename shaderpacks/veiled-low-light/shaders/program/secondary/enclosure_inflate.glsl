@@ -12,16 +12,16 @@ void main() {
     if (!secondaryUsesIntervals()) return;
 
     float lower, upper;
-    bool valid = currentSecondarySeedsMatch() && readDirectStatus(directResidualFrame) == uint(frameCounter)
-        && readDirectStatus(directEnclosureFailure) == 0u
-        && secondaryRepairInflation(uintBitsToFloat(readDirectStatus(directLowerViolation)), lower)
-        && secondaryRepairInflation(uintBitsToFloat(readDirectStatus(directUpperViolation)), upper);
+    bool valid = directScenePublished(frameCounter) && readSecondaryWork(directResidualFrame) == uint(frameCounter)
+        && readSecondaryWork(directEnclosureFailure) == 0u
+        && secondaryRepairInflation(uintBitsToFloat(readSecondaryWork(directLowerViolation)), lower)
+        && secondaryRepairInflation(uintBitsToFloat(readSecondaryWork(directUpperViolation)), upper);
     if (!valid) {
         rejectSecondaryEnclosure();
         return;
     }
-    writeDirectStatus(directLowerInflation, floatBitsToUint(lower));
-    writeDirectStatus(directUpperInflation, floatBitsToUint(upper));
-    writeDirectStatus(directInflationFrame, uint(frameCounter));
+    writeLightingStatus(secondaryWorkRow, directLowerInflation, floatBitsToUint(lower));
+    writeLightingStatus(secondaryWorkRow, directUpperInflation, floatBitsToUint(upper));
+    writeLightingStatus(secondaryWorkRow, directInflationFrame, uint(frameCounter));
 }
 #endif
