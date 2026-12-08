@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
+
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 

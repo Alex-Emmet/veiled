@@ -1,11 +1,11 @@
 package net.methanium.veiled.client.navigation;
 
 import java.util.List;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.geometry.WalkabilityEvaluator;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor.Verification;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;

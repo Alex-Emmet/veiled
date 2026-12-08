@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.navigation;
 
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.client.session.*;
 import net.methanium.veiled.client.boundary.ClientBoundaryState;
 import net.methanium.veiled.position.boundary.BoundaryGeometryContract;

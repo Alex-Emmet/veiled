@@ -46,6 +46,10 @@ if (!(contract.booleanDefaults instanceof Map) || !contract.booleanDefaults ||
 if (!(contract.celestialShadowResolution instanceof Integer) || contract.celestialShadowResolution <= 0) {
     throw new GradleException('Invalid celestial shadow resolution')
 }
+float secondaryContractionUpper = contract.secondaryContractionUpper
+if (!(secondaryContractionUpper > 0.0f && secondaryContractionUpper < 1.0f)) {
+    throw new GradleException('Invalid secondary contraction bound')
+}
 def fogVolume = contract.fogVolume
 if (fogVolume.extraSamplers != 2 || !(fogVolume.slices instanceof Integer) || fogVolume.slices < 2 || fogVolume.slices > 64
         || !(fogVolume.tilesPerRow instanceof Integer) || fogVolume.tilesPerRow < 1
@@ -131,7 +135,7 @@ if (!(requirements instanceof Map) || requirements.keySet() != (['base', 'lpv', 
 ext.veiledRendererContract = [
     file: contractFile, flavor: flavor, schema: contract.schemaVersion, abi: contract.rendererAbi,
     defaults: contract.booleanDefaults, volumeSizes: contract.volumeSizes, sourceBinSize: binSize,
-    lanternSourceCapacity: contract.lanternSourceCapacity,
+    lanternSourceCapacity: contract.lanternSourceCapacity, secondaryContractionUpper: secondaryContractionUpper,
     celestialShadowResolution: contract.celestialShadowResolution,
     resourceRequirements: requirements,
     fogVolume: [extraSamplers: fogVolume.extraSamplers, slices: fogVolume.slices, tilesPerRow: fogVolume.tilesPerRow, layouts: fogLayouts],

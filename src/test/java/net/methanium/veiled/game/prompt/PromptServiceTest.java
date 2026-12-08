@@ -66,7 +66,7 @@ class PromptServiceTest {
 
     @BeforeEach
     void setup() {
-        session = session();
+        session = TestSessionFactory.minimalLegacyPromptSession();
         owner = session.players().getFirst();
         target = session.players().get(1);
         PlayerTestAccess.setRole(owner, new RoleInstance(role("owner")));
@@ -236,5 +236,4 @@ class PromptServiceTest {
             List.of(), List.of(), List.of(), List.of(), RoleSetupHooks.NONE, List.of(), List.of());
     }
 
-    private static GameSession session() { return TestSessionFactory.minimalPromptSession(); }
 }

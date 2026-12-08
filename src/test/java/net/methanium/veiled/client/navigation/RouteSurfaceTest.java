@@ -9,8 +9,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 

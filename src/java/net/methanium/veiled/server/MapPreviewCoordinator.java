@@ -8,14 +8,18 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.command.CommandAccess;
 import net.methanium.veiled.debug.performance.PerformanceStage;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.world.SelectedMapSource;
 import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.network.VeiledNetworking;
 import net.methanium.veiled.server.connection.MinecraftPlayerAdapter;
+import net.methanium.veiled.server.diagnostic.FailureCauses;
+import net.methanium.veiled.server.diagnostic.OperationContext;
 import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 import net.methanium.veiled.server.lobby.LobbyRelease;
 import net.methanium.veiled.server.lobby.PublicLobbyRuntime;
@@ -75,17 +79,15 @@ public final class MapPreviewCoordinator {
     }
 
     public void gotoMap(UUID playerId, String id) {
-        inputs.requireWaiting().run();
-        if (inputs.hosted()) throw VeiledOperationException.translated("error.veiled.map.private_preview_unavailable");
-        if (inputs.editors().hasActiveSession(playerId) || inputs.editorWorlds().hasPendingPreparation(playerId))
-            throw VeiledOperationException.translated("error.veiled.map.preview_requires_closed_editor");
+        if (!inputs.server().isSameThread()) throw new IllegalStateException("Preview request outside server thread");
+        ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
+        if (player == null || player.isRemoved()) throw new IllegalArgumentException("Player is offline");
+        requireAuthority(player);
 
         MapDefinition map = inputs.maps().get(id);
-        ServerPlayer player = inputs.server().getPlayerList().getPlayer(playerId);
         if (map == null) throw new IllegalArgumentException("Unknown map: " + id);
         var source = SelectedMapSource.publication(inputs.maps(), map).orElse(null);
         requireUsableMapWorld(map);
-        if (player == null) throw new IllegalArgumentException("Player is offline");
 
         releaseMapPreview(playerId);
         var preview = new Preview(player, SpatialContextId.create());
@@ -115,19 +117,39 @@ public final class MapPreviewCoordinator {
                 }, inputs.server());
             }, inputs.server());
         } catch (RuntimeException failure) {
-            retire(preview);
+            retireAfterFailure(preview, failure);
             throw failure;
         }
+    }
+
+    private void requireAuthority(ServerPlayer player) {
+        if (!CommandAccess.administrator(player.createCommandSourceStack()))
+            throw VeiledOperationException.translated("error.veiled.permission_denied");
+        inputs.requireWaiting().run();
+        if (inputs.hosted()) throw VeiledOperationException.translated("error.veiled.map.private_preview_unavailable");
+        var id = player.getUUID();
+        if (inputs.editors().hasActiveSession(id) || inputs.editorWorlds().hasPendingPreparation(id))
+            throw VeiledOperationException.translated("error.veiled.map.preview_requires_closed_editor");
     }
 
     private static void requirePreparing(Preview preview) {
         if (preview.phase != Phase.PREPARING) throw new CancellationException("Preview admission cancelled");
     }
 
+    private boolean ownsCompletion(Preview preview) {
+        return current.get(preview.player.getUUID()) == preview && isCurrentConnection(preview);
+    }
+
+    private void requirePreviewAdmission(Preview preview) {
+        requirePreparing(preview);
+        if (!ownsCompletion(preview)) throw new CancellationException("Preview admission is stale");
+        requireAuthority(preview.player);
+    }
+
     void finishPendingPreviews() {
         if (!inputs.server().isSameThread()) throw new IllegalStateException("Preview reconciliation outside server thread");
         for (var preview : List.copyOf(current.values())) {
-            if (!isCurrentConnection(preview)
+            if (!ownsCompletion(preview)
                     || preview.phase == Phase.ADMITTED && preview.player.level() != preview.runtime.level()) {
                 retire(preview);
                 continue;
@@ -140,6 +162,8 @@ public final class MapPreviewCoordinator {
             if (preview.ready == null || !preview.ready.isDone()) continue;
             try {
                 preview.ready.join();
+                requirePreviewAdmission(preview);
+                preview.evacuate = true;
                 var player = preview.player;
                 inputs.scenes().leave(player);
                 MinecraftPlayerAdapter.teleport(player, preview.runtime.level(), preview.runtime.definition().daySpawn());
@@ -147,11 +171,34 @@ public final class MapPreviewCoordinator {
                 player.setGameMode(preview.compiled == null ? GameType.CREATIVE : GameType.ADVENTURE);
                 if (preview.compiled != null) preview.compiled.admit(player);
                 preview.phase = Phase.ADMITTED;
+                preview.evacuate = false;
             } catch (RuntimeException failure) {
-                preview.evacuate = true;
-                retire(preview);
-                Veiled.LOGGER.error("Could not prepare map preview for {}", preview.player.getUUID(), failure);
+                failPreview(preview, failure);
             }
+        }
+    }
+
+    private void failPreview(Preview preview, RuntimeException failure) {
+        boolean report = ownsCompletion(preview);
+        retireAfterFailure(preview, failure);
+        var player = preview.player;
+        Veiled.LOGGER.error("Could not prepare map preview for {}", player.getUUID(), failure);
+        if (report && isCurrentConnection(preview) && !current.containsKey(player.getUUID())) {
+            try {
+                VeiledNetworking.sendFailure(player, "preview_map",
+                    new OperationContext("error.veiled.operation.preview_map", List.of()), failure);
+            } catch (RuntimeException deliveryFailure) {
+                Veiled.LOGGER.warn("Could not report map preview failure to {}", player.getUUID(), deliveryFailure);
+            }
+        }
+    }
+
+    private void retireAfterFailure(Preview preview, RuntimeException failure) {
+        try {
+            retire(preview);
+        } catch (RuntimeException cleanupFailure) {
+            var original = FailureCauses.unwrap(failure);
+            if (cleanupFailure != failure && cleanupFailure != original) original.addSuppressed(cleanupFailure);
         }
     }
 
@@ -231,6 +278,7 @@ public final class MapPreviewCoordinator {
 
         if (preview.compiled != null) {
             try {
+                preview.compiled.closeCartography();
                 preview.compiled.forget(preview.player);
             } catch (RuntimeException failure) {
                 Veiled.LOGGER.error("Could not detach departed preview {}", preview.runtime.runtimeId(), failure);

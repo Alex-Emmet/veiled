@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.minecraft.world.phys.Vec3;
 

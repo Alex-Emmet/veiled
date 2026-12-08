@@ -1,5 +1,6 @@
 #ifdef VEILED_SECONDARY_LIGHT_ACTIVE
 #define DIRECT_STATUS_WRITE
+#define DIRECT_STATUS_PUBLISH
 #include "/lib/options.glsl"
 #include "/lib/skylight.glsl"
 #include "/lib/lpv/block_shadow.glsl"
@@ -206,7 +207,7 @@ uint seedSurfacePatch(vec3 point, vec3 normal, vec3 reflectance, inout Secondary
 #endif
     if (!local) return 0u;
     DirectLightReceiver surface = DirectLightReceiver(normal, normal, vec3(0.0), veiledPhysicalMaterial(0));
-    DirectLightingResult incident = evaluateDirectLighting(playerFromLpv(point), surface);
+    DirectLightingResult incident = evaluateDirectLighting(playerFromLpv(point), surface, false);
     if (incident.flags != 0u) return incident.flags | directIncompleteRay;
     parts.localLight += reflectance * incident.irradiance / (veiledPi * 6.0);
     if (skyLevel == 15u) parts.skyWeight += reflectance * (0.5 + 0.5 * normal.y) / 6.0;
@@ -259,9 +260,10 @@ SecondarySeedParts secondarySeedForCell(ivec3 cell, bool local) {
 }
 
 void main() {
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    if (all(equal(cell, ivec3(0))) && opticalBaselineDescriptorMatches()) stampSecondarySeeds();
     uint reuse = readDirectStatus(directReuse);
     if ((reuse & directReuseSecondary) != 0u) return;
-    ivec3 cell = ivec3(gl_GlobalInvocationID);
     ivec3 world = cell + cameraPositionInt - lpvSize / 2;
     bool evaluate = opticalBaselineDescriptorMatches() && secondaryCellInSolveDomain(cell);
     const int seedGuard = int(directGuard) + 2;
@@ -279,9 +281,7 @@ void main() {
         vec4 cachedLocal = vec4(0.0);
         if ((reuse & directReuseCleanSeeds) != 0u && (unchanged || outsideChanges)) {
             ivec3 previousCell = world - directPublicationOrigin() + lpvSize / 2;
-            ivec4 previousBounds = ivec4((uvec4(readDirectStatus(directDomainStamp))
-                >> uvec4(0u, 8u, 16u, 24u)) & 255u) - 1;
-            if (secondaryCellInSolveDomain(previousCell, previousBounds)) {
+            if (secondaryCellInSolveDomain(previousCell, previousSecondaryDomainBounds())) {
                 cachedLocal = imageLoad(veiledSecondarySeed, localSlot);
             }
         }
@@ -308,6 +308,8 @@ void main() {
     vec4 stored = parts.flags == 0u ? vec4(secondaryStoredValue(seed), 0.0)
         : packSecondaryInterval(RadianceInterval(vec3(0.0), vec3(secondarySeedBound())));
     imageStore(veiledSecondarySeed, cell, stored);
-    reduceSecondaryMaximum(secondaryMaximum(seed), directSeedMaximum);
+    bool valid = validSecondaryNumber(seed);
+    if (!valid) flagDirectStatus(directInvalidNumeric);
+    reduceSecondaryMaximum(valid ? secondaryMaximum(seed) : 0.0, directSeedMaximum);
 }
 #endif

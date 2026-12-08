@@ -10,7 +10,6 @@ import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
-import net.methanium.veiled.map.packageio.MapPackageValidator;
 
 // Drives InstalledPackageRegistry.reconcileRepairs against copies of a real installed package.
 final class InstalledPackageRepairChecks {
@@ -99,13 +98,15 @@ final class InstalledPackageRepairChecks {
     }
 
     private void recover(String scenario) throws IOException {
-        new InstalledPackageRegistry(packages).reconcileRepairs();
+        var registry = new InstalledPackageRegistry(packages);
+        registry.reconcileRepairs();
         Path receipts = packages.resolveSibling("packages-receipts");
         check(!Files.exists(receipts.resolve(digest + ".repair.json")), scenario + ": journal was retained after success");
         check(VersionedCatalogueJson.decodeRelease(StrictJson.read(receipts.resolve(digest + ".json"), 128 * 1024)).equals(release),
             scenario + ": receipt does not match the release");
-        MapPackageValidator.validate(packages.resolve(digest), release,
-            HostCompatibility.current(release.compatibility().requiredStemIds()));
+        try (var source = registry.acquire(release.selection(), HostCompatibility.current(release.compatibility().requiredStemIds()))) {
+            check(source.root().equals(packages.resolve(digest).toAbsolutePath().normalize()), scenario + ": repaired source differs");
+        }
     }
 
     private void reject(String scenario, Path journal, String... retained) throws IOException {

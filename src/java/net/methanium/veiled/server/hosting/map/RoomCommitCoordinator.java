@@ -291,7 +291,7 @@ final class RoomCommitCoordinator {
         return storage.drain();
     }
 
-    void finishShutdown() {
+    CompletableFuture<Void> finishShutdown() {
         if (!workerFinished()) throw new IllegalStateException("Room storage is still running");
 
         settleFinishedWork();
@@ -314,6 +314,7 @@ final class RoomCommitCoordinator {
                 "Room verification remained unresolved at shutdown", read.failure));
         closeLease(source);
         source = null;
+        return CompletableFuture.allOf(packageReleases.toArray(CompletableFuture[]::new));
     }
 
     private void requireServerThread() {
@@ -328,18 +329,21 @@ final class RoomCommitCoordinator {
         return VeiledOperationException.translated("error.veiled.setup.saving");
     }
 
-    private static CompletableFuture<Void> reject(Lease candidate, RuntimeException failure) {
+    private CompletableFuture<Void> reject(Lease candidate, RuntimeException failure) {
         var completion = CompletableFuture.<Void>failedFuture(failure);
         closeLease(candidate);
         return completion;
     }
 
-    private static void closeLease(Lease lease) {
+    private final java.util.Set<CompletableFuture<Void>> packageReleases = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    void closeLease(Lease lease) {
         if (lease == null) return;
-        try {
-            lease.close();
-        } catch (RuntimeException failure) {
-            Veiled.LOGGER.error("Could not release room selection lease", failure);
-        }
+        var release = lease.requestRelease();
+        packageReleases.add(release);
+        release.whenComplete((ignored, failure) -> {
+            if (failure == null) packageReleases.remove(release);
+            else Veiled.LOGGER.error("Could not release room selection lease", failure);
+        });
     }
 }

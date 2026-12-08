@@ -1,4 +1,9 @@
 package net.methanium.veiled.infrastructure.navigation.compilation;
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.page.LinearMotion;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.debug.performance.NavigationCompilationStats;
 
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
@@ -17,7 +22,7 @@ import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
-import static net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.*;
+import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.*;
 
 public final class NavigationGraphCompiler {
     private static final int[][] DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};

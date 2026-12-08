@@ -1,6 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.io.IOException;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import java.util.Collections;
 import java.util.LinkedHashSet;

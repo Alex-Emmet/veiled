@@ -9,6 +9,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.world.storage.CancellationInputStream;
 
 public final class NavigationBytes implements AutoCloseable {

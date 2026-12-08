@@ -5,6 +5,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Cancel;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Reply;
@@ -27,10 +28,15 @@ public final class LiveMapPageRequest {
 
     public CompletableFuture<Void> submit(MinecraftServer server, Request incoming, Callable<byte[]> read,
             Consumer<Throwable> failed) {
+        return submit(server, incoming, read, failed, new IoCancellation());
+    }
+
+    public CompletableFuture<Void> submit(MinecraftServer server, Request incoming, Callable<byte[]> read,
+            Consumer<Throwable> failed, IoCancellation cancellation) {
         int tick = server.getTickCount();
         if (!canAdmit(tick)) return CompletableFuture.completedFuture(null);
 
-        var submission = CartographyEncoding.viewport(server).submitCancellable(read, () -> {});
+        var submission = CartographyEncoding.viewport(server).submitCancellable(read, cancellation::request);
         if (!submission.admitted()) return submission.workerFinished();
         admittedAt = tick;
         request = incoming;

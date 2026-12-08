@@ -21,7 +21,7 @@ void main() {
     if ((flags & VEILED_REFLECTION_SAMPLE_COMPLETE) == 0u || any(isnan(raw.rgb)) || any(isinf(raw.rgb))) return;
 
     carried.rgb = raw.rgb;
-    if ((flags & VEILED_REFLECTION_HISTORY_ELIGIBLE) != 0u) {
+    if ((flags & veiledReflectionReuseMask) != 0u) {
         vec4 estimate = texelFetch(colortex28, pixel, 0);
         if (estimate.a >= 1.0 && !any(isnan(estimate)) && !any(isinf(estimate))) carried.rgb = estimate.rgb;
     }

@@ -1,5 +1,9 @@
 package net.methanium.veiled.game.participant;
 
+import static net.methanium.veiled.game.content.contract.LethalProductionContract.DECLARED_PRODUCTIONS;
+import static net.methanium.veiled.game.content.contract.LethalProductionContract.LEGACY_PERMISSIVE;
+
+import net.methanium.veiled.game.content.contract.LethalProductionContract;
 import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.state.*;
 
@@ -73,9 +77,9 @@ class AdminInterventionTest {
     }
 
     @Test void bulkPromptRecoveryPreservesPolicyOrderAndSeededTargets() {
-        var legacy = pendingNightPrompts();
+        var legacy = pendingNightPrompts(DECLARED_PRODUCTIONS);
         assertEquals(2, legacy.prompts().forceResolveAccordingToPolicy());
-        var actual = pendingNightPrompts();
+        var actual = pendingNightPrompts(DECLARED_PRODUCTIONS);
         assertEquals(AdminResult.Code.APPLIED, administration(actual, true).forceNightProgress(administrator).code());
 
         assertEquals(patronSeats(legacy), patronSeats(actual));
@@ -87,7 +91,7 @@ class AdminInterventionTest {
     }
 
     @Test void bulkPromptRecoveryLeavesNewlyOpenedInputForTheNextInvocation() {
-        var session = pendingNightPrompts();
+        var session = pendingNightPrompts(LEGACY_PERMISSIVE);
         var owner = session.players().getFirst();
         var first = session.content().ability("heir_patron");
         var dependent = new AbilityDefinition("dependent_recovery", first.nameTranslationKey(),
@@ -109,8 +113,11 @@ class AdminInterventionTest {
         assertEquals(3, session.ledger().factValues(AdminDecisionAccepted.class).size());
     }
 
-    private static GameSession pendingNightPrompts() {
-        var session = TestSessionFactory.createConfiguredRoles("heir", "chef", "soldier", "imp");
+    private static GameSession pendingNightPrompts(LethalProductionContract contract) {
+        var roles = new String[] {"heir", "chef", "soldier", "imp"};
+        var session = contract == LEGACY_PERMISSIVE
+            ? TestSessionFactory.createLegacyConfiguredRoles(roles)
+            : TestSessionFactory.createConfiguredRoles(roles);
         SessionTestAccess.beginLaterNight(session, 0);
         session.forceCloseNightSelection();
         var prompts = new java.util.ArrayList<PendingAbilityPrompt>();

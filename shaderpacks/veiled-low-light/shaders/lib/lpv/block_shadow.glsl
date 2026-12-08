@@ -18,8 +18,14 @@
 
 #ifdef VEILED_ACTOR_BLOCKERS
 #include "/lib/scene/actors.glsl"
+uniform bool veiledActorShadowHistoryStable;
 int veiledActorShadowWork = ACTOR_SHADOW_WORK;
 bool veiledActorShadowReactive = false;
+
+void recordActorShadowQuery(uint status, bool historyEligible) {
+    bool resolved = status == VEILED_TRACE_HIT || status == VEILED_TRACE_CLEAR_SEGMENT;
+    if (!resolved || !historyEligible) veiledActorShadowReactive = true;
+}
 #endif
 
 struct RayResult {
@@ -289,7 +295,8 @@ uint directSourceUncertainty(ivec3 bin, int row, vec3 origin, vec3 normal, inout
 }
 
 DirectLightSample veiledSampleDirectEmitter(vec3 origin, vec3 point, ivec3 cell, uint receiver,
-        ivec3 source, uint emitter, uvec4 emitterKey, vec3 emitterRadiance, bool hasCutouts, inout int work) {
+        ivec3 source, uint emitter, uvec4 emitterKey, vec3 emitterRadiance, bool hasCutouts,
+        bool actorShadowHistoryEligible, inout int work) {
     vec3 segment = point - origin;
     float distanceSquared = dot(segment, segment);
     DirectLightSample lightSample = DirectLightSample(vec3(0.0), sqrt(distanceSquared), vec3(0.0), emitterKey, 0u);
@@ -311,7 +318,7 @@ DirectLightSample veiledSampleDirectEmitter(vec3 origin, vec3 point, ivec3 cell,
         }
         VeiledSceneHit actor = veiledTraceActors(playerFromLpv(origin), lightSample.directionToSource, 0.002,
             lightSample.distance, 0.0, 0.0, veiledActorShadowWork);
-        if (actor.status != VEILED_TRACE_CLEAR_SEGMENT) veiledActorShadowReactive = true;
+        recordActorShadowQuery(actor.status, actorShadowHistoryEligible);
         if (actor.status == VEILED_TRACE_HIT) return lightSample;
         if (actor.status != VEILED_TRACE_CLEAR_SEGMENT) {
             if (actor.status == VEILED_TRACE_BUDGET) recordDirectWorkLimit(directLimitActors);
@@ -447,7 +454,7 @@ bool nextDirectBinSource(inout DirectSourceBins bins, vec3 origin, vec3 normal, 
     return true;
 }
 
-DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver surface) {
+DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver surface, bool actorShadowHistoryEligible) {
     if (!opticalBaselineDescriptorMatches()) return veiledIncompleteDirectLight(directGenerationMismatch);
     if (directCoverageMargin(receiver) < 0.0 || dot(surface.geometricNormal, surface.geometricNormal) <= 1e-8) {
         return veiledIncompleteDirectLight(directMissingBaseline);
@@ -505,7 +512,12 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
         } else {
             if (lanternIndex >= lanternCount) break;
             ivec4 group = veiledLanternGroup(lanternIndex++);
-            if (!veiledLanternAdmitted(group, lanternCount)) continue;
+            if (!veiledLanternAdmitted(group, lanternCount)) {
+#ifdef VEILED_ACTOR_BLOCKERS
+                veiledActorShadowReactive = true;
+#endif
+                continue;
+            }
             vec4 lantern = veiledLanternSource(lanternIndex - 1);
             point = lpvPosition(lantern.xyz);
             vec3 offset = point - origin;
@@ -552,7 +564,7 @@ DirectLightingResult evaluateDirectLighting(vec3 receiver, DirectLightReceiver s
                 if (dot(surface.geometricNormal, point - origin) <= 0.0) continue;
             }
             DirectLightSample lightSample = veiledSampleDirectEmitter(origin, point, cell, material, source,
-                emitter, key, emitted, hasCutouts, geometryWork);
+                emitter, key, emitted, hasCutouts, actorShadowHistoryEligible, geometryWork);
             if (lightSample.flags != 0u) {
                 if (!terrain) return veiledIncompleteDirectLight(lightSample.flags);
                 direct.flags |= lightSample.flags;

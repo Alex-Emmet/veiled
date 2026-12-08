@@ -351,5 +351,6 @@ public final class ItemService {
         new ItemIndexDelta(Set.of(), claims, children, holders, Set.of(), deliveries)
             .apply(occupancy, byContainer, byHolder, pendingDeliveries);
         runtimeIndexes.rebuild(items);
+        custody.rebuildFingerprintWeights();
     }
 }

@@ -70,7 +70,7 @@ final class BakedCubeFaces implements AutoCloseable {
     private long useCounter;
     private int count, revision;
 
-    int index(BlockStateModel model, long seed) {
+    int index(BlockStateModel model, long seed, SceneCaptureBudget budget) {
         Class<?> type = model.getClass();
         boolean single = type == SingleVariant.class;
         if (!single && type != WeightedVariants.class && type != MultiPartModel.class) return 0;
@@ -83,16 +83,16 @@ final class BakedCubeFaces implements AutoCloseable {
         parts.clear();
         model.collectParts(random, parts);
         var cached = combinations.get(parts);
-        int index = cached == null ? request() : cached;
+        int index = cached == null ? request(budget) : cached;
         if (index >= 0 && single && singleModels.size() < CACHE_CAPACITY) singleModels.put(model, index);
         return touch(index);
     }
 
-    private int request() {
+    private int request(SceneCaptureBudget budget) {
         if (pending.containsKey(parts) || pending.size() >= MAX_PENDING) return -1;
 
         var key = List.copyOf(parts);
-        var captured = capture();
+        var captured = capture(budget);
         if (captured == null) {
             if (combinations.size() < CACHE_CAPACITY) combinations.put(key, 0);
             return 0;
@@ -170,12 +170,13 @@ final class BakedCubeFaces implements AutoCloseable {
         return (long) dirty.cardinality() * ROW_SIZE * Integer.BYTES;
     }
 
-    void upload(int texture) {
+    void upload(int texture, SceneCaptureBudget budget) {
         for (int first = dirty.nextSetBit(0); first >= 0;) {
             int end = dirty.nextClearBit(first);
             GL45C.glTextureSubImage2D(texture, 0, 0, first, SCENE_TERRAIN_WIDTH, end - first,
                 GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT,
                 Arrays.copyOfRange(data, first * ROW_SIZE, end * ROW_SIZE));
+            budget.submitted((long) (end - first) * ROW_SIZE * Integer.BYTES);
             first = dirty.nextSetBit(end);
         }
         dirty.clear();
@@ -205,7 +206,7 @@ final class BakedCubeFaces implements AutoCloseable {
             FaceAlbedo.SpritePixels[] sprites) {}
     private record Compiled(int[] row, boolean animated) {}
 
-    private Captured capture() {
+    private Captured capture(SceneCaptureBudget budget) {
         if (parts.isEmpty() || parts.size() > SCENE_TERRAIN_MAX_QUADS) return null;
         int[] row = new int[ROW_SIZE];
         int quads = 0;
@@ -234,9 +235,15 @@ final class BakedCubeFaces implements AutoCloseable {
                     usesAnimatedSprite |= sprite.contents().isAnimated();
                     // Copy pixels once per sprite while the atlas is valid on the owner thread.
                     if (!sprite.contents().isAnimated() && !material.isTinted()) {
-                        sprites[quads] = pixelCopies.computeIfAbsent(sprite, entry -> new FaceAlbedo.SpritePixels(
-                            entry.contents().width(), entry.contents().height(), entry.getU0(), entry.getV0(),
-                            entry.getU1(), entry.getV1(), MaterialSpritePixels.copy(entry)));
+                        var pixels = pixelCopies.get(sprite);
+                        if (pixels == null) {
+                            long start = budget.startPhase();
+                            pixels = new FaceAlbedo.SpritePixels(sprite.contents().width(), sprite.contents().height(),
+                                sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1(), MaterialSpritePixels.copy(sprite));
+                            budget.endPhase(SceneCaptureBudget.Phase.TERRAIN_SPRITE_CAPTURE, start);
+                            pixelCopies.put(sprite, pixels);
+                        }
+                        sprites[quads] = pixels;
                     }
                     int flags = cullFace;
                     if (material.layer() == ChunkSectionLayer.CUTOUT) flags |= SCENE_TERRAIN_CUTOUT;

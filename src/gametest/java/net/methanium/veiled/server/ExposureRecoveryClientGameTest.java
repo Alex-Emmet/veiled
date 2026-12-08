@@ -13,15 +13,18 @@ import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.photography.ClientCaptureOperations;
-import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
+import net.methanium.veiled.game.items.item.transaction.ItemRequestIds;
 import net.methanium.veiled.game.items.photography.CameraState;
+import net.methanium.veiled.game.items.photography.CaptureContext;
+import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.items.photography.ExposureStatus;
 import net.methanium.veiled.game.items.photography.FilmState;
 import net.methanium.veiled.game.items.photography.LensState;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.payload.photography.UploadPhotographPayload;
+import net.minecraft.server.level.ServerPlayer;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class ExposureRecoveryClientGameTest implements FabricClientGameTest {
@@ -47,8 +50,9 @@ public final class ExposureRecoveryClientGameTest implements FabricClientGameTes
                 photography.installFilm(camera[0], film[0], FilmState.Type.COLOR);
                 player.getInventory().setItem(0, new net.methanium.veiled.server.item.ItemStackAdapter()
                     .create(items.require(camera[0])));
-                exposure[0] = photography.beginExposure(player.getUUID(), camera[0], 35, false, MatchPhase.FREE_DAY,
-                    server.getTickCount()).exposureId();
+                var session = match[0].session;
+                exposure[0] = session.itemOperations().beginExposure(player.getUUID(), ItemRequestIds.create(), camera[0], 35,
+                    false, () -> captureContext(player, session)).exposureId();
             });
             try {
                 UUID matchId = match[0].session.matchId().value();
@@ -64,8 +68,8 @@ public final class ExposureRecoveryClientGameTest implements FabricClientGameTes
                         throw new AssertionError("Acknowledged cancellation did not preserve film and cancel the reservation");
                     }
                     var player = server.getPlayerList().getPlayers().getFirst();
-                    exposure[0] = photography.beginExposure(player.getUUID(), camera[0], 35, false, MatchPhase.FREE_DAY,
-                        server.getTickCount()).exposureId();
+                    exposure[0] = photography.beginExposure(player.getUUID(), camera[0], 35, false,
+                        captureContext(player, match[0].session)).exposureId();
                 });
                 var bytes = new ByteArrayOutputStream();
                 try {
@@ -114,6 +118,11 @@ public final class ExposureRecoveryClientGameTest implements FabricClientGameTes
                 world.runOnServer(server -> { if (match[0] != null) match[0].close(); });
             }
         }
+    }
+
+    private static CaptureContext captureContext(ServerPlayer player, GameSession session) {
+        return new CaptureContext(session.currentTick(), session.phase(), player.level().dimension().identifier().toString(),
+            player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(), null);
     }
 
     private static boolean pending(UUID exposureId) {

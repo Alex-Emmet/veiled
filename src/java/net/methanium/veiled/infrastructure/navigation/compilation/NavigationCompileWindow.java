@@ -2,7 +2,7 @@ package net.methanium.veiled.infrastructure.navigation.compilation;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.phys.Vec3;
 

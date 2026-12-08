@@ -8,6 +8,7 @@ import net.methanium.veiled.game.knowledge.information.value.*;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
+import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.session.state.SessionTestAccess;
@@ -23,7 +24,9 @@ import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
+import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
+import net.methanium.veiled.game.history.FactContext;
 import net.methanium.veiled.game.history.meeting.NominationRecord;
 import net.methanium.veiled.game.history.information.ObserverRegistrationSnapshot;
 import net.methanium.veiled.game.history.information.RegistrationSnapshot;
@@ -42,31 +45,28 @@ class ProvocateurReportTest {
     @Test
     void repeatedYesVoterUsesLatestQualifyingNominationSnapshot() {
         var session = setup();
-        SessionTestAccess.advanceRound(session);
-        var result = ExpandedRoleTestSupport.trigger(session, 0, "provocateur_registration_report", new GameEvent.MorningStarted(1));
-
-        assertTrue(result.successful());
-        assertEquals(1, result.effects().observations().size());
-        var observation = result.effects().observations().getFirst();
-        assertEquals(session.players().get(1).id(), observation.subject().players().getFirst());
-        assertEquals(InformationValue.role("soldier"), observation.mechanicalValue());
+        assertOnlyRegistrationReport(session, session.players().get(1).id(), "soldier");
     }
 
     @Test
     void deathAndRevivalSuppressesTheOldNominationReport() {
+        assertOldNominationsSuppressedAfterDeath(21);
+    }
+
+    @Test
+    void sameTickDeathAndRevivalSuppressesTheOldNominationReport() {
+        assertOldNominationsSuppressedAfterDeath(20);
+    }
+
+    @Test
+    void nominationAfterSameTickRevivalQualifiesForTheReport() {
         var session = setup();
         var owner = session.players().getFirst();
-        var record = new net.methanium.veiled.game.mechanics.death.model.DeathRecord(owner.id(),
-            net.methanium.veiled.game.mechanics.death.model.DeathCause.ABILITY, 0, MatchPhase.MEETING, List.of());
-        session.ledger().death(new net.methanium.veiled.game.history.FactContext(0, MatchPhase.MEETING, 21), record);
-        owner.revive();
-        SessionTestAccess.advanceRound(session);
+        var newVoter = session.players().get(4);
+        recordDeathAndRevival(session, 20);
+        addVote(session, owner.id(), newVoter.id(), 45L, 20, "monk");
 
-        var result = ExpandedRoleTestSupport.trigger(session, 0,
-            "provocateur_registration_report", new GameEvent.MorningStarted(1));
-
-        assertTrue(result.successful());
-        assertTrue(result.effects().observations().isEmpty());
+        assertOnlyRegistrationReport(session, newVoter.id(), "monk");
     }
 
     @Test
@@ -106,6 +106,36 @@ class ProvocateurReportTest {
         addVote(session, owner.id(), voter.id(), 41L, 10, "monk");
         addVote(session, owner.id(), voter.id(), 44L, 20, "soldier");
         return session;
+    }
+
+    private static void assertOldNominationsSuppressedAfterDeath(long tick) {
+        var session = setup();
+        recordDeathAndRevival(session, tick);
+        assertTrue(registrationReport(session).isEmpty());
+    }
+
+    private static void assertOnlyRegistrationReport(GameSession session, java.util.UUID voter, String role) {
+        var observations = registrationReport(session);
+        assertEquals(1, observations.size());
+        var observation = observations.getFirst();
+        assertEquals(voter, observation.subject().players().getFirst());
+        assertEquals(InformationValue.role(role), observation.mechanicalValue());
+    }
+
+    private static List<ObservationRequest> registrationReport(GameSession session) {
+        SessionTestAccess.advanceRound(session);
+        var result = ExpandedRoleTestSupport.trigger(session, 0,
+            "provocateur_registration_report", new GameEvent.MorningStarted(1));
+        assertTrue(result.successful());
+        return result.effects().observations();
+    }
+
+    private static void recordDeathAndRevival(GameSession session, long tick) {
+        var owner = session.players().getFirst();
+        owner.markDead();
+        session.ledger().death(new FactContext(0, MatchPhase.MEETING, tick),
+            new DeathRecord(owner.id(), DeathCause.ABILITY, 0, MatchPhase.MEETING, List.of()));
+        owner.revive();
     }
 
     private static net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution copyReport(GameSession session, KnowledgeEntry reading) {

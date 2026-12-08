@@ -539,7 +539,7 @@ public final class NightDecisionCoordinator implements NightAdmissionState {
         if (ability.nature() != AbilityNature.APPARENT
                 && !net.methanium.veiled.game.content.role.synergy.RoleCapabilities.teamAllows(player, ability)) return false;
         if (!session.selectedRoles().grantAvailable(ability)) return false;
-        if (net.methanium.veiled.game.content.core.roles.state.HarbingerCommitments.replacedNightAttack(session, player, ability)) return false;
+        if (session.content().ruleContributions().blocksAction(session, player, ability)) return false;
         if (session.phase() != MatchPhase.NIGHT_SELECTION) return false;
         AbilityDefinition definition = ability.definition();
         if (definition.actionWindow() != net.methanium.veiled.game.mechanics.ability.policy.ActionWindow.NIGHT) return false;

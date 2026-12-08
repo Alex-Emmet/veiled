@@ -246,6 +246,7 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
                     context.runOnClient(client -> client.gui.screen().onClose());
                 }
                 context.runOnClient(client -> LetterInteractionChecks.run());
+                LetterInteractionChecks.checkProjectedRole(context);
                 context.runOnClient(client -> exercisePostMatchSummary());
             } finally {
                 world.runOnServer(server -> ServerRuntime.get(server).configuration().setRoleEnabled("witch", witchAvailable));

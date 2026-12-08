@@ -25,6 +25,10 @@ public final class RequestReplayLog<C, R> {
 
     private static final int DEFAULT_OWNER_LIMIT = 256;
     private static final int DEFAULT_TOTAL_LIMIT = 16_384;
+    private static final ReplayRetention<Object> UNOWNED = new ReplayRetention<>() {
+        @Override public void retained(Key key, Object result) {}
+        @Override public void retired(Key key, Object result) {}
+    };
 
     private static final class Entry<C, R> {
         final C command;
@@ -36,13 +40,18 @@ public final class RequestReplayLog<C, R> {
     private final Map<UUID, Integer> counts = new HashMap<>();
     private final PriorityQueue<Key> timed = new PriorityQueue<>(Comparator.comparingLong(key -> ItemRequestIds.issuedAt(key.requestId())));
     private final LongSupplier wallMillis;
+    private final ReplayRetention<? super R> retention;
     private final int ownerLimit;
     private final int totalLimit;
     private long highWatermark;
     private boolean closed;
 
     public RequestReplayLog() {
-        this(DEFAULT_OWNER_LIMIT, DEFAULT_TOTAL_LIMIT, ItemRequestIds::nowMillis);
+        this(UNOWNED);
+    }
+
+    public RequestReplayLog(ReplayRetention<? super R> retention) {
+        this(DEFAULT_OWNER_LIMIT, DEFAULT_TOTAL_LIMIT, ItemRequestIds::nowMillis, retention);
     }
 
     public RequestReplayLog(int ownerLimit, int totalLimit) {
@@ -50,17 +59,22 @@ public final class RequestReplayLog<C, R> {
     }
 
     RequestReplayLog(int ownerLimit, int totalLimit, LongSupplier wallMillis) {
+        this(ownerLimit, totalLimit, wallMillis, UNOWNED);
+    }
+
+    RequestReplayLog(int ownerLimit, int totalLimit, LongSupplier wallMillis, ReplayRetention<? super R> retention) {
         if (ownerLimit <= 0 || totalLimit < ownerLimit) throw new IllegalArgumentException("Invalid replay capacity");
         this.ownerLimit = ownerLimit;
         this.totalLimit = totalLimit;
         this.wallMillis = Objects.requireNonNull(wallMillis);
+        this.retention = Objects.requireNonNull(retention);
     }
 
     public Admission<R> admit(Key key, C command) {
         Objects.requireNonNull(key);
         Objects.requireNonNull(command);
         if (closed) return new Admission.Unavailable<>();
-        advance();
+        expire(wallMillis.getAsLong());
         boolean expires = ItemRequestIds.timed(key.requestId());
         if (expires) {
             long issuedAt = ItemRequestIds.issuedAt(key.requestId());
@@ -84,27 +98,36 @@ public final class RequestReplayLog<C, R> {
         if (entry == null || !entry.command.equals(command)) throw new IllegalStateException("Request was not admitted");
         Objects.requireNonNull(result);
         if (entry.result != null && !entry.result.equals(result)) throw new IllegalStateException("Request already completed differently");
-        if (entry.result == null) entry.result = result;
+        if (entry.result == null) {
+            entry.result = result;
+            retention.retained(key, result);
+        }
         return entry.result;
     }
 
     public R result(Key key) {
-        advance();
+        expire(wallMillis.getAsLong());
         var entry = entries.get(key);
         return entry == null ? null : entry.result;
     }
 
-    private void advance() {
-        highWatermark = Math.max(highWatermark, wallMillis.getAsLong());
+    public void expire(long nowMillis) {
+        highWatermark = Math.max(highWatermark, nowMillis);
         while (!timed.isEmpty() && ItemRequestIds.issuedAt(timed.element().requestId()) <= highWatermark - ItemRequestIds.RETENTION_MILLIS) {
             Key expired = timed.remove();
-            entries.remove(expired);
+            var entry = entries.remove(expired);
             counts.computeIfPresent(expired.actor(), (actor, count) -> count == 1 ? null : count - 1);
+            retire(expired, entry);
         }
+    }
+
+    private void retire(Key key, Entry<C, R> entry) {
+        if (entry.result != null) retention.retired(key, entry.result);
     }
 
     public void close() {
         closed = true;
+        entries.forEach(this::retire);
         entries.clear();
         counts.clear();
         timed.clear();

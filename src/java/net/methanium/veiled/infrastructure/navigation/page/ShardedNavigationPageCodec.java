@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInput;
@@ -10,14 +11,18 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 
 final class ShardedNavigationPageCodec {
-    static final int KEY_BYTES = 3 * Long.BYTES + Integer.BYTES + 1;
-    static final int MIN_BYTES = KEY_BYTES + Integer.BYTES + 2 * Long.BYTES + Integer.BYTES;
-    static final int MAX_BYTES = 128 << 10;
+    static final int KEY_BYTES = NavigationFormat.PHYSICAL_KEY_BYTES;
+    static final int MIN_BYTES = NavigationFormat.MIN_PHYSICAL_PAGE_BYTES;
+    static final int MAX_BYTES = NavigationFormat.MAX_PHYSICAL_PAGE_BYTES;
 
     private ShardedNavigationPageCodec() {}
 

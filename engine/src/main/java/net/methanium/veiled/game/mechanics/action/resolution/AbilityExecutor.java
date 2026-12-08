@@ -1,13 +1,12 @@
 package net.methanium.veiled.game.mechanics.action.resolution;
 
-import net.methanium.veiled.game.knowledge.information.publicmodel.LethalDeclaration.Production;
-
 import net.methanium.veiled.game.mechanics.death.life.*;
 
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 
 import net.methanium.veiled.game.session.state.*;
 
+import net.methanium.veiled.game.mechanics.action.eligibility.ActionCommitmentScope;
 import net.methanium.veiled.game.mechanics.action.ActionMutationCatalogue;
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.PlayerNoticeEffect;
 import net.methanium.veiled.game.mechanics.action.effect.memory.RoleMemoryEffect;
@@ -26,14 +25,36 @@ import net.methanium.veiled.game.mechanics.ability.policy.DysfunctionPolicy;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpecContext;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTargetValidator;
+import net.methanium.veiled.game.mechanics.ability.target.TargetCheckStage;
+import net.methanium.veiled.game.mechanics.ability.target.TargetValidationContext;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.mechanics.status.StatusFlag;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
+import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
 
 public final class AbilityExecutor {
     private final GameSession session;
     private java.util.Map<java.util.UUID, net.methanium.veiled.game.knowledge.memory.RuntimeMemory> stageMemory;
+
+    public static final class EvaluationPass {
+        public static final EvaluationPass GAMEPLAY = new EvaluationPass(EvaluationMode.GAMEPLAY, null);
+
+        private final EvaluationMode mode;
+        private final ActionCommitmentScope reservations;
+
+        private EvaluationPass(EvaluationMode mode, ActionCommitmentScope reservations) {
+            this.mode = mode;
+            this.reservations = reservations;
+        }
+
+        public EvaluationMode mode() { return mode; }
+    }
+
+    public EvaluationPass terminalPass() {
+        if (session.outcome() == null) throw new IllegalStateException("Terminal evaluation requires a fixed outcome");
+        return new EvaluationPass(EvaluationMode.TERMINAL_INFORMATION, session.actions().commitments().terminalCopy());
+    }
 
     public static final class EvaluationStage {
         private final java.util.Map<java.util.UUID, net.methanium.veiled.game.knowledge.memory.RuntimeMemory> memory = new java.util.HashMap<>();
@@ -56,9 +77,13 @@ public final class AbilityExecutor {
     }
 
     public ExactWork<AbilityResolution> begin(AbilityIntent intent, GameEvent event) {
+        return beginInPass(intent, event, EvaluationPass.GAMEPLAY);
+    }
+
+    public ExactWork<AbilityResolution> beginInPass(AbilityIntent intent, GameEvent event, EvaluationPass pass) {
         return beginWithId(intent, event, false, null, null, null, false,
             net.methanium.veiled.game.history.action.ActionExecutionId.create(), session.phase(),
-            net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(session.player(intent.actorId())));
+            net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(session.player(intent.actorId())), pass);
     }
 
     public AbilityResolution execute(AbilityIntent intent, GameEvent event,
@@ -69,7 +94,7 @@ public final class AbilityExecutor {
     public ExactWork<AbilityResolution> begin(AbilityIntent intent, GameEvent event,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
         return beginWithId(intent, event, false, null, null, null, false, executionId, session.phase(),
-            net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(session.player(intent.actorId())));
+            net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(session.player(intent.actorId())), EvaluationPass.GAMEPLAY);
     }
 
     public AbilityResolution executePending(AbilityIntent intent) {
@@ -86,19 +111,24 @@ public final class AbilityExecutor {
     }
 
     public ExactWork<AbilityResolution> beginLocked(LockedNightAction action) {
-        if (!session.nightDeferrals().valid(action) || action.resolveRound() > session.round()) return ExactWork.completed(lockedFailure(action));
-        if (action.selection() == null && action.event() == null && action.selectedRound() == session.round()
-                && action.ability().definition().actionWindow() == net.methanium.veiled.game.mechanics.ability.policy.ActionWindow.NIGHT)
-            return ExactWork.completed(lockedFailure(action));
-        if (action.selection() != null && !session.actions().admitted(action))
-            return ExactWork.completed(lockedFailure(action));
-        return beginWithId(action.intent(), action.event(), true, action.ability(), action.selectedRound(), action.selectionSpec(), false,
-            action.executionId(), action.event() == null ? net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION
-                : net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION, action.ownerLife());
+        return beginLocked(action, EvaluationPass.GAMEPLAY);
     }
 
-    private AbilityResolution lockedFailure(LockedNightAction action) {
+    public ExactWork<AbilityResolution> beginLocked(LockedNightAction action, EvaluationPass pass) {
+        if (!session.nightDeferrals().valid(action) || action.resolveRound() > session.round()) return ExactWork.completed(lockedFailure(action, pass));
+        if (action.selection() == null && action.event() == null && action.selectedRound() == session.round()
+                && action.ability().definition().actionWindow() == net.methanium.veiled.game.mechanics.ability.policy.ActionWindow.NIGHT)
+            return ExactWork.completed(lockedFailure(action, pass));
+        if (action.selection() != null && !session.actions().admitted(action))
+            return ExactWork.completed(lockedFailure(action, pass));
+        return beginWithId(action.intent(), action.event(), true, action.ability(), action.selectedRound(), action.selectionSpec(), false,
+            action.executionId(), action.event() == null ? net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION
+                : net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION, action.ownerLife(), pass);
+    }
+
+    private AbilityResolution lockedFailure(LockedNightAction action, EvaluationPass pass) {
         var result = failed(action.ability(), action.intent());
+        result.effects().evaluatedIn(pass.mode);
         return new AbilityResolution(result.ability(), result.intent(), result.effects(), false, action.selectedRound(),
             action.event() == null ? net.methanium.veiled.game.session.state.MatchPhase.NIGHT_SELECTION
                 : net.methanium.veiled.game.session.state.MatchPhase.NIGHT_RESOLUTION, action.executionId());
@@ -127,13 +157,13 @@ public final class AbilityExecutor {
             net.methanium.veiled.game.history.FactContext selectedAt) {
         return beginWithId(new AbilityIntent(owner, capability.instanceId(), target), event, false,
             capability, selectedAt.round(), null, true, execution, selectedAt.phase(),
-            net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(session.player(owner)));
+            net.methanium.veiled.game.mechanics.death.life.LifeBoundary.capture(session.player(owner)), EvaluationPass.GAMEPLAY);
     }
 
     public boolean canTrigger(GamePlayer actor, AbilityInstance ability, GameEvent event) {
         if (ability.nature() == net.methanium.veiled.game.mechanics.ability.definition.AbilityNature.APPARENT) return false;
         if (!net.methanium.veiled.game.content.role.synergy.RoleCapabilities.teamAllows(actor, ability)) return false;
-        if (net.methanium.veiled.game.content.core.roles.state.HarbingerCommitments.replacedNightAttack(session, actor, ability)) return false;
+        if (session.content().ruleContributions().blocksAction(session, actor, ability)) return false;
         AbilityDefinition definition = ability.definition();
         if (!ownerMayResolve(actor, definition, event, false) || !ability.hasUses()) return false;
         if (!definition.availabilityRule().available(new AbilityAvailabilityContext(session, actor, ability, event))) return false;
@@ -163,19 +193,20 @@ public final class AbilityExecutor {
             net.methanium.veiled.game.history.action.ActionExecutionId executionId, net.methanium.veiled.game.session.state.MatchPhase selectedPhase,
             net.methanium.veiled.game.mechanics.death.life.LifeBoundary ownerLife) {
         return beginWithId(intent, event, pending, lockedAbility, selectedRound, selectionSpec, acquired,
-            executionId, selectedPhase, ownerLife).finishBlocking();
+            executionId, selectedPhase, ownerLife, EvaluationPass.GAMEPLAY).finishBlocking();
     }
 
     private ExactWork<AbilityResolution> beginWithId(AbilityIntent intent, GameEvent event, boolean pending,
             AbilityInstance lockedAbility, Integer selectedRound, TargetSpec selectionSpec, boolean acquired,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId, MatchPhase selectedPhase,
-            LifeBoundary ownerLife) {
+            LifeBoundary ownerLife, EvaluationPass pass) {
         var selectedAbility = lockedAbility == null ? session.findAbility(session.player(intent.actorId()), intent.abilityInstanceId()) : lockedAbility;
         int round = selectedRound == null ? session.round() : selectedRound;
         var executions = session.actionExecutions();
         executions.begin(executionId, intent.actorId(), selectedAbility.instanceId(), selectedAbility.definition().id(), round, selectedPhase);
-        return beginEffect(intent, event, pending, lockedAbility, selectedRound, selectionSpec, acquired, executionId, ownerLife)
+        return beginEffect(intent, event, pending, lockedAbility, selectedRound, selectionSpec, acquired, executionId, ownerLife, pass)
             .map(result -> {
+                result.effects().evaluatedIn(pass.mode);
                 var selected = new AbilityResolution(result.ability(), result.intent(), result.effects(), result.successful(),
                     round, selectedPhase, executionId, selectedAbility.instanceId(), selectedAbility.definition().id());
                 executions.evaluated(selected, session.factContext());
@@ -185,7 +216,7 @@ public final class AbilityExecutor {
 
     private ExactWork<AbilityResolution> beginEffect(AbilityIntent intent, GameEvent event, boolean pending,
             AbilityInstance lockedAbility, Integer selectedRound, TargetSpec selectionSpec, boolean acquired,
-            net.methanium.veiled.game.history.action.ActionExecutionId executionId, LifeBoundary ownerLife) {
+            net.methanium.veiled.game.history.action.ActionExecutionId executionId, LifeBoundary ownerLife, EvaluationPass pass) {
         GamePlayer actor = session.player(intent.actorId());
         AbilityInstance ability = lockedAbility == null ? session.findAbility(actor, intent.abilityInstanceId()) : lockedAbility;
         if (ability.nature() == net.methanium.veiled.game.mechanics.ability.definition.AbilityNature.APPARENT)
@@ -203,49 +234,113 @@ public final class AbilityExecutor {
             return ExactWork.completed(failed(ability, intent));
         }
 
-        if (!acquired && (session.selectedRoles().suppress(actor, ability) || session.suppressions().blocked(actor, ability)
+        var reservations = pass.mode == EvaluationMode.GAMEPLAY ? session.actions().commitments() : pass.reservations;
+        if (!acquired && (reservations.suppress(actor, ability) || session.suppressions().blocked(actor, ability)
                 || session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
                     && definition.actionWindow() != net.methanium.veiled.game.mechanics.ability.policy.ActionWindow.NONE)) {
-            consumeAttemptIfNeeded(ability);
+            consumeIfNeeded(ability, ConsumptionTiming.ON_RESOLUTION_ATTEMPT, pass.mode);
             ResolutionAccumulator output = new ResolutionAccumulator();
             output.notice(new PlayerNoticeEffect(actor.id(), "feedback.veiled.action.interfered"));
             return ExactWork.completed(new AbilityResolution(ability, intent, output, false));
         }
 
-        if (!acquired && definition.targetValidationPolicy() == TargetValidationPolicy.SELECTION_AND_RESOLUTION
-                && !(selectionSpec == null ? validTarget(actor, ability, intent.target())
-                    : AbilityTargetValidator.validAtResolution(session, actor, ability, selectionSpec, intent.target(),
-                        selectedRound == null ? session.round() : selectedRound))) {
-            consumeAttemptIfNeeded(ability);
+        if (!acquired && !validResolutionTarget(actor, ability, intent, selectedRound, selectionSpec)) {
+            consumeIfNeeded(ability, ConsumptionTiming.ON_RESOLUTION_ATTEMPT, pass.mode);
             return ExactWork.completed(failed(ability, intent));
         }
 
-        var originalSelection = intent.target();
-        consumeAttemptIfNeeded(ability);
-        AbilityInstance originalAbility = ability;
-        AbilityIntent originalIntent = intent;
-        var mutation = acquired ? new ActionMutationCatalogue.Mutation(ability, intent.target(), event)
-            : ActionMutationCatalogue.mutate(session, actor, ability, intent.target(), event,
+        consumeIfNeeded(ability, ConsumptionTiming.ON_RESOLUTION_ATTEMPT, pass.mode);
+        int round = selectedRound == null ? session.round() : selectedRound;
+        var start = new EffectStart(actor, ability, intent, acquired, pending, round,
+            selectionSpec, executionId, ownerLife, pass.mode, reservations,
+            pass.mode == EvaluationMode.GAMEPLAY ? stageMemory : null);
+        if (acquired || !ActionMutationCatalogue.mayMutate(session, actor, intent.target()))
+            return beginSelectedEffect(start, new ActionMutationCatalogue.Mutation(ability, intent.target(), event));
+
+        var boundary = ActionMutationCatalogue.SearchBoundary.capture(session, actor, ability);
+        var mode = ability.executionMode();
+        return ActionMutationCatalogue.beginMutation(session, actor, ability, intent.target(), event, round, boundary)
+            .then(mutation -> beginRecheckedEffect(start, event, boundary, mode, mutation));
+    }
+
+    private ExactWork<AbilityResolution> beginRecheckedEffect(EffectStart start, GameEvent event,
+            ActionMutationCatalogue.SearchBoundary boundary, AbilityExecutionMode mode, ActionMutationCatalogue.Mutation mutation) {
+        var actor = start.actor();
+        var original = start.ability();
+        if (mutation == null || !boundary.current(session, actor) || original.executionMode() != mode || !stillAdmitted(start, event))
+            return ExactWork.completed(failed(original, start.intent()));
+
+        boolean replaced = mutation.ability() != original;
+        return beginValidResolutionTarget(start).then(valid -> valid && replaced
+            ? ActionMutationCatalogue.beginStillLegal(session, actor, mutation) : ExactWork.completed(valid)).then(valid -> {
+                if (!valid || !boundary.current(session, actor) || original.executionMode() != mode
+                        || !stillAdmitted(start, event) || replaced && !ActionMutationCatalogue.stillPermitted(session, actor, mutation))
+                    return ExactWork.completed(failed(original, start.intent()));
+                return beginSelectedEffect(start, mutation);
+            });
+    }
+
+    private boolean validResolutionTarget(GamePlayer actor, AbilityInstance ability, AbilityIntent intent,
+            Integer selectedRound, TargetSpec selectionSpec) {
+        if (ability.definition().targetValidationPolicy() != TargetValidationPolicy.SELECTION_AND_RESOLUTION) return true;
+        return selectionSpec == null ? validTarget(actor, ability, intent.target())
+            : AbilityTargetValidator.validAtResolution(session, actor, ability, selectionSpec, intent.target(),
                 selectedRound == null ? session.round() : selectedRound);
-        if (mutation.ability() != ability) {
-            ability = mutation.ability();
-            definition = ability.definition();
-            intent = new AbilityIntent(intent.actorId(), ability.instanceId(), mutation.target());
-            event = mutation.event();
+    }
+
+    private ExactWork<Boolean> beginValidResolutionTarget(EffectStart start) {
+        var ability = start.ability();
+        var definition = ability.definition();
+        if (definition.targetValidationPolicy() != TargetValidationPolicy.SELECTION_AND_RESOLUTION) return ExactWork.completed(true);
+        var spec = start.selectionSpec();
+        var stage = TargetCheckStage.RESOLUTION;
+        if (spec == null) {
+            spec = definition.effectiveTargetSpec(new TargetSpecContext(session, start.actor(), ability));
+            stage = TargetCheckStage.SELECTION;
         }
+        var context = new TargetValidationContext(session, start.actor(), ability, spec.lifeView(), stage, start.round());
+        return AbilityTargetValidator.beginValidation(context, spec, start.intent().target());
+    }
+
+    private boolean stillAdmitted(EffectStart start, GameEvent event) {
+        var actor = start.actor();
+        var ability = start.ability();
+        var definition = ability.definition();
+        return ability.nature() == net.methanium.veiled.game.mechanics.ability.definition.AbilityNature.MECHANICAL
+            && net.methanium.veiled.game.content.role.synergy.RoleCapabilities.teamAllows(actor, ability)
+            && ownerMayResolve(actor, definition, event, start.pending())
+            && ActionMutationCatalogue.mayMutate(session, actor, start.intent().target())
+            && !session.suppressions().blocked(actor, ability)
+            && (!session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
+                || definition.actionWindow() == net.methanium.veiled.game.mechanics.ability.policy.ActionWindow.NONE);
+    }
+
+    private record EffectStart(GamePlayer actor, AbilityInstance ability, AbilityIntent intent,
+            boolean acquired, boolean pending, int round, TargetSpec selectionSpec,
+            net.methanium.veiled.game.history.action.ActionExecutionId executionId, LifeBoundary life,
+            EvaluationMode mode, ActionCommitmentScope reservations, java.util.Map<java.util.UUID, net.methanium.veiled.game.knowledge.memory.RuntimeMemory> stage) {}
+
+    private ExactWork<AbilityResolution> beginSelectedEffect(EffectStart start, ActionMutationCatalogue.Mutation mutation) {
+        var actor = start.actor();
+        var originalAbility = start.ability();
+        var originalIntent = start.intent();
+        var ability = mutation.ability();
+        var definition = ability.definition();
+        var selectedIntent = ability == originalAbility ? originalIntent
+            : new AbilityIntent(originalIntent.actorId(), ability.instanceId(), mutation.target());
+        var event = mutation.event();
         boolean devoured = session.statuses().hasFlag(actor, StatusFlag.DUD_ABILITIES);
         boolean dud = ability.executionMode() == AbilityExecutionMode.DUD || devoured;
         boolean poisoned = session.statuses().hasFlag(actor, StatusFlag.POISONED);
         boolean unreliableInformation = definition.dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
             && (dud || poisoned);
         if (dud && definition.dysfunctionPolicy() == DysfunctionPolicy.NO_EFFECT) {
-            if (originalAbility.definition().consumptionTiming() == ConsumptionTiming.ON_SUCCESS) originalAbility.consume();
-            return ExactWork.completed(new AbilityResolution(ability, intent, new ResolutionAccumulator(), true));
+            consumeIfNeeded(originalAbility, ConsumptionTiming.ON_SUCCESS, start.mode());
+            return ExactWork.completed(new AbilityResolution(ability, selectedIntent, new ResolutionAccumulator(), true));
         }
-        if (!acquired && ability == originalAbility) intent = session.selectedRoles().rewrite(intent, ability, selectedRound == null ? session.round() : selectedRound, selectionSpec);
         ResolutionAccumulator output = new ResolutionAccumulator();
         if (ability != originalAbility) output.causalFact(new ActionMutationCatalogue.MutationFact(actor.id(),
-            originalAbility.definition().id(), originalIntent.target(), definition.id(), intent.target()));
+            originalAbility.definition().id(), originalIntent.target(), definition.id(), selectedIntent.target()));
         if (unreliableInformation) {
             java.util.Set<net.methanium.veiled.game.knowledge.information.delivery.InformationUnreliabilityCause> causes = new java.util.LinkedHashSet<>();
             if (dud) causes.add(net.methanium.veiled.game.knowledge.information.delivery.InformationUnreliabilityCause.DUD_ABILITY);
@@ -253,15 +348,76 @@ public final class AbilityExecutor {
             if (devoured) causes.add(net.methanium.veiled.game.knowledge.information.delivery.InformationUnreliabilityCause.DEVOURED);
             output.forceUnreliableInformation(causes);
         }
-        ResolutionContext context = new ResolutionContext(session, ability, event, intent.actorId(), unreliableInformation,
-            selectedRound == null ? session.round() : selectedRound, originalSelection, executionId, ownerLife);
-        context.setStageMemory(stageMemory);
-        var completion = new EvaluationCompletion(originalAbility, ability, intent, acquired, context, output, stageMemory != null);
-        return definition.effect().begin(context, intent, output).then(success -> completeEffect(completion, success));
+        ResolutionContext context = new ResolutionContext(session, ability, event, selectedIntent.actorId(), unreliableInformation,
+            start.round(), originalIntent.target(), start.executionId(), java.util.Optional.of(start.life()), start.mode());
+        context.setStageMemory(start.stage());
+        var completion = prepareEvaluation(start, ability, selectedIntent, context, output);
+        var rewrite = completion.rewrite();
+        if (rewrite == null) return beginAbilityEffect(completion);
+
+        var work = withRewriteReservation(rewrite, output, () -> beginAbilityEffect(completion));
+        return new ExactWork.Cancellable<>("Rewritten ability evaluation was cancelled") {
+            private boolean finished;
+
+            @Override
+            protected boolean advanceActive(ResolutionWorkBudget budget) {
+                finished = ExactWork.advanceOrCancel(() -> work.advance(budget), this::cancel);
+                return finished;
+            }
+
+            @Override
+            public AbilityResolution completedValue() { return work.completedValue(); }
+
+            @Override
+            protected boolean shouldCancel() { return !finished && !isCancelled(); }
+
+            @Override
+            protected void cancelPending() {
+                rewrite.finish(false, output);
+                work.cancel();
+            }
+        };
+    }
+
+    private EvaluationCompletion prepareEvaluation(EffectStart start, AbilityInstance ability, AbilityIntent selected,
+            ResolutionContext context, ResolutionAccumulator output) {
+        var prepared = !start.acquired() && ability == start.ability()
+            ? start.reservations().prepareRewrite(selected, ability, start.round(), start.selectionSpec()) : null;
+        if (prepared != null) {
+            var target = withRewriteReservation(prepared, output, () -> {
+                var proposed = prepared.target();
+                var spec = start.selectionSpec() == null
+                    ? ability.definition().effectiveTargetSpec(new TargetSpecContext(session, start.actor(), ability))
+                    : start.selectionSpec();
+                return AbilityTargetValidator.validAtResolution(session, start.actor(), ability, spec, proposed, start.round())
+                    ? proposed : null;
+            });
+            if (target != null) {
+                var intent = new AbilityIntent(selected.actorId(), selected.abilityInstanceId(), target);
+                return new EvaluationCompletion(start.ability(), ability, intent, prepared, context, output, start.stage() != null);
+            }
+            prepared.finish(false, output);
+        }
+        return new EvaluationCompletion(start.ability(), ability, selected, null, context, output, start.stage() != null);
+    }
+
+    private static <T> T withRewriteReservation(ActionCommitmentScope.PreparedRewrite rewrite, ResolutionAccumulator output,
+            java.util.function.Supplier<T> operation) {
+        try {
+            return operation.get();
+        } catch (RuntimeException | Error failure) {
+            rewrite.finish(false, output);
+            throw failure;
+        }
     }
 
     private record EvaluationCompletion(AbilityInstance originalAbility, AbilityInstance ability, AbilityIntent intent,
-            boolean acquired, ResolutionContext context, ResolutionAccumulator output, boolean staged) {}
+            ActionCommitmentScope.PreparedRewrite rewrite, ResolutionContext context, ResolutionAccumulator output, boolean staged) {}
+
+    private ExactWork<AbilityResolution> beginAbilityEffect(EvaluationCompletion evaluation) {
+        return evaluation.ability().definition().effect().begin(evaluation.context(), evaluation.intent(), evaluation.output())
+            .then(success -> completeEffect(evaluation, success));
+    }
 
     private ExactWork<AbilityResolution> completeEffect(EvaluationCompletion evaluation, boolean success) {
         var ability = evaluation.ability();
@@ -271,15 +427,7 @@ public final class AbilityExecutor {
         var originalAbility = evaluation.originalAbility();
         var context = evaluation.context();
 
-        if (success) validateProducedLethals(definition, output);
-        if (success && evaluation.staged()) for (var effect : output.roleMemoryEffects()) {
-            var memory = context.roleMemory(effect.target());
-            switch (effect) {
-                case RoleMemoryEffect.Set<?> set -> advanceMemory(memory, set);
-                case RoleMemoryEffect.Remove remove -> memory.remove(remove.key());
-            }
-        }
-        if (!evaluation.acquired()) session.selectedRoles().finishRewrite(originalAbility.instanceId(), success, output);
+        if (success) ProducedLethalValidator.validate(session.content(), definition, output);
         output.registrationTrace(java.util.stream.Stream.concat(output.registrationTrace().stream(),
             context.registration().trace().stream()).distinct().toList());
         if (!success && output.hasGameplayEffects()) {
@@ -307,29 +455,18 @@ public final class AbilityExecutor {
         }
 
         return domains.map(ignored -> {
-            if (success && originalAbility.definition().consumptionTiming() == ConsumptionTiming.ON_SUCCESS) {
-                originalAbility.consume();
+            if (success && evaluation.staged()) for (var effect : output.roleMemoryEffects()) {
+                var memory = context.roleMemory(effect.target());
+                switch (effect) {
+                    case RoleMemoryEffect.Set<?> set -> advanceMemory(memory, set);
+                    case RoleMemoryEffect.Remove remove -> memory.remove(remove.key());
+                }
             }
+            if (evaluation.rewrite() != null) evaluation.rewrite().finish(success, output);
+            if (success) consumeIfNeeded(originalAbility, ConsumptionTiming.ON_SUCCESS, context.evaluationMode());
             session.audit("ability_resolution", intent.abilityInstanceId() + ":" + success);
             return new AbilityResolution(ability, intent, output, success);
         });
-    }
-
-    private void validateProducedLethals(AbilityDefinition definition, ResolutionAccumulator effects) {
-        var content = session.content();
-        if (!content.abilities().containsKey("coroner_info") || content.abilities().get(definition.id()) != definition) return;
-
-        var declaration = content.publicLethalDeclarations().get(definition.id());
-        var productions = declaration == null ? java.util.Set.of(Production.NONE) : declaration.productions();
-        if (!effects.lethalAttempts().isEmpty() && !productions.contains(Production.DIRECT))
-            throw new IllegalStateException("Undeclared direct lethal effect: " + definition.id());
-        if (!productions.contains(Production.SCHEDULED) && (!effects.scheduledLethals().isEmpty()
-                || effects.causalFacts().stream().anyMatch(fact ->
-                    fact instanceof net.methanium.veiled.game.content.core.roles.state.HostageOrders.HostageOrder
-                        || fact instanceof net.methanium.veiled.game.content.core.roles.state.SelectedRoleState.Retaliation)))
-            throw new IllegalStateException("Undeclared scheduled lethal effect: " + definition.id());
-        if (!effects.executions().isEmpty() && !productions.contains(Production.EXECUTION))
-            throw new IllegalStateException("Undeclared execution effect: " + definition.id());
     }
 
     private boolean validTarget(GamePlayer actor, AbilityInstance ability, net.methanium.veiled.game.mechanics.ability.target.AbilityTarget target) {
@@ -341,8 +478,8 @@ public final class AbilityExecutor {
         memory.set(effect.key(), effect.value());
     }
 
-    private void consumeAttemptIfNeeded(AbilityInstance ability) {
-        if (ability.definition().consumptionTiming() == ConsumptionTiming.ON_RESOLUTION_ATTEMPT) {
+    private void consumeIfNeeded(AbilityInstance ability, ConsumptionTiming timing, EvaluationMode mode) {
+        if (mode == EvaluationMode.GAMEPLAY && ability.definition().consumptionTiming() == timing) {
             ability.consume();
         }
     }

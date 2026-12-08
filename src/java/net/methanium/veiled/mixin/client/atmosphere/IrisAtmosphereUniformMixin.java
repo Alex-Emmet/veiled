@@ -90,6 +90,7 @@ abstract class IrisAtmosphereUniformMixin {
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledTraceSceneReady", IrisOpticalScene::traceable);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledSceneIncludesActors", IrisOpticalScene::includesActors);
         uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorJournalUnavailable", IrisOpticalScene::actorJournalUnavailable);
+        uniforms.uniform1b(UniformUpdateFrequency.PER_FRAME, "veiledActorShadowHistoryStable", IrisOpticalScene::actorShadowHistoryStable);
         uniforms.uniform1i(UniformUpdateFrequency.PER_FRAME, "veiledReflectionSceneSerial", IrisOpticalScene::reflectionSceneSerial);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMin", IrisOpticalScene::dirtySeedMin);
         uniforms.uniform3i(UniformUpdateFrequency.PER_FRAME, "veiledDirtySeedMax", IrisOpticalScene::dirtySeedMax);

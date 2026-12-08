@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Point;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Control;

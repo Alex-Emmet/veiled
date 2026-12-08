@@ -37,10 +37,30 @@ const int directSkyBlue = 20;
 const int directPossibleEmitterCount = 21;
 const int directIntervalPublished = 22;
 const int directPreviousCertificate = 23;
+const int directLowerViolation = int(VEILED_LPV_DIRECT_LOWER_VIOLATION);
+const int directUpperViolation = int(VEILED_LPV_DIRECT_UPPER_VIOLATION);
+const int directLowerInflation = int(VEILED_LPV_DIRECT_LOWER_INFLATION);
+const int directUpperInflation = int(VEILED_LPV_DIRECT_UPPER_INFLATION);
+const int directEnclosureFailure = int(VEILED_LPV_DIRECT_ENCLOSURE_FAILURE);
+const int directResidualFrame = int(VEILED_LPV_DIRECT_RESIDUAL_FRAME);
+const int directInflationFrame = int(VEILED_LPV_DIRECT_INFLATION_FRAME);
+const int directRepairFrame = int(VEILED_LPV_DIRECT_REPAIR_FRAME);
+const int directValidatedFrame = int(VEILED_LPV_DIRECT_VALIDATED_FRAME);
+const int directPublishedAbi = int(VEILED_LPV_DIRECT_PUBLISHED_ABI);
+const int directSeedFrame = int(VEILED_LPV_DIRECT_SEED_FRAME);
+const int directSeedAbi = int(VEILED_LPV_DIRECT_SEED_ABI);
+const int directSeedWorldLow = int(VEILED_LPV_DIRECT_SEED_WORLD_LOW);
+const int directSeedWorldHigh = int(VEILED_LPV_DIRECT_SEED_WORLD_HIGH);
+const int directSeedMaterial = int(VEILED_LPV_DIRECT_SEED_MATERIAL);
+const int directSeedScene = int(VEILED_LPV_DIRECT_SEED_SCENE);
+const int directSeedOriginX = int(VEILED_LPV_DIRECT_SEED_ORIGIN_X);
+const int directSeedOriginY = int(VEILED_LPV_DIRECT_SEED_ORIGIN_Y);
+const int directSeedOriginZ = int(VEILED_LPV_DIRECT_SEED_ORIGIN_Z);
+const int directSeedDomain = int(VEILED_LPV_DIRECT_SEED_DOMAIN);
+const int directPublishedCelestial = int(VEILED_LPV_DIRECT_PUBLISHED_CELESTIAL);
 
 const uint directReuseSources = 1u;
 const uint directReuseSecondary = 2u;
-const uint directReuseIntervals = 4u;
 const uint directReuseCleanSeeds = 8u;
 
 const uint directMissingBaseline = 1u;
@@ -112,6 +132,10 @@ uint opticalMaterial(ivec3 cell) {
 #ifdef DIRECT_STATUS_WRITE
 layout(r32ui) uniform uimage2D veiledDirectStatus;
 
+void rejectSecondaryEnclosure() {
+    imageAtomicOr(veiledDirectStatus, ivec2(directEnclosureFailure, 0), 1u);
+}
+
 void flagDirectStatus(uint flags) {
     imageAtomicOr(veiledDirectStatus, ivec2(directFlags, 0), flags);
 }
@@ -151,6 +175,7 @@ uint readDirectStatus(int field) {
 
 bool directPublicationMatches(int frame) {
     return frame >= 0 && readDirectStatus(directFrame) == uint(frame)
+        && readDirectStatus(directPublishedAbi) == uint(veiledRendererAbi)
         && readDirectStatus(directMaterialStamp) == lpvMaterialStamp()
         && readDirectStatus(directWorldLow) == uint(veiledRenderEpoch.x)
         && readDirectStatus(directWorldHigh) == uint(veiledRenderEpoch.y);
@@ -169,11 +194,6 @@ bool publishedDirectSceneMatches(int frame) {
     return opticalBaselineDescriptorMatches() && directPublicationMatches(frame)
         && all(equal(directPublicationOrigin(), cameraPositionInt))
         && readDirectStatus(directSceneGeneration) == uint(veiledOpticalHistoryGeneration);
-}
-
-bool currentSecondarySolveIsPublished() {
-    return publishedDirectSceneMatches(frameCounter)
-        && (readDirectStatus(directFlags) == 0u || readDirectStatus(directIntervalPublished) != 0u);
 }
 
 #endif

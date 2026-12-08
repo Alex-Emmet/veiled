@@ -1,49 +1,27 @@
 package net.methanium.veiled.network.payload.cartography;
 
-import net.methanium.veiled.network.codec.cartography.EditorTargetCodec;
-
-import net.methanium.veiled.map.cartography.editing.*;
-import net.methanium.veiled.map.cartography.model.*;
-
 import static net.methanium.veiled.map.cartography.validation.CartographyLimits.*;
 
 import java.util.UUID;
-
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.map.authoring.target.EditorTarget;
 import net.methanium.veiled.map.authoring.MapEditorAction;
+import net.methanium.veiled.map.cartography.editing.CartographyPaintSource;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.MapPageWindow;
-import net.methanium.veiled.map.cartography.editing.CartographyPaintSource;
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
+import net.methanium.veiled.network.codec.cartography.EditorTargetCodec;
+import net.methanium.veiled.network.codec.cartography.MapElementCodec;
+import net.methanium.veiled.network.codec.cartography.MapHotspotCodec;
+import net.methanium.veiled.network.codec.cartography.MapPaletteCodec;
+import net.methanium.veiled.network.codec.cartography.MapProjectionCodec;
+import net.methanium.veiled.network.codec.cartography.MapWorldRegionCodec;
+import net.methanium.veiled.network.codec.cartography.PathNetworkViewCodec;
+import net.methanium.veiled.network.codec.cartography.PixelCodec;
+import net.methanium.veiled.network.codec.cartography.PlayAreaCodec;
+import net.methanium.veiled.network.codec.common.SpatialMetadataCodec;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.world.phys.Vec3;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.world.phys.Vec3;
 
 public record MapEditorActionPayload(UUID sessionId, long revision, UUID operationId, MapEditorAction action)
         implements CustomPacketPayload {

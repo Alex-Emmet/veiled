@@ -383,6 +383,10 @@ class NightDecisionTest {
 
     @Test
     void admittedActionCanResolveAfterItsOwnerDies() {
+        session = TestSessionFactory.createLegacyConfiguredRoles("soldier", "soldier");
+        actor = session.players().getFirst();
+        target = session.players().getLast();
+        SessionTestAccess.beginInitialNight(session, 0);
         var ability = addImmediateNightAbility();
         session.selectAbility(actor.id(), ability.instanceId(), new AbilityTarget.PlayerTarget(target.id()));
         var admitted = NightAdmissionTestAccess.admit(session, NightAdmissionTestAccess.freeze(session)).getFirst();

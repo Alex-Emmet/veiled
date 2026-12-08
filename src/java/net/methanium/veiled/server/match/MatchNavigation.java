@@ -14,7 +14,7 @@ import net.methanium.veiled.position.PositionAssignment;
 import net.methanium.veiled.infrastructure.acoustic.access.MatchPortalStateController;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationGuidancePolicy;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.spatial.PlayerSpatialContexts;

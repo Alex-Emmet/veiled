@@ -1,9 +1,15 @@
 package net.methanium.veiled.command.map;
 
-import net.methanium.veiled.command.*;
-
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import net.methanium.veiled.command.CommandAccess;
+import net.methanium.veiled.command.CommandManagers;
+import net.methanium.veiled.command.CommandOutput;
+import net.methanium.veiled.command.CommandRunner;
+import net.methanium.veiled.server.diagnostic.FailureCauses;
+import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 
@@ -21,13 +27,13 @@ final class MapCreateCommands {
                     var player = source.getPlayerOrException();
                     String mapId = StringArgumentType.getString(context, "id");
                     double value = DoubleArgumentType.getDouble(context, "radius");
-                    switch (mode) {
+                    var admission = switch (mode) {
                         case "blank" -> manager.mapOperations().createMapEditor(player, mapId, value);
                         case "dimension" -> manager.mapOperations().cloneMapEditor(player, mapId, StringArgumentType.getString(context, "dimension"), value);
                         case "save" -> manager.mapOperations().importMapEditor(player, mapId, StringArgumentType.getString(context, "directory"), value);
                         default -> throw new IllegalArgumentException("Unknown map source");
-                    }
-                    CommandOutput.sendTranslated(source, "command.veiled.maps.editor_loading");
+                    };
+                    reportAdmission(source, "Create map", admission, "command.veiled.maps.editor_loading");
                 }));
             switch (mode) {
                 case "blank" -> id.then(radius);
@@ -40,5 +46,17 @@ final class MapCreateCommands {
             root.then(Commands.literal(mode).then(id));
         }
         return root;
+    }
+
+    static void reportAdmission(CommandSourceStack source, String operation, CompletableFuture<Void> admission, String loading) {
+        var editor = source.getPlayer();
+        admission.whenCompleteAsync((ignored, failure) -> {
+            if (editor == null || editor.isRemoved() || source.getServer().getPlayerList().getPlayer(editor.getUUID()) != editor) return;
+            if (failure == null) {
+                if (loading != null) CommandOutput.sendTranslated(source, loading);
+            } else if (!(FailureCauses.unwrap(failure) instanceof CancellationException)) {
+                CommandRunner.reportFailure(source, operation, failure);
+            }
+        }, ServerThreadExecutor.duringShutdown(source.getServer()));
     }
 }

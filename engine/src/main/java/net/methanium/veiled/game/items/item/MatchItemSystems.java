@@ -103,6 +103,11 @@ public final class MatchItemSystems {
     private long allowanceTick = Long.MIN_VALUE;
     private net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget allowance;
 
+    public void expireRequests(long wallMillis) {
+        operations.expireCaptureRequests(wallMillis);
+        shop.expireRequests(wallMillis);
+    }
+
     public void settleExposures(net.methanium.veiled.game.session.state.GameSession session, long tick) {
         photography.commitStoredExposures(tick);
         photography.expireExposures(tick);

@@ -68,6 +68,25 @@ public final class MapCartographyFiles {
         return own(metadata.id(), opened);
     }
 
+    static MapStore.OpenedSource openSource(MapDefinition metadata, CartographyArchiveRef reference, Path directory,
+            java.util.function.Consumer<java.util.concurrent.CompletableFuture<Void>> failedOpenRelease) throws IOException {
+        if (reference == null) return new MapStore.OpenedSource(metadata, CartographyReadLease.resident(metadata.cartography()),
+            java.util.concurrent.CompletableFuture.completedFuture(null));
+
+        var opened = CartographyArchive.openVerified(archivePath(reference, directory), reference, failedOpenRelease);
+        var firstRelease = new java.util.concurrent.CompletableFuture<Void>();
+        var cartography = CartographyReadLease.owned(opened.document(), () -> {
+            var drain = net.methanium.veiled.server.lifecycle.DetachedStorageDrain.releaseAfterRetrying(
+                "map cartography " + metadata.id(), java.util.concurrent.CompletableFuture.completedFuture(null), opened);
+            drain.firstAttempt().whenComplete((ignored, failure) -> {
+                if (failure == null) firstRelease.complete(null);
+                else firstRelease.completeExceptionally(failure);
+            });
+            return drain.settled();
+        });
+        return new MapStore.OpenedSource(metadata, cartography, firstRelease);
+    }
+
     static CartographyReadLease own(String mapId, CartographyArchive.Opened opened) {
         return CartographyReadLease.owned(opened.document(),
             () -> CartographyReadLease.retireBacking("map cartography " + mapId, opened));

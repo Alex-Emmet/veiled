@@ -27,7 +27,6 @@ import net.methanium.veiled.game.mechanics.action.resolution.NominationPlacement
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.position.PositionTiming;
 import net.methanium.veiled.game.session.error.GameRuleException;
-import net.methanium.veiled.game.session.error.GameRuleException;
 
 public final class MeetingController {
 
@@ -266,7 +265,7 @@ public final class MeetingController {
         if (executionBoard.contains(nominee)) throw new GameRuleException("TARGET_ALREADY_ON_EXECUTION_BOARD");
         var rejection = NominationPolicy.rejection(session.ledger().nominationsInRound(session.round()),
             nominator, nominee, session.config());
-        if (rejection.isPresent()) throw new GameRuleException("NOMINATION_" + rejection.get().name());
+        if (rejection.isPresent()) throw GameRuleException.of(rejection.get().ruleCode());
         earlyEnd.cancelEarlyEndVote("nomination");
         if (session.journal() != null) session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.Nomination(nominator, nominee)));
         currentNomination = new NominationSession(nextNominationId++, nominator, nominee);

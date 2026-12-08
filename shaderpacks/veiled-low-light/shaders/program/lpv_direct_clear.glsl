@@ -22,9 +22,9 @@ void main() {
             readDirectStatus(directSkyBlue));
         if (!veiledOpticalAnimatedAtlas && readDirectStatus(directCutoutDependency) == 0u) {
             if (unchanged && sameOrigin && readDirectStatus(directDomainStamp) == secondaryDomainStamp()
-                    && all(equal(sky, floatBitsToUint(skyIrradiance()))) && !secondaryCelestialActive()) {
+                    && all(equal(sky, floatBitsToUint(skyIrradiance()))) && !secondaryCelestialActive()
+                    && readDirectStatus(directPublishedCelestial) == 0u) {
                 if (readDirectStatus(directFlags) == 0u) reuse |= directReuseSecondary;
-                if (readDirectStatus(directIntervalPublished) != 0u) reuse |= directReuseIntervals;
             }
             if (unchanged || (generation == previousGeneration + 1u
                     && all(lessThanEqual(veiledDirtySeedMin, veiledDirtySeedMax)))) {
@@ -33,6 +33,14 @@ void main() {
         }
     }
     writeDirectStatus(directReuse, reuse);
+    writeDirectStatus(directSeedFrame, 0xffffffffu);
+    writeDirectStatus(directResidualFrame, 0xffffffffu);
+    writeDirectStatus(directInflationFrame, 0xffffffffu);
+    writeDirectStatus(directRepairFrame, 0xffffffffu);
+    writeDirectStatus(directValidatedFrame, 0xffffffffu);
+    writeDirectStatus(directEnclosureFailure, 0u);
+    writeDirectStatus(directLowerViolation, 0u);
+    writeDirectStatus(directUpperViolation, 0u);
     if ((reuse & directReuseSources) == 0u) {
         writeDirectStatus(directSourceFlags, 0u);
         writeDirectStatus(directCutoutDependency, 0u);

@@ -1,39 +1,23 @@
 package net.methanium.veiled.network;
 
-import net.methanium.veiled.network.asset.AssetReceipt;
-import net.methanium.veiled.network.atmosphere.ShaderAtmospherePayload;
-import net.methanium.veiled.server.runtime.*;
-
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
 import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.session.error.RuleErrorCode;
+import net.methanium.veiled.network.asset.AssetReceipt;
+import net.methanium.veiled.network.atmosphere.ShaderAtmospherePayload;
+import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
+import net.methanium.veiled.network.receiver.documents.DocumentNetworking;
+import net.methanium.veiled.network.receiver.gameplay.GameplayNetworking;
+import net.methanium.veiled.network.receiver.gameplay.ShopNetworking;
+import net.methanium.veiled.network.receiver.inventory.InventoryNetworking;
+import net.methanium.veiled.network.receiver.inventory.PlacedItemNetworking;
+import net.methanium.veiled.network.receiver.mapeditor.CartographyNetworking;
+import net.methanium.veiled.network.receiver.mapeditor.MapEditorNetworking;
+import net.methanium.veiled.network.receiver.mapeditor.PublishedCartographyNetworking;
+import net.methanium.veiled.network.receiver.photography.PhotographyNetworking;
+import net.methanium.veiled.network.receiver.setup.SetupNetworking;
+import net.methanium.veiled.network.receiver.spatial.SpatialNetworking;
 
 public final class VeiledNetworking {
     private VeiledNetworking() {}
@@ -106,14 +90,14 @@ public final class VeiledNetworking {
         }
         var payload = new ActionResultPayload(action, false, operation.translationKey(),
             operation.arguments(), projected.messageKey(), projected.arguments(), projected.details().stream()
-                .map(net.methanium.veiled.network.payload.gameplay.feedback.DiagnosticIssuePayload::from).toList());
+                .map(ActionFailureProjector::wireIssue).toList());
         if (payload.details().stream().anyMatch(issue -> issue.translationKey().equals("error.veiled.diagnostics.truncated"))) {
             Veiled.LOGGER.warn("Complete validation report for action {} by {}: {}", action, player.getUUID(), projected.details());
         }
         ServerPlayNetworking.send(player, payload);
     }
 
-    public static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action, String reason) {
-        sendFailure(player, action, new GameRuleException(reason));
+    public static void sendFailure(net.minecraft.server.level.ServerPlayer player, String action, RuleErrorCode reason) {
+        sendFailure(player, action, GameRuleException.of(reason));
     }
 }

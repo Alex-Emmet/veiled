@@ -1,49 +1,32 @@
 package net.methanium.veiled.network;
 
-import net.methanium.veiled.map.cartography.CartographyFixtures;
-
-import net.methanium.veiled.map.cartography.model.*;
-import net.methanium.veiled.map.cartography.raster.*;
-import net.methanium.veiled.map.cartography.validation.*;
-
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
 import static org.junit.jupiter.api.Assertions.*;
+
+import io.netty.buffer.Unpooled;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
 import java.util.stream.IntStream;
-import java.util.*;
-import io.netty.buffer.Unpooled;
 import net.methanium.veiled.map.authoring.MapEditorAction;
-import net.methanium.veiled.network.payload.cartography.*;
-import net.methanium.veiled.network.payload.documents.*;
-import net.methanium.veiled.network.payload.inventory.*;
-import net.methanium.veiled.network.payload.match.*;
-import net.methanium.veiled.network.payload.photography.*;
+import net.methanium.veiled.map.cartography.CartographyFixtures;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.MapPage;
+import net.methanium.veiled.map.cartography.model.MapPoint;
+import net.methanium.veiled.map.cartography.model.MapProjection;
+import net.methanium.veiled.map.cartography.model.MapWorldRegion;
+import net.methanium.veiled.map.cartography.raster.PixelPainting;
+import net.methanium.veiled.map.cartography.validation.CartographyLimits;
+import net.methanium.veiled.network.codec.cartography.CartographyCodec;
+import net.methanium.veiled.network.codec.cartography.CartographyFragmentAssembler;
+import net.methanium.veiled.network.codec.cartography.MapElementCodec;
+import net.methanium.veiled.network.codec.cartography.MapHotspotCodec;
+import net.methanium.veiled.network.codec.cartography.MapWorldRegionCodec;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorSnapshotRequestPayload;
+import net.methanium.veiled.network.payload.cartography.MapEditorActionPayload;
+import net.methanium.veiled.network.payload.cartography.PublishedCartographyProtocol;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;

@@ -9,8 +9,15 @@ import java.util.function.Supplier;
 import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 public final class CartographyReadLease {
+    public static final class BackingRetired extends IllegalStateException {
+        private BackingRetired() {
+            super("Cartography backing retired");
+        }
+    }
+
     static final class Backing {
         private final Supplier<CompletableFuture<Void>> release;
+        private final CompletableFuture<Void> released = new CompletableFuture<>();
         private int references = 1;
 
         Backing(Supplier<CompletableFuture<Void>> release) {
@@ -18,17 +25,21 @@ public final class CartographyReadLease {
         }
 
         synchronized void retain() {
-            if (references == 0) throw new IllegalStateException("Cartography backing retired");
+            if (references == 0) throw new BackingRetired();
             references = Math.incrementExact(references);
         }
 
         synchronized CompletableFuture<Void> retire() {
             if (--references != 0) return CompletableFuture.completedFuture(null);
             try {
-                return Objects.requireNonNull(release.get());
+                Objects.requireNonNull(release.get()).whenComplete((ignored, failure) -> {
+                    if (failure == null) released.complete(null);
+                    else released.completeExceptionally(failure);
+                });
             } catch (RuntimeException failure) {
-                return CompletableFuture.failedFuture(failure);
+                released.completeExceptionally(failure);
             }
+            return released;
         }
     }
 
@@ -89,6 +100,11 @@ public final class CartographyReadLease {
             retired = CompletableFuture.allOf(backings.stream().map(Backing::retire).toArray(CompletableFuture[]::new));
         }
         return retired.copy();
+    }
+
+    public CompletableFuture<Void> retireAndAwaitBackingRelease() {
+        retire();
+        return CompletableFuture.allOf(backings.stream().map(backing -> backing.released).toArray(CompletableFuture[]::new));
     }
 
     private synchronized Set<Backing> liveBackings() {

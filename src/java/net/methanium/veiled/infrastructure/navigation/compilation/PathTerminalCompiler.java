@@ -9,10 +9,10 @@ import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCom
 import net.methanium.veiled.infrastructure.navigation.compilation.PhysicalRouteSearchState.Label;
 import net.methanium.veiled.infrastructure.navigation.compilation.PhysicalRouteSearchState.Pending;
 import net.methanium.veiled.infrastructure.navigation.compilation.PhysicalRouteSearchState.Relaxation;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGoalCursor;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Point;
 import net.methanium.veiled.map.model.position.PositionRegion;

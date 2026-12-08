@@ -6,7 +6,6 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import java.util.HashSet;
-import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
@@ -14,6 +13,7 @@ import net.methanium.veiled.client.atmosphere.IrisGpuTimingAccess;
 import net.methanium.veiled.client.atmosphere.ClientLanternFrame;
 import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
+import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame.TransparencyMode;
 import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
 import net.methanium.veiled.client.photography.CapturePurpose;
 import net.minecraft.client.renderer.GameRenderer;
@@ -38,11 +38,11 @@ abstract class LevelTemporalFrameMixin {
     private void veiled$scopeTemporalView(GraphicsResourceAllocator allocator, boolean outline, CameraRenderState camera,
             GpuBufferSlice fog, Vector4f fogColor, boolean sky, boolean consistentDepth, Operation<Void> original) {
         try (var view = ClientRenderView.enter(camera, CapturePurpose.of(levelRenderState))) {
-            ClientTemporalFrame.enter(camera, !view.primary(),
-                !gameRenderer.useImprovedTransparency() && !levelRenderState.renderWireframeTerrain);
+            var transparency = levelRenderState.renderWireframeTerrain ? TransparencyMode.WIREFRAME
+                : gameRenderer.useImprovedTransparency() ? TransparencyMode.IMPROVED : TransparencyMode.CLASSIC;
+            ClientTemporalFrame.enter(camera, !view.primary(), transparency);
             ClientLanternFrame.enterView(camera, view.includesLanterns() && camera.initialized, !view.primary());
-            var timing = FabricLoader.getInstance().isModLoaded("iris")
-                    && Iris.getPipelineManager().getPipelineNullable() instanceof IrisGpuTimingAccess access
+            var timing = Iris.getPipelineManager().getPipelineNullable() instanceof IrisGpuTimingAccess access
                 ? access.veiled$gpuTimings() : null;
             boolean timed = timing != null && timing.beginWorld();
             boolean complete = false;
@@ -81,7 +81,7 @@ abstract class LevelTemporalFrameMixin {
         ClientRenderView.recordWaterLayer(eligible && forwardPhases.isEmpty());
 
         var camera = ClientTemporalFrame.currentCamera();
-        if (camera == null || !camera.initialized || !classic || !FabricLoader.getInstance().isModLoaded("iris")
+        if (camera == null || !camera.initialized || !classic
                 || !(Iris.getPipelineManager().getPipelineNullable() instanceof IrisTemporalTargets targets)) {
             return original.call(dispatcher, storage);
         }

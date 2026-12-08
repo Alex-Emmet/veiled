@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -9,11 +10,14 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.position.PositionTarget;
@@ -24,7 +28,7 @@ import net.minecraft.world.phys.Vec3;
 
 final class PathAssetCodec {
     static final int PIECES_PER_CHUNK = 64;
-    static final int MAX_BYTES = 16 << 20;
+    static final int MAX_BYTES = NavigationFormat.MAX_PATH_ASSET_BYTES;
     private static final int CATALOGUE_PREFIX_BYTES = Integer.BYTES * 3;
     private static final int POINT_BYTES = 52;
     private static final int CONNECTION_BYTES = 96;

@@ -1,16 +1,17 @@
 package net.methanium.veiled.game.items.economy;
 
-import net.methanium.veiled.game.session.random.*;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.SplittableRandom;
+import java.util.TreeMap;
 import java.util.UUID;
 import net.methanium.veiled.game.session.random.RandomDomain;
 import net.methanium.veiled.game.items.item.transaction.ItemRequestIds;
+import net.methanium.veiled.game.items.item.transaction.ReplayRetention;
 import net.methanium.veiled.game.items.item.transaction.RequestReplayLog;
 
 /** Server-thread-confined shop state. Stock and wallet changes are authoritative. */
@@ -22,6 +23,7 @@ public final class ShopService {
         record Purchase(String product, Integer expectedPrice) implements ShopRequest {}
         record Cancel(UUID orderId) implements ShopRequest {}
     }
+    private record BuyerProductDay(UUID buyer, String product, int placedDay) {}
 
     private final EconomyConfig config;
     private final WalletService wallets;
@@ -30,14 +32,27 @@ public final class ShopService {
     private final long matchSeed;
     private final Map<String, Integer> stock = new HashMap<>();
     private final Map<UUID, ShopOrder> ordersById = new HashMap<>();
-    private final Map<UUID, List<UUID>> ordersByBuyer = new HashMap<>();
-    private final java.util.NavigableMap<Long, ShopOrder> pendingOrders = new java.util.TreeMap<>();
-    private final java.util.NavigableMap<Long, ShopOrder> readyOrders = new java.util.TreeMap<>();
+    private final Map<BuyerProductDay, Integer> dailyCounts = new HashMap<>();
+    private final Map<UUID, Integer> pendingCounts = new HashMap<>();
+    private final Map<UUID, NavigableMap<Long, ShopOrder>> visibleOrders = new HashMap<>();
+    private final NavigableMap<Long, ShopOrder> pendingOrders = new TreeMap<>();
+    private final NavigableMap<Long, ShopOrder> readyOrders = new TreeMap<>();
     private final Map<String, Integer> reservedStock = new HashMap<>();
     private final List<ShopProduct> settlementProducts;
-    private final RequestReplayLog<ShopRequest, UUID> requestHistory = new RequestReplayLog<>();
-    private final java.util.Set<UUID> settlingOrders = new java.util.HashSet<>();
+    private final Map<UUID, Integer> replayPins = new HashMap<>();
+    private final Map<UUID, Integer> commandPins = new HashMap<>();
+    private final Map<UUID, Integer> settlementPins = new HashMap<>();
+    private final RequestReplayLog<ShopRequest, UUID> requestHistory = new RequestReplayLog<>(new ReplayRetention<>() {
+        @Override public void retained(RequestReplayLog.Key key, UUID orderId) {
+            adjustCount(replayPins, orderId, 1);
+        }
+
+        @Override public void retired(RequestReplayLog.Key key, UUID orderId) {
+            releasePin(replayPins, orderId);
+        }
+    });
     private final java.util.Deque<ShopOrderEvent> events = new java.util.ArrayDeque<>();
+    private int purchaseDay = -1;
     private long nextSequence;
     private final Map<UUID, Long> revisions = new HashMap<>();
     public long revision(UUID buyer) { return revisions.getOrDefault(buyer, 0L); }
@@ -58,6 +73,16 @@ public final class ShopService {
         this(config, wallets, participants, 0L);
     }
 
+    /** Enables day-scoped admission. Standalone callers can keep historical limits by leaving it disabled. */
+    public void advancePurchaseDay(int day) {
+        if (day < 0 || day < purchaseDay) throw new IllegalArgumentException("Invalid purchase day");
+        if (day == purchaseDay) return;
+        purchaseDay = day;
+        dailyCounts.keySet().removeIf(key -> key.placedDay() < day);
+    }
+
+    public void expireRequests(long wallMillis) { requestHistory.expire(wallMillis); }
+
     public ShopReceipt placeOrder(UUID player, UUID requestId, String productId, int day,
             boolean shopOpen, int expectedPrice) {
         if (player == null || requestId == null) throw new IllegalArgumentException("Invalid order request");
@@ -67,17 +92,15 @@ public final class ShopService {
         if (previous != null) return receipt(requireOrder(previous));
         if (closing || !shopOpen) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
         if (day < 0) throw new IllegalArgumentException("Invalid day");
+        if (purchaseDay >= 0 && day != purchaseDay) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
         ShopProduct product = config.products().get(productId);
         if (product == null) throw failure(ShopFailureCode.NOT_OFFERED);
         int serverPrice = catalog.offers(player, day).stream().filter(offer -> offer.productId().equals(productId))
             .mapToInt(ShopOffer::displayedPrice).findFirst().orElseThrow(() -> failure(ShopFailureCode.NOT_OFFERED));
         if (expectedPrice != serverPrice) throw failure(ShopFailureCode.PRICE_CHANGED);
-        long boughtToday = ordersByBuyer.getOrDefault(player, List.of()).stream().map(ordersById::get)
-            .filter(order -> order.productId().equals(productId) && order.placedDay() == day)
-            .filter(order -> order.status() != ShopOrderStatus.CANCELLED && order.status() != ShopOrderStatus.REFUNDED).count();
+        int boughtToday = dailyCounts.getOrDefault(new BuyerProductDay(player, productId, day), 0);
         if (boughtToday >= product.maxPerBuyerPerDay()) throw failure(ShopFailureCode.PURCHASE_LIMIT);
-        long pending = ordersByBuyer.getOrDefault(player, List.of()).stream().map(ordersById::get)
-            .filter(order -> order.status() == ShopOrderStatus.PENDING).count();
+        int pending = pendingCounts.getOrDefault(player, 0);
         if (pending >= config.maximumPendingOrders()) throw failure(ShopFailureCode.TOO_MANY_PENDING);
         if (!wallets.debit(player, serverPrice)) throw failure(ShopFailureCode.INSUFFICIENT_COINS);
         boolean reserved = stock.getOrDefault(productId, 0) > 0;
@@ -96,9 +119,15 @@ public final class ShopService {
         var command = new ShopRequest.Cancel(orderId);
         UUID previous = replay(key, command);
         if (previous != null) return receipt(requireOrder(previous));
-        var result = cancelOrder(buyer, orderId);
-        requestHistory.remember(key, command, orderId);
-        return result;
+        ShopOrder order = ownedOrder(buyer, orderId);
+        adjustCount(commandPins, orderId, 1);
+        try {
+            var result = cancelOrder(order);
+            requestHistory.remember(key, command, orderId);
+            return result;
+        } finally {
+            releasePin(commandPins, orderId);
+        }
     }
 
     private UUID replay(RequestReplayLog.Key key, ShopRequest command) {
@@ -111,13 +140,23 @@ public final class ShopService {
         };
     }
 
-    public ShopReceipt cancelOrder(UUID buyer, UUID orderId) {
+    private ShopOrder ownedOrder(UUID buyer, UUID orderId) {
         ShopOrder order = ordersById.get(orderId);
         if (order == null || !order.buyer().equals(buyer)) throw failure(ShopFailureCode.ORDER_NOT_FOUND);
+        return order;
+    }
+
+    /** Cancels an order still active or retained for recovery. */
+    public ShopReceipt cancelOrder(UUID buyer, UUID orderId) {
+        return cancelOrder(ownedOrder(buyer, orderId));
+    }
+
+    private ShopReceipt cancelOrder(ShopOrder order) {
         if (order.status() == ShopOrderStatus.CANCELLED) return receipt(order);
         if (closing) throw failure(ShopFailureCode.SHOP_UNAVAILABLE);
-        if (settlingOrders.contains(orderId) || !order.cancellable())
+        if (settlementPins.containsKey(order.id()) || !order.cancellable())
             throw failure(ShopFailureCode.TOO_LATE_TO_CANCEL);
+        UUID buyer = order.buyer();
         int restored = stock.getOrDefault(order.productId(), 0);
         if (order.stockReserved()) restored = Math.addExact(restored, 1);
         Math.addExact(wallets.balance(buyer), order.price());
@@ -151,7 +190,7 @@ public final class ShopService {
             this.day = day;
             plan = pendingOrders.values().stream().filter(order -> order.placedDay() < day).toList();
             validateRefundCredits(plan.stream().filter(order -> !order.stockReserved()).toList());
-            plan.forEach(order -> settlingOrders.add(order.id()));
+            plan.forEach(order -> adjustCount(settlementPins, order.id(), 1));
         }
 
         public boolean advance(net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget budget,
@@ -179,6 +218,7 @@ public final class ShopService {
                     deliveries.add(order);
                 }
                 orderIndex++;
+                releasePin(settlementPins, order.id());
             }
             while (productIndex < settlementProducts.size()) {
                 if (!budget.trySpend()) return false;
@@ -255,17 +295,17 @@ public final class ShopService {
             changed(order.buyer());
         }
         stock.putAll(restoredStock);
+        var abandoned = List.copyOf(settlementPins.keySet());
+        settlementPins.clear();
+        abandoned.forEach(this::pruneTerminalOrder);
         terminated = true;
         return List.copyOf(cancelled);
     }
 
     public int balance(UUID player) { return wallets.balance(player); }
     public List<ShopOrder> pendingOrders(UUID player) {
-        return ordersByBuyer.getOrDefault(player, List.of()).stream().map(ordersById::get)
-            .filter(order -> order.status() == ShopOrderStatus.PENDING
-                || order.status() == ShopOrderStatus.READY_FOR_FULFILLMENT
-                || order.status() == ShopOrderStatus.PREPARED)
-            .toList();
+        var orders = visibleOrders.get(player);
+        return orders == null ? List.of() : List.copyOf(orders.values());
     }
     public List<ShopOffer> offers(UUID player, int day) { return catalog.offers(player, day); }
     public ShopProduct product(String productId) {
@@ -273,6 +313,7 @@ public final class ShopService {
         if (product == null) throw new IllegalArgumentException("Unknown shop product");
         return product;
     }
+    /** Looks up an active order or an order still retained for recovery. */
     public ShopOrder order(UUID orderId) { return requireOrder(orderId); }
     public int availableStock(String productId) { return stock.getOrDefault(productId, 0); }
     public List<ShopOrderEvent> events() { return List.copyOf(events); }
@@ -304,18 +345,69 @@ public final class ShopService {
         ordersById.put(order.id(), order);
         pendingOrders.put(order.sequence(), order);
         if (order.stockReserved()) reservedStock.merge(order.productId(), 1, Integer::sum);
-        ordersByBuyer.computeIfAbsent(order.buyer(), ignored -> new ArrayList<>()).add(order.id());
+        projectOrder(null, order);
     }
 
     private void updateOrder(ShopOrder order) {
         var previous = ordersById.put(order.id(), order);
         if (previous.status() == ShopOrderStatus.PENDING) {
             pendingOrders.remove(order.sequence());
-            settlingOrders.remove(order.id());
             if (order.stockReserved()) reservedStock.compute(order.productId(), (id, count) -> count == 1 ? null : count - 1);
         }
         if (order.status() == ShopOrderStatus.READY_FOR_FULFILLMENT) readyOrders.put(order.sequence(), order);
         else readyOrders.remove(order.sequence());
+        projectOrder(previous, order);
+        pruneTerminalOrder(order.id());
+    }
+
+    private void projectOrder(ShopOrder previous, ShopOrder order) {
+        if (order.placedDay() >= purchaseDay) {
+            var key = new BuyerProductDay(order.buyer(), order.productId(), order.placedDay());
+            adjustCount(dailyCounts, key, dailyContribution(order) - dailyContribution(previous));
+        }
+        adjustCount(pendingCounts, order.buyer(), pendingContribution(order) - pendingContribution(previous));
+
+        if (visibleAsPending(order)) {
+            visibleOrders.computeIfAbsent(order.buyer(), ignored -> new TreeMap<>()).put(order.sequence(), order);
+        } else if (visibleAsPending(previous)) {
+            var visible = visibleOrders.get(order.buyer());
+            visible.remove(order.sequence());
+            if (visible.isEmpty()) visibleOrders.remove(order.buyer());
+        }
+    }
+
+    private static int dailyContribution(ShopOrder order) {
+        return order != null && order.status() != ShopOrderStatus.CANCELLED && order.status() != ShopOrderStatus.REFUNDED ? 1 : 0;
+    }
+
+    private static int pendingContribution(ShopOrder order) {
+        return order != null && order.status() == ShopOrderStatus.PENDING ? 1 : 0;
+    }
+
+    private static boolean visibleAsPending(ShopOrder order) {
+        return order != null && switch (order.status()) {
+            case PENDING, READY_FOR_FULFILLMENT, PREPARED -> true;
+            case DELIVERED, CANCELLED, REFUNDED -> false;
+        };
+    }
+
+    private static <K> void adjustCount(Map<K, Integer> counts, K key, int delta) {
+        if (delta == 0) return;
+        int next = counts.getOrDefault(key, 0) + delta;
+        if (next == 0) counts.remove(key);
+        else counts.put(key, next);
+    }
+
+    private void releasePin(Map<UUID, Integer> pins, UUID orderId) {
+        adjustCount(pins, orderId, -1);
+        pruneTerminalOrder(orderId);
+    }
+
+    private void pruneTerminalOrder(UUID orderId) {
+        var order = ordersById.get(orderId);
+        if (order == null || visibleAsPending(order) || replayPins.containsKey(orderId)
+                || commandPins.containsKey(orderId) || settlementPins.containsKey(orderId)) return;
+        ordersById.remove(orderId);
     }
     private void validateRefundCredits(List<ShopOrder> refunds) {
         Map<UUID, Integer> totals = new HashMap<>();

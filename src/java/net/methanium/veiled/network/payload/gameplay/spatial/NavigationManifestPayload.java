@@ -3,18 +3,17 @@ package net.methanium.veiled.network.payload.gameplay.spatial;
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
+import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record NavigationManifestPayload(UUID matchId, long contextSequence, String dimension, long revision,
         String hash, long length, int fragments, String pageHeader) implements CustomPacketPayload {
-    private static final int ROOT_HEX_LENGTH = PagedNavigationFile.ROUTING_HEADER_BYTES * 2;
+    private static final int ROOT_HEX_LENGTH = NavigationArtifactHeader.ROUTING_HEADER_BYTES * 2;
 
     public NavigationManifestPayload(UUID id, String dimension, long revision, String hash, int length, int fragments) {
         this(id, 0, dimension, revision, hash, length, fragments);
@@ -28,22 +27,22 @@ public record NavigationManifestPayload(UUID matchId, long contextSequence, Stri
         if (contextSequence < 0 || !hash.matches("[0-9a-f]{64}") || revision < 0)
             throw new IllegalArgumentException("Invalid navigation manifest");
         if (pageHeader.isEmpty()) {
-            if (length <= 0 || length > NavigationArtifactCodec.MAX_BYTES
-                    || fragments != NavigationFragmentLayout.count(length, NavigationTransferData.FRAGMENT_BYTES))
+            if (length <= 0 || length > NavigationFormat.MAX_LEGACY_BYTES
+                    || fragments != NavigationFragmentLayout.count(length, NavigationFormat.FRAGMENT_BYTES))
                 throw new IllegalArgumentException("Invalid legacy navigation layout");
         } else if (length <= 0 || fragments != 0
-                || (pageHeader.length() != PagedNavigationFile.CURRENT_HEADER_BYTES * 2
-                && pageHeader.length() != PagedNavigationFile.HEADER_BYTES * 2
-                && pageHeader.length() != PagedNavigationFile.SHARDED_HEADER_BYTES * 2 && pageHeader.length() != ROOT_HEX_LENGTH)
+                || (pageHeader.length() != NavigationArtifactHeader.CURRENT_HEADER_BYTES * 2
+                && pageHeader.length() != NavigationArtifactHeader.HEADER_BYTES * 2
+                && pageHeader.length() != NavigationArtifactHeader.SHARDED_HEADER_BYTES * 2 && pageHeader.length() != ROOT_HEX_LENGTH)
                 || !pageHeader.matches("[0-9a-f]+")) {
             throw new IllegalArgumentException("Invalid paged navigation layout");
         } else {
             try {
                 var header = java.util.HexFormat.of().parseHex(pageHeader);
-                int format = PagedNavigationFile.version(header);
-                if (MapCompatibility.authoredProofFormat(format) && format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+                int format = NavigationArtifactHeader.version(header);
+                if (MapCompatibility.authoredProofFormat(format) && format != NavigationArtifactHeader.CORRIDOR_ENVELOPE_FORMAT)
                     throw new IllegalArgumentException("Obsolete corridor proof navigation requires republication");
-                if (PagedNavigationFile.revision(header) != revision)
+                if (NavigationArtifactHeader.revision(header) != revision)
                     throw new IllegalArgumentException("Invalid paged navigation revision");
             } catch (java.io.IOException invalid) {
                 throw new IllegalArgumentException("Invalid paged navigation root", invalid);
@@ -56,7 +55,7 @@ public record NavigationManifestPayload(UUID matchId, long contextSequence, Stri
     public NavigationRoutingPolicy routingPolicy() {
         if (!paged()) return NavigationRoutingPolicy.LEGACY_PREFERRED;
         try {
-            return policy(PagedNavigationFile.version(java.util.HexFormat.of().parseHex(pageHeader)));
+            return policy(NavigationArtifactHeader.version(java.util.HexFormat.of().parseHex(pageHeader)));
         } catch (java.io.IOException invalid) {
             throw new IllegalStateException("Validated navigation manifest has an invalid format", invalid);
         }

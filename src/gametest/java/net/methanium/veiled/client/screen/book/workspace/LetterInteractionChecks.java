@@ -19,16 +19,28 @@ import net.methanium.veiled.client.screen.widgets.UiRect;
 import static net.methanium.veiled.client.screen.book.workspace.BookAndLetterClientGameTest.*;
 import java.util.List;
 import java.util.UUID;
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.methanium.veiled.client.setup.ClientBookReferenceState;
 import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.game.content.role.definition.RoleRegistry;
+import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
+import net.methanium.veiled.game.mechanics.meeting.MeetingState;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.knowledge.information.value.InformationSubject;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.knowledge.information.delivery.ObservationType;
 import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
+import net.methanium.veiled.network.view.gameplay.participant.NominationView;
+import net.methanium.veiled.network.view.gameplay.participant.PrivateVoteView;
+import net.methanium.veiled.network.projection.gameplay.RoleViewProjector;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.publicview.MeetingPublicView;
+import net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView;
+import net.methanium.veiled.network.view.reference.BookReferenceView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.network.chat.HoverEvent;
 
 final class LetterInteractionChecks {
     private LetterInteractionChecks() {}
@@ -83,6 +95,88 @@ final class LetterInteractionChecks {
             throw new AssertionError("Unprojected private letters appeared");
         }
         client.gui.screen().onClose();
+    }
+
+    static void checkProjectedRole(ClientGameTestContext context) {
+        var matchId = UUID.randomUUID();
+        var roleId = matchId + ":role";
+        var reference = context.computeOnClient(client -> ClientBookReferenceState.view());
+        var screen = context.computeOnClient(client -> {
+            ReferenceProtocolFixture.receive(matchId, reference, null, null);
+            ClientGameState.update(goonView(client, reference, matchId, Team.NEUTRAL));
+            var book = new BookAndLetterScreen<>(client.player.containerMenu, client.player, null, LetterKind.ROLE);
+            client.gui.setScreen(book);
+            return book;
+        });
+        var store = ClientLetterPresentationStore.get();
+        try {
+            context.waitFor(client -> !store.state(roleId).unread);
+            var before = context.computeOnClient(client -> {
+                var model = screen.letter(roleId);
+                checkRoleTooltip(model, "Neutral · Neutral");
+                var letters = (LetterStack) field(screen, "letters");
+                return letters.selectionOrder();
+            });
+            captureGoonTooltip(context, screen, "veiled-goon-neutral");
+            context.runOnClient(client -> ClientGameState.update(goonView(client, reference, matchId, Team.GOOD)));
+            context.waitFor(client -> {
+                var roles = ((LetterStack) field(screen, "letters")).selectionOrder();
+                var tooltip = goonTooltip(screen.letter(roleId));
+                return !store.state(roleId).unread && roles.equals(before) && tooltip.startsWith("Neutral · Good\n");
+            });
+            captureGoonTooltip(context, screen, "veiled-goon-good");
+            context.runOnClient(client -> {
+                if (client.gui.screen() != screen || store.state(roleId).closed) {
+                    throw new AssertionError("Recruitment closed or replaced the personal letter");
+                }
+            });
+        } finally {
+            context.runOnClient(client -> {
+                screen.onClose();
+                ClientGameState.clear();
+                ReferenceProtocolFixture.receive(net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING,
+                    reference, null, matchId);
+            });
+        }
+    }
+
+    private static PlayerGameView goonView(Minecraft client, BookReferenceView reference, UUID matchId, Team team) {
+        var goon = RoleViewProjector.project(RoleRegistry.get("goon"), team);
+        var nomination = new NominationView(false, 0, TargetSpec.none(), List.of());
+        var meeting = new MeetingPublicView(MeetingState.DISCUSSION, null, List.of(), 0, 0);
+        return new PlayerGameView(matchId, client.player.getUUID(), MatchPhase.NIGHT_SELECTION, 1, 0,
+            goon, List.of(), true, false, 0, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+            reference.baseRoster(), null, nomination, new TableLayoutView(1, 0), meeting, PrivateVoteView.inactive(), null);
+    }
+
+    private static void captureGoonTooltip(ClientGameTestContext context, BookAndLetterScreen<?> screen, String name) {
+        moveToGoonLink(context, screen);
+        context.waitTicks(8);
+        moveToGoonLink(context, screen);
+        context.waitTick();
+        context.takeScreenshot(name);
+    }
+
+    private static void moveToGoonLink(ClientGameTestContext context, BookAndLetterScreen<?> screen) {
+        var cursor = context.computeOnClient(client -> {
+            var letters = (LetterStack) field(screen, "letters");
+            var link = letters.visibleLinks().get(new LetterAction.OpenRole("goon")).getFirst();
+            return new double[] {(link.left() + link.width() / 2.0) * client.getWindow().getScreenWidth() / screen.width,
+                (link.top() + link.height() / 2.0) * client.getWindow().getScreenHeight() / screen.height};
+        });
+        context.getInput().setCursorPos(cursor[0], cursor[1]);
+    }
+
+    private static void checkRoleTooltip(LetterModel model, String expected) {
+        String actual = goonTooltip(model);
+        if (!actual.startsWith(expected + "\n")) throw new AssertionError("Unexpected personal role tooltip: " + actual);
+    }
+
+    private static String goonTooltip(LetterModel model) {
+        var action = new LetterAction.OpenRole("goon");
+        var span = model.paragraphs().getFirst().spans().stream().filter(candidate -> action.equals(candidate.action()))
+            .findFirst().orElseThrow();
+        return ((HoverEvent.ShowText) span.text().getStyle().getHoverEvent()).value().getString();
     }
 
     private static void checkPinnedScrolling(BookAndLetterScreen screen) {

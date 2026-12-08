@@ -217,6 +217,7 @@ final class LobbySceneController {
         }
         var retired = attempt.retiredRuntime;
         if (retired == null) return;
+        retired.closeCartography();
         var scenes = ServerRuntime.get(server).scenes();
         for (var player : retired.occupants()) {
             if (lifecycle == Lifecycle.STOPPING) scenes.leave(player);

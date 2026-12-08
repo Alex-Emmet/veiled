@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 final class PackageSourceLocks {
     private static final Map<Path, Pin> PINS = new HashMap<>();
@@ -92,6 +93,32 @@ final class PackageSourceLocks {
 
         @Override public void close() throws IOException {
             ResourceCleanup.awaitIoRelease(requestRelease());
+        }
+    }
+
+    static final class Ownership implements Closeable {
+        private Lease lease;
+
+        Ownership(Lease lease) {
+            this.lease = lease;
+        }
+
+        Lease take() {
+            var owned = lease;
+            lease = null;
+            return owned;
+        }
+
+        CompletableFuture<Void> retainCleanup(CompletableFuture<Void> backingReleased, Closeable... cleanup) {
+            var owned = take();
+            return DetachedStorageDrain.releaseAfterRetrying("package source " + owned.key, backingReleased, () -> {
+                for (var step : cleanup) if (step != null) step.close();
+                owned.close();
+            }).settled();
+        }
+
+        @Override public void close() throws IOException {
+            if (lease != null) take().close();
         }
     }
 

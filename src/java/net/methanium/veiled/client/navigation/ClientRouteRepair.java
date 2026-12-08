@@ -14,7 +14,7 @@ import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.search.AStarPathfinder;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchController;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;

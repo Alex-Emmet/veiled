@@ -13,8 +13,10 @@ import java.util.function.Supplier;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.network.codec.cartography.LiveMapPagesCodec;
@@ -23,6 +25,7 @@ import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.*;
 import net.methanium.veiled.server.runtime.AssetSendScheduler;
 import net.methanium.veiled.server.spatial.CartographyEncoding;
 import net.methanium.veiled.server.spatial.LiveMapPageRequest;
+import net.methanium.veiled.server.spatial.LiveMapDiagnostics;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -40,26 +43,24 @@ final class UpcomingMatchCartography {
     private MapDefinition selected;
     private WorldIoExecutor.CancellableSubmission<Document> preparing;
     private Document document;
-    private boolean failed;
+    private boolean failed, closed;
+    private final java.util.List<CompletableFuture<Void>> retirements = new java.util.ArrayList<>();
 
     private static final class Document {
         final CartographyDefinition book;
         final byte[] root;
-        byte[] diagnostics;
+        final LiveMapDiagnostics diagnostics = new LiveMapDiagnostics();
 
         Document(CartographyDefinition book) {
             this.book = book;
             root = LiveMapPagesCodec.root(book);
         }
 
-        byte[] readPage(MapPage page, Query query) {
+        byte[] readPage(MapPage page, Query query, IoCancellation cancellation) {
             return switch (query) {
                 case Headers headers -> LiveMapPagesCodec.headers(book, headers);
                 case Header header -> LiveMapPagesCodec.header(book, header);
-                case Diagnostics ignored -> {
-                    if (diagnostics == null) diagnostics = LiveMapPagesCodec.diagnostics(book);
-                    yield diagnostics;
-                }
+                case Diagnostics window -> diagnostics.read(book, window, cancellation, false);
                 case Connections links -> LiveMapPagesCodec.connections(
                     book.indexedPages().connections(page.id(), links.offset(), links.limit()));
                 case Overlay overlay -> LiveMapPagesCodec.overlays(page, overlay);
@@ -96,13 +97,11 @@ final class UpcomingMatchCartography {
     }
 
     void tick() {
+        if (closed) return;
+        retirements.removeIf(release -> release.state() == java.util.concurrent.Future.State.SUCCESS);
         var map = selectedMap.get();
         if (selected != map) {
-            deliveries.values().forEach(this::retire);
-            deliveries.clear();
-            if (preparing != null) preparing.cancel();
-            preparing = null;
-            document = null;
+            retireDocument();
             failed = false;
             selected = map;
         }
@@ -125,9 +124,9 @@ final class UpcomingMatchCartography {
 
     private void prepare(MapDefinition map) {
         if (preparing == null) {
-            var lease = retain(map);
-            var work = CartographyEncoding.viewport(server).submitCancellable(() -> new Document(map.cartography()), () -> {});
-            releaseAfterWorker(lease, work.workerFinished());
+            var source = retain(map, map.cartography());
+            var work = CartographyEncoding.viewport(server).submitCancellable(() -> new Document(source.book().document()), () -> {});
+            releaseAfterWorker(source.source(), source.book(), work.workerFinished());
             if (work.admitted()) preparing = work;
         } else if (preparing.workerFinished().isDone()) {
             try {
@@ -183,27 +182,38 @@ final class UpcomingMatchCartography {
         var source = document;
         if (source == null || !matches(player, request.scope(), delivery) || !delivery.page.canAdmit(server.getTickCount())
                 || request.query() instanceof Location) return;
-        var page = source.book.page(request.page());
-        if (page == null) return;
+        var page = request.query() instanceof Diagnostics ? null : source.book.page(request.page());
+        if (page == null && !(request.query() instanceof Diagnostics)) return;
 
-        var lease = retain(selected);
-        var finished = delivery.page.submit(server, request, () -> source.readPage(page, request.query()),
-            failure -> Veiled.LOGGER.warn("Unable to read upcoming map page {}", request.page(), failure));
-        releaseAfterWorker(lease, finished);
+        var owned = retain(selected, source.book);
+        var cancellation = new IoCancellation();
+        var finished = delivery.page.submit(server, request, () -> source.readPage(page, request.query(), cancellation),
+            failure -> Veiled.LOGGER.warn("Unable to read upcoming map page {}", request.page(), failure), cancellation);
+        source.diagnostics.retain(finished);
+        releaseAfterWorker(owned.source(), owned.book(), finished);
     }
 
-    private ResolvedMatchSource retain(MapDefinition expected) {
-        var lease = retainSource.get();
-        if (lease == null || lease.definition() == expected) return lease;
-        lease.close();
-        throw new IllegalStateException("Selected upcoming map source changed during admission");
+    private record SourceRead(ResolvedMatchSource source, CartographyReadLease book) {}
+
+    private SourceRead retain(MapDefinition expected, CartographyDefinition document) {
+        var book = CartographyReadLease.retainDocument(document);
+        ResolvedMatchSource lease = null;
+        try {
+            lease = retainSource.get();
+            if (lease == null || lease.definition() == expected) return new SourceRead(lease, book);
+            throw new IllegalStateException("Selected upcoming map source changed during admission");
+        } catch (RuntimeException | Error failure) {
+            releaseAfterWorker(lease, book, CompletableFuture.completedFuture(null));
+            throw failure;
+        }
     }
 
-    private static void releaseAfterWorker(ResolvedMatchSource lease, CompletableFuture<Void> finished) {
-        if (lease == null) return;
-        finished.thenRun(() -> {
-            try { lease.close(); }
-            catch (RuntimeException failure) { Veiled.LOGGER.warn("Unable to release upcoming map source", failure); }
+    private void releaseAfterWorker(ResolvedMatchSource lease, CartographyReadLease book, CompletableFuture<Void> finished) {
+        var released = book == null ? finished : finished.thenCompose(ignored -> book.retire());
+        if (lease != null) released = released.thenCompose(ignored -> lease.requestRelease());
+        retirements.add(released);
+        released.whenComplete((ignored, failure) -> {
+            if (failure != null) Veiled.LOGGER.warn("Unable to release upcoming map source", failure);
         });
     }
 
@@ -215,6 +225,21 @@ final class UpcomingMatchCartography {
     private boolean matches(ServerPlayer player, Scope scope, Delivery delivery) {
         return delivery != null && delivery.player == player && delivery.announced && delivery.scope.equals(scope)
             && current(delivery, document);
+    }
+
+    CompletableFuture<Void> close() {
+        closed = true;
+        retireDocument();
+        return CompletableFuture.allOf(retirements.toArray(CompletableFuture[]::new));
+    }
+
+    private void retireDocument() {
+        deliveries.values().forEach(this::retire);
+        deliveries.clear();
+        if (preparing != null) preparing.cancel();
+        preparing = null;
+        if (document != null) retirements.add(document.diagnostics.retire());
+        document = null;
     }
 
     private void retire(Delivery delivery) {

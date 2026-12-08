@@ -1,6 +1,7 @@
 package net.methanium.veiled.game.mechanics.ability.target;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
+import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.participant.player.GamePlayer;
@@ -25,6 +26,11 @@ public final class AbilityTargetValidator {
 
     public static TargetFeasibility beginFeasibility(GameSession session, GamePlayer actor, AbilityInstance ability, TargetSpec spec) {
         return TargetFeasibility.begin(session, actor, ability, spec);
+    }
+
+    public static ExactWork<Boolean> beginValidation(TargetValidationContext context, TargetSpec spec, AbilityTarget target) {
+        return TargetSpecValidator.beginValidation(context, spec, target).then(valid -> valid
+            ? context.ability().definition().targetRule().beginValidation(context, target) : ExactWork.completed(false));
     }
 
     public static boolean hasLegalTarget(GameSession session, GamePlayer actor, AbilityInstance ability, TargetSpec spec) {

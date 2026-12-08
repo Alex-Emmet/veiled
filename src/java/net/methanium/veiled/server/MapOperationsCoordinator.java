@@ -1,17 +1,19 @@
 package net.methanium.veiled.server;
 
-import net.methanium.veiled.map.model.MapIds;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 
 import net.methanium.veiled.server.runtime.*;
 
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.config.model.GameConfigResolver;
 import net.methanium.veiled.config.validation.GameConfigValidator;
 import net.methanium.veiled.config.settings.GameSettingKey;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.model.MapKind;
+import net.methanium.veiled.infrastructure.world.WorldSource;
 import net.methanium.veiled.map.persistence.DeletionRecoveryReport.Blocker;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -118,48 +120,48 @@ public final class MapOperationsCoordinator {
         if (ports.editing().previews().hasMapPreview(editor.getUUID())) throw VeiledOperationException.translated("error.veiled.map.exit_preview_first");
     }
 
-    public void createMapEditor(ServerPlayer editor, String mapId, double radius) {
-        requireNoMapPreview(editor);
-        requireUnusedMapId(mapId);
-        ports.editing().worlds().create(editor, mapId, radius);
+    public CompletableFuture<Void> createMapEditor(ServerPlayer editor, String mapId, double radius) {
+        return createEditor(editor, mapId, radius, null, MapKind.MATCH);
     }
 
-    public void importMapEditor(ServerPlayer editor, String mapId, String directory, double radius) {
-        requireNoMapPreview(editor);
+    public CompletableFuture<Void> importMapEditor(ServerPlayer editor, String mapId, String directory, double radius) {
         java.nio.file.Path path = java.nio.file.Path.of(directory);
         if (path.isAbsolute() || path.normalize().startsWith("..")) {
             throw new IllegalArgumentException("Use a world directory inside the server folder");
         }
-        requireUnusedMapId(mapId);
-        ports.editing().worlds().create(editor, mapId, radius,
-            new net.methanium.veiled.infrastructure.world.WorldSource.Directory(path, "minecraft:overworld"));
+        return createEditor(editor, mapId, radius, new WorldSource.Directory(path, "minecraft:overworld"), MapKind.MATCH);
     }
 
-    public void cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) {
-        requireNoMapPreview(editor);
-        requireUnusedMapId(mapId);
-        ports.editing().worlds().create(editor, mapId, radius, new net.methanium.veiled.infrastructure.world.WorldSource.ExistingLevel(dimension));
+    public CompletableFuture<Void> cloneMapEditor(ServerPlayer editor, String mapId, String dimension, double radius) {
+        return createEditor(editor, mapId, radius, new WorldSource.ExistingLevel(dimension), MapKind.MATCH);
     }
 
-    public void forkMap(ServerPlayer editor, String sourceId, String targetId) {
-        requireNoMapPreview(editor);
-        requireUnusedMapId(targetId);
-        ports.editing().worlds().cloneMap(editor, sourceId, targetId);
+    public CompletableFuture<Void> forkMap(ServerPlayer editor, String sourceId, String targetId) {
+        return forkEditor(editor, sourceId, targetId, false);
     }
 
-    void requireUnusedMapId(String id) {
-        if (!MapIds.valid(id)) throw VeiledOperationException.translated("error.veiled.map.id_invalid", id);
+    public CompletableFuture<Void> createLobbyEditor(ServerPlayer editor, String mapId, double radius) {
+        var source = new WorldSource.Generated(net.minecraft.world.level.dimension.LevelStem.OVERWORLD.identifier().toString());
+        return createEditor(editor, mapId, radius, source, MapKind.LOBBY);
+    }
+
+    public CompletableFuture<Void> forkLobbyEditor(ServerPlayer editor, String sourceId, String targetId) {
+        return forkEditor(editor, sourceId, targetId, true);
+    }
+
+    private CompletableFuture<Void> createEditor(ServerPlayer editor, String id, double radius, WorldSource source, MapKind kind) {
+        return ports.editing().worlds().create(editor, id, radius, source, kind, () -> requireCreationAuthority(editor));
+    }
+
+    private CompletableFuture<Void> forkEditor(ServerPlayer editor, String sourceId, String targetId, boolean lobby) {
+        requireCreationAuthority(editor);
+        return ports.editing().worlds().cloneMap(editor, sourceId, targetId, lobby, () -> requireCreationAuthority(editor));
+    }
+
+    private void requireCreationAuthority(ServerPlayer editor) {
         ports.context().requireEditable();
-        ports.storage().maps().requireDeletionIdentitiesAvailable(id, id);
-        boolean savePending = ports.storage().saves().hasTransactionForTemplate(id);
-        if (ports.storage().templates().hasRevisionDirectory(id)
-                || ports.storage().templates().matchVariants().hasRevisionDirectory(id)
-                || ports.storage().acoustics().hasRevisions(id)
-                || ports.storage().acoustics().navigationArtifacts().hasRevisions(id)
-                || ports.storage().saves().hasAbandonedTemplate(id)
-                || savePending) {
-            throw VeiledOperationException.translated("error.veiled.map.duplicate_id", id);
-        }
+        ports.context().requireWaiting();
+        requireNoMapPreview(editor);
     }
 
     public java.util.concurrent.CompletableFuture<Void> recoverMapEditorSave(ServerPlayer editor) {
@@ -178,12 +180,12 @@ public final class MapOperationsCoordinator {
         return ports.editing().worlds().checkpointDraftAndExit(editor, ports.editing().maps().prepareDraftSave(editor));
     }
 
-    public void exitMapEditor(ServerPlayer editor) {
+    public java.util.concurrent.CompletableFuture<Void> exitMapEditor(ServerPlayer editor) {
         var workspace = ports.editing().maps().workspaceFor(editor.getUUID());
         workspace.requireEditable();
         if (ports.editing().maps().status(editor.getUUID()).dirty())
             throw VeiledOperationException.translated("error.veiled.map.editor_unsaved_changes");
-        ports.editing().worlds().cancel(editor);
+        return ports.editing().worlds().exitPreserving(editor);
     }
 
     public java.util.concurrent.CompletableFuture<Void> saveAndExitMapEditor(ServerPlayer editor) {

@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.minecraft.world.phys.Vec3;
 

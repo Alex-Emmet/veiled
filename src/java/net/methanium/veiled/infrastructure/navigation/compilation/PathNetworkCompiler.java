@@ -14,7 +14,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
 import net.methanium.veiled.infrastructure.navigation.page.RoadWitnessSpool;

@@ -6,14 +6,21 @@ import java.util.UUID;
 
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.game.history.meeting.NominationRecord;
+import net.methanium.veiled.game.session.error.RuleErrorCode;
 
 public final class NominationPolicy {
     private NominationPolicy() {}
 
     public enum Rejection {
-        NOMINATOR_LIMIT_REACHED,
-        NOMINEE_LIMIT_REACHED,
-        PAIR_ALREADY_USED
+        NOMINATOR_LIMIT_REACHED(RuleErrorCode.NOMINATION_NOMINATOR_LIMIT_REACHED),
+        NOMINEE_LIMIT_REACHED(RuleErrorCode.NOMINATION_NOMINEE_LIMIT_REACHED),
+        PAIR_ALREADY_USED(RuleErrorCode.NOMINATION_PAIR_ALREADY_USED);
+
+        private final RuleErrorCode ruleCode;
+
+        Rejection(RuleErrorCode ruleCode) { this.ruleCode = ruleCode; }
+
+        public RuleErrorCode ruleCode() { return ruleCode; }
     }
 
     public static Optional<Rejection> rejection(List<NominationRecord> history,

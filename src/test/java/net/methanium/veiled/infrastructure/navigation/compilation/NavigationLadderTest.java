@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.compilation;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;

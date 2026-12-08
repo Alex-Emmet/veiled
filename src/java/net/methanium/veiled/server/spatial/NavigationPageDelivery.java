@@ -1,16 +1,17 @@
 package net.methanium.veiled.server.spatial;
 
+import net.methanium.veiled.network.view.spatial.NavigationReadFailureKind;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationBatchHistory;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
+import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
@@ -135,7 +136,7 @@ final class NavigationPageDelivery {
     private boolean emitFailure(Send send, BooleanSupplier current, AssetSendScheduler.FragmentSender sender) {
         if (current.getAsBoolean() && sends.get(send.key) == send) {
             sender.send(new NavigationReadFailurePayload(context.id().value(), recipient.sequence,
-                data.hash(), send.address, send.failure));
+                data.hash(), send.address, wireKind(send.failure)));
         }
         remove(send);
         return false;
@@ -153,5 +154,13 @@ final class NavigationPageDelivery {
 
     void clear() {
         for (var send : List.copyOf(sends.values())) remove(send);
+    }
+    private static NavigationReadFailureKind wireKind(NavigationAssetException.Kind kind) {
+        return switch (kind) {
+            case TRANSIENT_TRANSFER -> NavigationReadFailureKind.TRANSIENT_TRANSFER;
+            case INCOMPATIBLE_ARTIFACT -> NavigationReadFailureKind.INCOMPATIBLE_ARTIFACT;
+            case INVALID_ARTIFACT -> NavigationReadFailureKind.INVALID_ARTIFACT;
+            case READ_UNAVAILABLE -> NavigationReadFailureKind.READ_UNAVAILABLE;
+        };
     }
 }

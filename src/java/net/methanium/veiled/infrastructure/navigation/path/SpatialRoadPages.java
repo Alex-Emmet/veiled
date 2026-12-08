@@ -7,7 +7,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.minecraft.world.phys.Vec3;
 
 final class SpatialRoadPages {

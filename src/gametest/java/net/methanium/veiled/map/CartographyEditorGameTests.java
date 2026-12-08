@@ -8,6 +8,8 @@ import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.authoring.MapEditorService;
+import net.methanium.veiled.map.authoring.capture.CartographyBlockColorSampler;
+import net.methanium.veiled.map.authoring.capture.CartographyTerrainPainter;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.position.PlayerSlot;
@@ -24,10 +26,38 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Blocks;
 
 public final class CartographyEditorGameTests {
+    @GameTest public void terrainPaintPreservesProjectedColorsAndGaps(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var origin = helper.absolutePos(BlockPos.ZERO).atY(level.getMaxY() - 8);
+        var stone = Blocks.STONE.defaultBlockState();
+        for (int x : new int[] {0, 1, 2, 4}) {
+            level.setBlockAndUpdate(origin.offset(x, 0, 0), stone);
+            level.setBlockAndUpdate(origin.offset(x, x == 2 ? 1 : 0, 1), stone);
+        }
+
+        var sampler = new CartographyBlockColorSampler();
+        int baseColor = sampler.sampleSurface(level, origin.getX(), origin.getZ() + 1);
+        int shadedColor = sampler.sampleSurface(level, origin.getX() + 2, origin.getZ() + 1);
+        helper.assertTrue(baseColor != shadedColor, "Raised terrain should shade against its north column");
+
+        var projection = new MapProjection(origin.getX(), origin.getZ(), 0, 0, 1, 1);
+        var page = new MapPage("base", "Terrain", 5, 2, projection, MapDrawing.empty(), List.of(), List.of());
+        var mask = List.of(new PixelSpan(4, 1, 1, 0xFFFFFFFF), new PixelSpan(1, 1, 2, 0xFFFFFFFF),
+            new PixelSpan(0, 1, 2, 0xFFFFFFFF));
+        var expected = List.of(new PixelSpan(0, 1, 2, baseColor), new PixelSpan(2, 1, 1, shadedColor),
+            new PixelSpan(4, 1, 1, baseColor));
+
+        var painted = new CartographyTerrainPainter(sampler).paintSurface(level, page, mask);
+        helper.assertTrue(painted.equals(expected), "Terrain output differs from projected column colors: " + painted);
+        helper.succeed();
+    }
+
     @GameTest public void collaborativeDrawingsRejectStaleEditsAndSurviveUndoAndSave(GameTestHelper helper) throws Exception {
         var first = helper.makeMockServerPlayerInLevel(); var second = helper.makeMockServerPlayerInLevel();
         String id = "cartography_" + UUID.randomUUID().toString().replace("-", "");

@@ -15,6 +15,9 @@ import net.methanium.veiled.game.session.state.*;
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
+import net.methanium.veiled.game.history.semantics.PassiveEvidenceFact;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.FirstYesVoteRule;
+import net.methanium.veiled.game.mechanics.schedule.ObservationDelay;
 
 import net.methanium.veiled.game.mechanics.ability.availability.AbilitySuppression;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilitySuppressionKind;
@@ -69,12 +72,15 @@ import net.methanium.veiled.game.mechanics.win.model.WinPriority;
 
 class FailedAbilityEffectSemanticsTest {
     private record TestFact(String value) implements net.methanium.veiled.game.history.HistoryFact {}
+    private record TestEvidence(String value) implements PassiveEvidenceFact {}
+
     @TestFactory
     Stream<DynamicTest> failedGameplayCategoriesCannotCommit() {
         return Stream.of("status", "removeStatus", "knowledge", "observation", "roleMemory", "roleMemorySet",
             "roleMemoryRemove", "abilityMemory", "matchMemory", "transform", "revive", "execute", "lethal",
             "protect", "redirect", "suppress", "schedule", "win", "registrationWin", "pardon", "nomination",
-            "publicNotice", "causalFact", "explicitTarget").map(category -> DynamicTest.dynamicTest(category, () -> {
+            "publicNotice", "causalFact", "passiveEvidence", "firstYesRule", "observationDelay", "explicitTarget")
+            .map(category -> DynamicTest.dynamicTest(category, () -> {
                 var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
                 var actor = session.players().getFirst();
                 var target = session.players().get(1);
@@ -122,6 +128,10 @@ class FailedAbilityEffectSemanticsTest {
                             net.methanium.veiled.game.mechanics.meeting.board.BoardPlacementEffect.ActivationKind.NOMINATION, true, 1)));
                     case "publicNotice" -> output.publicNotice(new PublicNoticeEffect("test", "test"));
                     case "causalFact" -> output.causalFact(new TestFact("must not enter ledger"));
+                    case "passiveEvidence" -> output.causalFact(new TestEvidence("must not enter ledger"));
+                    case "firstYesRule" -> output.causalFact(new FirstYesVoteRule(actor.id(), target.id(),
+                        "test", "imp_kill", 0, 0));
+                    case "observationDelay" -> output.causalFact(new ObservationDelay(actor.id(), target.id(), 0));
                     case "explicitTarget" -> output.explicitTarget(target.id());
                     default -> fail(category);
                 }
@@ -186,7 +196,7 @@ class FailedAbilityEffectSemanticsTest {
 
     @Test
     void poisonedMechanicalAbilityResolvesAndConsumesWithoutFailureFeedback() {
-        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("monk", "imp", "saint");
         var actor = session.players().getFirst();
         var definition = net.methanium.veiled.game.fixtures.RoleAbilityTestSupport.postLethalEvent("empty", AbilityTrigger.ACTIVE_NIGHT,
             (context, intent, output) -> {
@@ -229,7 +239,7 @@ class FailedAbilityEffectSemanticsTest {
 
     @Test
     void invalidProducerIsAuditedAndDoesNotTriggerAbilityResolved() {
-        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("imp", "monk", "saint");
         var actor = session.players().getFirst();
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         var source = new AbilityInstance(net.methanium.veiled.game.fixtures.RoleAbilityTestSupport.postLethalEvent("failure", AbilityTrigger.ACTIVE_NIGHT,

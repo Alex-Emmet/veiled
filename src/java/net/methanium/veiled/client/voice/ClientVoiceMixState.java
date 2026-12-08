@@ -6,7 +6,7 @@ import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.game.session.state.MatchPhase;
-import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceMix;
+import net.methanium.veiled.spatial.acoustic.AcousticVoiceMix;
 import net.methanium.veiled.network.payload.spatial.VoiceMixPayload;
 
 public final class ClientVoiceMixState {

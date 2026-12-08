@@ -106,7 +106,7 @@ final class HostedMapSelectionService {
         var prepared = job.prepared;
         var command = job.command;
         if (job.cancelled || candidate != job) {
-            if (prepared != null) prepared.close();
+            room.closeLease(prepared);
             return;
         }
 
@@ -165,7 +165,7 @@ final class HostedMapSelectionService {
         job.phase = phase;
         job.error = error;
         complete(job.actor, job.operation, status, error);
-        if (job.prepared != null) job.prepared.close();
+        room.closeLease(job.prepared);
     }
 
     private static String preparationError(Throwable failure, PackageWorkPhase phase) {

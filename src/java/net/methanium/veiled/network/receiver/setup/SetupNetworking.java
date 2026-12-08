@@ -1,68 +1,23 @@
 package net.methanium.veiled.network.receiver.setup;
 
-import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
-import net.methanium.veiled.network.receiver.common.ParticipantRequestRoute;
-import net.methanium.veiled.connection.JoinState;
-
-import net.methanium.veiled.server.runtime.*;
-
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
-import java.util.UUID;
-import net.methanium.veiled.Veiled;
-import net.methanium.veiled.game.session.state.GameSession;
+import static net.methanium.veiled.network.VeiledNetworking.sendFailure;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.network.payload.gameplay.meeting.NominatePayload;
-import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
-import net.methanium.veiled.network.payload.gameplay.action.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.action.ClearAbilityDecisionPayload;
-import net.methanium.veiled.network.payload.gameplay.action.PassAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;
-import net.methanium.veiled.network.payload.match.SessionEndedPayload;
-import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
-import net.methanium.veiled.network.payload.inventory.HandStatePayload;
-import net.methanium.veiled.network.payload.match.SplashPayload;
-import net.methanium.veiled.network.payload.gameplay.action.AnswerPromptPayload;
+import net.methanium.veiled.Veiled;
+import net.methanium.veiled.network.payload.match.StartMatchPayload;
+import net.methanium.veiled.network.payload.setup.map.SelectionLedgerPayload;
+import net.methanium.veiled.network.payload.setup.room.RoomRosterPayload;
+import net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload;
 import net.methanium.veiled.network.payload.setup.roster.RosterSetupPayload;
 import net.methanium.veiled.network.payload.setup.snapshot.MatchSetupPayload;
 import net.methanium.veiled.network.payload.setup.snapshot.RequestMatchSetupPayload;
-import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload;
-import net.methanium.veiled.network.payload.match.StartMatchPayload;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
+import net.methanium.veiled.network.receiver.common.ParticipantRequestRoute;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.game.session.error.GameRuleException;
-import net.methanium.veiled.server.runtime.VeiledPermissions;
-import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
-
-import static net.methanium.veiled.network.VeiledNetworking.sendFailure;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
 
 public final class SetupNetworking {
     private SetupNetworking() {}

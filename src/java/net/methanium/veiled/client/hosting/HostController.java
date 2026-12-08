@@ -203,7 +203,7 @@ public final class HostController implements AutoCloseable {
                     var preparedContext=new HostedServerContext(session,owner,paths,sharing,policy,
                         admissions,lease,ApprovedPlayersStore.load(profile),
                         launch,saved==null?null:saved.commitId(),profileLease,new java.util.concurrent.atomic.AtomicReference<>());
-                    preparation.own(() -> { if (!HostedServerContexts.bound(preparedContext)) lease.close(); });
+                    preparation.own(() -> { if (!HostedServerContexts.bound(preparedContext)) releaseUnboundPackage(preparedContext); });
                     if (reserved!=null) preparation.own(reserved);
                     return new Prepared(preparedContext,reserved,warning);
                 }
@@ -216,7 +216,7 @@ public final class HostController implements AutoCloseable {
             ClientDiagnostics.completeWork(DiagnosticStage.HOST_PREPARATION,diagnosticWork,downloaded,
                 WorkOutcome.of(terminalCause),DiagnosticFailurePoint.HOST_PREPARATION,terminalCause);
             Minecraft.getInstance().execute(() -> {
-            if (cancelled.get()) { if (prepared!=null) { prepared.context().source().close(); if (prepared.reservation()!=null) prepared.reservation().close(); } return; }
+            if (cancelled.get()) { if (prepared!=null) { releaseUnboundPackage(prepared.context()); if (prepared.reservation()!=null) prepared.reservation().close(); } return; }
             if (failure!=null) {
                 Throwable cause=failure;
                 while (cause instanceof java.util.concurrent.CompletionException && cause.getCause()!=null) cause=cause.getCause();
@@ -433,6 +433,12 @@ public final class HostController implements AutoCloseable {
         close(); state=State.FAILED;
         if (returnTo!=null && PrivateHosting.host()==this && Minecraft.getInstance().player==null) Minecraft.getInstance().gui.setScreen(returnTo);
     }
+    private static void releaseUnboundPackage(HostedServerContext context) {
+        context.source().requestRelease().whenComplete((ignored, failure) -> {
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Could not release the unbound host package", failure);
+        });
+    }
+
     @Override public void close() {
         if (!cancelled.compareAndSet(false,true)) return;
         ClientDiagnostics.completeWork(DiagnosticStage.HOST_START,startupWork,1,WorkOutcome.CANCELLED,null,null);
@@ -450,7 +456,7 @@ public final class HostController implements AutoCloseable {
                 () -> { if (vanillaLan!=null) vanillaLan.close(); },
                 () -> { if (relay!=null) relay.close(); },
                 () -> { if (reservation!=null) reservation.close(); },
-                () -> { if (platform!=null) platform.cancel(); else if (context!=null) context.source().close(); },
+                () -> { if (platform!=null) platform.cancel(); else if (context!=null) releaseUnboundPackage(context); },
                 preparation::close)) {
             try { step.run(); }
             catch (RuntimeException failure) { if (aggregate==null) aggregate=new IllegalStateException("Private host cleanup failed"); aggregate.addSuppressed(failure); }

@@ -2,8 +2,8 @@ package net.methanium.veiled.client.navigation;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

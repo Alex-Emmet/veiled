@@ -176,6 +176,38 @@ final class H2PublicationRepositoryTest {
     }
 
     @Test
+    void reopeningAndCancellingOnePendingPublicationPreservesAnotherPublicationsBlob() throws Exception {
+        var path = databasePath();
+        var payload = Files.writeString(directory.resolve("shared.bin"), "shared bytes");
+        Intent cancelled;
+        Intent retained;
+        try (var db = H2SourceDatabase.create(path, 2)) {
+            var source = db.repository().createMap(MAP);
+            cancelled = intent(10, source, null, Policy.HISTORICAL);
+            retained = intent(11, source, null, Policy.HISTORICAL);
+            db.publications().begin(cancelled);
+            db.publications().begin(retained);
+            install(db.publications(), cancelled, ArtifactKind.ACOUSTIC, payload);
+            install(db.publications(), retained, ArtifactKind.ACOUSTIC, payload);
+            var edit = assertInstanceOf(PathSourceRepository.Confirmed.class, db.repository().edit(edit(source), 1));
+            assertNotEquals(source, edit.outcome().committed().orElseThrow());
+        }
+
+        try (var db = H2SourceDatabase.open(path, 2)) {
+            var repo = db.publications();
+            assertFalse(db.repository().retire(cancelled.source()));
+            assertEquals(State.CANCELLED, repo.cancel(cancelled).state());
+            assertFalse(db.repository().retire(retained.source()));
+            assertFalse(repo.collect(blob("shared bytes").digest()));
+            install(repo, retained, ArtifactKind.NAVIGATION, payload);
+            assertEquals(State.COMMITTED, confirmed(repo.publish(retained)).state());
+            try (var lease = repo.leasePublication(retained.id()); var stream = lease.open(ArtifactKind.ACOUSTIC)) {
+                assertEquals('s', stream.read());
+            }
+        }
+    }
+
+    @Test
     void settlesLostAcknowledgementAndPreservesAcknowledgedOutcomeAfterCloseFailure() throws Exception {
         Path path = databasePath();
         Intent lost;

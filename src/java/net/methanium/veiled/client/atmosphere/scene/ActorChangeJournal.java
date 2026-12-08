@@ -94,6 +94,11 @@ final class ActorChangeJournal {
         return true;
     }
 
+    boolean unchangedSince(long validated) {
+        return published.complete() && validated >= published.oldestRetained() && validated <= published.revision()
+            && (published.regions().isEmpty() || published.regions().getLast().revision() <= validated);
+    }
+
     long revision() { return published.revision(); }
 
     int retainedChanges() { return published.regions().size(); }

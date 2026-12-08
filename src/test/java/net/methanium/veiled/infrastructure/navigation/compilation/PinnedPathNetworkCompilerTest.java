@@ -28,9 +28,9 @@ import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
@@ -74,6 +74,35 @@ final class PinnedPathNetworkCompilerTest {
 
     @BeforeAll static void bootstrap() {
         AcousticClassifierTest.loadActualClassificationTags();
+    }
+
+    @Test void anchorCleanupFailureReleasesTheHistoricalSourceAndCanBeRetried() throws Exception {
+        var artifacts = root.resolve("artifacts");
+        var store = new NavigationArtifactStore(artifacts);
+        var captured = geometry(PathNetworkDefinition.EMPTY, region(8, 5, 8, .1, .1));
+        try (var db = H2SourceDatabase.create(Files.createDirectory(root.resolve("source")), 2)) {
+            var repository = db.repository();
+            var revision = repository.createMap(UUID.randomUUID());
+            apply(repository, revision, List.of(new Put(new Point(point(1, 5, 5, 5)))));
+            var source = new NavigationCompileSource(revision, () -> repository.pin(revision), true);
+            try (var indexed = store.indexSource(captured, source, () -> {})) {
+                Path indexFile;
+                try (var staging = Files.list(artifacts.resolve(".staging"))) {
+                    indexFile = staging.findFirst().orElseThrow();
+                }
+                Files.move(indexFile, root.resolve("relocated-index"));
+                var blocker = Files.writeString(Files.createDirectory(indexFile).resolve("child"), "blocks scratch deletion");
+                try {
+                    assertFalse(repository.retire(revision));
+                    assertThrows(java.nio.file.DirectoryNotEmptyException.class, indexed::close);
+                    assertTrue(repository.retire(revision));
+                } finally {
+                    Files.delete(blocker);
+                }
+                indexed.close();
+                assertFalse(Files.exists(indexFile));
+            }
+        }
     }
 
     @Test void pinnedH2SourceAboveLegacyLimitSealsValidDeterministicRoadPages() throws Exception {

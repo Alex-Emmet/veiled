@@ -6,6 +6,7 @@ import net.methanium.veiled.game.mechanics.action.night.NightDecisionCoordinator
 import net.methanium.veiled.game.mechanics.action.night.NightPreparation;
 
 import net.methanium.veiled.game.mechanics.action.intent.ActionOutcome;
+import net.methanium.veiled.game.mechanics.action.eligibility.ActionCommitmentScope;
 import net.methanium.veiled.game.mechanics.action.intent.LockedNightAction;
 import net.methanium.veiled.game.mechanics.action.intent.NightSelection;
 import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
@@ -27,12 +28,16 @@ public final class ActionEngine {
             List<String> unresolvedOptional) {}
 
     private final NightDecisionCoordinator decisions;
+    private final ActionCommitmentScope commitments;
     private final GameSession session;
 
     public ActionEngine(GameSession session, AbilityExecutor executor, EffectResolver effects) {
         this.session = session;
         decisions = new NightDecisionCoordinator(session, executor);
+        commitments = java.util.Objects.requireNonNull(session.content().ruleContributions().actionCommitments().apply(session));
     }
+
+    public ActionCommitmentScope commitments() { return commitments; }
 
     public UUID selectionWindowId() {
         return decisions.selectionWindowId();

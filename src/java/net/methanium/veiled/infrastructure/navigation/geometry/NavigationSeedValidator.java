@@ -1,11 +1,12 @@
 package net.methanium.veiled.infrastructure.navigation.geometry;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;

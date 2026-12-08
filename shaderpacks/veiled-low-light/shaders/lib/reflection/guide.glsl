@@ -24,6 +24,10 @@ uint veiledReflectionGuideMode(vec4 guide) {
     return mode == VEILED_REFLECTION_GUIDE_ROUGH ? mode : 0u;
 }
 
+vec2 veiledEncodeReflectionActorKey(uint key) {
+    return vec2(float(key & 65535u), float(key >> 16u));
+}
+
 float veiledPackDependencyCell(uvec3 cell) {
     return float(cell.x | (cell.y << VEILED_REFLECTION_DEPENDENCY_AXIS_BITS)
         | (cell.z << (2u * VEILED_REFLECTION_DEPENDENCY_AXIS_BITS)));

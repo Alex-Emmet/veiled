@@ -11,8 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.function.ToDoubleFunction;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalRoutingHierarchy.Cell;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionTarget;
 import net.minecraft.world.phys.Vec3;
 

@@ -97,8 +97,7 @@ public final class PanoramaStorageRelease {
         for (var read : reads) {
             receipts.add(read.discardedResult());
             if (read.lease() != null) {
-                receipts.add(DetachedStorageDrain.releaseAfter("panorama package source", read.workerReturned(),
-                    read.lease()).settled());
+                receipts.add(read.workerReturned().thenCompose(ignored -> read.lease().requestRelease()));
             }
         }
         return CompletableFuture.allOf(receipts.toArray(CompletableFuture[]::new));

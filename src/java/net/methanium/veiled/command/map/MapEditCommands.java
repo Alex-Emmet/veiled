@@ -65,9 +65,8 @@ final class MapEditCommands {
                 net.methanium.veiled.server.MapOperationsCoordinator::saveMapEditor))
             .then(saveCommand("save-draft-exit", "Save draft and exit", "command.veiled.maps.draft_saved_closed",
                 net.methanium.veiled.server.MapOperationsCoordinator::saveDraftAndExitMapEditor))
-            .then(Commands.literal("exit").requires(CommandAccess::canModifyEditor)
-                .executes(context -> CommandRunner.run(context, "Exit editor", () ->
-                    CommandManagers.require(context.getSource()).mapOperations().exitMapEditor(context.getSource().getPlayerOrException()))))
+            .then(saveCommand("exit", "Exit editor", "command.veiled.maps.exited_editor",
+                net.methanium.veiled.server.MapOperationsCoordinator::exitMapEditor))
             .then(saveCommand("save-exit", "Save map and exit editor", "command.veiled.maps.saved_closed",
                 net.methanium.veiled.server.MapOperationsCoordinator::saveAndExitMapEditor))
             .then(Commands.literal("cancel").requires(CommandAccess::canCancelEditor)

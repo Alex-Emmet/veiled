@@ -119,6 +119,7 @@ bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, bool water,
         if (!opticalCellKnown(cell)) return false;
         uint data = opticalSceneCell(cell);
         uint waterHeight = (data >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
+        if (waterHeight > 9u) return false;
         bool endsHere = crossing >= limit - 0.04;
         if (waterHeight == 0u && (data & VEILED_SCENE_EMPTY) == 0u) {
             return transmission && endsHere
@@ -132,10 +133,8 @@ bool waterPathMedium(vec3 rayStart, vec3 direction, vec3 endpoint, bool water,
             if (water ? max(entryHeight, exitHeight) > boundary + 0.002
                     : min(entryHeight, exitHeight) < boundary - 0.002) return false;
         }
-        if (transmission) {
-            veiledSceneMedium(transfer, start, direction, cell, distanceAlongRay, segmentEnd,
-                waterHeight, veiledSceneLightLevels(data), worldHeight, airExtinction, sky);
-        }
+        if (transmission && !veiledIntegrateKnownCellMedium(transfer, start, direction, cell, distanceAlongRay, segmentEnd,
+                waterHeight, veiledSceneLightLevels(data), worldHeight, airExtinction, sky)) return false;
         if (segmentEnd >= limit) return true;
 
         ivec3 crossed = cellEventAxes(candidates);
@@ -156,7 +155,7 @@ WaterTransmission veiledWaterTransmission(vec3 waterView, vec3 waterPoint,
     if (!opticalCellKnown(cell) || opticalMaterialId(cell) != uint(material))
         return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
     uint height = (opticalSceneCell(cell) >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
-    if (height == 0u || height == 9u || abs(surface.y - float(cell.y) - float(height) / 9.0) > waterRayStart)
+    if (height == 0u || height >= 9u || abs(surface.y - float(cell.y) - float(height) / 9.0) > waterRayStart)
         return WaterTransmission(vec3(0.0), VEILED_WATER_TRANSMISSION_UNKNOWN);
     bool leavingWater = isEyeInWater == 1;
     vec3 direction = optics.transmittedDirection;

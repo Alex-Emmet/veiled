@@ -184,6 +184,16 @@ public final class CartographyArchive {
     }
 
     private static Opened openVerified(Path path, long bytes, String sha256, int expectedFormat) throws IOException {
+        return openVerified(path, bytes, sha256, expectedFormat, ignored -> {});
+    }
+
+    public static Opened openVerified(Path path, CartographyArchiveRef reference,
+            java.util.function.Consumer<java.util.concurrent.CompletableFuture<Void>> failedOpenRelease) throws IOException {
+        return openVerified(path, reference.bytes(), reference.sha256(), reference.format(), failedOpenRelease);
+    }
+
+    private static Opened openVerified(Path path, long bytes, String sha256, int expectedFormat,
+            java.util.function.Consumer<java.util.concurrent.CompletableFuture<Void>> failedOpenRelease) throws IOException {
         var store = new CartographyFrameStore(path);
         var document = read(store, sha256, expectedFormat, () -> {
             if (store.length() != bytes) throw new IOException("Cartography archive length mismatch");
@@ -192,7 +202,7 @@ public final class CartographyArchive {
                 input.transferTo(java.io.OutputStream.nullOutputStream());
             }
             if (!HexFormat.of().formatHex(digest.digest()).equals(sha256)) throw new IOException("Cartography archive digest mismatch");
-        });
+        }, failedOpenRelease);
         return new Opened(document, store::close);
     }
 
@@ -232,6 +242,11 @@ public final class CartographyArchive {
     }
 
     private static CartographyDefinition read(CartographyFrameStore store, String sha256, int expectedFormat, Verify verify) throws IOException {
+        return read(store, sha256, expectedFormat, verify, ignored -> {});
+    }
+
+    private static CartographyDefinition read(CartographyFrameStore store, String sha256, int expectedFormat, Verify verify,
+            java.util.function.Consumer<java.util.concurrent.CompletableFuture<Void>> failedOpenRelease) throws IOException {
         try {
             verify.run();
             var reader = new Reader(store, store.length());
@@ -267,7 +282,8 @@ public final class CartographyArchive {
                 store.close();
             } catch (RuntimeException closeFailure) {
                 failure.addSuppressed(closeFailure);
-                net.methanium.veiled.map.cartography.model.CartographyReadLease.retireBacking("Unopened cartography archive", store);
+                failedOpenRelease.accept(net.methanium.veiled.map.cartography.model.CartographyReadLease
+                    .retireBacking("Unopened cartography archive", store));
             }
             throw failure;
         }

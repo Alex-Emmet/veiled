@@ -1,15 +1,11 @@
 package net.methanium.veiled.game.knowledge.information.registration;
 
-import net.methanium.veiled.game.session.random.*;
-import net.methanium.veiled.game.session.state.*;
-
 import java.util.UUID;
 import java.util.LinkedHashSet;
 import java.util.List;
 
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.participant.player.GamePlayer;
-import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.content.role.definition.RoleModifierBinding;
 
 public final class RegistrationService {
@@ -45,14 +41,9 @@ public final class RegistrationService {
     }
 
     List<RegistrationIdentity> possibilitiesFresh(UUID observer, GamePlayer subject, RegistrationPurpose purpose) {
-        RoleDefinition role = subject.role().definition();
-        var registeredRole = role.id().equals("mummer") ? subject.role().apparentDefinition() : role;
-        List<RegistrationIdentity> identities = List.of(new RegistrationIdentity(registeredRole.id(),
-            registeredRole == role ? subject.effectiveTeam() : registeredRole.team(), registeredRole.archetype()));
-        if (net.methanium.veiled.game.content.role.definition.RoleFamilies.GOON.contains(role.id()))
-            identities = List.of(new RegistrationIdentity("goon", subject.effectiveTeam(),
-                net.methanium.veiled.game.content.role.definition.RoleArchetype.NEUTRAL));
         RegistrationContext context = new RegistrationContext(session, observer, subject);
+        var base = session.content().ruleContributions().registrationBase(subject.role().definition().id());
+        List<RegistrationIdentity> identities = List.of(base.identity(context));
         for (RoleModifierBinding<RegistrationModifier> binding : subject.role().functionalDefinition().registrationModifiers()) {
             if (!binding.active(session, subject)) continue;
             var next = new LinkedHashSet<RegistrationIdentity>();
@@ -65,8 +56,9 @@ public final class RegistrationService {
     }
 
     RegistrationIdentity actualIdentity(UUID subjectId) {
-        RoleDefinition role = session.player(subjectId).role().definition();
-        return new RegistrationIdentity(role.id(), session.player(subjectId).effectiveTeam(), role.archetype());
+        var subject = session.player(subjectId);
+        var role = subject.role().definition();
+        return new RegistrationIdentity(role.id(), subject.effectiveTeam(), role.archetype());
     }
 
     GameSession session() { return session; }

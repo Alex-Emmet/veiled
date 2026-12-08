@@ -243,7 +243,10 @@ public final class MatchShutdownCoordinator {
             case PORTAL_RELEASE -> {
                 var active = pending.active;
                 if (pending.session != null && pending.session.host() instanceof
-                        net.methanium.veiled.server.match.MinecraftMatchHost host) host.releaseLanternLights();
+                        net.methanium.veiled.server.match.MinecraftMatchHost host) {
+                    if (!host.retireCartography().isDone()) return;
+                    host.releaseLanternLights();
+                }
                 if (active != null) active.audioDevices().close();
                 if (active != null && active.portalStates() != null) active.portalStates().release();
                 if (active != null && active.portalAccess() != null) active.portalAccess().release();
@@ -627,6 +630,10 @@ public final class MatchShutdownCoordinator {
         if (pending.stage == MatchShutdownStage.SESSION_RELEASE && pending.session != null
                 && pending.session.host() instanceof MinecraftMatchHost host) {
             return host.releaseProgress().map(completion -> ports.runtime().await(completion, deadline)).orElse(false);
+        }
+        if (pending.stage == MatchShutdownStage.PORTAL_RELEASE && pending.session != null
+                && pending.session.host() instanceof MinecraftMatchHost host) {
+            return ports.runtime().await(host.retireCartography(), deadline);
         }
         if (pending.stage != MatchShutdownStage.WORLD_RELEASE) return false;
         java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);

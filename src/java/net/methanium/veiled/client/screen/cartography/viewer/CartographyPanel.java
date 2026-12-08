@@ -263,11 +263,11 @@ public final class CartographyPanel extends ReferencePanel {
                 if (liveViewport == null && !source.pagedConnections() && validation == null && !pagedCatalogue()) {
                     validation = new CartographyValidationCache(sidebarJobs, () -> rebuildPages = true);
                 }
-                var result = pagedCatalogue() ? new CartographyValidationCache.Result(CartographyValidationCache.Status.READY, Set.of())
-                    : liveViewport != null ? liveViewport.diagnostics()
+                var result = liveViewport != null ? null : pagedCatalogue() ? new CartographyValidationCache.Result(CartographyValidationCache.Status.READY, Set.of())
                     : source.pagedConnections() ? source.diagnostics()
                     : validation.update(identity, 0, document, () -> source.available() && book() == document);
-                pages.build(pageListBounds, font, document, pageId, result,
+                pages.build(pageListBounds, font, document, pageId,
+                    liveViewport == null ? ignored -> result : liveViewport::diagnostics,
                     widget -> addRenderableWidget(widget), id -> { openPage(id, null, true); rebuildWidgets(); }, () -> rebuildPages = true, null,
                     liveViewport == null ? source::outgoingConnections : liveViewport::outgoingConnections);
             }

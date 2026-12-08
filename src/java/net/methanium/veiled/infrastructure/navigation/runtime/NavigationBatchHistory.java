@@ -3,8 +3,8 @@ package net.methanium.veiled.infrastructure.navigation.runtime;
 import java.util.BitSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage.Key;
 
 public final class NavigationBatchHistory {
     private static final int MAX_SHARDS = 32;

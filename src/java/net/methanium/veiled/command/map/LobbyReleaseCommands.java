@@ -32,13 +32,20 @@ final class LobbyReleaseCommands {
     static void register(LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(Commands.literal("create").requires(LobbyReleaseCommands::canAuthor)
             .then(Commands.argument("map", StringArgumentType.word()).then(Commands.argument("radius", DoubleArgumentType.doubleArg(1, 1024))
-                .executes(context -> CommandRunner.run(context, "Create lobby workspace", () -> administration(context)
-                    .createLobbyEditor(context.getSource().getPlayerOrException(), word(context, "map"),
-                        DoubleArgumentType.getDouble(context, "radius")))))));
+                .executes(context -> CommandRunner.run(context, "Create lobby workspace", () -> {
+                    var source = context.getSource();
+                    var admission = CommandManagers.require(source).mapOperations().createLobbyEditor(source.getPlayerOrException(),
+                        word(context, "map"), DoubleArgumentType.getDouble(context, "radius"));
+                    MapCreateCommands.reportAdmission(source, "Create lobby workspace", admission, null);
+                })))));
         root.then(Commands.literal("fork").requires(LobbyReleaseCommands::canAuthor)
             .then(Commands.argument("source", StringArgumentType.word()).then(Commands.argument("target", StringArgumentType.word())
-                .executes(context -> CommandRunner.run(context, "Fork lobby workspace", () -> administration(context)
-                    .forkLobbyEditor(context.getSource().getPlayerOrException(), word(context, "source"), word(context, "target")))))));
+                .executes(context -> CommandRunner.run(context, "Fork lobby workspace", () -> {
+                    var source = context.getSource();
+                    var admission = CommandManagers.require(source).mapOperations().forkLobbyEditor(source.getPlayerOrException(),
+                        word(context, "source"), word(context, "target"));
+                    MapCreateCommands.reportAdmission(source, "Fork lobby workspace", admission, null);
+                })))));
         root.then(Commands.literal("seal").requires(VeiledPermissions::canAdminister)
             .then(Commands.argument("map", StringArgumentType.word()).then(Commands.argument("revision", LongArgumentType.longArg(1))
                 .then(Commands.argument("release", StringArgumentType.word()).executes(context -> CommandRunner.run(context, "Seal lobby release", () -> {

@@ -21,19 +21,19 @@ import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageCache;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLease;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalRoutingHierarchy;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.path.PathGraphAccess;
 import net.methanium.veiled.map.navigation.DestinationKey;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
@@ -296,10 +296,18 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
 
     synchronized void readFailed(NavigationReadFailurePayload payload, int tick) {
         var address = payload.address();
-        var failure = new NavigationAssetException(payload.kind(), "Server could not read the requested navigation asset", null);
         if (address.preloadPage() >= 0) {
-            preload.readFailed(address, NavigationAssetException.retryable(failure), tick);
-        } else if (address.value() < -1) {
+            preload.readFailed(address, payload.kind().retryable(), tick);
+            return;
+        }
+        var storageKind = switch (payload.kind()) {
+            case TRANSIENT_TRANSFER -> NavigationAssetException.Kind.TRANSIENT_TRANSFER;
+            case INCOMPATIBLE_ARTIFACT -> NavigationAssetException.Kind.INCOMPATIBLE_ARTIFACT;
+            case INVALID_ARTIFACT -> NavigationAssetException.Kind.INVALID_ARTIFACT;
+            case READ_UNAVAILABLE -> NavigationAssetException.Kind.READ_UNAVAILABLE;
+        };
+        var failure = new NavigationAssetException(storageKind, "Server could not read the requested navigation asset", null);
+        if (address.value() < -1) {
             paths.readFailed(address, failure, tick);
         } else {
             var keys = addressedPages(address);

@@ -6,7 +6,7 @@ import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCom
 import net.methanium.veiled.infrastructure.navigation.compilation.PhysicalRouteSearchState.Label;
 import net.methanium.veiled.infrastructure.navigation.compilation.PhysicalRouteSearchState.Pending;
 import net.methanium.veiled.infrastructure.navigation.compilation.PhysicalRouteSearchState.Relaxation;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork.Point;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationScratchIndex;

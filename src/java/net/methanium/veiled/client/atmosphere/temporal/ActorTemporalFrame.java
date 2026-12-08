@@ -3,6 +3,7 @@ package net.methanium.veiled.client.atmosphere.temporal;
 import static net.methanium.veiled.client.atmosphere.RendererContract.TEMPORAL_ACTOR_CAPACITY;
 import static net.methanium.veiled.client.atmosphere.RendererContract.TEMPORAL_ACTOR_FIRST_OWNER;
 import static net.methanium.veiled.client.atmosphere.RendererContract.TEMPORAL_ACTOR_LAST_OWNER;
+import static net.methanium.veiled.client.atmosphere.RendererContract.TEMPORAL_ACTOR_TEXTURE_COLUMNS;
 import static net.methanium.veiled.client.atmosphere.RendererContract.TEMPORAL_ACTOR_VERTEX_TAG;
 
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -40,8 +41,7 @@ import org.joml.Vector2f;
 import org.lwjgl.system.MemoryUtil;
 
 public final class ActorTemporalFrame {
-    private static final int COLUMNS = 5;
-    private static final int ROW_FLOATS = COLUMNS * 4;
+    private static final int ROW_FLOATS = TEMPORAL_ACTOR_TEXTURE_COLUMNS * 4;
     private static final RenderStateDataKey<Identity> IDENTITY = RenderStateDataKey.create(() -> "veiled actor motion");
     private static ActorTemporalFrame preparing;
     private static ItemScope itemScope;
@@ -215,12 +215,12 @@ public final class ActorTemporalFrame {
             if (texture == null) {
                 texture = (GlTexture) device.createTexture(() -> "Veiled actor motion",
                     GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING, GpuFormat.RGBA32_FLOAT,
-                    COLUMNS, TEMPORAL_ACTOR_CAPACITY, 1, 1);
+                    TEMPORAL_ACTOR_TEXTURE_COLUMNS, TEMPORAL_ACTOR_CAPACITY, 1, 1);
             }
 
             data = MemoryUtil.memAlloc(count * ROW_FLOATS * Float.BYTES);
             data.asFloatBuffer().put(rows, 0, count * ROW_FLOATS);
-            device.createCommandEncoder().writeToTexture(texture, data, 0, 0, 0, 0, COLUMNS, count);
+            device.createCommandEncoder().writeToTexture(texture, data, 0, 0, 0, 0, TEMPORAL_ACTOR_TEXTURE_COLUMNS, count);
             ready = true;
         } catch (RuntimeException | OutOfMemoryError failure) {
             failed = true;

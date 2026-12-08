@@ -8,6 +8,17 @@ The client samples collision top faces for up to 128 new walking spans when it a
 
 Planar turns use shared edges or bevels. When a change in plane cannot share a suitable seam, the mesh builder trims both neighboring strips and folds them through the waypoint. It narrows intersecting joins and can taper them to a point while preserving the surrounding route intervals. If repair cannot produce disjoint geometry, the builder rejects the mesh and records the intersecting source segments. On a retrace, the renderer displays the earliest unconsumed part of any coincident interval.
 
+## Client configuration
+
+Edit `config/veiled/navigation.json` to configure the client's route search and guidance rendering.
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `maxVisitedNodes` | `12000` | Integers from 1 to 100000 |
+| `visibilityDistance` | `12.0` | Finite distances in blocks greater than 0 and at most 128 |
+
+Missing settings use their defaults. Veiled ignores the retired settings `searchRadius`, `verticalRange`, `recheckTicks`, and `retryTicks` and logs the names it finds. It preserves existing files and creates new files with the two current settings.
+
 ## Verification and captures
 
 ### Geometry and cache tests

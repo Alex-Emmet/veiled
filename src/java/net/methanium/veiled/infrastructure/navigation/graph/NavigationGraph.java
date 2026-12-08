@@ -3,6 +3,7 @@ package net.methanium.veiled.infrastructure.navigation.graph;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.minecraft.core.BlockPos;
 

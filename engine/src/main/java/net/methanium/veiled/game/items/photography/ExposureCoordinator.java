@@ -3,25 +3,25 @@ package net.methanium.veiled.game.items.photography;
 import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.game.items.item.transaction.*;
 
-import net.methanium.veiled.game.session.state.*;
-
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.SequencedSet;
 import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.transaction.ItemService;
+import net.methanium.veiled.game.items.item.transaction.ReplayRetention;
+import net.methanium.veiled.game.items.item.transaction.RequestReplayLog;
 import net.methanium.veiled.game.items.item.model.MatchItem;
 
 import net.methanium.veiled.game.items.photography.PhotographyService.ExposureCompletion;
 
-final class ExposureCoordinator {
+final class ExposureCoordinator implements ReplayRetention<PendingExposure> {
     private final UUID matchId;
     private final ItemService items;
     private final PhotographRepository store;
@@ -34,7 +34,7 @@ final class ExposureCoordinator {
     private final Map<UUID, UUID> photoByExposure = new HashMap<>();
     private final Map<UUID, UUID> cassetteByExposure = new HashMap<>();
     private final Map<UUID, ExposureRecord> exposureRecords = new HashMap<>();
-    private final Map<UUID, CaptureMetadata> captureMetadata = new HashMap<>();
+    private final Map<UUID, Integer> replayPins = new HashMap<>();
     private final Map<UUID, Long> recoveryAttemptedAt = new HashMap<>();
     private final Map<UUID, ExposureCompletion> exposureCompletions = new HashMap<>();
     private final Map<UUID, PreparedExposure> uploads = new HashMap<>();
@@ -51,7 +51,8 @@ final class ExposureCoordinator {
     }
 
     public PendingExposure beginExposure(UUID player, UUID cameraId, double focalLengthMm,
-            boolean flash, MatchPhase phase, long tick) {
+            boolean flash, CaptureContext context) {
+        Objects.requireNonNull(context);
         if (!Double.isFinite(focalLengthMm)) throw new IllegalArgumentException("Invalid focal length");
         CameraState camera = equipment.requireCamera(cameraId);
         equipment.requireHeld(cameraId, player, ItemKind.CAMERA);
@@ -75,20 +76,16 @@ final class ExposureCoordinator {
             equipment.requireContained(cameraId, flashbulbId, 2, ItemKind.FLASHBULB);
         }
         double focal = lens.clamp(focalLengthMm);
-        equipment.setFocalLength(cameraId, focal);
         PendingExposure exposure = new PendingExposure(UUID.randomUUID(), player, cameraId, filmId,
-            lensId, focal, flash, tick);
+            lensId, focal, flash, context);
+        var record = new ExposureRecord(exposure.exposureId(), player, cameraId,
+            filmId, UUID.randomUUID(), UUID.randomUUID(), ExposureStatus.RESERVED);
+
+        equipment.setFocalLength(cameraId, focal);
         exposures.put(exposure.exposureId(), exposure);
         pendingByCamera.put(cameraId, exposure.exposureId());
-        exposureRecords.put(exposure.exposureId(), new ExposureRecord(exposure.exposureId(), player, cameraId,
-            filmId, UUID.randomUUID(), UUID.randomUUID(), ExposureStatus.RESERVED));
+        exposureRecords.put(exposure.exposureId(), record);
         return exposure;
-    }
-
-    public void recordCaptureMetadata(UUID exposureId, String dimension, double x, double y, double z,
-            float yaw, float pitch, String phase, UUID targetEntityId) {
-        if (!exposures.containsKey(exposureId)) throw new IllegalArgumentException("Unknown exposure");
-        captureMetadata.put(exposureId, new CaptureMetadata(dimension, x, y, z, yaw, pitch, phase, targetEntityId));
     }
 
     public UUID finishExposure(UUID playerId, UUID exposureId, byte[] image, long tick) throws IOException {
@@ -149,7 +146,8 @@ final class ExposureCoordinator {
     public boolean uploadProcessing(UUID exposureId) { return uploads.containsKey(exposureId); }
 
     public void releaseUploadReservation(PreparedExposure prepared) {
-        uploads.remove(prepared.exposureId(), prepared);
+        UUID exposureId = prepared.exposureId();
+        if (uploads.remove(exposureId, prepared)) reclaimCancelled(exposureId);
     }
 
     public boolean acceptStoredImage(PreparedExposure prepared, PhotographRepository.StoredPhoto stored, long tick) {
@@ -160,7 +158,10 @@ final class ExposureCoordinator {
                 || !record.photographer().equals(prepared.photographer()) || !record.photoId().equals(prepared.photoId())
                 || tick - pending.requestTick() >= EXPOSURE_TIMEOUT_TICKS) {
             releaseUploadReservation(prepared);
-            if (pending != null && tick - pending.requestTick() >= EXPOSURE_TIMEOUT_TICKS) removeExposure(prepared.exposureId());
+            if (record != null && record.status() == ExposureStatus.RESERVED
+                    && pending != null && tick - pending.requestTick() >= EXPOSURE_TIMEOUT_TICKS) {
+                removeExposure(prepared.exposureId());
+            }
             return false;
         }
         try {
@@ -173,6 +174,7 @@ final class ExposureCoordinator {
         } catch (ItemCommitFailureException fatal) {
             throw fatal;
         } catch (RuntimeException changed) {
+            releaseUploadReservation(prepared);
             removeExposure(prepared.exposureId());
             return false;
         }
@@ -215,23 +217,19 @@ final class ExposureCoordinator {
             } catch (ItemCommitFailureException fatal) {
                 throw fatal;
             } catch (RuntimeException changed) {
-                storedReservations.remove(exposureId);
                 discardedPhotos.add(record.photoId());
                 removeExposure(exposureId);
-                exposureRecords.put(exposureId, new ExposureRecord(record.exposureId(), record.photographer(),
-                    record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
                 throw changed;
             }
         }
         UUID photoId = record.photoId();
         String imageHash = record.storedImageHash();
         if (imageHash == null) throw new IllegalStateException("Stored exposure has no image hash");
-        CaptureMetadata captured = captureMetadata.get(exposureId);
-        CaptureMetadata metadata = captured == null ? CaptureMetadata.EMPTY : captured;
+        CaptureContext context = exposure.context();
         PhotoRecord photo = new PhotoRecord(photoId, matchId, exposure.playerId(), exposure.requestTick(),
             film.type(), exposure.cameraId(), exposure.lensId(), exposure.focalLengthMm(), imageHash, false,
-            metadata.dimension(), metadata.x(), metadata.y(), metadata.z(), metadata.yaw(), metadata.pitch(),
-            metadata.phase(), metadata.targetEntityId());
+            context.dimension(), context.x(), context.y(), context.z(), context.yaw(), context.pitch(),
+            context.phase().name(), context.targetEntityId());
         UUID cassetteId = record.cassetteId();
         FilmState consumed = film.consumeExposure();
         MatchItem cameraItem = items.require(exposure.cameraId());
@@ -250,7 +248,7 @@ final class ExposureCoordinator {
                 @Override
                 public void validateCurrent() {
                     if (exposureRecords.get(exposureId) != record || exposures.get(exposureId) != exposure
-                            || storedReservations.get(exposureId) != prepared || captureMetadata.get(exposureId) != captured
+                            || storedReservations.get(exposureId) != prepared
                             || !exposureId.equals(pendingByCamera.get(exposure.cameraId()))
                             || items.require(cameraItem.id()) != cameraItem || items.require(filmItem.id()) != filmItem) {
                         throw new IllegalStateException("Stored exposure changed before settlement");
@@ -275,22 +273,16 @@ final class ExposureCoordinator {
     }
 
     public void cancelExposure(UUID playerId, UUID exposureId) {
-        PendingExposure pending = exposures.remove(exposureId);
+        PendingExposure pending = exposures.get(exposureId);
         if (pending == null) return;
         if (!pending.playerId().equals(playerId)) {
-            exposures.put(exposureId, pending);
             throw new IllegalArgumentException("Exposure belongs to another player");
         }
         ExposureRecord record = exposureRecords.get(exposureId);
         if (record != null && record.status() == ExposureStatus.IMAGE_STORED) {
-            exposures.put(exposureId, pending);
             throw new IllegalStateException("Stored exposure must finish committing");
         }
-        if (record != null) exposureRecords.put(exposureId, new ExposureRecord(record.exposureId(), record.photographer(),
-            record.cameraId(), record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
-        uploads.remove(exposureId);
-        captureMetadata.remove(exposureId);
-        pendingByCamera.remove(pending.cameraId());
+        removeExposure(exposureId);
     }
 
     public void cancelPlayerExposures(UUID playerId) {
@@ -332,15 +324,39 @@ final class ExposureCoordinator {
     }
 
     private void removeExposure(UUID exposureId) {
-        uploads.remove(exposureId);
         PendingExposure pending = exposures.remove(exposureId);
         if (pending != null) pendingByCamera.remove(pending.cameraId(), exposureId);
-        captureMetadata.remove(exposureId);
-        ExposureRecord record = exposureRecords.get(exposureId);
-        if (record != null && record.status() == ExposureStatus.RESERVED) {
-            exposureRecords.put(exposureId, new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(),
-                record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
-        }
+        storedReservations.remove(exposureId);
+        recoveryAttemptedAt.remove(exposureId);
+        exposureRecords.computeIfPresent(exposureId, (id, record) -> cancelled(record));
+        reclaimCancelled(exposureId);
+    }
+
+    private static ExposureRecord cancelled(ExposureRecord record) {
+        if (record.status() == ExposureStatus.COMMITTED || record.status() == ExposureStatus.CANCELLED) return record;
+        return new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(),
+            record.filmId(), record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED);
+    }
+
+    @Override public void retained(RequestReplayLog.Key key, PendingExposure exposure) {
+        replayPins.merge(exposure.exposureId(), 1, Integer::sum);
+    }
+
+    @Override public void retired(RequestReplayLog.Key key, PendingExposure exposure) {
+        UUID exposureId = exposure.exposureId();
+        replayPins.computeIfPresent(exposureId, (id, count) -> count == 1 ? null : count - 1);
+        reclaimCancelled(exposureId);
+    }
+
+    private void reclaimCancelled(UUID exposureId) {
+        var record = exposureRecords.get(exposureId);
+        if (record != null && canReclaim(exposureId, record)) exposureRecords.remove(exposureId);
+    }
+
+    private boolean canReclaim(UUID exposureId, ExposureRecord record) {
+        return record.status() == ExposureStatus.CANCELLED && !replayPins.containsKey(exposureId)
+            && !uploads.containsKey(exposureId) && !storedReservations.containsKey(exposureId)
+            && !exposureCompletions.containsKey(exposureId);
     }
 
     public ExposureRecord exposure(UUID exposureId) {
@@ -354,18 +370,18 @@ final class ExposureCoordinator {
     }
 
     public void acknowledgeExposureCompletions(Set<UUID> exposureIds) {
-        exposureCompletions.keySet().removeAll(exposureIds);
+        for (UUID exposureId : exposureIds) {
+            if (exposureCompletions.remove(exposureId) != null) reclaimCancelled(exposureId);
+        }
     }
 
     public void cancelAllExposures() {
-        uploads.clear();
         storedReservations.clear();
         exposures.clear();
-        captureMetadata.clear();
         pendingByCamera.clear();
-        exposureRecords.replaceAll((id, record) -> record.status() == ExposureStatus.COMMITTED
-            ? record : new ExposureRecord(record.exposureId(), record.photographer(), record.cameraId(), record.filmId(),
-                record.photoId(), record.cassetteId(), ExposureStatus.CANCELLED));
+        recoveryAttemptedAt.clear();
+        exposureRecords.replaceAll((id, record) -> cancelled(record));
+        exposureRecords.entrySet().removeIf(entry -> canReclaim(entry.getKey(), entry.getValue()));
     }
 
     private void markCommitted(ExposureRecord record, PendingExposure exposure) {
@@ -375,7 +391,6 @@ final class ExposureCoordinator {
         completed.put(exposureId, record.cassetteId());
         exposureRecords.put(exposureId, record);
         exposures.remove(exposureId);
-        captureMetadata.remove(exposureId);
         recoveryAttemptedAt.remove(exposureId);
         storedReservations.remove(exposureId);
         pendingByCamera.remove(exposure.cameraId());
@@ -383,13 +398,11 @@ final class ExposureCoordinator {
 
     void clearIdempotencyRecords() {
         exposureRecords.clear();
+        replayPins.clear();
+        uploads.clear();
         photoByExposure.clear();
         cassetteByExposure.clear();
         completed.clear();
     }
 
-    private record CaptureMetadata(String dimension, double x, double y, double z,
-            float yaw, float pitch, String phase, UUID targetEntityId) {
-        private static final CaptureMetadata EMPTY = new CaptureMetadata("", 0, 0, 0, 0, 0, "", null);
-    }
 }

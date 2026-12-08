@@ -17,6 +17,7 @@ public final class DetachedStorageDrain {
 
     private final String resource;
     private final CompletableFuture<Void> settled;
+    private final CompletableFuture<Void> firstAttempt;
     private final Supplier<String> pendingReason;
 
     public DetachedStorageDrain(String resource, CompletableFuture<Void> settled) {
@@ -24,8 +25,14 @@ public final class DetachedStorageDrain {
     }
 
     private DetachedStorageDrain(String resource, CompletableFuture<Void> settled, Supplier<String> pendingReason) {
+        this(resource, settled, settled, pendingReason);
+    }
+
+    private DetachedStorageDrain(String resource, CompletableFuture<Void> settled, CompletableFuture<Void> firstAttempt,
+            Supplier<String> pendingReason) {
         this.resource = Objects.requireNonNull(resource);
         this.settled = Objects.requireNonNull(settled);
+        this.firstAttempt = firstAttempt;
         this.pendingReason = pendingReason;
     }
 
@@ -64,9 +71,9 @@ public final class DetachedStorageDrain {
         pending.add(release);
         dependencies.whenComplete((ignored, failure) -> {
             if (failure == null) release.queue(0);
-            else release.settled.completeExceptionally(failure);
+            else release.fail(failure);
         });
-        return new DetachedStorageDrain(resource, release.settled, release.phase::get);
+        return new DetachedStorageDrain(resource, release.settled, release.firstAttempt, release.phase::get);
     }
 
     private static final class RetryingRelease {
@@ -74,6 +81,7 @@ public final class DetachedStorageDrain {
         final AutoCloseable owned;
         final RetrySchedule schedule;
         final CompletableFuture<Void> settled = new CompletableFuture<>();
+        final CompletableFuture<Void> firstAttempt = new CompletableFuture<>();
         final AtomicReference<String> phase = new AtomicReference<>("Waiting for dependent work");
         boolean reported;
 
@@ -87,7 +95,7 @@ public final class DetachedStorageDrain {
             try {
                 schedule.schedule(this::attempt, delay, TimeUnit.SECONDS);
             } catch (RejectedExecutionException failure) {
-                settled.completeExceptionally(failure);
+                fail(failure);
             }
         }
 
@@ -96,8 +104,10 @@ public final class DetachedStorageDrain {
                 closeOwned(owned, phase);
                 pending.remove(this);
                 settled.complete(null);
+                firstAttempt.complete(null);
             } catch (Exception failure) {
                 phase.set("Resource release will retry");
+                firstAttempt.completeExceptionally(failure);
                 if (!reported) {
                     reported = true;
                     System.getLogger(DetachedStorageDrain.class.getName()).log(System.Logger.Level.WARNING,
@@ -105,9 +115,14 @@ public final class DetachedStorageDrain {
                 }
                 queue(1);
             } catch (Error failure) {
-                settled.completeExceptionally(failure);
+                fail(failure);
                 throw failure;
             }
+        }
+
+        void fail(Throwable failure) {
+            settled.completeExceptionally(failure);
+            firstAttempt.completeExceptionally(failure);
         }
     }
 
@@ -117,6 +132,7 @@ public final class DetachedStorageDrain {
     }
 
     public CompletableFuture<Void> settled() { return settled.copy(); }
+    public CompletableFuture<Void> firstAttempt() { return firstAttempt.copy(); }
 
     public DrainOutcome current() {
         if (!settled.isDone()) return DrainOutcome.retained(resource, pendingReason.get());

@@ -1,72 +1,38 @@
 package net.methanium.veiled.client.screen.setup.dashboard;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.hosting.HostCataloguePage;
+import net.methanium.veiled.client.hosting.HostInvitePanel;
+import net.methanium.veiled.client.hosting.PrivateHosting;
+import net.methanium.veiled.client.screen.VeiledScreenText;
+import net.methanium.veiled.client.screen.cartography.editor.MapOverrideChoiceScreen;
+import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 import net.methanium.veiled.client.screen.setup.room.RoomPage;
 import net.methanium.veiled.client.screen.setup.room.RoomPageHost;
 import net.methanium.veiled.client.screen.setup.roster.RosterSetupPage;
+import net.methanium.veiled.client.screen.setup.settings.GameSettingText;
 import net.methanium.veiled.client.screen.setup.settings.GameSettingsPage;
 import net.methanium.veiled.client.screen.widgets.UiRect;
-import net.minecraft.client.gui.components.EditBox;
-
-import net.methanium.veiled.connection.JoinState;
-
-import net.methanium.veiled.client.screen.*;
-import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
-import net.methanium.veiled.client.screen.cartography.editor.MapOverrideChoiceScreen;
-
-import net.methanium.veiled.client.setup.*;
-
-import net.methanium.veiled.server.connection.*;
-import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
-
-import net.methanium.veiled.client.screen.setup.settings.GameSettingText;
-import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
-
-import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
-
 import net.methanium.veiled.client.screen.widgets.VerticalScrollState;
-
-import java.util.*;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.*;
-import net.methanium.veiled.client.hosting.HostInvitePanel;
-import net.methanium.veiled.client.hosting.PrivateHosting;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-import net.methanium.veiled.network.payload.match.StartMatchPayload;
-import net.methanium.veiled.network.view.gameplay.*;
-import net.methanium.veiled.network.view.gameplay.publicview.*;
-import net.methanium.veiled.network.view.gameplay.participant.*;
-import net.methanium.veiled.network.view.setup.settings.*;
-import net.methanium.veiled.network.view.setup.roster.*;
-import net.methanium.veiled.network.view.setup.room.*;
-import net.methanium.veiled.network.view.cartography.*;
-import net.methanium.veiled.network.view.reference.*;
-import net.methanium.veiled.network.view.recap.*;
+import net.methanium.veiled.client.setup.ClientRoomState;
+import net.methanium.veiled.client.setup.ClientSetupOperations;
+import net.methanium.veiled.client.setup.ClientSetupRecovery;
+import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
+import net.methanium.veiled.network.payload.setup.map.SelectMatchMapPayload;
+import net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStatePayload;
+import net.methanium.veiled.network.payload.setup.snapshot.ApplyMatchPresetPayload;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
+import net.methanium.veiled.network.view.setup.room.RoomView;
+import net.methanium.veiled.network.view.setup.room.WaitingMode;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 

@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.session.ClientAudienceState;
+import net.methanium.veiled.client.session.ClientMatchLifecycleState;
 import net.methanium.veiled.client.session.ClientRoomSession;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload;
@@ -184,6 +185,7 @@ public final class ClientParticipantRequests {
             case Context.Match match when key.family() == Family.OBSERVER_INVENTORY_OPEN ->
                 ClientAudienceState.inObservedMatch() && match.id().equals(ClientAudienceState.matchId());
             case Context.Match match -> ClientGameState.view() != null && match.id().equals(ClientGameState.view().matchId())
+                && (key.family() != Family.SHOP_READ || ClientMatchLifecycleState.inMatch(match.id()))
                 && (ClientRoomState.view() == null || match.id().equals(ClientRoomState.view().matchId())
                     && ClientRoomState.view().surface() == net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT);
             case Context.WaitingRoom waiting -> ClientRoomState.view() != null

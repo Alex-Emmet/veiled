@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.content.core.abilities.action;
 
+import net.methanium.veiled.game.history.semantics.PassiveEvidenceFact;
 import net.methanium.veiled.game.content.core.abilities.policy.*;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -29,9 +30,11 @@ import net.methanium.veiled.game.mechanics.action.effect.life.LethalAttempt;
 import net.methanium.veiled.game.mechanics.action.effect.life.LethalPolicy;
 import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
 import net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulator;
+import net.methanium.veiled.game.mechanics.action.resolution.ProducedLethalValidator;
 import net.methanium.veiled.game.mechanics.action.resolution.ResolutionContext;
 
 import java.util.List;
+import java.util.UUID;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityEffect;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
@@ -73,65 +76,90 @@ public final class PotentialManAbilities {
                     net.methanium.veiled.config.role.CoreRoleRuleSettings.POTENTIAL_ACCURACY_DENOMINATOR);
                 boolean accurate = context.session().random().betweenInclusive(1, accuracy) == 1;
                 var actor = context.player(intent.actorId());
-                var borrowed = ActionMutationCatalogue.candidates(context.session(), actor, context.ability(),
-                    context.selectedRound(), true).stream().filter(candidate -> candidate.ability().definition().id().equals(reported))
-                    .findFirst().orElse(null);
-                var information = new ResolutionAccumulator();
-                var borrowedContext = borrowed == null ? null : new ResolutionContext(context.session(), borrowed.ability(), borrowed.event(),
-                    actor.id(), !accurate || context.unreliableInformation(), context.selectedRound(), null, null, context.ownerLife());
-                var borrowedWork = borrowed == null ? ExactWork.completed(false) : borrowed.ability().definition().effect().begin(borrowedContext,
-                    new AbilityIntent(actor.id(), borrowed.ability().instanceId(), borrowed.target()), information);
-                return borrowedWork.map(resolved -> {
-                    ObservationRequest reading = null;
-                    if (resolved && !information.observations().isEmpty()) {
-                        reading = context.session().random().choose(information.observations());
-                        out.registrationTrace(borrowedContext.registration().trace());
-                    }
-                    var values = new java.util.LinkedHashSet<String>(actions);
-                    values.add(actual);
-                    values.add("none");
-                    InformationValue truth;
-                    InformationDomain domain;
-                    if (reading == null) {
-                        truth = packet(actor.id(), reported, ObservationType.CUSTOM, InformationSubject.none(), InformationValue.text(reported));
-                        domain = InformationDomains.values(values.stream().map(id -> packet(actor.id(), id, ObservationType.CUSTOM,
-                            InformationSubject.none(), InformationValue.text(id))).toList());
-                    } else {
-                        var chosen = reading;
-                        truth = packet(actor.id(), reported, chosen.type(), chosen.subject(), chosen.mechanicalValue());
-                        domain = new InformationDomain() {
-                            @Override
-                            public List<InformationValue> candidates(GameSession session,
-                                    ObservationRequest request) {
-                                if (request == null) return chosen.domain().validatedCandidates(session, chosen).stream()
-                                    .map(value -> packet(actor.id(), reported, chosen.type(), chosen.subject(), value)).toList();
-                                return prepare(session, request, null).values();
-                            }
+                var boundary = ActionMutationCatalogue.SearchBoundary.capture(context.session(), actor, context.ability());
+                var report = new Report(actions, actual, reported, accurate);
+                return ActionMutationCatalogue.beginCandidates(context.session(), actor, context.ability(),
+                    context.selectedRound(), true, boundary).then(candidates -> {
+                        if (candidates == null || !boundary.current(context.session(), actor)) return ExactWork.completed(false);
+                        var borrowed = candidates.stream().filter(candidate -> candidate.ability().definition().id().equals(reported))
+                            .findFirst().orElse(null);
+                        if (borrowed == null) return finishBorrowed(context, out, actor.id(), report, null);
 
-                            @Override
-                            public net.methanium.veiled.game.mechanics.resolution.ExactWork<PreparedInformationDomain> beginPreparation(
-                                    GameSession session, ObservationRequest request,
-                                    PreparedInformationDomain previous) {
-                                return chosen.domain().beginPreparation(session, chosen, previous == null ? null : previous.packetInner())
-                                    .then(inner -> inner.beginPacketProjection(request, truth.receivedInformation(), previous));
-                            }
-
-                            @Override
-                            public PreparedInformationDomain prepare(GameSession session,
-                                    ObservationRequest request, PreparedInformationDomain previous) {
-                                return beginPreparation(session, request, previous).finishBlocking();
-                            }
-                        };
-                    }
-                    var request = ObservationRequest.modifiable(intent.actorId(), InformationSubject.none(), ObservationType.CUSTOM,
-                        truth, InformationRecipientPolicy.ALIVE_ONLY, domain);
-                    if (reading != null) request = request.withValidity(reading.validity());
-                    out.causalFact(new PotentialInformation(actual, reported, accurate));
-                    out.observe(accurate && (reading == null || !reading.forceUnreliable()) ? request : request.forcedUnreliable());
-                    return true;
-                });
+                        return ActionMutationCatalogue.beginStillLegal(context.session(), actor, borrowed).then(valid -> {
+                            if (!valid || !boundary.current(context.session(), actor)
+                                    || !ActionMutationCatalogue.stillPermitted(context.session(), actor, borrowed))
+                                return ExactWork.completed(false);
+                            return finishBorrowed(context, out, actor.id(), report, borrowed);
+                        });
+                    });
             });
     }
+
+    private record Report(List<String> actions, String actual, String reported, boolean accurate) {}
+
+    private static ExactWork<Boolean> finishBorrowed(ResolutionContext context, ResolutionAccumulator out, UUID recipient,
+            Report report, ActionMutationCatalogue.Mutation borrowed) {
+        var session = context.session();
+        String actual = report.actual();
+        String reported = report.reported();
+        boolean accurate = report.accurate();
+        var information = new ResolutionAccumulator();
+        var borrowedContext = borrowed == null ? null : context.borrowedReading(borrowed.ability(), borrowed.event(),
+            recipient, !accurate || context.unreliableInformation());
+        var borrowedWork = borrowed == null ? ExactWork.completed(false) : borrowed.ability().definition().effect().begin(borrowedContext,
+            new AbilityIntent(recipient, borrowed.ability().instanceId(), borrowed.target()), information);
+        return borrowedWork.map(resolved -> {
+            ObservationRequest reading = null;
+            if (resolved) ProducedLethalValidator.validate(session.content(), borrowed.ability().definition(), information);
+            if (resolved && !information.observations().isEmpty()) {
+                reading = session.random().choose(information.observations());
+                out.registrationTrace(borrowedContext.registration().trace());
+            }
+            var values = new java.util.LinkedHashSet<String>(report.actions());
+            values.add(actual);
+            values.add("none");
+            InformationValue truth;
+            InformationDomain domain;
+            if (reading == null) {
+                truth = packet(recipient, reported, ObservationType.CUSTOM, InformationSubject.none(), InformationValue.text(reported));
+                domain = InformationDomains.values(values.stream().map(id -> packet(recipient, id, ObservationType.CUSTOM,
+                    InformationSubject.none(), InformationValue.text(id))).toList());
+            } else {
+                var chosen = reading;
+                truth = packet(recipient, reported, chosen.type(), chosen.subject(), chosen.mechanicalValue());
+                domain = new InformationDomain() {
+                    @Override
+                    public List<InformationValue> candidates(GameSession session,
+                            ObservationRequest request) {
+                        if (request == null) return chosen.domain().validatedCandidates(session, chosen).stream()
+                            .map(value -> packet(recipient, reported, chosen.type(), chosen.subject(), value)).toList();
+                        return prepare(session, request, null).values();
+                    }
+
+                    @Override
+                    public net.methanium.veiled.game.mechanics.resolution.ExactWork<PreparedInformationDomain> beginPreparation(
+                            GameSession session, ObservationRequest request,
+                            PreparedInformationDomain previous) {
+                        return chosen.domain().beginPreparation(session, chosen, previous == null ? null : previous.packetInner())
+                            .then(inner -> inner.beginPacketProjection(request, truth.receivedInformation(), previous));
+                    }
+
+                    @Override
+                    public PreparedInformationDomain prepare(GameSession session,
+                            ObservationRequest request, PreparedInformationDomain previous) {
+                        return beginPreparation(session, request, previous).finishBlocking();
+                    }
+                };
+            }
+            var request = ObservationRequest.modifiable(recipient, InformationSubject.none(), ObservationType.CUSTOM,
+                truth, InformationRecipientPolicy.ALIVE_ONLY, domain);
+            if (reading != null) request = request.withValidity(reading.validity());
+            out.causalFact(new PotentialInformation(actual, reported, accurate));
+            out.observe(accurate && (reading == null || !reading.forceUnreliable()) ? request : request.forcedUnreliable());
+            return true;
+        });
+    }
+
 
     private static InformationValue packet(java.util.UUID recipient, String action, ObservationType type,
             InformationSubject subject, InformationValue value) {
@@ -146,6 +174,6 @@ public final class PotentialManAbilities {
                     || ability.trigger() == AbilityTrigger.EACH_NIGHT;
             }).sorted().toList();
     }
-    record PotentialAttempt(java.util.UUID actor, java.util.UUID target, int roll, int round) implements net.methanium.veiled.game.history.HistoryFact {}
-    record PotentialInformation(String actualAction, String selectedAction, boolean accurateRoll) implements net.methanium.veiled.game.history.HistoryFact {}
+    record PotentialAttempt(java.util.UUID actor, java.util.UUID target, int roll, int round) implements PassiveEvidenceFact {}
+    record PotentialInformation(String actualAction, String selectedAction, boolean accurateRoll) implements PassiveEvidenceFact {}
 }

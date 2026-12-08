@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.acoustic.runtime;
 
+import net.methanium.veiled.spatial.acoustic.AcousticVoiceMix;
+
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;

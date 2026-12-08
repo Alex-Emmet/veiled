@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import net.methanium.veiled.spatial.acoustic.AcousticVoiceMix;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.search.AcousticFieldKey;
 import net.methanium.veiled.infrastructure.acoustic.search.IndexedAcousticDistanceField;

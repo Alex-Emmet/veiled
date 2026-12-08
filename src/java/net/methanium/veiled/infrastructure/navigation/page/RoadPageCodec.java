@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import static net.methanium.veiled.infrastructure.navigation.page.PathAssetCodec.*;
 
 import java.io.ByteArrayInputStream;
@@ -17,15 +19,15 @@ import java.util.Map;
 import java.util.UUID;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.minecraft.core.BlockPos;
 
 final class RoadPageCodec {
-    static final int MAX_BYTES = 64 << 10;
+    static final int MAX_BYTES = NavigationFormat.MAX_ROAD_PAGE_BYTES;
     static final int BUNDLE_BYTES = 8 << 10;
     static final int BUNDLE_PAGES = 4;
     private static final int AUTHORED_TARGET_VERSION = 1;

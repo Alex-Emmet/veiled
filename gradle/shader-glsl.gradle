@@ -1,134 +1,14 @@
-ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List passes, Closure resolvePasses,
-        Closure activeImages, Closure resourceLimits, File report ->
+ext.resolveVeiledShaderVariants = { File shaders, Map contract, Map profiles ->
+    Map defaults = contract.defaults
+    Map numeric = contract.numericOptions
+    Map defaultSelection = defaults + numeric.collectEntries { name, entry -> [(name): entry.value] }
+
     // Iris 1.11.7 StandardMacros uses WorldRenderingPhase ordinals.
     Map<String, Integer> stages = [SKY: 1, SUNSET: 2, SUN: 4, MOON: 5, STARS: 6, VOID: 7,
         TERRAIN_SOLID: 8, TERRAIN_CUTOUT_MIPPED: 9, TERRAIN_CUTOUT: 10, TERRAIN_TRANSLUCENT: 17]
-    def reflect = { String output, String section ->
-        output.readLines().dropWhile { it != section + ' reflection:' }.drop(1).takeWhile { !it.isEmpty() }
-            .collect { line ->
-                def match = line =~ /^(.*): offset -?\d+, type ([0-9a-f]+), size (\d+), index -?\d+, binding -?\d+, stages (\d+).*$/
-                if (!match.matches()) throw new GradleException("Unexpected compiler reflection: ${line}")
-                [name: match[0][1], type: Integer.parseInt(match[0][2], 16), size: match[0][3] as int, stages: match[0][4] as int]
-            }
-    }
-    Set<Integer> samplerTypes = [0x8B5E, 0x8B5F, 0x8B62, 0x8DD2, 0x8DD3] as Set
-    Set<Integer> imageTypes = [0x904D, 0x904E, 0x9063, 0x9064] as Set
-    Set<Integer> ordinaryTypes = ([0x1404, 0x1405, 0x1406] + (0x8B50..0x8B5C) + (0x8DC6..0x8DC8)) as Set
-    Map<String, Integer> stageMasks = [vertex: 1, fragment: 16, compute: 32]
-    def compiler = { List args ->
-        def process = new ProcessBuilder([validator] + args).redirectErrorStream(true).start()
-        String output = process.inputStream.getText('UTF-8')
-        [status: process.waitFor(), output: output]
-    }
-    def counts = { List resources ->
-        stageMasks.collectEntries { stage, mask ->
-            [(stage): resources.findAll { (it.stages & mask) != 0 }.sum(0) { it.size }]
-        }
-    }
-    def requireLimit = { String label, int used, int limit ->
-        if (used > limit) throw new GradleException("${label} needs ${used}, contract allows ${limit}")
-    }
-    def bindings = { String output, String label, Map limits ->
-        List uniforms = reflect(output, 'Uniform')
-        uniforms.each { uniform ->
-            if (!(uniform.type in samplerTypes || uniform.type in imageTypes || uniform.type in ordinaryTypes)) {
-                throw new GradleException("${label}: unsupported uniform type 0x${Integer.toHexString(uniform.type)} for ${uniform.name}")
-            }
-            if (uniform.stages == 0 || (uniform.stages & ~51) != 0) {
-                throw new GradleException("${label}: unsupported stage mask ${uniform.stages} for ${uniform.name}")
-            }
-        }
-        Map resources = [samplers: uniforms.findAll { it.type in samplerTypes },
-            images: uniforms.findAll { it.type in imageTypes }]
-        resources.each { kind, entries ->
-            Map stageCounts = counts(entries)
-            stageCounts.each { stage, count ->
-                String key = stage + kind.capitalize()
-                requireLimit("${label}/${key}", count, limits[key])
-            }
-            String combined = 'combined' + kind.capitalize()
-            requireLimit("${label}/${combined}", stageCounts.values().sum(0), limits[combined])
-        }
-        List outputs = reflect(output, 'Pipeline output')
-        requireLimit("${label}/drawBuffers", outputs.findAll { !it.name.startsWith('gl_') }.sum(0) { it.size }, limits.drawBuffers)
-        resources + [outputs: outputs]
-    }
-    Map<String, String> suffixes = [vsh: 'vert', fsh: 'frag', csh: 'comp']
-    File optionFile = new File(shaders, 'lib/pipeline/generated_options.glsl')
-    Map defaults = [:]
-    Map numeric = [:]
-    optionFile.readLines('UTF-8').each { line ->
-        if (line in ['', '#ifndef VEILED_GENERATED_OPTIONS_GLSL', '#define VEILED_GENERATED_OPTIONS_GLSL', '#endif']) return
-        def numericOption = line =~ /^#define (\w+) (\d+) \/\/ \[([\d ]+)\]$/
-        if (numericOption.matches()) {
-            String name = numericOption[0][1]
-            if (numeric.containsKey(name)) throw new GradleException("Repeated generated option: ${name}")
-            numeric[name] = [value: numericOption[0][2] as int, allowed: numericOption[0][3].split(' ').collect { it as int }]
-            return
-        }
-        def definition = line =~ /^(\/\/)?#define (VEILED_[A-Z0-9_]+)$/
-        if (!definition.matches() || defaults.containsKey(definition[0][2])) {
-            throw new GradleException("Invalid generated option: ${line}")
-        }
-        defaults[definition[0][2]] = definition[0][1] == null
-    }
-    if (defaults != contract.defaults || numeric != contract.numericOptions) {
-        throw new GradleException('Staged shader defaults do not match renderer contract')
-    }
-
-    Map defaultSelection = defaults + numeric.collectEntries { name, entry -> [(name): entry.value] }
-    Map profiles = [:]
-    String properties = new File(shaders, 'shaders.properties').getText('UTF-8')
-    properties.readLines().each { line ->
-        def profile = line =~ /^\s*profile\.([A-Z0-9_]+)\s*=\s*(.*)$/
-        if (!profile.matches()) return
-        String name = profile[0][1]
-        Map values = [:]
-        profile[0][2].trim().split(/\s+/).each { token ->
-            def assignment = token =~ /^([A-Z][A-Z0-9_]*):(-?\d+)$/
-            boolean numericToken = assignment.matches()
-            boolean enabled = !token.startsWith('!')
-            String option = numericToken ? assignment[0][1] : enabled ? token : token.substring(1)
-            if (!contract.profileOptions.containsKey(option) || values.containsKey(option)) {
-                throw new GradleException("Invalid option ${token} in ${name}")
-            }
-            Object value = numericToken ? Integer.parseInt(assignment[0][2]) : enabled
-            veiledValidateOptionValue(option, value)
-            values[option] = value
-        }
-        if (profiles.containsKey(name) || values.keySet() != contract.profileOptions.keySet()) {
-            throw new GradleException("Duplicate or incomplete profile ${name}")
-        }
-        profiles[name] = values
-    }
-    if (profiles != contract.profiles) throw new GradleException('Staged shader profiles do not match renderer contract')
-    profiles.each { name, profile ->
-        Map custom = contract.optionSpecs.collectEntries { option, spec ->
-            Object value = profile.getOrDefault(option, spec.defaultValue)
-            [(option): spec.type == 'boolean' ? !value : spec.allowed.find { it != value }]
-        }
-        Map appearance = custom.findAll { option, value -> contract.optionSpecs[option].owner != 'quality' }
-        if (custom + profile != appearance + contract.profiles[name]) {
-            throw new GradleException("Selecting ${name} left stale quality values or changed appearance")
-        }
-    }
-
-    Map sourceLines = [:]
-    shaders.eachFileRecurse { source ->
-        if (!source.isFile() || !(source.name ==~ /.*\.(?:glsl|vsh|fsh|csh)/)) return
-        def lines = source.readLines('UTF-8')
-        if (source != optionFile && lines.any { line ->
-                def definition = line =~ /^\s*(?:\/\/)?\s*#\s*define\s+(\w+).*$/
-                definition.matches() && (defaults.containsKey(definition[0][1]) || numeric.containsKey(definition[0][1]))
-            }) {
-            throw new GradleException("Controlled option outside generated header: ${source}")
-        }
-        sourceLines[source.canonicalFile] = lines
-    }
-
     Map defaultMacros = [:]
     ['lib/options.glsl', 'lib/perception_options.glsl'].each { path ->
-        sourceLines[new File(shaders, path).canonicalFile].each { line ->
+        new File(shaders, path).readLines('UTF-8').each { line ->
             def define = line =~ /^#define (\w+)(?:\s+(-?\d+))?(?:\s*\/\/.*)?$/
             if (define.matches()) defaultMacros[define[0][1]] = define[0][2] == null ? 1 : define[0][2] as int
         }
@@ -215,6 +95,153 @@ ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List pass
     withOverrides('layered/gl330', [:], [VEILED_LAYERED_ATMOSPHERE: true], lowTargets, [:])
     withOverrides('layered/gl330/no-blending', [:], [VEILED_LAYERED_ATMOSPHERE: true], noImages, [:])
 
+    cases.collect { testCase ->
+        Map environment = testCase.environment
+        Map abi = [MC_GLSL_VERSION: environment.version, MAX_COLOR_BUFFERS: environment.targets]
+        stages.each { key, value -> abi["MC_RENDER_STAGE_${key}".toString()] = value }
+        environment.features.each { abi["IRIS_FEATURE_${it}".toString()] = 1 }
+        Map selection = testCase.selected
+        selection.each { name, value -> veiledValidateOptionValue(name, value) }
+        Map macros = testCase.macros ?: [:]
+        if (!Collections.disjoint(macros.keySet(), contract.optionSpecs.keySet())) {
+            throw new GradleException("Controlled option in raw macros for ${testCase.name}")
+        }
+        Map selectedBooleans = selection.findAll { name, value -> defaults.containsKey(name) }
+        Map selectedNumeric = numeric.collectEntries { name, entry -> [(name): entry + [value: selection[name]]] }
+        Map activeMacros = (defaultMacros + abi + macros).findAll { name, value -> value != null }
+        selectedBooleans.each { name, enabled -> if (enabled) activeMacros[name] = 1 }
+        selectedNumeric.each { name, entry -> activeMacros[name] = entry.value }
+        if (contract.flavor == 'veiled') activeMacros.VEILED_HOST_BUILD = 1
+        testCase + [abi: abi, macros: macros, booleans: selectedBooleans, numeric: selectedNumeric, activeMacros: activeMacros]
+    }
+}
+
+ext.verifyVeiledGlsl = { File shaders, String validator, Map contract, List passes, Closure resolvePasses,
+        Closure activeImages, Closure resourceLimits, Map lightSupport, File report ->
+    def reflect = { String output, String section ->
+        output.readLines().dropWhile { it != section + ' reflection:' }.drop(1).takeWhile { !it.isEmpty() }
+            .collect { line ->
+                def match = line =~ /^(.*): offset -?\d+, type ([0-9a-f]+), size (\d+), index -?\d+, binding -?\d+, stages (\d+).*$/
+                if (!match.matches()) throw new GradleException("Unexpected compiler reflection: ${line}")
+                [name: match[0][1], type: Integer.parseInt(match[0][2], 16), size: match[0][3] as int, stages: match[0][4] as int]
+            }
+    }
+    Set<Integer> samplerTypes = [0x8B5E, 0x8B5F, 0x8B62, 0x8DD2, 0x8DD3] as Set
+    Set<Integer> imageTypes = [0x904D, 0x904E, 0x9063, 0x9064] as Set
+    Set<Integer> ordinaryTypes = ([0x1404, 0x1405, 0x1406] + (0x8B50..0x8B5C) + (0x8DC6..0x8DC8)) as Set
+    Map<String, Integer> stageMasks = [vertex: 1, fragment: 16, compute: 32]
+    def compiler = { List args ->
+        def process = new ProcessBuilder([validator] + args).redirectErrorStream(true).start()
+        String output = process.inputStream.getText('UTF-8')
+        [status: process.waitFor(), output: output]
+    }
+    def counts = { List resources ->
+        stageMasks.collectEntries { stage, mask ->
+            [(stage): resources.findAll { (it.stages & mask) != 0 }.sum(0) { it.size }]
+        }
+    }
+    def requireLimit = { String label, int used, int limit ->
+        if (used > limit) throw new GradleException("${label} needs ${used}, contract allows ${limit}")
+    }
+    def bindings = { String output, String label, Map limits ->
+        List uniforms = reflect(output, 'Uniform')
+        uniforms.each { uniform ->
+            if (!(uniform.type in samplerTypes || uniform.type in imageTypes || uniform.type in ordinaryTypes)) {
+                throw new GradleException("${label}: unsupported uniform type 0x${Integer.toHexString(uniform.type)} for ${uniform.name}")
+            }
+            if (uniform.stages == 0 || (uniform.stages & ~51) != 0) {
+                throw new GradleException("${label}: unsupported stage mask ${uniform.stages} for ${uniform.name}")
+            }
+        }
+        Map resources = [samplers: uniforms.findAll { it.type in samplerTypes },
+            images: uniforms.findAll { it.type in imageTypes }]
+        resources.each { kind, entries ->
+            Map stageCounts = counts(entries)
+            stageCounts.each { stage, count ->
+                String key = stage + kind.capitalize()
+                requireLimit("${label}/${key}", count, limits[key])
+            }
+            String combined = 'combined' + kind.capitalize()
+            requireLimit("${label}/${combined}", stageCounts.values().sum(0), limits[combined])
+        }
+        List outputs = reflect(output, 'Pipeline output')
+        requireLimit("${label}/drawBuffers", outputs.findAll { !it.name.startsWith('gl_') }.sum(0) { it.size }, limits.drawBuffers)
+        resources + [outputs: outputs]
+    }
+    Map<String, String> suffixes = [vsh: 'vert', fsh: 'frag', csh: 'comp']
+    File optionFile = new File(shaders, 'lib/pipeline/generated_options.glsl')
+    Map defaults = [:]
+    Map numeric = [:]
+    optionFile.readLines('UTF-8').each { line ->
+        if (line in ['', '#ifndef VEILED_GENERATED_OPTIONS_GLSL', '#define VEILED_GENERATED_OPTIONS_GLSL', '#endif']) return
+        def numericOption = line =~ /^#define (\w+) (\d+) \/\/ \[([\d ]+)\]$/
+        if (numericOption.matches()) {
+            String name = numericOption[0][1]
+            if (numeric.containsKey(name)) throw new GradleException("Repeated generated option: ${name}")
+            numeric[name] = [value: numericOption[0][2] as int, allowed: numericOption[0][3].split(' ').collect { it as int }]
+            return
+        }
+        def definition = line =~ /^(\/\/)?#define (VEILED_[A-Z0-9_]+)$/
+        if (!definition.matches() || defaults.containsKey(definition[0][2])) {
+            throw new GradleException("Invalid generated option: ${line}")
+        }
+        defaults[definition[0][2]] = definition[0][1] == null
+    }
+    if (defaults != contract.defaults || numeric != contract.numericOptions) {
+        throw new GradleException('Staged shader defaults do not match renderer contract')
+    }
+
+    Map profiles = [:]
+    String properties = new File(shaders, 'shaders.properties').getText('UTF-8')
+    properties.readLines().each { line ->
+        def profile = line =~ /^\s*profile\.([A-Z0-9_]+)\s*=\s*(.*)$/
+        if (!profile.matches()) return
+        String name = profile[0][1]
+        Map values = [:]
+        profile[0][2].trim().split(/\s+/).each { token ->
+            def assignment = token =~ /^([A-Z][A-Z0-9_]*):(-?\d+)$/
+            boolean numericToken = assignment.matches()
+            boolean enabled = !token.startsWith('!')
+            String option = numericToken ? assignment[0][1] : enabled ? token : token.substring(1)
+            if (!contract.profileOptions.containsKey(option) || values.containsKey(option)) {
+                throw new GradleException("Invalid option ${token} in ${name}")
+            }
+            Object value = numericToken ? Integer.parseInt(assignment[0][2]) : enabled
+            veiledValidateOptionValue(option, value)
+            values[option] = value
+        }
+        if (profiles.containsKey(name) || values.keySet() != contract.profileOptions.keySet()) {
+            throw new GradleException("Duplicate or incomplete profile ${name}")
+        }
+        profiles[name] = values
+    }
+    if (profiles != contract.profiles) throw new GradleException('Staged shader profiles do not match renderer contract')
+    profiles.each { name, profile ->
+        Map custom = contract.optionSpecs.collectEntries { option, spec ->
+            Object value = profile.getOrDefault(option, spec.defaultValue)
+            [(option): spec.type == 'boolean' ? !value : spec.allowed.find { it != value }]
+        }
+        Map appearance = custom.findAll { option, value -> contract.optionSpecs[option].owner != 'quality' }
+        if (custom + profile != appearance + contract.profiles[name]) {
+            throw new GradleException("Selecting ${name} left stale quality values or changed appearance")
+        }
+    }
+
+    Map sourceLines = [:]
+    shaders.eachFileRecurse { source ->
+        if (!source.isFile() || !(source.name ==~ /.*\.(?:glsl|vsh|fsh|csh)/)) return
+        def lines = source.readLines('UTF-8')
+        if (source != optionFile && lines.any { line ->
+                def definition = line =~ /^\s*(?:\/\/)?\s*#\s*define\s+(\w+).*$/
+                definition.matches() && (defaults.containsKey(definition[0][1]) || numeric.containsKey(definition[0][1]))
+            }) {
+            throw new GradleException("Controlled option outside generated header: ${source}")
+        }
+        sourceLines[source.canonicalFile] = lines
+    }
+
+    List variants = resolveVeiledShaderVariants(shaders, contract, profiles)
+
     def programs = shaders.listFiles().findAll { it.name ==~ /.+\.(?:vsh|fsh|csh)/ }
         .groupBy { it.name.substring(0, it.name.lastIndexOf('.')) }
     def schedule = passes.collectEntries { [(it.name.toString()): it.enabled] }
@@ -274,29 +301,15 @@ void main() {
                 }
             }
         }
-        cases.eachWithIndex { testCase, index ->
-            Map environment = testCase.environment
-            Map abi = [MC_GLSL_VERSION: environment.version, MAX_COLOR_BUFFERS: environment.targets]
-            stages.each { key, value -> abi["MC_RENDER_STAGE_${key}".toString()] = value }
-            environment.features.each { abi["IRIS_FEATURE_${it}".toString()] = 1 }
-            Map selection = testCase.selected
-            selection.each { name, value -> veiledValidateOptionValue(name, value) }
-            Map macros = testCase.macros ?: [:]
-            if (!Collections.disjoint(macros.keySet(), contract.optionSpecs.keySet())) {
-                throw new GradleException("Controlled option in raw macros for ${testCase.name}")
-            }
-            Map selectedBooleans = selection.findAll { name, value -> defaults.containsKey(name) }
-            Map selectedNumeric = numeric.collectEntries { name, entry -> [(name): entry + [value: selection[name]]] }
-            Map activeMacros = (defaultMacros + abi + macros).findAll { name, value -> value != null }
-            selectedBooleans.each { name, enabled -> if (enabled) activeMacros[name] = 1 }
-            selectedNumeric.each { name, entry -> activeMacros[name] = entry.value }
-            if (contract.flavor == 'veiled') activeMacros.VEILED_HOST_BUILD = 1
+        variants.eachWithIndex { testCase, index ->
+            def (environment, abi, macros, selectedBooleans, selectedNumeric, activeMacros) =
+                [testCase.environment, testCase.abi, testCase.macros, testCase.booleans, testCase.numeric, testCase.activeMacros]
             Map limits = resourceLimits(activeMacros)
 
             verified[testCase.name] = [options: selectedBooleans, numeric: selectedNumeric.collectEntries { name, spec ->
                 [(name): spec.value]
-            }, compiler: version.output.trim(), environment: environment + [resourceLimits: limits], images: activeImages(activeMacros),
-                passes: resolvePasses(activeMacros, properties), programBindings: [:]]
+            }, localLightSupport: lightSupport, compiler: version.output.trim(), environment: environment + [resourceLimits: limits],
+                images: activeImages(activeMacros), passes: resolvePasses(activeMacros, properties), programBindings: [:]]
             Map expanded = [:]
             def includes
             includes = { File file ->

@@ -127,6 +127,13 @@ final class H2PathSourceRepositoryTest {
             try (var retained = repo.pin(seeded)) {
                 assertEquals(seeded, retained.revision());
             }
+
+            var next = db.retention().observe().next();
+            db.retention().stopAdmission();
+            var disabled = db.retention().observe();
+            assertTrue(disabled.deferred());
+            assertTrue(disabled.observations().isEmpty());
+            assertEquals(next, disabled.next());
         });
     }
 
@@ -327,9 +334,52 @@ final class H2PathSourceRepositoryTest {
             assertTrue(repo.retire(deleted));
             assertThrows(RepositoryFailure.class, () -> repo.pin(deleted));
             assertEquals(1, compact(repo, Kind.POINT));
+            assertEquals(0, compact(repo, Kind.POINT));
             try (var pin = repo.pin(restored)) {
                 assertEquals(FIRST, pin.point(FIRST.id()).orElseThrow());
                 assertEquals(SECOND, pin.point(SECOND.id()).orElseThrow());
+            }
+        });
+    }
+
+    @Test
+    void preservesAnOlderRevisionUntilEachDurableSourceRootIsReleased() throws Exception {
+        withSeededDatabase((db, historical) -> {
+            var repo = db.repository();
+            var head = apply(repo, edit(historical, 40, new Put(new Point(new PathPoint(FIRST.id(), 1, 0, 0)))));
+            for (var kind : H2PathSourceRepository.RetentionKind.values()) {
+                repo.retain(historical, kind, ACTOR);
+                assertFalse(repo.retire(historical), kind.name());
+                assertTrue(repo.release(MAP, kind, ACTOR), kind.name());
+            }
+            assertTrue(repo.retire(historical));
+            assertFalse(repo.retire(head));
+        });
+    }
+
+    @Test
+    void racingRetirementAndPinCannotAdmitBoth() throws Exception {
+        withSeededDatabase((db, historical) -> {
+            var repo = db.repository();
+            apply(repo, edit(historical, 40, new Put(new Point(new PathPoint(FIRST.id(), 1, 0, 0)))));
+            var start = new CountDownLatch(1);
+            try (var worker = Executors.newSingleThreadExecutor()) {
+                var retirement = worker.submit(() -> {
+                    assertTrue(start.await(10, TimeUnit.SECONDS));
+                    return repo.retire(historical);
+                });
+                start.countDown();
+                var view = assertDoesNotThrow(() -> {
+                    try {
+                        return repo.pin(historical);
+                    } catch (RepositoryFailure retired) {
+                        return null;
+                    }
+                });
+                try (view) {
+                    assertEquals(view == null, retirement.get(10, TimeUnit.SECONDS));
+                    if (view != null) assertEquals(FIRST, view.point(FIRST.id()).orElseThrow());
+                }
             }
         });
     }

@@ -161,7 +161,26 @@ java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue import --rele
 java -jar relay-server/build/libs/veiled-relay-1.0.0.jar serve --config /path/to/relay.properties
 ```
 
-Use the filename matching your build version. Import runs as an administrator filesystem operation. It prepares immutable package objects and a closed, indexed H2 database, then atomically replaces `active-generation`. The relay verifies the database digest before activation and keeps serving its last validated generation when a reload fails. Each indexed generation has its own `generations/<digest>.mv.db`. The standalone relay packages the same source-pinned H2 engine as the game. Keep the active database with `active-generation` and the original package, preview and media objects. Old database files remain on disk. Remove retired generations only while the relay and publisher are stopped.
+Use the filename matching your build version. Import runs as an administrator filesystem operation. It prepares immutable package objects and a closed, indexed H2 database, then atomically replaces `active-generation`. The relay verifies the database digest before activation and keeps serving its last validated generation when a reload fails. Each indexed generation has its own `generations/<digest>.mv.db`. The standalone relay packages the same source-pinned H2 engine as the game. Keep the active database with `active-generation` and the original package, preview and media objects.
+
+Stop the relay, including any older binaries using the same catalogue root, before planning or applying offline retention. The relay holds `.catalogue-use.lock` until its workers exit and admits one serving process per root. Retention uses this gate and `.publisher.lock`, and returns a busy error if either is held. Import continues to use the publisher lock and can run while the relay serves.
+
+Set `rollback_digest` to the 64-character digest of a generation you want to keep.
+
+```sh
+java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue retention --config /path/to/relay.properties --retain "$rollback_digest"
+java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue retention --config /path/to/relay.properties --retain "$rollback_digest" --apply
+```
+
+The first command reports the active generation, retained digests, verified candidates, and ignored entries as JSON. Omit `--retain` to keep only the active generation or repeat it for more rollback digests. Apply builds a fresh plan under both locks and reports each removal that succeeded. If apply fails partway through, rerun the plan to see what remains. This command collects database generations only. Package, preview, media, release, and legacy catalogue objects keep their existing lifetimes.
+
+Add `--online` to plan or apply while the relay is serving. Use this option only when every serving binary sharing the catalogue root supports generation leases and the filesystem coordinates shared and exclusive file locks across processes. Use the offline commands if you cannot establish both conditions.
+
+```sh
+java -jar relay-server/build/libs/veiled-relay-1.0.0.jar catalogue retention --config /path/to/relay.properties --online --retain "$rollback_digest" --apply
+```
+
+Online retention holds the publisher lock and skips generations listed in the report's `leased` field. The relay holds a generation lease while validating it, serving it as the last valid generation, or processing a request admitted against it. Rerun retention after those readers finish. Keep the `.generation-leases` directory and its lock files in place so every process locks the same files. Run retention and import as the relay account or give all participating accounts a shared group that can write to the catalogue root, gate files, and `.generation-leases`. Use a umask that preserves group write access on new entries.
 
 For a catalogue created before indexed storage, run the one-time migration before serving it with the new relay:
 

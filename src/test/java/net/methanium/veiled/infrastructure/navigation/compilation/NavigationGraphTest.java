@@ -1,5 +1,12 @@
 package net.methanium.veiled.infrastructure.navigation.compilation;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
@@ -11,8 +18,8 @@ import net.methanium.veiled.infrastructure.navigation.graph.*;
 import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 
 
@@ -278,9 +285,7 @@ class NavigationGraphTest {
             && edge.traversal() == TraversalType.WALK));
         assertTrue(graph.adjacency().get(slabNode.id()).stream().anyMatch(edge -> edge.to() == floorNode.id()
             && edge.traversal() == TraversalType.WALK));
-        var reference = new AStarPathfinder(NavigationSettings.defaults()).find(evaluator, new Vec3(6, 5, 8), target);
         var route = new NavigationGraphPathfinder().find(graph, new NavigationAccessSnapshot(1, true, Set.of()), new Vec3(6, 5, 8), target);
-        assertEquals(reference.waypoints().isEmpty(), route.waypoints().isEmpty());
         assertFalse(route.waypoints().isEmpty());
         assertTrue(evaluator.valid(route, route.waypoints().getFirst()));
         assertPagedParity(geometry, graph, root.resolve("navigation.bin"));

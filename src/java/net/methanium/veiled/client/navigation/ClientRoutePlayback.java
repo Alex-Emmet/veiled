@@ -6,10 +6,10 @@ import java.util.List;
 import net.methanium.veiled.client.navigation.ClientNavigationService.Status;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
 import net.minecraft.world.phys.Vec3;
 

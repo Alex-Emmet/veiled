@@ -1,6 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.io.IOException;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -17,9 +19,9 @@ import net.methanium.veiled.debug.performance.PerformanceTimer;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage.Key;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationPlanWork;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationWorkLeases;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;

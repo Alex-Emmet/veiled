@@ -34,7 +34,8 @@ public final class ClientShopState {
                 || !ClientRoomSession.owns(ClientRoomSession.token(), connection.getConnection())) return;
         var game = ClientGameState.view();
         var room = ClientRoomState.view();
-        if (game == null || ClientAudienceState.observing() || room != null && (room.surface() != net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT
+        if (game == null || !ClientMatchLifecycleState.inMatch(game.matchId()) || ClientAudienceState.observing()
+                || room != null && (room.surface() != net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface.ACTIVE_PARTICIPANT
                 || !java.util.Objects.equals(room.matchId(), game.matchId()))) return;
         if (view != null || recoveryFailed()) return;
         if (recoveryRequest != null && ++recoveryTicks < 100) return;

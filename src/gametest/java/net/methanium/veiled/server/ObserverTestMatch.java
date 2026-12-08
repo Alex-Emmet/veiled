@@ -127,7 +127,11 @@ public final class ObserverTestMatch implements AutoCloseable {
     }
 
     public static ServerPlayer player(GameManager manager, String name) {
-        var cookie = CommonListenerCookie.createInitial(new com.mojang.authlib.GameProfile(UUID.randomUUID(), name), false);
+        return player(manager, new com.mojang.authlib.GameProfile(UUID.randomUUID(), name));
+    }
+
+    static ServerPlayer player(GameManager manager, com.mojang.authlib.GameProfile identity) {
+        var cookie = CommonListenerCookie.createInitial(identity, false);
         var player = new ServerPlayer(manager.server, manager.server.overworld(), cookie.gameProfile(), cookie.clientInformation());
         var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
         new io.netty.channel.embedded.EmbeddedChannel(connection);

@@ -1,8 +1,10 @@
 package net.methanium.veiled.client.atmosphere;
 
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.awaitRenderedFrames;
+import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.captureWithDiagnostics;
 import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.configureShader;
-import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.requireVeiledShader;
+import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.inShaderWorld;
+import static net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest.requireOptions;
 
 import com.mojang.math.Transformation;
 import java.io.IOException;
@@ -29,7 +31,6 @@ public final class ShaderWaterTextClientGameTest implements FabricClientGameTest
 
     @Override public void runTest(ClientGameTestContext test) {
         test.runOnClient(client -> {
-            client.options.improvedTransparency().set(false);
             client.options.entityShadows().set(false);
             client.gameRenderer.setRenderBlockOutline(false);
         });
@@ -38,9 +39,7 @@ public final class ShaderWaterTextClientGameTest implements FabricClientGameTest
                 "VEILED_WATER_REFRACTION", "VEILED_LAYERED_ATMOSPHERE")) options.setProperty(option, "true");
         options.setProperty("VEILED_RENDER_DEBUG", "31");
         configureShader(test, options);
-        try (var singleplayer = test.worldBuilder().create()) {
-            test.waitFor(client -> client.player != null && client.gui.screen() == null, 600);
-            var world = singleplayer.getServer();
+        inShaderWorld(test, world -> {
             world.runOnServer(server -> {
                 var player = server.getPlayerList().getPlayers().getFirst();
                 var level = player.level();
@@ -58,9 +57,9 @@ public final class ShaderWaterTextClientGameTest implements FabricClientGameTest
             });
             test.waitFor(client -> client.level.getBlockState(new BlockPos(7, 102, 6)).is(Blocks.WATER)
                 && client.levelRenderer.hasRenderedAllSections(), 600);
-            requireVeiledShader(test);
+            requireOptions(test, options);
             awaitRenderedFrames(test, SETTLE_FRAMES);
-            var clear = captureWaterPixels(test, "shader-water-clear");
+            var clear = captureWaterPixels(test, "shader-water-clear", options);
             var tagId = world.computeOnServer(server -> {
                 var level = server.getPlayerList().getPlayers().getFirst().level();
                 var tag = Objects.requireNonNull(EntityTypes.TEXT_DISPLAY.create(level, EntitySpawnReason.COMMAND));
@@ -76,29 +75,29 @@ public final class ShaderWaterTextClientGameTest implements FabricClientGameTest
             });
             test.waitFor(client -> client.level.getEntity(tagId) != null, 200);
             awaitRenderedFrames(test, SETTLE_FRAMES);
-            var disjoint = captureWaterPixels(test, "shader-water-text-disjoint");
+            var disjoint = captureWaterPixels(test, "shader-water-text-disjoint", options);
             world.runOnServer(server -> {
                 var level = server.getPlayerList().getPlayers().getFirst().level();
                 Objects.requireNonNull(level.getEntity(tagId)).setPos(5.5, 103.4, 6.5);
             });
             test.waitFor(client -> Math.abs(Objects.requireNonNull(client.level.getEntity(tagId)).getZ() - 6.5) < 0.1, 200);
             awaitRenderedFrames(test, SETTLE_FRAMES);
-            var overlap = captureWaterPixels(test, "shader-water-text-overlap");
+            var overlap = captureWaterPixels(test, "shader-water-text-overlap", options);
 
             if (clear.hit() < 400 || disjoint.hit() < clear.hit() * 0.8 || overlap.hit() < 400
                     || overlap.hit() >= disjoint.hit() || overlap.unknown() <= disjoint.unknown()) {
                 throw new AssertionError("Unexpected water coverage samples: clear=" + clear + ", disjoint=" + disjoint
                     + ", overlap=" + overlap);
             }
-        }
+        });
     }
 
     private record WaterPixels(int hit, int unknown) {}
 
-    private static WaterPixels captureWaterPixels(ClientGameTestContext test, String name) {
+    private static WaterPixels captureWaterPixels(ClientGameTestContext test, String name, Properties options) {
         test.runOnClient(client -> client.particleEngine.clearParticles());
         awaitRenderedFrames(test, 1);
-        return waterPixels(test.takeScreenshot(name));
+        return waterPixels(captureWithDiagnostics(test, name, options));
     }
 
     private static WaterPixels waterPixels(Path screenshot) {

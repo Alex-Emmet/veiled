@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.minecraft.world.phys.Vec3;

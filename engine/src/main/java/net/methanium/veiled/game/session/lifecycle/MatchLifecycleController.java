@@ -141,7 +141,7 @@ public final class MatchLifecycleController {
         }
     }
 
-    public void advanceRound() { round++; }
+    public void advanceRound() { session.ledger().advanceMeetingRound(++round); }
     public void queueMorningObservation(Observation observation) { session.schedule().observe(observation); }
     public void clearTransientState() {
         nightResolver.reset();
@@ -203,9 +203,9 @@ public final class MatchLifecycleController {
             tickGameEnd(tick);
             return;
         }
-        session.positionController().tick(tick);
-        if (session.prompts().tick(tick) && !morning.active()) session.views().publishAll();
-        if (session.choices().tick(tick) && !morning.active()) session.views().publishAll();
+        if (session.outcome() == null) session.positionController().tick(tick);
+        if (session.outcome() == null && session.prompts().tick(tick) && !morning.active()) session.views().publishAll();
+        if (session.outcome() == null && session.choices().tick(tick) && !morning.active()) session.views().publishAll();
         session.resolution().pumpForTick(tick);
         nightResolver.resumePendingEvaluation(tick);
         if (phase() == MatchPhase.GAME_END) {
@@ -220,7 +220,7 @@ public final class MatchLifecycleController {
             continueMorning();
             return;
         }
-        session.schedule().advanceOccurrence();
+        if (session.outcome() == null) session.schedule().advanceOccurrence();
         if (phase() == MatchPhase.GAME_END) {
             tickGameEnd(tick);
             return;

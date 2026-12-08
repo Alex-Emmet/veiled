@@ -197,7 +197,7 @@ class RuleResolutionBudgetTest {
 
     @Test
     void laterPoisonImmunityStillPrecedesEarlierPoisonAcrossMechanicalSlices() {
-        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("imp", "monk", "saint");
         var actor = session.players().getFirst();
         var target = session.players().getLast();
         PlayerTestAccess.addAbility(actor, new AbilityInstance(postLethalEvent("a_poison", AbilityTrigger.ON_MORNING,
@@ -223,7 +223,7 @@ class RuleResolutionBudgetTest {
 
     @Test
     void slowLegacyCallbackOverrunsOnceAndTheNextCandidateWaitsForAnotherTick() {
-        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("imp", "monk", "saint");
         var owner = session.players().getFirst();
         var clock = new AtomicLong();
         var calls = new ArrayList<String>();
@@ -267,7 +267,7 @@ class RuleResolutionBudgetTest {
     }
 
     private List<Integer> runExactWork(long operationsPerTick) {
-        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("imp", "monk", "saint");
         var actor = session.players().getFirst();
         var starts = new AtomicInteger();
         var operations = new AtomicInteger();
@@ -321,7 +321,7 @@ class RuleResolutionBudgetTest {
     }
 
     private List<String> runFinite(long budget) {
-        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("imp", "monk", "saint");
         var calls = new ArrayList<String>();
         for (var player : session.playersBySeat()) {
             for (String id : List.of("b", "a")) {
@@ -348,7 +348,7 @@ class RuleResolutionBudgetTest {
 
     @Test
     void cycleFailsAtTotalLimitAndCannotResume() {
-        var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("imp", "monk", "saint");
         var owner = session.players().getFirst();
         var calls = new AtomicInteger();
         var base = postLethalEvent("cycle", AbilityTrigger.ON_ABILITY_RESOLVED, (context, intent, output) -> {
@@ -373,7 +373,7 @@ class RuleResolutionBudgetTest {
     @Test
     void deferredSessionDoesNotAdvanceAnExpiredPhaseAndDoesNotReplenishItsTickBudget() {
         net.methanium.veiled.game.fixtures.SystemProperties.with("veiled.resolution.candidatesPerTick", "1", () -> {
-            var session = TestSessionFactory.createConfiguredRoles("imp", "monk", "saint");
+            var session = TestSessionFactory.createLegacyConfiguredRoles("imp", "monk", "saint");
             SessionTestAccess.beginFreeDay(session, 0);
             var calls = new AtomicInteger();
             for (var player : session.players()) {

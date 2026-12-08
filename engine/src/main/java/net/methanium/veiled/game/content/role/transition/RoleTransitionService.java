@@ -17,6 +17,7 @@ import net.methanium.veiled.game.content.role.roster.calibration.*;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityNature;
+import net.methanium.veiled.game.mechanics.ability.definition.MechanicalAbilityOwnership;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 
@@ -58,8 +59,7 @@ public final class RoleTransitionService {
         if (committed.contains(effect) || charmer.id().equals(former.id()) || !charmer.alive() || !former.alive()
                 || charmer.roleGeneration() != effect.firstGeneration() || former.roleGeneration() != effect.secondGeneration()
                 || !charmer.role().definition().id().equals(effect.expectedFirstRole())
-                || charmer.abilities().stream().noneMatch(ability -> ability.definition().id().equals("snake_charmer_choose")
-                    && ability.nature() == AbilityNature.MECHANICAL && ability.roleGeneration() == charmer.roleGeneration())
+                || !MechanicalAbilityOwnership.ownsCurrent(charmer, "snake_charmer_choose")
                 || !effect.secondRoleId().equals("lunatic")
                 || !effect.firstRoleId().equals(effect.expectedSecondRole())
                 || !former.role().definition().id().equals(effect.expectedSecondRole())

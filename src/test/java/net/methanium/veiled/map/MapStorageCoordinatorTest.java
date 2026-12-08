@@ -1,13 +1,40 @@
 package net.methanium.veiled.map;
 
-import net.methanium.veiled.map.persistence.MapStorageCoordinator;
-
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
+import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+import net.methanium.veiled.map.persistence.MapCreationAdmission;
+import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
+import net.methanium.veiled.map.persistence.MapStorageCoordinator;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MapStorageCoordinatorTest {
+    @Test
+    void unreadableSaveJournalBlocksAnyNewTargetAndStaysOnDisk(@TempDir Path root) throws Exception {
+        var journals = Files.createDirectory(root.resolve("journals"));
+        var unreadable = Files.writeString(journals.resolve("unreadable.json"), "{");
+        try (var storage = new MapStorageCoordinator()) {
+            var admission = new MapCreationAdmission(storage, new MapSaveTransactionStore(journals),
+                new WorldTemplateStore(root.resolve("templates")), new AcousticArtifactStore(root.resolve("acoustics")));
+            var check = admission.begin("other");
+            try (var reservation = check.reservation()) {
+                var failure = assertThrows(ExecutionException.class, () -> check.verified().get(2, TimeUnit.SECONDS));
+                var rejection = assertInstanceOf(VeiledOperationException.class, failure.getCause());
+                assertEquals("error.veiled.map.duplicate_id", rejection.translationKey().orElseThrow());
+                assertEquals("{", Files.readString(unreadable));
+                assertTrue(storage.conflicts("other", "other"));
+            }
+            assertFalse(storage.busy());
+        }
+    }
+
     @Test
     void shutdownStopsNewReservationsWhileAdmittedTransactionsFinish() throws Exception {
         try (var storage = new MapStorageCoordinator()) {

@@ -77,11 +77,9 @@ class PoisonSemanticsTest {
 
     @Test
     void poisonPreservesMechanicalEffectsAndConsumesSuccessfulUse() {
-        GameSession session = TestSessionFactory.create(2);
+        GameSession session = TestSessionFactory.createLegacyConfiguredRoles("mayor", "empath");
         var actor = session.players().getFirst();
         var target = session.players().get(1);
-        PlayerTestAccess.setRole(actor, new RoleInstance(RoleRegistry.get("mayor")));
-        PlayerTestAccess.setRole(target, new RoleInstance(RoleRegistry.get("empath")));
         session.statuses().apply(new StatusApplication(actor.id(), actor.id(), StatusRegistry.POISONED, 1),
             new net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance(actor.id(), UUID.randomUUID(), "test_poison"));
         var definition = new AbilityDefinition("poison_test_mechanical", "", "", AbilityTrigger.ACTIVE_NIGHT,

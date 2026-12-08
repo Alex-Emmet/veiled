@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.game.history.HistoryFact;
+import net.methanium.veiled.game.history.semantics.RuleCommitmentFact;
 import net.methanium.veiled.game.history.role.HistoricalIdentity;
 import net.methanium.veiled.game.mechanics.win.rules.WinBlocker;
 import net.methanium.veiled.game.session.state.GameSession;
@@ -12,7 +12,7 @@ import net.methanium.veiled.game.session.state.GameSession;
 public final class TwinRules {
     private TwinRules() {}
 
-    public record TwinPair(UUID good, UUID evil) implements HistoryFact {}
+    public record TwinPair(UUID good, UUID evil) implements RuleCommitmentFact {}
 
     public static List<WinBlocker> blockers(GameSession session) {
         var blockers = new ArrayList<WinBlocker>();

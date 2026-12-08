@@ -15,9 +15,11 @@ void main() {
     vec4 guide = texelFetch(colortex30, pixel, 0);
     guideOut = guide;
     pathOut = texelFetch(colortex31, pixel, 0);
-    if (!veiledReflectionHistoryEligible(texelFetch(colortex25, pixel, 0).a)
+    float encodedFlags = texelFetch(colortex25, pixel, 0).a;
+    uint flags = veiledReflectionSampleFlags(encodedFlags);
+    if (!veiledReflectionSpatialEligible(encodedFlags)
             || !finiteVector(center) || center.a < 1.0
-            || veiledReflectionGuideMode(guide) != VEILED_REFLECTION_GUIDE_ROUGH) return;
+            || !validCurrentReflectionGuide(flags, guide, pathOut)) return;
 
     vec3 point = reflectionViewPoint(pixel, extent);
     vec4 receiver = texelFetch(colortex9, pixel, 0);
@@ -36,7 +38,7 @@ void main() {
             if (x == 0 && y == 0) continue;
             ivec2 tap = pixel + REFLECTION_STEP * ivec2(x, y);
             float distance, agreement;
-            if (!sameRoughSurface(guide, point, normal, tap, extent, distance, agreement)) continue;
+            if (!sameRoughSurface(flags, guide, pathOut, point, normal, tap, extent, distance, agreement)) continue;
 
             vec4 value = texelFetch(colortex28, tap, 0);
             if (value.a < 1.0 || !finiteVector(value)) continue;

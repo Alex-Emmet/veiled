@@ -142,7 +142,7 @@ class PreparedInformationDomainTest {
 
     @Test
     void abilityEffectsCarryPreparationThroughUnreliableDelivery() {
-        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("monk", "imp", "saint");
         var captures = new AtomicInteger();
         var domain = new InputInformationDomain() {
             @Override
@@ -202,7 +202,7 @@ class PreparedInformationDomainTest {
 
     @Test
     void malformedSuccessfulDomainsFailBeforeConsumptionAndFailedProducersSkipPreparation() {
-        var session = TestSessionFactory.createConfiguredRoles("monk", "imp", "saint");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("monk", "imp", "saint");
         var executor = new AbilityExecutor(session);
         List<List<InformationValue>> malformed = List.of(List.of(), List.of(YES, InformationValue.integer(0)), List.of(NO));
         for (var values : malformed) {

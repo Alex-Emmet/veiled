@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.atmosphere;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public final class RendererOptionPolicy {
@@ -25,6 +26,16 @@ public final class RendererOptionPolicy {
         Map<String, Boolean> effective = new HashMap<>(requested);
         disabled.keySet().forEach(name -> effective.put(name, false));
         return new Decision(Map.copyOf(requested), Map.copyOf(effective), Map.copyOf(disabled));
+    }
+
+    public static List<String> activePasses(Decision decision, Map<String, Integer> environment) {
+        var macros = new HashMap<>(environment);
+        decision.effective().forEach((name, enabled) -> {
+            if (enabled) macros.put(name, 1);
+        });
+        return RendererCapabilities.SCHEDULE.stream()
+            .filter(pass -> pass.getValue().failure(macros, decision.disabled()) == null)
+            .map(Map.Entry::getKey).toList();
     }
 
     static Requirement option(String name) {

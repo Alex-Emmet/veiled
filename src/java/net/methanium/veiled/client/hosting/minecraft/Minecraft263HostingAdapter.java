@@ -107,7 +107,9 @@ public final class Minecraft263HostingAdapter {
         cancelled = true;
         if (server == null) {
             synchronized (LAUNCHES) { LAUNCHES.remove(save, this); }
-            context.source().close();
+            context.source().requestRelease().whenComplete((ignored, failure) -> {
+                if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Could not release the cancelled host package", failure);
+            });
             cleanupSave();
         } else if (Minecraft.getInstance().getSingleplayerServer() == server) stop();
     }

@@ -8,4 +8,4 @@ cp "$game_root/gradle/verification-metadata.xml" \
 
 exec bash "$game_root/gradlew" -p "$game_root/services" \
   --no-daemon --dependency-verification=strict \
-  checkHostingBoundary :engine:check :telemetry:test :shared-hosting:test :relay-server:test :relay-server:shadowJar "$@"
+  checkHostingBoundary :engine:check :h2:check :telemetry:test :shared-hosting:test :relay-server:test :relay-server:shadowJar "$@"

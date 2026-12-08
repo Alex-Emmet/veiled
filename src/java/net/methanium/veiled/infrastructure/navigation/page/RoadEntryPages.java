@@ -9,7 +9,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 
 final class RoadEntryPages implements AutoCloseable {

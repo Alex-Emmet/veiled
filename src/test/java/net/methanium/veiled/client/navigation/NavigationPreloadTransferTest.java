@@ -11,10 +11,9 @@ import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLease;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
@@ -23,6 +22,7 @@ import net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPay
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationReadFailurePayload;
+import net.methanium.veiled.network.view.spatial.NavigationReadFailureKind;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -59,7 +59,7 @@ class NavigationPreloadTransferTest {
         try (var worker = new WorldIoExecutor()) {
             NavigationGraphRequestPayload.CODEC.encode(buffer, request);
             assertEquals(request, NavigationGraphRequestPayload.CODEC.decode(buffer));
-            var failure = new NavigationReadFailurePayload(id, 5, hash, address, NavigationAssetException.Kind.INVALID_ARTIFACT);
+            var failure = new NavigationReadFailurePayload(id, 5, hash, address, NavigationReadFailureKind.INVALID_ARTIFACT);
             NavigationReadFailurePayload.CODEC.encode(buffer, failure);
             assertEquals(failure, NavigationReadFailurePayload.CODEC.decode(buffer));
             var transfer = new NavigationTransferData(source, worker, accounting);

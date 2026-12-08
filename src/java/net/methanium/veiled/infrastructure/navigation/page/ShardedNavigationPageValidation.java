@@ -1,6 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
 import java.io.IOException;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.map.model.position.PositionRegion;
 
 final class ShardedNavigationPageValidation {

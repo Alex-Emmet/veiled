@@ -31,6 +31,9 @@ import net.methanium.veiled.network.projection.gameplay.PlayerViewService;
 import net.methanium.veiled.network.view.gameplay.publicview.EarlyEndVoteView;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.game.mechanics.meeting.HandStateService;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.FirstYesConsumption;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.FirstYesVoteRule;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
 
 class MeetingRulesTest {
     private GameSession session;
@@ -56,6 +59,47 @@ class MeetingRulesTest {
         session = new GameSession(base.matchId(), host, builder.build(), base.rosterConfiguration(),
             base.map(), players, base.roster(), 0, hands, new InMemoryMatchAuditStore(), ContentCatalog.fromRegistries());
         for (int index = 0; index < session.players().size(); index++) player(index).setSeatIndex(index);
+    }
+
+    @Test
+    void interruptedBallotDoesNotSpendAnIndexedRule() {
+        var voter = session.meeting().createVotingOrder(id(1)).getFirst();
+        var rule = prepareFirstYesBallot(voter);
+
+        session.nominate(id(0), id(1));
+        session.tick(session.currentTick() + session.meeting().remainingTicks(session.currentTick()));
+        session.tick(session.meeting().nominationEndTick());
+        assertEquals(voter, session.meeting().currentVoter());
+        session.tick(session.currentTick() + session.meeting().remainingTicks(session.currentTick()));
+        assertEquals(VoteIntent.YES, session.meeting().lockedVoteIntent(voter));
+        assertFalse(session.voteEffects().consumed(rule));
+
+        session.beginGameEnd();
+        assertFalse(session.voteEffects().consumed(rule));
+        assertTrue(session.ledger().facts(FirstYesConsumption.class).isEmpty());
+    }
+
+    @Test
+    void settledBallotsSpendAnIndexedRuleOnlyOnce() {
+        var voter = id(2);
+        var rule = prepareFirstYesBallot(voter);
+
+        nominateAndFinishVote(0, 1);
+        assertTrue(session.voteEffects().consumed(rule));
+        nominateAndFinishVote(0, 3);
+
+        assertEquals(1, session.ledger().facts(FirstYesConsumption.class).size());
+        var votes = session.ledger().votesInRound(session.round()).stream().filter(vote -> vote.voter().equals(voter)).toList();
+        assertEquals(2, votes.size());
+        assertFalse(votes.getFirst().effectiveYes());
+        assertTrue(votes.getLast().effectiveYes());
+    }
+
+    private FirstYesVoteRule prepareFirstYesBallot(UUID voter) {
+        var rule = new FirstYesVoteRule(id(0), voter, "test_first_yes", "test", session.round(), 10);
+        session.ledger().recordFact(session.factContext(), rule);
+        hands.set(voter, HandState.UP);
+        return rule;
     }
 
     @Test

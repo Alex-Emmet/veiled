@@ -2,7 +2,7 @@ package net.methanium.veiled.server;
 
 import static net.methanium.veiled.network.payload.cartography.CartographyManifestPayload.PREVIEW;
 
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
 import net.methanium.veiled.game.session.state.*;
 

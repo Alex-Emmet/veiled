@@ -21,7 +21,7 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.map.publication.PublicationCheckpoint;
 import net.methanium.veiled.map.publication.PublicationOutcome;
@@ -226,7 +226,7 @@ class PublishedMapCommitTest {
 
         assertTrue(checked.get());
         var rejected = assertInstanceOf(PublicationOutcome.NotCommitted.class, outcome);
-        assertInstanceOf(net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException.class,
+        assertInstanceOf(net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException.class,
             net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(rejected.failure()));
     }
 

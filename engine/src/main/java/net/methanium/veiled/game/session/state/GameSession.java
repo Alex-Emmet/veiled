@@ -451,6 +451,7 @@ public final class GameSession {
 
     public void tick(long currentTick) {
         host.requireOwnerThread();
+        itemSystems.expireRequests(net.methanium.veiled.game.items.item.transaction.ItemRequestIds.nowMillis());
         if (participants.awaitingActivation()) return;
         advanceTerminalPreparation(currentTick);
         if (phase() == MatchPhase.GAME_END) { advanceGameEndClock(currentTick); return; }

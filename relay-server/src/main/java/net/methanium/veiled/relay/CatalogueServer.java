@@ -42,11 +42,12 @@ public final class CatalogueServer implements ManagedService {
     private final ScheduledExecutorService reloadWorker = Executors.newSingleThreadScheduledExecutor(
         Thread.ofPlatform().name("relay-catalogue-reload").factory());
     private final CatalogueStore store;
-    private record Active(String identity, CatalogueSnapshot snapshot) {}
-    private volatile Active active;
+    private CatalogueFileLock useGate;
+    private final CatalogueActiveGeneration active = new CatalogueActiveGeneration();
     private volatile boolean reloadFailed;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final CompletableFuture<Void> termination=new CompletableFuture<>();
+    private final CompletableFuture<Void> localStop = new CompletableFuture<>();
     private volatile java.util.function.BooleanSupplier serviceReady=this::ready;
     private volatile java.util.function.Supplier<java.util.Map<String,Object>> serviceDetails=java.util.Map::of;
     public void serviceReady(java.util.function.BooleanSupplier ready) { serviceReady=ready; }
@@ -66,6 +67,7 @@ public final class CatalogueServer implements ManagedService {
         connections = new Semaphore(config.contentWorkers() + config.contentQueue());
         store = new CatalogueStore(config.catalogueRoot());
         try {
+            useGate = store.useGate();
             reload();
             if (config.managementAddress() != null) {
                 managementListener = new ServerBootstrap().group(managementIo).channel(NioServerSocketChannel.class)
@@ -99,9 +101,10 @@ public final class CatalogueServer implements ManagedService {
             channels.add(listener);
             listener.closeFuture().addListener(ignored -> { if (!closed.get()) termination.completeExceptionally(new IllegalStateException("Catalogue listener stopped")); });
             if (reloadScheduler == null) reloadWorker.scheduleWithFixedDelay(this::reload, 1, 1, TimeUnit.SECONDS);
-            else reloadScheduler.accept(this::reload);
-        } catch (Exception failure) {
-            close();
+            else reloadScheduler.accept(this::reloadSynchronously);
+        } catch (Exception | Error failure) {
+            try { close(); }
+            catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
             throw failure;
         }
     }
@@ -138,30 +141,16 @@ public final class CatalogueServer implements ManagedService {
             String uri = request.uri();
             String etag = request.headers().get(HttpHeaderNames.IF_NONE_MATCH);
             ctx.channel().config().setAutoRead(false);
+            var task = new ContentTask(ctx, route, uri, etag, active.retain());
             try {
-                content.execute(() -> {
-                    try { serve(ctx, uri, etag); }
-                    catch (CatalogueIndexEncoding.Limit limit) {
-                        reply(ctx, HttpResponseStatus.NOT_ACCEPTABLE, "catalogue_response_limit".getBytes(StandardCharsets.UTF_8), "text/plain");
-                    }
-                    catch (IllegalArgumentException failure) { if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get())) reply(ctx,HttpResponseStatus.BAD_REQUEST,"invalid_request".getBytes(StandardCharsets.UTF_8),"text/plain"); else ctx.close(); }
-                    catch (Exception failure) {
-                        if (!(failure instanceof java.nio.channels.ClosedChannelException || failure instanceof java.net.SocketException
-                                || failure instanceof io.netty.handler.timeout.TimeoutException || failure instanceof InterruptedException))
-                            observations.failed(route, failure);
-                        if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-                        System.err.println("Catalogue request failed: "+failure.getClass().getSimpleName());
-                        if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get()))
-                            reply(ctx,HttpResponseStatus.INTERNAL_SERVER_ERROR,"catalogue_unavailable".getBytes(StandardCharsets.UTF_8),"text/plain");
-                        else {
-                            record(ctx, 200, 0, false);
-                            ctx.close();
-                        }
-                    }
-                });
+                content.execute(task);
             } catch (RejectedExecutionException overloaded) {
+                task.retire();
                 observations.rejected(route);
                 reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
+            } catch (RuntimeException | Error failure) {
+                task.retire();
+                throw failure;
             }
         }
 
@@ -171,22 +160,70 @@ public final class CatalogueServer implements ManagedService {
         }
     }
 
-    private void reload() {
+    private final class ContentTask implements Runnable {
+        private final ChannelHandlerContext ctx;
+        private final CatalogueObservations.Route route;
+        private final String uri;
+        private final String etag;
+        private final CatalogueActiveGeneration.Reader reader;
+
+        ContentTask(ChannelHandlerContext ctx, CatalogueObservations.Route route, String uri, String etag,
+                CatalogueActiveGeneration.Reader reader) {
+            this.ctx = ctx;
+            this.route = route;
+            this.uri = uri;
+            this.etag = etag;
+            this.reader = reader;
+        }
+
+        @Override public void run() {
+            try {
+                serve(ctx, uri, etag, reader.snapshot());
+            } catch (CatalogueIndexEncoding.Limit limit) {
+                reply(ctx, HttpResponseStatus.NOT_ACCEPTABLE, "catalogue_response_limit".getBytes(StandardCharsets.UTF_8), "text/plain");
+            } catch (IllegalArgumentException failure) {
+                if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get()))
+                    reply(ctx, HttpResponseStatus.BAD_REQUEST, "invalid_request".getBytes(StandardCharsets.UTF_8), "text/plain");
+                else ctx.close();
+            } catch (Exception failure) {
+                if (!(failure instanceof java.nio.channels.ClosedChannelException || failure instanceof java.net.SocketException
+                        || failure instanceof io.netty.handler.timeout.TimeoutException || failure instanceof InterruptedException))
+                    observations.failed(route, failure);
+                if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+                System.err.println("Catalogue request failed: " + failure.getClass().getSimpleName());
+                if (!Boolean.TRUE.equals(ctx.channel().attr(RESPONSE_STARTED).get()))
+                    reply(ctx, HttpResponseStatus.INTERNAL_SERVER_ERROR, "catalogue_unavailable".getBytes(StandardCharsets.UTF_8), "text/plain");
+                else {
+                    record(ctx, 200, 0, false);
+                    ctx.close();
+                }
+            } finally {
+                retire();
+            }
+        }
+
+        void retire() {
+            try { reader.close(); }
+            catch (java.io.IOException failure) { observations.failed(route, failure); }
+        }
+    }
+
+    private void reloadSynchronously() {
         try {
-            String identity = store.activationId();
-            Active previous = active;
-            if (identity == null && previous != null && previous.identity() != null) {
-                throw new java.io.IOException("Active catalogue pointer disappeared");
-            }
-            if (previous != null && java.util.Objects.equals(previous.identity(), identity)) {
-                reloadFailed = false;
-                return;
-            }
-            var candidate = store.snapshot(identity);
-            if (java.util.Objects.equals(identity, store.activationId())) {
-                active = new Active(identity, candidate);
-                reloadFailed = false;
-            }
+            reloadWorker.submit(this::reload).get();
+        } catch (RejectedExecutionException | CancellationException stopped) {
+            if (!closed.get()) throw stopped;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException failed) {
+            throw new CompletionException(failed.getCause());
+        }
+    }
+
+    private void reload() {
+        if (closed.get()) return;
+        try {
+            if (active.reload(store, store::snapshot)) reloadFailed = false;
         } catch (Exception failure) {
             if (!reloadFailed) observations.failed(CatalogueObservations.Route.READINESS, failure);
             reloadFailed = true;
@@ -197,8 +234,8 @@ public final class CatalogueServer implements ManagedService {
         boolean ready=serviceReady.getAsBoolean();
         var details=new java.util.LinkedHashMap<String,Object>(serviceDetails.get()); details.put("ready",ready);
         details.put("catalogueReloadFailed", reloadFailed);
-        Active current = active;
-        if (current != null && current.identity() != null) details.put("catalogueGeneration", current.identity());
+        String identity = active.identity();
+        if (identity != null) details.put("catalogueGeneration", identity);
         byte[] body=StrictJson.GSON.toJson(details).getBytes(StandardCharsets.UTF_8);
         ctx.channel().attr(RESPONSE_STARTED).set(true);
         var response=new DefaultFullHttpResponse(HttpVersion.HTTP_1_1,ready?HttpResponseStatus.OK:HttpResponseStatus.SERVICE_UNAVAILABLE,Unpooled.wrappedBuffer(body));
@@ -206,22 +243,20 @@ public final class CatalogueServer implements ManagedService {
         sendFinal(ctx, response, ready ? 200 : 503, body.length);
     }
 
-    private void serve(ChannelHandlerContext ctx, String uri, String suppliedEtag) throws Exception {
+    private void serve(ChannelHandlerContext ctx, String uri, String suppliedEtag, CatalogueSnapshot latest) throws Exception {
         if (!ctx.channel().isActive()) return;
         var query = new QueryStringDecoder(uri);
         String path = query.path();
         if (path.equals("/v6/map-versions") || path.startsWith("/v6/map-versions/") || path.startsWith("/v6/map-releases/")
                 || path.equals("/v6/map-families") || path.equals("/v6/map-family-versions")) {
-            serveVersionIndex(ctx, query, suppliedEtag);
+            serveVersionIndex(ctx, query, suppliedEtag, latest);
             return;
         }
         boolean aware = path.equals("/v5/map-families") || path.startsWith("/v5/map-release-family/") || path.equals("/v3/maps");
         boolean paged = path.equals("/v4/map-families") || path.startsWith("/v4/map-release-family/")
             || path.equals("/v5/map-families") || path.startsWith("/v5/map-release-family/");
         if (paged || aware || path.equals("/v3/map-families") || path.equals("/v1/maps") || path.equals("/v2/maps")) {
-            Active current = active;
-            if (replyIfIndexUnavailable(ctx, current)) return;
-            var latest = current.snapshot();
+            if (replyIfIndexUnavailable(ctx, latest)) return;
             boolean selectedRelease = path.startsWith("/v4/map-release-family/");
             boolean filtered = query.parameters().containsKey("compatibility");
             if (!aware && latest.hasModern() && !selectedRelease && !filtered) {
@@ -269,11 +304,10 @@ public final class CatalogueServer implements ManagedService {
             return;
         }
         if (parts[2].equals("map-releases")) {
-            Active current = active;
-            if (replyIfIndexUnavailable(ctx, current)) return;
+            if (replyIfIndexUnavailable(ctx, latest)) return;
             String releaseId = routeKey(ctx, parts[3], PackagePaths::requireId);
             if (releaseId == null) return;
-            var descriptor = current.snapshot().release(releaseId, parts[1].charAt(1) - '0');
+            var descriptor = latest.release(releaseId, parts[1].charAt(1) - '0');
             if (descriptor == null) reply(ctx, HttpResponseStatus.NOT_FOUND, new byte[0], "text/plain");
             else replyIndex(ctx, descriptor, suppliedEtag, null, null, true);
             return;
@@ -318,13 +352,12 @@ public final class CatalogueServer implements ManagedService {
         sendFinal(ctx, LastHttpContent.EMPTY_LAST_CONTENT, 200, written);
     }
 
-    private void serveVersionIndex(ChannelHandlerContext ctx, QueryStringDecoder query, String suppliedEtag) throws java.io.IOException {
-        Active current = active;
-        if (replyIfIndexUnavailable(ctx, current)) return;
+    private void serveVersionIndex(ChannelHandlerContext ctx, QueryStringDecoder query, String suppliedEtag,
+            CatalogueSnapshot snapshot) throws java.io.IOException {
+        if (replyIfIndexUnavailable(ctx, snapshot)) return;
 
         String path = query.path();
         var parameters = query.parameters();
-        var snapshot = current.snapshot();
         if (path.equals("/v6/map-families") || path.equals("/v6/map-family-versions")) {
             boolean families = path.equals("/v6/map-families");
             String filter = families ? "compatibility" : "family";
@@ -335,7 +368,7 @@ public final class CatalogueServer implements ManagedService {
             String cursor = parameters.containsKey("cursor") ? parameters.get("cursor").getFirst() : null;
             var page = families ? snapshot.familyPage(cursor, queryObject(query, filter, MapCompatibility.class))
                 : snapshot.familyVersions(queryObject(query, filter, MapFamilyKey.class), cursor);
-            replyPage(ctx, current, page, suppliedEtag);
+            replyPage(ctx, snapshot, page, suppliedEtag);
             return;
         }
         if (path.equals("/v6/map-versions")) {
@@ -351,7 +384,7 @@ public final class CatalogueServer implements ManagedService {
                 throw new IllegalArgumentException("Invalid catalogue search");
             }
             var page = snapshot.versionPage(filter, search.toLowerCase(java.util.Locale.ROOT), cursor);
-            replyPage(ctx, current, page, suppliedEtag);
+            replyPage(ctx, snapshot, page, suppliedEtag);
             return;
         }
 
@@ -375,14 +408,14 @@ public final class CatalogueServer implements ManagedService {
         }
     }
 
-    private static boolean replyIfIndexUnavailable(ChannelHandlerContext ctx, Active current) {
+    private static boolean replyIfIndexUnavailable(ChannelHandlerContext ctx, CatalogueSnapshot current) {
         if (current != null) return false;
         reply(ctx, HttpResponseStatus.SERVICE_UNAVAILABLE, new byte[0], "text/plain");
         return true;
     }
 
-    private void replyPage(ChannelHandlerContext ctx, Active current, CatalogueSnapshot.Page page, String etag) throws java.io.IOException {
-        if (page == null || active != current) reply(ctx, HttpResponseStatus.CONFLICT, new byte[0], "text/plain");
+    private void replyPage(ChannelHandlerContext ctx, CatalogueSnapshot current, CatalogueSnapshot.Page page, String etag) throws java.io.IOException {
+        if (page == null || !active.current(current)) reply(ctx, HttpResponseStatus.CONFLICT, new byte[0], "text/plain");
         else replyIndex(ctx, page.index(), etag, page.nextCursor(), page.previousCursor(), false);
     }
 
@@ -465,19 +498,53 @@ public final class CatalogueServer implements ManagedService {
 
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
-        reloadWorker.shutdownNow();
-        channels.close().awaitUninterruptibly();
-        accept.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
-        io.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
-        managementIo.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
-        content.shutdownNow();
-        termination.complete(null);
+        try {
+            for (var pending : reloadWorker.shutdownNow()) {
+                if (pending instanceof Future<?> future) future.cancel(false);
+            }
+            channels.close().awaitUninterruptibly();
+            accept.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
+            io.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
+            managementIo.shutdownGracefully(0, 5, TimeUnit.SECONDS).awaitUninterruptibly();
+        } finally {
+            for (var pending : content.shutdownNow()) {
+                if (pending instanceof ContentTask task) task.retire();
+            }
+            if (content.isTerminated() && reloadWorker.isTerminated()) finishLocalStop();
+            else Thread.ofPlatform().daemon().name("relay-catalogue-readers-stop").start(this::drainReaders);
+            termination.complete(null);
+        }
     }
+
+    private void drainReaders() {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                ManagedService.awaitTermination(content);
+                ManagedService.awaitTermination(reloadWorker);
+                break;
+            } catch (InterruptedException stop) {
+                interrupted = true;
+            }
+        }
+        try { finishLocalStop(); }
+        finally { if (interrupted) Thread.currentThread().interrupt(); }
+    }
+
+    private void finishLocalStop() {
+        try (var use = useGate; active) {
+        } catch (java.io.IOException failure) {
+            localStop.completeExceptionally(failure);
+            return;
+        }
+        localStop.complete(null);
+    }
+
     @Override public void awaitLocalStop() throws InterruptedException {
-        ManagedService.awaitTermination(content);
-        ManagedService.awaitTermination(reloadWorker);
+        try { localStop.get(); }
+        catch (ExecutionException failure) { throw new CompletionException(failure.getCause()); }
     }
 
     @Override public CompletionStage<Void> termination() { return termination; }
-    @Override public boolean ready() { return !closed.get() && !termination.isDone() && listener!=null && listener.isActive() && active != null; }
+    @Override public boolean ready() { return !closed.get() && !termination.isDone() && listener!=null && listener.isActive() && active.ready(); }
 }

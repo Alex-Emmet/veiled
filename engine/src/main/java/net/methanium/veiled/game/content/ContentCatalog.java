@@ -4,9 +4,18 @@ import net.methanium.veiled.game.mechanics.win.evidence.*;
 import net.methanium.veiled.game.mechanics.win.rules.*;
 
 import java.util.Collection;
+import java.util.List;
+import net.methanium.veiled.game.content.contract.LethalProductionContract;
 import net.methanium.veiled.game.content.core.roles.policies.CoreAcquisitionPolicies;
+import net.methanium.veiled.game.content.core.roles.policies.CoreRegistrationBases;
+import net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules;
+import net.methanium.veiled.game.content.core.roles.policies.ScapegoatSubstitution;
 import net.methanium.veiled.game.content.core.roles.state.HarbingerCommitments;
+import net.methanium.veiled.game.content.core.roles.state.ActionCommitments;
 import net.methanium.veiled.game.content.core.roles.state.HostageOrders;
+import net.methanium.veiled.game.content.core.rules.CoreActionMutation;
+import net.methanium.veiled.game.content.core.rules.CoreReplacementAdmissions;
+import net.methanium.veiled.game.content.core.rules.CoreVoteObservations;
 import net.methanium.veiled.game.content.role.transition.policy.AcquisitionDescriptor;
 import net.methanium.veiled.game.knowledge.information.publicmodel.LethalDeclaration;
 import java.util.Map;
@@ -26,7 +35,25 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
         Map<String, RosterPreset> presets, java.util.List<net.methanium.veiled.game.mechanics.win.rules.MatchWinBlockerRule> winBlockers,
         Map<String, net.methanium.veiled.game.mechanics.win.evidence.WinEvidenceProvider> winEvidence,
         Map<String, LethalDeclaration> publicLethalDeclarations, Map<String, AcquisitionDescriptor> acquisitionPolicies,
-        RoleLifecycleContributions lifecycle) {
+        RoleLifecycleContributions lifecycle, LethalProductionContract lethalProductionContract,
+        ContentRuleContributions ruleContributions) {
+    public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities, Map<String, RosterPreset> presets,
+            List<MatchWinBlockerRule> winBlockers, Map<String, WinEvidenceProvider> winEvidence,
+            Map<String, LethalDeclaration> publicLethalDeclarations, Map<String, AcquisitionDescriptor> acquisitionPolicies,
+            RoleLifecycleContributions lifecycle, LethalProductionContract lethalProductionContract) {
+        this(roles, abilities, presets, winBlockers, winEvidence, publicLethalDeclarations, acquisitionPolicies,
+            lifecycle, lethalProductionContract, ContentRuleContributions.NONE);
+    }
+
+    public ContentCatalog(Map<String, RoleDefinition> roles,
+            Map<String, AbilityDefinition> abilities, Map<String, RosterPreset> presets,
+            java.util.List<MatchWinBlockerRule> winBlockers, Map<String, WinEvidenceProvider> winEvidence,
+            Map<String, LethalDeclaration> publicLethalDeclarations, Map<String, AcquisitionDescriptor> acquisitionPolicies,
+            RoleLifecycleContributions lifecycle) {
+        this(roles, abilities, presets, winBlockers, winEvidence, publicLethalDeclarations, acquisitionPolicies,
+            lifecycle, LethalProductionContract.LEGACY_PERMISSIVE);
+    }
+
     public ContentCatalog(Map<String, RoleDefinition> roles, Map<String, AbilityDefinition> abilities,
             Map<String, RosterPreset> presets, java.util.List<MatchWinBlockerRule> winBlockers,
             Map<String, WinEvidenceProvider> winEvidence, Map<String, LethalDeclaration> publicLethalDeclarations,
@@ -48,6 +75,7 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
     }
     public ContentCatalog {
         java.util.Objects.requireNonNull(lifecycle);
+        java.util.Objects.requireNonNull(lethalProductionContract);
         ContentValidator.validatePublicRoleExpansions(roles);
         winBlockers = java.util.List.copyOf(winBlockers);
         winEvidence = Map.copyOf(winEvidence);
@@ -55,6 +83,18 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
         publicLethalDeclarations = Map.copyOf(publicLethalDeclarations);
         for (String id : publicLethalDeclarations.keySet()) {
             if (!abilities.containsKey(id)) throw new IllegalArgumentException("Unknown lethal policy ability " + id);
+        }
+        for (String id : ruleContributions.replacementAdmissions().keySet()) {
+            if (!abilities.containsKey(id)) throw new IllegalArgumentException("Unknown replacement admission ability " + id);
+        }
+        for (String id : ruleContributions.registrationBases().keySet()) {
+            if (!roles.containsKey(id)) throw new IllegalArgumentException("Unknown registration base role " + id);
+        }
+        for (String id : ruleContributions.voteObservations().keySet()) {
+            if (!roles.containsKey(id)) throw new IllegalArgumentException("Unknown vote observation role " + id);
+        }
+        for (String id : ruleContributions.executionSubstitutions().keySet()) {
+            if (!roles.containsKey(id)) throw new IllegalArgumentException("Unknown execution substitution role " + id);
         }
         roles = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(roles));
         abilities = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(abilities));
@@ -75,7 +115,12 @@ public record ContentCatalog(Map<String, RoleDefinition> roles, Map<String, Abil
             new RoleLifecycleContributions(java.util.List.of(new RoleLifecycleContributions.NightOpening("spy_grimoire",
                 round -> round == 0, ability -> ability.definition().id().equals("spy_grimoire"))),
                 java.util.List.of(new RoleLifecycleContributions.MorningDeclaration("harbinger_marked", HarbingerCommitments::morningDeclaration)),
-                java.util.List.of(new RoleLifecycleContributions.PostInformation("hostage_kill", HostageOrders::postInformation))));
+                java.util.List.of(new RoleLifecycleContributions.PostInformation("hostage_kill", HostageOrders::postInformation))),
+            LethalProductionContract.DECLARED_PRODUCTIONS,
+            new ContentRuleContributions(CoreRegistrationBases.declarations(), java.util.List.of(HarbingerCommitments::replacedNightAttack),
+                ActionCommitments::new, new CoreActionMutation(), CoreReplacementAdmissions.declarations(),
+                CoreVoteObservations.declarations(), Map.of("scapegoat", ScapegoatSubstitution::prepare),
+                java.util.List.of(CorePotentialManRules.SETTLEMENT)));
     }
 
     public RoleDefinition role(String id) {

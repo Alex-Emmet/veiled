@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.graph;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;

@@ -89,15 +89,15 @@ final class MeetingVotingCoordinator {
         GamePlayer voter = session.player(voterId);
         VoteIntent intent = session.handState(voterId) == HandState.UP ? VoteIntent.YES : VoteIntent.NO;
         GamePlayer nominee = session.player(currentVote.nominee());
-        if (nominee.alive() && nominee.role().definition().id().equals("provocateur")) {
-            var query = session.registration().beginQuery(nominee.id());
-            var resolution = query.resolve(voter.id());
-            var trace = query.trace().getFirst();
+        var observation = session.content().ruleContributions().voteObservations().get(nominee.role().definition().id());
+        if (observation != null) observation.atLock(session, nominee, voter).ifPresent(request -> {
+            var query = session.registration().beginQuery(request.observer(), request.purpose());
+            var registration = query.resolve(voterId);
             observerRegistrationSnapshots.put(voterId, new net.methanium.veiled.game.history.information.ObserverRegistrationSnapshot(
-                nominee.id(), RegistrationSnapshot.from(resolution)));
+                request.observer(), RegistrationSnapshot.from(registration)));
             session.ledger().causalFact(session.factContext(), new net.methanium.veiled.game.history.information.RegistrationCheckRecord(
-                nominee.id(), null, "provocateur_vote_registration", voter.id(), trace));
-        }
+                request.observer(), null, request.source(), voterId, query.trace().getFirst()));
+        });
         boolean aliveAtLock = voter.alive();
         boolean consumedDeadYes = false;
         boolean baseYes = false;

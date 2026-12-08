@@ -2,6 +2,7 @@ package net.methanium.veiled.map.cartography.validation;
 
 public final class CartographyLimits {
     public static final int PAGES = 64;
+    public static final int PAGE_HEADER_WINDOW = 24;
     public static final int ELEMENTS = 2048;
     public static final int ACTION_BYTES = 24576;
     public static final int PIXEL_SPANS = 262144;

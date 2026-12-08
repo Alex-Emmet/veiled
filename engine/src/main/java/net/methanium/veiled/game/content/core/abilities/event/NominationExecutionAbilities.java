@@ -64,7 +64,7 @@ public final class NominationExecutionAbilities {
                     net.methanium.veiled.game.content.role.definition.Team.BAD,
                     net.methanium.veiled.game.mechanics.win.model.WinPriority.ROLE_OVERRIDE,
                     "heretic_execution", "win.veiled.heretic_execution",
-                    net.methanium.veiled.game.mechanics.effect.CommittedEffectExpiry.OWNER_DEATH));
+                    net.methanium.veiled.game.mechanics.effect.CommittedEffectExpiry.OWNER_DEATH, context.ownerLife()));
                 effects.publicNotice(new net.methanium.veiled.game.mechanics.action.effect.knowledge.PublicNoticeEffect(
                     "splash.veiled.heretic.title", "splash.veiled.heretic.subtitle",
                     "role.veiled." + ((AbilityTarget.RoleTarget) intent.target()).roleId() + ".name"));

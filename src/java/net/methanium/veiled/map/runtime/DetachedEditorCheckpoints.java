@@ -78,7 +78,7 @@ final class DetachedEditorCheckpoints {
         for (var checkpoint : List.copyOf(retained.values())) {
             var workspace = checkpoint.workspace;
             boolean retryPending = checkpoint.failure != null
-                && (!closing || clock.getAsLong() - checkpoint.retryAtNanos < 0);
+                && clock.getAsLong() - checkpoint.retryAtNanos < 0;
             if (retryPending || !closing && !workspace.participants().isEmpty()
                     || saving.test(workspace.runtime()) || workspace.state() != MapEditorWorkspace.State.READY) continue;
             try {

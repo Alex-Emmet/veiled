@@ -1,5 +1,10 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
 import static net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting.Kind.*;
 
@@ -13,7 +18,7 @@ public final class NavigationArtifactCodec {
     private static final int MAGIC = 0x564e4731;
     public static final int FORMAT_VERSION = 3;
     public static final String SEMANTICS = "navigation-movement-v1";
-    public static final int MAX_BYTES = 64 * 1024 * 1024;
+    public static final int MAX_BYTES = NavigationFormat.MAX_LEGACY_BYTES;
     private static final long MAX_DECODED_BYTES = 512L * 1024 * 1024;
     public record DecodePolicy(long nodes, long edges, long passagePoints, long portalReferences, long work, long inflatedBytes) {
         public DecodePolicy {
@@ -122,7 +127,7 @@ public final class NavigationArtifactCodec {
                 throw new InvalidNavigationArtifactException("Unsupported navigation format");
             long revision = input.readLong();
             String profile = input.readUTF();
-            if (revision < 0 || !net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.supported(profile))
+            if (revision < 0 || !net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.supported(profile))
                 throw new InvalidNavigationArtifactException("Invalid navigation graph header");
 
             int portalCount = count(input.readInt(), 65536);

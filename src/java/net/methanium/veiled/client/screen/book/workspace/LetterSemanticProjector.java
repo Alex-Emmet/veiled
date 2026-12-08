@@ -14,7 +14,7 @@ import net.methanium.veiled.network.view.reference.*;
 import net.methanium.veiled.network.view.recap.*;
 
 final class LetterSemanticProjector {
-    private record Role(String id, List<String> wins, int trophies) {}
+    private record Role(RolePublicView display, List<String> wins, int trophies) {}
     private record Team(List<BadTeamMemberView> members, List<KnowledgeView> identities) {}
     private record Contract(boolean privateContract, List<String> targets, List<String> completed, List<PublicRoleRuleView> rules) {}
 
@@ -23,7 +23,7 @@ final class LetterSemanticProjector {
     static Map<String, LetterInboxLedger.Input<Object>> capture(PlayerGameView game) {
         var result = new LinkedHashMap<String, LetterInboxLedger.Input<Object>>();
         String prefix = game.matchId() + ":";
-        put(result, prefix + "role", new Role(game.ownRole().id(), List.copyOf(game.ownWinConditions()),
+        put(result, prefix + "role", new Role(game.ownRole(), List.copyOf(game.ownWinConditions()),
             game.ownRole().id().equals("hunter") ? game.roleState().hunterTrophies() : -1));
         var groups = LetterKnowledgeRouting.partition(game.knowledge());
         var suffixes = Map.of(LetterKnowledgeRouting.Group.INITIAL, "initial_information",

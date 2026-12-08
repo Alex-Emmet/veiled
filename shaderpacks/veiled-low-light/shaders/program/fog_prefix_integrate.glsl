@@ -6,7 +6,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba16f) uniform writeonly image2D colorimg14;
 layout(rgba32f) uniform writeonly image2D colorimg15;
 
-FogResult evaluateFogSegment(FogRay ray, float extinction, float distance, float travelLimit, float opticalDepth,
+FogResult evaluateFogSegment(FogRay ray, float distance, float travelLimit, float opticalDepth,
         out bool ambientKnown) {
     vec2 levels;
     ambientKnown = fogSpatialLevels(ray, distance, levels);
@@ -21,9 +21,8 @@ FogResult evaluateFogSegment(FogRay ray, float extinction, float distance, float
     }
     if (ray.hasLocalLight && distance <= travelLimit) contribution += fogLocalAt(ray, distance);
 
-    float absorption = absorbedFraction(opticalDepth);
-    return FogResult((contribution + shafts) * absorption, exp(-opticalDepth),
-        luminance(shafts) * absorption * (ray.lunar ? -1.0 : 1.0));
+    float signedShaftSource = luminance(shafts) * (ray.lunar ? -1.0 : 1.0);
+    return integrateMediumSegment(MediumSegment(opticalDepth, contribution + shafts, signedShaftSource));
 }
 
 void storeFogPrefix(ivec2 column, int slice, FogResult fog, float opticalDepth, bool ambientKnown) {
@@ -70,7 +69,7 @@ void main() {
         float opticalDepth = max(previousTau, fogOpticalDepth(ray, extinction, distance));
         if (extinction > 0.0) {
             bool segmentKnown;
-            FogResult segment = evaluateFogSegment(ray, extinction, 0.5 * (previousDistance + distance),
+            FogResult segment = evaluateFogSegment(ray, 0.5 * (previousDistance + distance),
                 travelLimit, opticalDepth - previousTau, segmentKnown);
             fog = composeFog(fog, segment);
             ambientKnown = ambientKnown && segmentKnown;

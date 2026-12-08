@@ -1,0 +1,116 @@
+import net.methanium.veiled.gradle.renderer.LogicalStorage
+import net.methanium.veiled.gradle.renderer.StorageExtent
+import net.methanium.veiled.gradle.renderer.StorageFormat
+
+ext.writeVeiledRendererMemory = { File shaders, String validator, Map contract, Map lightSupport,
+        Map codec, StorageExtent viewport, Closure activePredicates, Closure resolvePasses, Closure activeImages, File report ->
+    String properties = new File(shaders, 'shaders.properties').getText('UTF-8')
+    String features = new File(shaders, 'lib/pipeline/features.glsl').readLines('UTF-8')
+        .findAll { !it.startsWith('#include ') }.join('\n')
+    String generatedFeatures = new File(shaders, 'lib/pipeline/generated_features.glsl').getText('UTF-8')
+    String resources = new File(shaders, 'lib/pipeline/resources.glsl').getText('UTF-8')
+    String sizes = properties.readLines().collect { line ->
+        def size = line =~ /^size\.buffer\.colortex(\d+)\s*=\s*(\S+)\s+(\S+)\s*$/
+        if (size.matches()) return "veiledExtent(${size[0][1]},${size[0][2]},${size[0][3]});"
+        if (line.startsWith('size.buffer.')) throw new GradleException("Unsupported buffer size: ${line}")
+        line ==~ /#(?:if|ifdef|ifndef|elif|else|endif)\b.*/ ? line : ''
+    }.join('\n')
+
+    def body = new StringBuilder("""# Veiled renderer logical storage
+
+Pack flavor `${contract.flavor}`, schema `${contract.schema}`, ABI `${contract.abi}`.
+Viewport input `${viewport.width()} × ${viewport.height()}`. Capabilities are the GLSL verification fixtures.
+The runtime Iris adapter logs its installed version and option failures separately because those depend on the machine.
+
+Each active Iris framebuffer slot contributes one logical copy. Iris backing copies and flip allocations,
+engine depth and shadow framebuffer attachments, imported textures, content-sized reflection controls,
+capture-view duplicates, CPU caches, and driver padding or overhead are excluded from the totals.
+Host textures are counted for the primary view when the corresponding feature uses them.
+Totals are declared logical storage in bytes.
+
+## Traced local-light support
+
+Emitter range `${lightSupport.emitterRange}`, cutout overhang `${lightSupport.cutoutOverhang}`, receiver offset `${lightSupport.receiverOffset}`,
+fade start `${lightSupport.directFadeStart}`, fade end `${lightSupport.directFadeEnd}`, guard `${lightSupport.supportGuard}`,
+full-weight inset `${lightSupport.fullWeightInset}` on each side.
+
+| LPV size | Full-weight span per axis before additional caster restrictions |
+| ---: | ---: |
+""")
+    lightSupport.fullWeightSpans.each { size, span -> body.append("| ${size} | ${span} |\n") }
+
+    def probe = java.nio.file.Files.createTempFile('veiled-renderer-memory-', '.frag').toFile()
+    try {
+        resolveVeiledShaderVariants(shaders, contract, contract.profiles).each { variant ->
+            Map macros = variant.activeMacros
+            Map predicates = activePredicates(macros)
+            def definitions = macros.collect { name, value -> "#define ${name} ${value}" }.join('\n')
+            probe.setText("#version 330 compatibility\n${definitions}\n${generatedFeatures}\n${features}\n${resources}\n${sizes}\n", 'UTF-8')
+            def process = new ProcessBuilder(validator, '-E', probe.absolutePath).redirectErrorStream(true).start()
+            String preprocessed = process.inputStream.getText('UTF-8')
+            if (process.waitFor() != 0) throw new GradleException("Storage declarations for ${variant.name}:\n${preprocessed}")
+
+            Map extents = [:]
+            (preprocessed =~ /veiledExtent\(\s*(\d+)\s*,\s*([^,\s]+)\s*,\s*([^\s)]+)\s*\)\s*;/).each { match ->
+                if (extents.put(match[1], StorageExtent.framebuffer(viewport, match[2], match[3])) != null) {
+                    throw new GradleException("Repeated active buffer size for colortex${match[1]} in ${variant.name}")
+                }
+            }
+
+            List<LogicalStorage> rows = []
+            Set<String> targets = []
+            (preprocessed =~ /const\s+int\s+(colortex(\d+))Format\s*=\s*([^;]+);/).each { match ->
+                if (!targets.add(match[1])) throw new GradleException("Repeated format for ${match[1]} in ${variant.name}")
+                rows.add(new LogicalStorage(match[1], StorageFormat.parse(match[3].trim()), extents.getOrDefault(match[2], viewport),
+                    1, 'Iris framebuffer'))
+            }
+            if (!targets.contains('colortex0')) throw new GradleException("Missing scene format in ${variant.name}")
+
+            activeImages(macros).each { name, image ->
+                List dims = image.dimensions
+                StorageExtent extent = image.relative
+                    ? new StorageExtent(Math.multiplyExact(viewport.width(), dims[0] as long),
+                        Math.multiplyExact(viewport.height(), dims[1] as long), 1)
+                    : new StorageExtent(dims[0] as long, dims[1] as long, dims.size() == 3 ? dims[2] as long : 1)
+                rows.add(new LogicalStorage(name, StorageFormat.parse(image.format), extent, 1, image.owner))
+            }
+            if (predicates.VEILED_BLOCK_SHADOWS_ACTIVE) {
+                rows.add(new LogicalStorage('veiledLanternSourcesTex', StorageFormat.RGBA32UI,
+                    new StorageExtent(1 + codec.LANTERN_SOURCE_TEXELS * codec.LANTERN_SOURCE_CAPACITY, 1, 1), 1, 'Veiled host'))
+            }
+            if (predicates.VEILED_ACTOR_SHADOWS_ACTIVE || predicates.VEILED_REFLECTIONS_ACTIVE) {
+                rows.add(new LogicalStorage('veiledSceneActorMeshTex', StorageFormat.RGBA32UI,
+                    new StorageExtent(codec.SCENE_ACTOR_MESH_WIDTH, codec.SCENE_ACTOR_MESH_HEIGHT, 1), 1, 'Veiled host'))
+                rows.add(new LogicalStorage('veiledSceneActorAtlasTex', StorageFormat.RGBA8,
+                    new StorageExtent(codec.SCENE_ACTOR_ATLAS_SIZE, codec.SCENE_ACTOR_ATLAS_SIZE, 1), 1, 'Veiled host'))
+            }
+            if (targets.contains('colortex24')) {
+                rows.add(new LogicalStorage('veiledActorMotion', StorageFormat.RGBA32F,
+                    new StorageExtent(codec.TEMPORAL_ACTOR_TEXTURE_COLUMNS, codec.TEMPORAL_ACTOR_CAPACITY, 1), 1, 'Veiled host, on first upload'))
+            }
+
+            body.append("""
+## ${variant.name}
+
+Capability inputs: GLSL `${variant.environment.version}`, color targets `${variant.environment.targets}`,
+Iris features `${variant.environment.features.join(', ') ?: 'none'}`.
+Requested options: `${variant.selected.collect { key, value -> "${key}=${value}" }.join(', ')}`.
+Macro overrides: `${variant.macros ?: 'none'}`.
+Effective predicates: `${predicates.findAll { key, enabled -> enabled }.keySet().join(', ') ?: 'none'}`.
+Active scheduled passes: `${resolvePasses(macros, properties)*.name.join(', ')}`.
+
+| Resource | Format | Dimensions | Logical copies | Owner | Bytes |
+| --- | --- | ---: | ---: | --- | ---: |
+""")
+            rows.each { row ->
+                def (width, height, depth) = [row.extent().width(), row.extent().height(), row.extent().depth()]
+                body.append("| ${row.name()} | ${row.format()} | ${width} × ${height} × ${depth} | ${row.knownCopies()} | ${row.owner()} | ${row.bytes()} |\n")
+            }
+            body.append("\nDeclared logical bytes: **${LogicalStorage.totalBytes(rows)}**\n")
+        }
+    } finally {
+        probe.delete()
+    }
+    report.parentFile.mkdirs()
+    report.setText(body.toString(), 'UTF-8')
+}

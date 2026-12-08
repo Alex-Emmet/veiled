@@ -58,6 +58,13 @@ public final class CartographyPageList {
             CartographyValidationCache.Result validation,
             Consumer<AbstractWidget> add, Consumer<String> choose, Runnable rebuild, Runnable create,
             ToIntFunction<MapPage> outgoingCount) {
+        build(bounds, font, book, selected, ignored -> validation, add, choose, rebuild, create, outgoingCount);
+    }
+
+    public void build(UiRect bounds, Font font, CartographyDefinition book, String selected,
+            Function<String, CartographyValidationCache.Result> validationForPage,
+            Consumer<AbstractWidget> add, Consumer<String> choose, Runnable rebuild, Runnable create,
+            ToIntFunction<MapPage> outgoingCount) {
         visible.clear();
         boolean compact = bounds.height() < (create == null ? 64 : 88);
         previewRows = thumbnails && bounds.height() >= (create == null ? 86 : 110);
@@ -106,6 +113,7 @@ public final class CartographyPageList {
             }
             visible.add(new Row(page, row, ordinals.applyAsInt(i), thumbnail, thumbnailTransform));
             int outgoing = outgoingCount.applyAsInt(page);
+            var validation = validationForPage.apply(page.id());
             boolean invalid = validation.invalidPages().contains(page.id());
             String validationBadge = switch (validation.status()) {
                 case MISSING -> " –";

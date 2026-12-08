@@ -1,6 +1,7 @@
 package net.methanium.veiled.game.mechanics.choice;
 
-import net.methanium.veiled.game.participant.player.PlayerTestAccess;
+import static net.methanium.veiled.game.content.contract.LethalProductionContract.DECLARED_PRODUCTIONS;
+import static net.methanium.veiled.game.content.contract.LethalProductionContract.LEGACY_PERMISSIVE;
 import static net.methanium.veiled.game.fixtures.ExpandedRoleTestSupport.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import net.methanium.veiled.game.content.contract.LethalProductionContract;
 import net.methanium.veiled.game.fixtures.SystemProperties;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
 import net.methanium.veiled.game.history.action.ActionResolutionRecord;
@@ -19,6 +21,7 @@ import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 import net.methanium.veiled.game.mechanics.resolution.PublicResolutionProgress;
 import net.methanium.veiled.game.mechanics.resolution.ResolutionStatus;
 import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
@@ -28,7 +31,7 @@ import org.junit.jupiter.api.Test;
 final class DeathChoiceInputRoundTest {
     @Test void ordinaryAndDeferredInputOpenTogetherInEitherAnswerOrder() {
         for (boolean deferredFirst : List.of(true, false)) {
-            var session = mixedNight();
+            var session = mixedNight(DECLARED_PRODUCTIONS);
             attack(session);
 
             var ordinary = session.prompts().pending().stream().findFirst().orElseThrow();
@@ -72,7 +75,7 @@ final class DeathChoiceInputRoundTest {
     }
 
     @Test void untimedResponseOpensOnceAtTheCascadeBoundary() {
-        var session = mixedNight();
+        var session = mixedNight(DECLARED_PRODUCTIONS);
         SessionTestAccess.beginLaterNight(session, 0);
         session.forceCloseNightSelection();
         var owner = session.players().getFirst();
@@ -98,7 +101,7 @@ final class DeathChoiceInputRoundTest {
     }
 
     @Test void ordinaryLateChoiceWaitsUntilItsOwnerDisconnects() {
-        var session = mixedNight();
+        var session = mixedNight(DECLARED_PRODUCTIONS);
         attack(session);
 
         var prompt = session.prompts().pending().iterator().next();
@@ -116,7 +119,7 @@ final class DeathChoiceInputRoundTest {
     }
 
     @Test void clockAppliesEachSuspensionOnceWithoutChangingItsIdentity() {
-        long duration = mixedNight().config().triggeredPromptTimeoutTicks();
+        long duration = mixedNight(DECLARED_PRODUCTIONS).config().triggeredPromptTimeoutTicks();
         var id = new ChoiceBoundaryId(UUID.randomUUID());
         var window = new ChoiceResponseWindow(new ChoiceInputClose.WhenOpened(id, duration));
         assertTrue(window.openAt(10));
@@ -134,7 +137,7 @@ final class DeathChoiceInputRoundTest {
         int operationsPerTick = 64;
         for (boolean abandon : List.of(false, true)) {
             SystemProperties.with("veiled.resolution.operationsPerTick", Integer.toString(operationsPerTick), () -> {
-                var session = mixedNight();
+                var session = mixedNight(LEGACY_PERMISSIVE);
                 var ravenkeeper = session.players().get(1);
                 var original = ability(ravenkeeper, "ravenkeeper_info");
                 var base = original.definition();
@@ -205,11 +208,13 @@ final class DeathChoiceInputRoundTest {
         }
     }
 
-    private static GameSession mixedNight() {
+    private static GameSession mixedNight(LethalProductionContract contract) {
         var config = TestSessionFactory.fastConfig();
         config.triggeredPromptTimeoutTicks = 10;
-        var session = TestSessionFactory.createConfiguredRoles(config.build(),
-            "moonchild", "ravenkeeper", "shabaloth", "klutz", "chef", "soldier", "slayer");
+        var roles = new String[] {"moonchild", "ravenkeeper", "shabaloth", "klutz", "chef", "soldier", "slayer"};
+        var session = contract == LEGACY_PERMISSIVE
+            ? TestSessionFactory.createLegacyConfiguredRoles(0L, config.build(), roles)
+            : TestSessionFactory.createConfiguredRoles(config.build(), roles);
         session.players().forEach(player -> assign(session, player, player.role().definition()));
         return session;
     }

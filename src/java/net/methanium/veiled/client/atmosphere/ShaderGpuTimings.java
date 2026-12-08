@@ -95,10 +95,69 @@ public final class ShaderGpuTimings implements AutoCloseable {
         LogUtils.getLogger().info("Veiled shader CPU frame {} stage {} time {} ns", frame, stage, elapsed);
     }
 
-    private void record(String scope, String stage, long elapsed, long sampledFrame, long sampledView, int sampledEpoch) {
-        var event = new ShaderTimingEvent();
-        if (!event.isEnabled()) return;
+    public Capture beginCapture() {
+        return sampleFrame() ? new Capture(frame, ClientRenderView.serial(), ClientShaderHistory.opticalEpoch()) : null;
+    }
 
+    public final class Capture {
+        private final long sampledFrame, sampledView;
+        private final int sampledEpoch;
+
+        private Capture(long sampledFrame, long sampledView, int sampledEpoch) {
+            this.sampledFrame = sampledFrame;
+            this.sampledView = sampledView;
+            this.sampledEpoch = sampledEpoch;
+        }
+
+        public void admission(long limitNanos, int actorLimit, long transferLimitBytes) {
+            var event = event("capture", "admission", 0, sampledFrame, sampledView, sampledEpoch);
+            if (!event.isEnabled()) return;
+
+            event.limitNanos = limitNanos;
+            event.actorLimit = actorLimit;
+            event.transferLimitBytes = transferLimitBytes;
+            event.commit();
+        }
+
+        public void completion(long elapsedNanos, long limitNanos, long overshootNanos, String crossingPhase,
+                boolean complete, int actorsAdmitted, int actorsNotAdmitted, int transferDenied,
+                long bytesReserved, long bytesSubmitted, long actorBytesUnconfirmed, String status) {
+            var event = event("capture", "completion", elapsedNanos, sampledFrame, sampledView, sampledEpoch);
+            if (event.isEnabled()) {
+                event.limitNanos = limitNanos;
+                event.overshootNanos = overshootNanos;
+                event.crossingPhase = crossingPhase;
+                event.complete = complete;
+                event.actorsAdmitted = actorsAdmitted;
+                event.actorsNotAdmitted = actorsNotAdmitted;
+                event.transferDenied = transferDenied;
+                event.bytesReserved = bytesReserved;
+                event.bytesSubmitted = bytesSubmitted;
+                event.actorBytesUnconfirmed = actorBytesUnconfirmed;
+                event.status = status;
+                event.commit();
+            }
+            LogUtils.getLogger().info(
+                "Veiled optical capture frame {} view {} epoch {} complete={} elapsed={} ns limit={} ns overshoot={} ns phase={} "
+                    + "actorsAdmitted={} actorsNotAdmitted={} transferDenied={} bytesReserved={} bytesSubmitted={} actorBytesUnconfirmed={} {}",
+                sampledFrame, sampledView, sampledEpoch, complete, elapsedNanos, limitNanos, overshootNanos,
+                crossingPhase, actorsAdmitted, actorsNotAdmitted, transferDenied, bytesReserved, bytesSubmitted,
+                actorBytesUnconfirmed, status);
+        }
+
+        public void phase(String phase, long elapsedNanos) {
+            record("capture phase", phase, elapsedNanos, sampledFrame, sampledView, sampledEpoch);
+        }
+    }
+
+    private void record(String scope, String stage, long elapsed, long sampledFrame, long sampledView, int sampledEpoch) {
+        var event = event(scope, stage, elapsed, sampledFrame, sampledView, sampledEpoch);
+        if (event.isEnabled()) event.commit();
+    }
+
+    private ShaderTimingEvent event(String scope, String stage, long elapsed, long sampledFrame, long sampledView,
+            int sampledEpoch) {
+        var event = new ShaderTimingEvent();
         event.pipeline = pipeline;
         event.frame = sampledFrame;
         event.view = sampledView;
@@ -106,7 +165,7 @@ public final class ShaderGpuTimings implements AutoCloseable {
         event.scope = scope;
         event.stage = stage;
         event.elapsedNanos = elapsed;
-        event.commit();
+        return event;
     }
 
     private void checkThread() {

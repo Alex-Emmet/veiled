@@ -4,6 +4,9 @@ import com.google.common.collect.ImmutableSet;
 import com.mojang.logging.LogUtils;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Supplier;
 import net.irisshaders.iris.features.FeatureFlags;
 import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
@@ -18,14 +21,18 @@ import net.irisshaders.iris.shaderpack.properties.ShadowCullState;
 import net.irisshaders.iris.targets.RenderTarget;
 import net.irisshaders.iris.targets.RenderTargets;
 import net.irisshaders.iris.uniforms.SystemTimeUniforms;
+import net.methanium.veiled.client.atmosphere.ClientShaderHistory;
+import net.methanium.veiled.client.atmosphere.IrisShaderOptionsAccess;
 import net.methanium.veiled.client.atmosphere.RendererContract;
-import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
+import net.methanium.veiled.client.atmosphere.ShaderRuntimeDiagnostics;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
+import net.methanium.veiled.client.atmosphere.scene.ClientRenderView;
 import net.methanium.veiled.client.atmosphere.temporal.ActorTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.ClientTemporalFrame;
 import net.methanium.veiled.client.atmosphere.temporal.GuidanceTemporalUniform;
 import net.methanium.veiled.client.atmosphere.temporal.IrisTemporalTargets;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -43,6 +50,12 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
     @Shadow @Final private RenderTargets renderTargets;
     @Shadow @Final private PackShadowDirectives shadowDirectives;
     @Shadow public abstract AbstractTexture getWhitePixel();
+    @Unique private static long veiled$nextPipelineSerial;
+    @Unique private long veiled$pipelineSerial;
+    @Unique private boolean veiled$hostPack;
+    @Unique private Map<String, String> veiled$effectiveOptions;
+    @Unique private ShaderRuntimeDiagnostics veiled$diagnostics = ShaderRuntimeDiagnostics.INVALID;
+    @Unique private WeakReference<ClientLevel> veiled$diagnosticWorld = new WeakReference<>(null);
     @Unique private Boolean veiled$requestsTaa;
     @Unique private boolean veiled$usesLpv;
     @Unique private boolean veiled$reflectionDenoise;
@@ -78,17 +91,22 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
 
     @Inject(method = "beginLevelRendering", at = @At("HEAD"))
     private void veiled$freezeFrame(CallbackInfo callback) {
+        if (ClientTemporalFrame.transparencyMode() != null) {
+            veiled$diagnostics = ShaderRuntimeDiagnostics.INVALID;
+        }
+
         if (veiled$requestsTaa == null) {
             var options = pack.getShaderPackOptions();
+            veiled$hostPack = VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST;
             veiled$requestsTaa = options.getOptionSet().isBooleanOption("VEILED_TAA")
-                && VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST
+                && veiled$hostPack
                 && pack.hasFeature(FeatureFlags.PER_BUFFER_BLENDING) && FeatureFlags.PER_BUFFER_BLENDING.isUsable()
                 && options.getOptionValues().getBooleanValueOrDefault("VEILED_TAA");
             veiled$reflectionDenoise = options.getOptionSet().isBooleanOption("VEILED_REFLECTION_DENOISE")
                 && options.getOptionValues().getBooleanValueOrDefault("VEILED_REFLECTION_DENOISE");
             if (options.getOptionSet().isBooleanOption("VEILED_FOG_VOLUME")
                     && options.getOptionValues().getBooleanValueOrDefault("VEILED_FOG_VOLUME")
-                    && VeiledPackIdentity.inspect(options.getIncludes()) == VeiledPackIdentity.HOST) {
+                    && veiled$hostPack) {
                 boolean high = "1".equals(options.getOptionValues().getStringValueOrDefault("FOG_VOLUME_LAYOUT"));
                 veiled$fogVolumeWidth = high ? RendererContract.FOG_VOLUME_WIDTH_1 : RendererContract.FOG_VOLUME_WIDTH_0;
                 veiled$fogVolumeHeight = high ? RendererContract.FOG_VOLUME_HEIGHT_1 : RendererContract.FOG_VOLUME_HEIGHT_0;
@@ -97,7 +115,8 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
                 && options.getOptionValues().getBooleanValueOrDefault("VEILED_LPV");
         }
 
-        var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+        var client = Minecraft.getInstance();
+        var target = client.gameRenderer.mainRenderTarget();
         boolean contract = veiled$requestsTaa && veiled$taaTargetsMatch(target.width, target.height);
         if (veiled$requestsTaa && !contract && !veiled$reportedTaaTargetFailure) {
             veiled$reportedTaaTargetFailure = true;
@@ -117,10 +136,50 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
         }
         float shadowCoverage = veiled$shadowCoverage();
         ClientRenderView.recordShadowCoverage(shadowCoverage);
+        int frameIndex = SystemTimeUniforms.COUNTER.getAsInt();
         ClientTemporalFrame.freeze(this, contract, contract && !veiled$usesLpv, denoise, fog,
-            SystemTimeUniforms.COUNTER.getAsInt(), target.width, target.height, shadowCoverage);
+            frameIndex, target.width, target.height, shadowCoverage);
         var frame = ClientTemporalFrame.current();
         if (frame.active()) GuidanceTemporalUniform.prepare(frame);
+    }
+
+    @Inject(method = "finalizeLevelRendering", at = @At("RETURN"))
+    private void veiled$publishDiagnostics(CallbackInfo callback) {
+        var transparency = ClientTemporalFrame.transparencyMode();
+        long viewSerial = ClientRenderView.serial();
+        var level = Minecraft.getInstance().level;
+        if (transparency == null || viewSerial == 0 || !veiled$hostPack || level == null) return;
+
+        if (veiled$effectiveOptions == null) {
+            var options = pack.getShaderPackOptions();
+            var values = options.getOptionValues();
+            var effective = new HashMap<String, String>();
+            options.getOptionSet().getBooleanOptions().keySet()
+                .forEach(name -> effective.put(name, Boolean.toString(values.getBooleanValueOrDefault(name))));
+            options.getOptionSet().getStringOptions().keySet()
+                .forEach(name -> effective.put(name, values.getStringValueOrDefault(name)));
+            veiled$effectiveOptions = Map.copyOf(effective);
+            veiled$pipelineSerial = ++veiled$nextPipelineSerial;
+        }
+        if (veiled$diagnosticWorld.get() != level) {
+            veiled$diagnosticWorld = new WeakReference<>(level);
+        }
+        Map<String, String> failures = pack instanceof IrisShaderOptionsAccess access
+            ? access.veiled$shaderOptionFailures() : Map.of();
+        var frame = ClientTemporalFrame.current();
+        veiled$diagnostics = new ShaderRuntimeDiagnostics(true, veiled$pipelineSerial, viewSerial,
+            SystemTimeUniforms.COUNTER.getAsInt(), RendererContract.ABI, ClientShaderHistory.opticalEpoch(),
+            veiled$effectiveOptions, failures, frame.active(), frame.reflectionTargetsReady(),
+            frame.fogVolumeTargetsReady(), transparency);
+    }
+
+    @Override
+    public ShaderRuntimeDiagnostics veiled$runtimeDiagnostics() {
+        var level = Minecraft.getInstance().level;
+        if (level == null || veiled$diagnosticWorld.get() != level) {
+            veiled$diagnostics = ShaderRuntimeDiagnostics.INVALID;
+        }
+        return veiled$diagnostics;
     }
 
     @Unique
@@ -190,6 +249,7 @@ abstract class IrisTemporalPipelineMixin implements IrisTemporalTargets {
 
     @Inject(method = "destroy", at = @At("HEAD"))
     private void veiled$dispose(CallbackInfo callback) {
+        veiled$diagnostics = ShaderRuntimeDiagnostics.INVALID;
         veiled$destroyMask();
         if (veiled$actorMotion != null) veiled$actorMotion.close();
     }

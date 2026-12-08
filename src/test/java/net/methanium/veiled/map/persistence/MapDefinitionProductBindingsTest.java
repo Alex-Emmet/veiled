@@ -51,7 +51,6 @@ import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.map.packageio.MapPackageExporter;
-import net.methanium.veiled.map.packageio.MapPackageValidator;
 import net.methanium.veiled.map.packageio.PackageExportConfiguration;
 import net.methanium.veiled.map.publication.PublicationFaultInjector;
 import net.methanium.veiled.map.publication.PublicationOutcome;
@@ -346,9 +345,9 @@ final class MapDefinitionProductBindingsTest {
         assertEquals(4, manifest.artifactRevision());
         assertEquals(5, manifest.encodedNavigationRevision());
         var legacyHost = release.compatibility().withProductRevisionFormat(null);
-        assertEquals("Incompatible host profile",
-            assertThrows(IOException.class, () -> MapPackageValidator.validate(unpacked, release, legacyHost)).getMessage());
         var packages = new InstalledPackageRegistry(directory.resolve("installed"));
+        assertEquals("Incompatible host profile",
+            assertThrows(IOException.class, () -> packages.commit(unpacked, release, legacyHost)).getMessage());
         packages.commit(unpacked, release, release.compatibility());
         try (var resolved = new ResolvedMatchSource(packages.acquire(release.selection(), release.compatibility()));
                 var navigation = resolved.acoustics().navigationArtifacts().loadPublishedSource(map.worldTemplateId(),

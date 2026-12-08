@@ -9,6 +9,7 @@ import net.methanium.veiled.game.session.state.*;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.items.document.ContractService;
 import net.methanium.veiled.game.items.document.MailService;
@@ -16,6 +17,7 @@ import net.methanium.veiled.game.items.document.NotebookService;
 import net.methanium.veiled.game.items.document.NotebookOperationOutcome;
 import net.methanium.veiled.game.items.document.DocumentRecord;
 import net.methanium.veiled.game.items.document.SealService;
+import net.methanium.veiled.game.items.photography.CaptureContext;
 import net.methanium.veiled.game.items.photography.PhotographyService;
 import net.methanium.veiled.game.items.photography.PendingExposure;
 import java.io.IOException;
@@ -34,10 +36,10 @@ public final class ItemApplicationService {
         record Notebook(NotebookOperationOutcome result) implements OrdinaryOutcome {}
     }
     private record SaveRequest(UUID notebook, int page, long revision, String fingerprint) {}
-    private record ExposureRequest(UUID camera, long focalLengthBits, boolean flash, MatchPhase phase) {}
+    private record ExposureRequest(UUID camera, long focalLengthBits, boolean flash) {}
     private final RequestReplayLog<ItemRequest, OrdinaryOutcome> requests = new RequestReplayLog<>();
     private final RequestReplayLog<SaveRequest, NotebookOperationOutcome> saves = new RequestReplayLog<>(32, 1024);
-    private final RequestReplayLog<ExposureRequest, PendingExposure> exposures = new RequestReplayLog<>();
+    private final RequestReplayLog<ExposureRequest, PendingExposure> exposures;
     private boolean closed;
 
     public ItemApplicationService(ItemService items) {
@@ -48,6 +50,7 @@ public final class ItemApplicationService {
             ContractService contracts, MailService mail, FingerprintService fingerprints, NotebookService notebooks) {
         this.items = Objects.requireNonNull(items);
         this.photography = photography;
+        exposures = photography == null ? new RequestReplayLog<>() : new RequestReplayLog<>(photography.replayRetention());
         this.seals = seals;
         this.contracts = contracts;
         this.mail = mail;
@@ -484,9 +487,9 @@ public final class ItemApplicationService {
     }
 
     public PendingExposure beginExposure(UUID actor, UUID requestId, UUID cameraId, double focalLengthMm,
-            boolean flash, MatchPhase phase, long tick) {
+            boolean flash, Supplier<CaptureContext> freshContext) {
         var key = new RequestReplayLog.Key(actor, requestId);
-        var request = new ExposureRequest(cameraId, Double.doubleToLongBits(focalLengthMm), flash, phase);
+        var request = new ExposureRequest(cameraId, Double.doubleToLongBits(focalLengthMm), flash);
         var admission = exposures.admit(key, request);
         if (admission instanceof RequestReplayLog.Admission.Conflict<PendingExposure>)
             throw new IllegalArgumentException("Request ID was reused with a different command");
@@ -494,8 +497,12 @@ public final class ItemApplicationService {
             throw new IllegalStateException("Exposure request is expired or replay capacity is full");
         if (admission instanceof RequestReplayLog.Admission.Replay<PendingExposure> replay) return replay.result();
         if (closed || photography == null) throw new IllegalStateException("Photography is unavailable");
-        return exposures.remember(key, request, photography.beginExposure(actor, cameraId, focalLengthMm, flash, phase, tick));
+        CaptureContext context = Objects.requireNonNull(freshContext.get());
+        var exposure = photography.beginExposure(actor, cameraId, focalLengthMm, flash, context);
+        return exposures.remember(key, request, exposure);
     }
+
+    public void expireCaptureRequests(long wallMillis) { exposures.expire(wallMillis); }
 
     public UUID finishExposure(UUID actor, UUID exposureId, byte[] image, long tick) throws IOException {
         if (closed || photography == null) throw new IllegalStateException("Photography is unavailable");
@@ -524,12 +531,6 @@ public final class ItemApplicationService {
             photography.cancelExposure(actor, exposure.exposureId());
         }
         return exposure;
-    }
-
-    public void recordCaptureMetadata(UUID exposureId, String dimension, double x, double y, double z,
-            float yaw, float pitch, String phase, UUID targetEntityId) {
-        if (photography != null) photography.recordCaptureMetadata(exposureId, dimension, x, y, z,
-            yaw, pitch, phase, targetEntityId);
     }
 
     private ItemOperationResult cached(UUID actor, UUID requestId, ItemRequest command) {

@@ -14,7 +14,7 @@ import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeo
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;

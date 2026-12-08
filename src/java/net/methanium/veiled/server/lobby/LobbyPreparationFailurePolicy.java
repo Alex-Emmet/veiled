@@ -10,7 +10,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArtifactException;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.validation.MapCompilationException;
 
 public final class LobbyPreparationFailurePolicy {

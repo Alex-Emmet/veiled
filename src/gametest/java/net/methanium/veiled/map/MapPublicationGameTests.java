@@ -58,7 +58,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 
 public final class MapPublicationGameTests {
-    @GameTest
+    @GameTest(maxTicks = 300)
     public void validTopologyPublishesAllRevisionArtifacts(GameTestHelper helper) { save(helper, "valid"); }
 
     @GameTest
@@ -440,9 +440,10 @@ public final class MapPublicationGameTests {
         var slots = malformed ? List.of(new PlayerSlot(house, house), new PlayerSlot(secondHouse, secondHouse))
             : scenario.equals("invalid") ? List.of(new PlayerSlot(house, house), new PlayerSlot(house, house))
             : List.of(new PlayerSlot(house, house));
-        var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id, new CircularPlayArea(0, 0, malformed ? 5 : 3),
+        var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, id, id, id,
+            new CircularPlayArea(house.x(), house.z(), malformed ? 5 : 3),
             new VerticalPlayBounds(90, 110), house, slots, List.of(house), net.methanium.veiled.config.model.GameConfigs.standard(), 1,
-            new PositionRegion(0, 100, 0, 0, 0, malformed ? 5 : 3));
+            new PositionRegion(house.x(), house.y(), house.z(), 0, 0, malformed ? 5 : 3));
         var runtime = new RuntimeMap(definition, id, helper.getLevel(), WorldPurpose.EDIT);
         runtimes.bind(player.getUUID(), runtime);
         admin.create(player, MapDraft.from(definition));

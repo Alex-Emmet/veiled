@@ -37,7 +37,7 @@ import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.Journ
 import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchController;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;

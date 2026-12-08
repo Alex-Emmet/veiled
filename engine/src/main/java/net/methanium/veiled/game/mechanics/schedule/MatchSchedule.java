@@ -8,16 +8,17 @@ import net.methanium.veiled.game.mechanics.resolution.ResolutionWorkBudget;
 
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
-import net.methanium.veiled.game.mechanics.death.model.*;
-
-import net.methanium.veiled.game.session.state.*;
-
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 
 import net.methanium.veiled.game.history.RecordedFact;
-import net.methanium.veiled.game.history.life.ExecutionOrigin;
+import net.methanium.veiled.game.history.action.ResultContextRecord;
+import net.methanium.veiled.game.history.role.HistoricalIdentity;
+import net.methanium.veiled.game.mechanics.death.life.ExecutionService.PreparedExecution;
+import net.methanium.veiled.game.mechanics.death.model.DeathCause;
+import net.methanium.veiled.game.mechanics.event.GameEvent;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
@@ -254,34 +255,36 @@ public final class MatchSchedule {
 
     private ExactWork<List<AbilityResolution>> finalizeDeaths(
             List<RecordedFact<ScheduledDeath>> due, List<DeathRequest> requests) {
-        record CommittedDeath(long factId, ExecutionOrigin executionOrigin) {}
-        var committed = new java.util.HashMap<UUID, CommittedDeath>();
-        return session.deaths().beginFinalizeResolved(requests, (request, id) ->
-                committed.put(request.victim(), new CommittedDeath(id, request.executionOrigin())))
+        var executions = new HashMap<UUID, PreparedExecution>();
+        var committed = new HashMap<UUID, Long>();
+        return ExactWork.forEach(requests, request -> {
+            if (request.cause() != DeathCause.EXECUTION || !session.player(request.victim()).alive()) return;
+            var prepared = executions.get(request.victim());
+            if (prepared == null) {
+                executions.put(request.victim(), session.execution().prepareExecution(request.victim(), request.executionOrigin()));
+            } else if (!prepared.origin().equals(request.executionOrigin())) {
+                throw new IllegalArgumentException("Cannot merge different execution origins");
+            }
+        }).then(ignored -> session.deaths().beginFinalizeResolved(requests,
+            (request, id) -> committed.put(request.victim(), id)))
             .then(deaths -> {
-                var events = new ArrayList<net.methanium.veiled.game.mechanics.event.GameEvent>();
-                if (!deaths.isEmpty()) events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.DeathsFinalized(deaths));
+                var events = new ArrayList<GameEvent>();
+                if (!deaths.isEmpty()) events.add(new GameEvent.DeathsFinalized(deaths));
                 return ExactWork.forEach(due, fact -> {
                     var victim = fact.value().request().victim();
-                    var death = committed.get(victim);
+                    var deathFactId = committed.get(victim);
                     var player = session.findPlayer(victim);
-                    if (death != null && player != null) session.ledger().causalFact(session.factContext(),
-                        new net.methanium.veiled.game.history.action.ResultContextRecord(net.methanium.veiled.game.history.action.ResultContextRecord.Kind.DEATH_DEFERRED,
-                            net.methanium.veiled.game.history.role.HistoricalIdentity.from(player), List.of(),
-                            List.of(death.factId(), fact.id()), ""));
-                }).then(ignored -> ExactWork.forEach(deaths,
-                    death -> events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.PlayerDied(death))))
-                    .then(ignored -> ExactWork.forEach(deaths, death -> {
-                        if (death.cause() != DeathCause.EXECUTION) return;
-                        var origin = java.util.Objects.requireNonNull(committed.get(death.victim()).executionOrigin());
-                        var execution = net.methanium.veiled.game.history.life.ExecutionRecord.successfulWithOrigin(session.round(), session.currentTick(),
-                            death.victim(), death.victimRole(), death.batchId(), origin);
-                        session.ledger().execution(session.factContext(), execution);
-                        events.add(new net.methanium.veiled.game.mechanics.event.GameEvent.PlayerExecuted(execution));
-                    })).map(ignored -> {
-                        session.resolution().enqueueBatch(events);
-                        return List.<AbilityResolution>of();
-                    });
+                    if (deathFactId != null && player != null) session.ledger().causalFact(session.factContext(),
+                        new ResultContextRecord(ResultContextRecord.Kind.DEATH_DEFERRED, HistoricalIdentity.from(player),
+                            List.of(), List.of(deathFactId, fact.id()), ""));
+                }).then(ignored -> ExactWork.forEach(deaths, death -> {
+                    events.add(new GameEvent.PlayerDied(death));
+                    if (death.cause() == DeathCause.EXECUTION)
+                        session.execution().recordSuccessful(executions.get(death.victim()), death);
+                })).map(ignored -> {
+                    session.resolution().enqueueBatch(events);
+                    return List.<AbilityResolution>of();
+                });
             });
     }
 

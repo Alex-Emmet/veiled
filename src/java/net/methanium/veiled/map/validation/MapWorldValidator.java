@@ -13,32 +13,47 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 public final class MapWorldValidator {
+    enum Purpose { EXACT_PLACEMENT, ARRIVAL }
+
     public static void requireSafeStanding(ServerLevel level, PositionRegion position) {
-        var body = TerrainProbe.standingBody(position.x(), position.y(), position.z());
-        String problem = standingProblem(level, position.x(), position.y(), position.z());
-        if (problem != null || !level.noCollision(body) || level.noCollision(body.move(0, -.11, 0)))
+        String problem = exactStandingProblem(level, position);
+        if (problem != null)
             throw new IllegalArgumentException("Unsafe spawn at " + position.x() + "," + position.y() + "," + position.z()
-                + ": " + (problem == null ? "standing space or ground" : problem));
+                + ": " + problem);
     }
-    static void check(ServerLevel level, PositionRegion region, String path, List<ValidationIssue> issues) {
+
+    static void check(ServerLevel level, PositionRegion region, String path, Purpose purpose, List<ValidationIssue> issues) {
         if (region == null) return;
-        if (region.y() < level.getMinY() || region.y() + 1.8 >= level.getMaxY()) {
-            issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world.height", path, List.of(),
-                IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
-            return;
-        }
-        String problem = terrainProblem(level, region);
+        String problem = switch (purpose) {
+            case EXACT_PLACEMENT -> exactStandingProblem(level, region);
+            case ARRIVAL -> arrivalProblem(level, region);
+        };
         if (problem != null) {
             issues.add(new ValidationIssue(IssueSeverity.ERROR, "map.world." + problem, path, List.of(),
                 IssueLocation.from(BlockPos.containing(region.x(), region.y(), region.z()))));
         }
     }
 
-    private static String terrainProblem(ServerLevel level, PositionRegion region) {
+    private static String exactStandingProblem(ServerLevel level, PositionRegion position) {
+        double x = position.x(), y = position.y(), z = position.z();
+        if (outsideStandingHeight(level, y)) return "height";
+        for (long chunk : TerrainProbe.standingChunks(position)) {
+            if (level.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) == null) return "chunk_unloaded";
+        }
+
+        String problem = standingProblem(level, x, y, z);
+        if (problem != null) return problem;
+        var body = TerrainProbe.standingBody(x, y, z);
+        if (!level.noCollision(body.setMinY(y))) return "obstructed";
+        return level.noBlockCollision(null, body.move(0, -.11, 0)) ? "ground_missing" : null;
+    }
+
+    private static String arrivalProblem(ServerLevel level, PositionRegion region) {
         double x = region.x(), y = region.y(), z = region.z();
+        if (outsideStandingHeight(level, y)) return "height";
         AABB search = TerrainProbe.terrainSearch(region);
         for (long chunk : TerrainProbe.terrainSearchChunks(search)) {
-            if (!level.getChunkSource().hasChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk))) return "chunk_unloaded";
+            if (level.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) == null) return "chunk_unloaded";
         }
         var surfaces = new java.util.TreeSet<Double>(java.util.Comparator
             .<Double>comparingDouble(height -> Math.abs(height - y)).thenComparingDouble(height -> height));
@@ -67,7 +82,7 @@ public final class MapWorldValidator {
     }
 
     private static String standingProblem(ServerLevel level, double x, double y, double z) {
-        if (y < level.getMinY() || y + 1.8 >= level.getMaxY()) return "height";
+        if (outsideStandingHeight(level, y)) return "height";
         AABB body = TerrainProbe.standingBody(x, y, z);
         for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(body.minX, y - 0.1, body.minZ),
                 BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
@@ -85,6 +100,10 @@ public final class MapWorldValidator {
             }
         }
         return null;
+    }
+
+    private static boolean outsideStandingHeight(ServerLevel level, double y) {
+        return y < level.getMinY() || y + 1.8 >= level.getMaxY();
     }
 
     private static boolean ignored(BlockState state) {

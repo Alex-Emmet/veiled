@@ -358,7 +358,9 @@ public final class GameManagerComposition {
         var editorWorlds = new MapEditorWorldController(server, nextTick, mapAdmin, maps, worldHost,
              new MapRevisionCommitter(worldHost, acousticArtifacts, mapSaveTransactions, mapStorage,
                 ServerThreadExecutor.duringShutdown(server), mapRecovery,
-                net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), editorRuntimes, panoramas, worldHost.preparationLimits().maxEditorWorkspaces());
+                net.methanium.veiled.map.publication.PublicationFaultInjector.NONE), editorRuntimes, panoramas,
+            worldHost.preparationLimits().maxEditorWorkspaces(), new net.methanium.veiled.map.persistence.MapCreationAdmission(
+                mapStorage, mapSaveTransactions, templateStore, acousticArtifacts));
         var previews = new MapPreviewCoordinator(new MapPreviewCoordinator.Inputs(server, waitingAccess::require, context != null,
             mapAdmin, editorWorlds, maps, worldHost, lobbyReleases, scenes));
         Runnable editableGuard = () -> {
@@ -418,8 +420,8 @@ public final class GameManagerComposition {
             worldAccess::canModifyEditorWorld, ownedRuntime::active, connections::knownPlayerName,
             (player, pos) -> portalsOwner.mayUseMatchPortal(player, player.level(), pos));
         var lobbyReleaseAdministration = new net.methanium.veiled.server.lobby.LobbyReleaseAdministration(
-            waitingAccess::require, mapOperations::requireNoMapPreview, mapOperations::requireUnusedMapId,
-            editorWorlds, maps, mapAdmin, mapStorage, mapSaveTransactions, lobbyReleases, worldHost, worldConfigPath, server, roomPresence::invalidateProjection);
+            waitingAccess::require, maps, mapAdmin, mapStorage, mapSaveTransactions,
+            lobbyReleases, worldHost, worldConfigPath, server, roomPresence::invalidateProjection);
         var setupApplications = new SetupApplicationService(
             new SetupApplicationService.Room(server, roomPresence::epoch, waitingAccess::waiting,
                 context != null, roomPresence, connections, startup),
@@ -430,7 +432,7 @@ public final class GameManagerComposition {
             publicLobby, scenes, context != null, mapAdmin, editorWorlds, previews, shutdown, configuration, matchMapSources,
             connections, nextMatchRoles, startup, roomPresence, routedPacketSender);
         var publishedCartography = new PublishedCartographyService(new PublishedCartographyService.Inputs(server, context != null,
-            matchMapSources::matchMaps, configuration::waitingConfigRevision,
+            matchMapSources::matchMaps, matchMapSources::matchMap, configuration::waitingConfigRevision,
             () -> waitingConfiguration.waitingConfig().mapId(), setupAccess::canOpenLobbySetup,
             () -> hostedMaps == null ? null : hostedMaps.snapshot().selection(),
             () -> hostedMaps == null ? null : hostedMaps.source(), roomPresence::epoch,

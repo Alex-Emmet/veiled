@@ -10,13 +10,22 @@ import net.methanium.veiled.game.mechanics.action.effect.role.RoleTransformEffec
 /** A null request cancels the original death. Additional requests are already-final deaths. */
 public record LethalReplacement(DeathRequest request, List<RoleTransformEffect> transformations,
         List<RoleMemoryEffect> roleMemory, List<MatchMemoryEffect<?>> matchMemory,
-        List<net.methanium.veiled.game.history.HistoryFact> causalFacts, List<DeathRequest> additionalDeaths) {
+        List<net.methanium.veiled.game.history.HistoryFact> causalFacts, List<DeathRequest> additionalDeaths,
+        ReplacementDeathEvidence deathEvidence) {
+    public LethalReplacement(DeathRequest request, List<RoleTransformEffect> transformations,
+            List<RoleMemoryEffect> roleMemory, List<MatchMemoryEffect<?>> matchMemory,
+            List<net.methanium.veiled.game.history.HistoryFact> causalFacts, List<DeathRequest> additionalDeaths) {
+        this(request, transformations, roleMemory, matchMemory, causalFacts, additionalDeaths, null);
+    }
+
     public LethalReplacement {
         transformations = List.copyOf(transformations);
         roleMemory = List.copyOf(roleMemory);
         matchMemory = List.copyOf(matchMemory);
         causalFacts = List.copyOf(causalFacts);
         additionalDeaths = List.copyOf(additionalDeaths);
+        if (deathEvidence != null && !causalFacts.contains(deathEvidence.replacement()))
+            throw new IllegalArgumentException("Death evidence requires the replacement fact");
     }
 
     public static LethalReplacement unchanged(DeathRequest request) {

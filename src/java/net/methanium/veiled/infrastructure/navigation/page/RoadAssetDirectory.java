@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -9,20 +11,18 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HexFormat;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKeyCodec;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKeyCodec;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 
 final class RoadAssetDirectory {
-    private static final int HASH_BYTES = 32;
     private static final int KEY_BYTES = RoadAssetKeyCodec.BYTES;
-    private static final int REF_BYTES = ShardedNavigationDirectory.REF_BYTES;
-    private static final int LEAF_BYTES = KEY_BYTES + REF_BYTES;
-    private static final int BRANCH_BYTES = KEY_BYTES + 2 * REF_BYTES;
+    private static final int LEAF_BYTES = NavigationFormat.ROAD_LEAF_BYTES;
+    private static final int BRANCH_BYTES = NavigationFormat.ROAD_BRANCH_BYTES;
     private static final int MAX_DEPTH = Long.SIZE;
-    static final int ROOT_BYTES = 2 * Long.BYTES + HASH_BYTES + REF_BYTES;
-    static final int MAX_TRANSFER_BYTES = 1 + MAX_DEPTH * BRANCH_BYTES + RoadPageCodec.MAX_BYTES;
+    static final int ROOT_BYTES = NavigationArtifactHeader.ROAD_ROOT_BYTES;
+    static final int MAX_TRANSFER_BYTES = NavigationFormat.MAX_ROAD_TRANSFER_BYTES;
 
     record Root(long length, long count, String pathDigest, ShardedNavigationDirectory.Ref directory) {}
     record Proof(byte[] payload, RoadAssetKey successor) {}
@@ -90,22 +90,13 @@ final class RoadAssetDirectory {
     }
 
     static Root root(ByteBuffer data, long start, long fileLength) throws IOException {
-        long length = data.getLong(), count = data.getLong();
-        var digest = new byte[HASH_BYTES];
-        data.get(digest);
-        if (length != fileLength || length < start || length - start < ROOT_BYTES
-                || count < 0 || count > (length - start - ROOT_BYTES) / LEAF_BYTES)
-            throw invalid("Invalid road index root");
-        long ceiling = length - ROOT_BYTES;
-        ShardedNavigationDirectory.Ref root = null;
-        if (count == 0) {
-            if (start != ceiling) throw invalid("Unexpected empty road payload extent");
-            while (data.hasRemaining()) if (data.get() != 0) throw invalid("Unexpected empty road directory");
-        } else {
-            root = reference(data, start, ceiling);
-            if (root.length() != ceiling - root.offset()) throw invalid("Invalid road directory extent");
-        }
-        return new Root(length, count, HexFormat.of().formatHex(digest), root);
+        return root(NavigationArtifactHeader.decodeRoadRoot(data, start, fileLength));
+    }
+
+    static Root root(NavigationArtifactHeader.RoadRoot decoded) {
+        var ref = decoded.directory();
+        return new Root(decoded.length(), decoded.count(), decoded.pathDigest(),
+            ref == null ? null : new ShardedNavigationDirectory.Ref(ref.offset(), ref.length(), ref.digest()));
     }
 
     @FunctionalInterface

@@ -430,6 +430,8 @@ public final class GameManager {
     private DetachedStorageDrain detachedLobby;
     private DetachedStorageDrain detachedApprovals;
     private DetachedStorageDrain detachedRecaps;
+    private DetachedStorageDrain detachedPublishedCartography;
+    private DetachedStorageDrain detachedUpcomingCartography;
     private DetachedStorageDrain detachedPanorama;
     private DetachedStorageDrain detachedExports;
     private DetachedStorageDrain detachedPathSource;
@@ -474,9 +476,12 @@ public final class GameManager {
         var hostedAdmission = cleanup.run("hosted map admission", () -> {
             if (hostedMaps != null) hostedMaps.beginShutdown();
         });
-        cleanup.run("published cartography", publishedCartography::close);
+        var publishedAdmission = cleanup.run("published cartography", () -> detachedPublishedCartography =
+            retainShutdownStorage("published cartography", publishedCartography.close()));
         cleanup.run("panorama admission", () -> detachedPanorama =
             retainShutdownStorage("panorama", panoramaService.beginShutdown()));
+        var upcomingAdmission = cleanup.run("upcoming cartography", () -> detachedUpcomingCartography =
+            retainShutdownStorage("upcoming cartography", lobbyCartography.close()));
         cleanup.run("asset sends", assetSendScheduler::close);
         cleanup.run("waiting voice", waitingVoice::close);
         var exportAdmission = cleanup.run("export admission", () -> detachedExports =
@@ -516,10 +521,11 @@ public final class GameManager {
             }
             mapDrain.join();
             var matchReads = detachedMatch == null ? CompletableFuture.<Void>completedFuture(null) : detachedMatch.settled();
-            var sourceReads = CompletableFuture.allOf(matchReads, detachedExports.settled(), catalogueDrain);
+            var sourceReads = CompletableFuture.allOf(matchReads, detachedExports.settled(), catalogueDrain,
+                detachedPublishedCartography.settled(), detachedUpcomingCartography.settled());
             detachedPathSource = new DetachedStorageDrain("source repository", sourceReads.thenCompose(ignored -> this.maps.closePathSource()));
             return DrainOutcome.settled("map storage owner thread");
-        }, lobby, match, evacuation, mapAdmission, exportAdmission);
+        }, lobby, match, evacuation, mapAdmission, exportAdmission, publishedAdmission, upcomingAdmission);
         var worldAdmission = cleanup.drain("world host admission", () -> {
             worldHost.beginShutdown();
             return DrainOutcome.settled("world host admission");
@@ -562,6 +568,8 @@ public final class GameManager {
         if (detachedRecaps != null) dependencies.add(detachedRecaps.settled());
         dependencies.add(detachedPanorama.settled());
         dependencies.add(detachedExports.settled());
+        dependencies.add(detachedPublishedCartography.settled());
+        dependencies.add(detachedUpcomingCartography.settled());
         if (detachedPathSource != null) dependencies.add(detachedPathSource.settled());
         return CompletableFuture.allOf(dependencies.toArray(CompletableFuture[]::new));
     }

@@ -1,6 +1,7 @@
 package net.methanium.veiled.server.spatial;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -8,8 +9,10 @@ import java.util.function.Supplier;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.map.cartography.model.MapPageResolver;
 import net.methanium.veiled.network.codec.cartography.LiveMapPagesCodec;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.*;
@@ -29,7 +32,8 @@ public final class LiveMapPagesDelivery {
     private final UUID document = UUID.randomUUID();
     private WorldIoExecutor.Submission<byte[]> rootWork;
     private byte[] root;
-    private byte[] diagnostics;
+    private final LiveMapDiagnostics diagnostics = new LiveMapDiagnostics();
+    private boolean closed;
 
     private static final class Recipient extends SpatialTransfers.Recipient {
         final LiveMapPageRequest page = new LiveMapPageRequest();
@@ -58,6 +62,7 @@ public final class LiveMapPagesDelivery {
     }
 
     public void tick(Collection<ServerPlayer> players) {
+        if (closed) return;
         if (source != null && !players.isEmpty() && root == null) prepareRoot();
 
         recipients.update(players, root != null && root.length != 0, this::offerRoot);
@@ -104,13 +109,15 @@ public final class LiveMapPagesDelivery {
     }
 
     public void request(ServerPlayer player, Request request) {
+        if (closed) return;
         var scope = request.scope();
         var recipient = recipients.requestRecipient(player, scope.context(), scope.sequence());
         if (recipient == null || !scope.equals(scope(recipient)) || !ServerPlayNetworking.canSend(player, Reply.TYPE)) return;
         if (!recipient.page.canAdmit(server.getTickCount())) return;
-        var page = source.page(request.page());
-        if (page == null) return;
+        var page = request.query() instanceof Diagnostics ? null : source.page(request.page());
+        if (page == null && !(request.query() instanceof Diagnostics)) return;
 
+        var cancellation = new IoCancellation();
         Supplier<byte[]> task = switch (request.query()) {
             case Headers headers -> () -> LiveMapPagesCodec.headers(source, headers);
             case Header header -> () -> LiveMapPagesCodec.header(source, header);
@@ -126,19 +133,28 @@ public final class LiveMapPagesDelivery {
                     return LiveMapPagesCodec.location(new LiveMapPagesCodec.Location(selected, presence));
                 };
             }
-            case Diagnostics ignored -> () -> {
-                if (diagnostics == null) diagnostics = LiveMapPagesCodec.diagnostics(source);
-                return diagnostics;
-            };
+            case Diagnostics query -> () -> diagnostics.read(source, query, cancellation, false);
         };
 
-        retainUntilWorkerReturns(() -> recipient.page.submit(server, request, task::get,
-            failure -> Veiled.LOGGER.warn("Unable to read live map page for {}", context.mapId(), failure)));
+        retainUntilWorkerReturns(() -> {
+            var finished = recipient.page.submit(server, request, task::get,
+                failure -> Veiled.LOGGER.warn("Unable to read live map page for {}", context.mapId(), failure), cancellation);
+            diagnostics.retain(finished);
+            return finished;
+        });
     }
 
     private void retainUntilWorkerReturns(Supplier<CompletableFuture<Void>> submit) {
         if (retainSource == null) {
-            submit.get();
+            var book = CartographyReadLease.retainDocument(source);
+            try {
+                submit.get().thenCompose(ignored -> book.retire()).whenComplete((ignored, failure) -> {
+                    if (failure != null) Veiled.LOGGER.warn("Could not release live map archive for {}", context.mapId(), failure);
+                });
+            } catch (RuntimeException | Error failure) {
+                book.retire();
+                throw failure;
+            }
             return;
         }
 
@@ -163,6 +179,15 @@ public final class LiveMapPagesDelivery {
         if (recipient != null && scope.equals(scope(recipient)) && recipient.page.cancel(cancel)) {
             ServerRuntime.get(server).assetSendScheduler().cancel(recipient);
         }
+    }
+
+    public CompletableFuture<Void> close() {
+        if (!closed) {
+            closed = true;
+            for (var recipient : List.copyOf(recipients.active())) recipients.forget(recipient.player);
+        }
+        var roots = rootWork == null ? CompletableFuture.<Void>completedFuture(null) : rootWork.workerFinished();
+        return CompletableFuture.allOf(diagnostics.retire(), roots);
     }
 
     public void forget(UUID player) { recipients.forget(player); }

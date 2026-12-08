@@ -1,7 +1,5 @@
 package net.methanium.veiled.server.runtime;
 
-import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
-
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -74,9 +72,7 @@ public final class MapPackageExportService {
             return MapPackageExporter.export(definition, sourceMaps, sourceWorlds, panoramas, transactions, config,
                 minecraftVersion, cancelled, staging);
         });
-        storageFinished = work.workerFinished().thenCompose(ignored -> staging.pending()
-            ? DetachedStorageDrain.releaseAfterRetrying("package export staging", CompletableFuture.completedFuture(null), staging).settled()
-            : CompletableFuture.completedFuture(null));
+        storageFinished = work.workerFinished().thenCompose(ignored -> staging.requestRelease());
         return storageFinished.thenCompose(ignored -> work.completion()).whenComplete((result, failure) -> {
             if (!stopping.getAsBoolean()) server.execute(() -> inProgress = false);
         });

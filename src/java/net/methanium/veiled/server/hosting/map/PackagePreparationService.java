@@ -122,16 +122,11 @@ final class PackagePreparationService {
     }
     void shutdownNow() { content.shutdownNow(); }
     boolean stopped() { return content.isTerminated(); }
-    void closePrepared() {
+    void closePrepared(java.util.function.Consumer<InstalledPackageRegistry.Lease> release) {
         for (var job : jobs) {
             var prepared = job.prepared;
             job.prepared = null;
-            if (prepared == null) continue;
-            try {
-                prepared.close();
-            } catch (RuntimeException failure) {
-                net.methanium.veiled.Veiled.LOGGER.warn("Could not release prepared room package", failure);
-            }
+            release.accept(prepared);
         }
         jobs.clear();
     }

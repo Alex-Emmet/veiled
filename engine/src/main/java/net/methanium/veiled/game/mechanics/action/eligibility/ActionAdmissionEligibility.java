@@ -1,6 +1,5 @@
 package net.methanium.veiled.game.mechanics.action.eligibility;
 
-import net.methanium.veiled.game.content.core.roles.state.HarbingerCommitments;
 import net.methanium.veiled.game.content.role.synergy.RoleCapabilities;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityNature;
@@ -24,7 +23,7 @@ public final class ActionAdmissionEligibility {
             }
             && ability.hasUses() && session.selectedRoles().grantAvailable(ability)
             && !session.statuses().hasFlag(actor, StatusFlag.BLOCK_ACTIVE_ABILITIES)
-            && !HarbingerCommitments.replacedNightAttack(session, actor, ability)
+            && !session.content().ruleContributions().blocksAction(session, actor, ability)
             && (ability.nature() == AbilityNature.APPARENT || RoleCapabilities.teamAllows(actor, ability))
             && ability.definition().availabilityRule().available(new AbilityAvailabilityContext(session, actor, ability, null));
     }

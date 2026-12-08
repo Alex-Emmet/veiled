@@ -1,47 +1,14 @@
 package net.methanium.veiled.network.codec.setup;
 
-import net.methanium.veiled.connection.JoinState;
-
-
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
 import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.map.validation.IssueSeverity;
-import net.methanium.veiled.network.view.gameplay.*;
-import net.methanium.veiled.network.view.gameplay.publicview.*;
-import net.methanium.veiled.network.view.gameplay.participant.*;
-import net.methanium.veiled.network.view.setup.settings.*;
-import net.methanium.veiled.network.view.setup.roster.*;
-import net.methanium.veiled.network.view.setup.room.*;
-import net.methanium.veiled.network.view.cartography.*;
-import net.methanium.veiled.network.view.reference.*;
-import net.methanium.veiled.network.view.recap.*;
+import net.methanium.veiled.network.view.setup.room.LobbyParticipantView;
+import net.methanium.veiled.network.view.setup.room.MatchSetupIssueView;
+import net.methanium.veiled.network.view.setup.room.MatchSetupMapView;
+import net.methanium.veiled.network.view.setup.room.MatchSetupView;
+import net.methanium.veiled.network.view.setup.room.SetupIssueDestination;
+import net.methanium.veiled.network.view.setup.roster.MatchSetupRosterView;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 

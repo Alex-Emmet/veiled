@@ -1,5 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.geometry;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
@@ -14,7 +17,7 @@ import java.util.List;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import static net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.*;
+import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.*;
 
 /** Tests a standing player's swept body against block collision shapes. */
 public final class WalkabilityEvaluator {

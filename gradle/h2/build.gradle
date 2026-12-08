@@ -1,3 +1,9 @@
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.LocalDateTime
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
 plugins {
 	id 'base'
 }
@@ -27,7 +33,73 @@ dependencies {
 def source = layout.buildDirectory.dir('upstream')
 def pinnedJar = layout.buildDirectory.file("libs/h2-${version}.jar")
 def engineVersion = h2UpstreamVersion.replace('-SNAPSHOT', "_${version}-SNAPSHOT")
+
+def patchExactlyOnce = { String id, String input, String expected, String replacement ->
+	if (expected.isEmpty() || replacement.isEmpty() || expected == replacement) {
+		throw new GradleException("Invalid source patch contract: ${id}")
+	}
+	if (input.contains(replacement)) {
+		throw new GradleException("Source patch already present: ${id}")
+	}
+	int first = input.indexOf(expected)
+	if (first < 0 || input.indexOf(expected, first + 1) >= 0) {
+		throw new GradleException("Source patch preimage is missing or ambiguous: ${id}")
+	}
+	input.substring(0, first) + replacement + input.substring(first + expected.length())
+}
+
+def verifyH2PatchContracts = tasks.register('verifyH2PatchContracts') {
+	group = 'verification'
+	inputs.file(buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+	doLast {
+		assert patchExactlyOnce('fixture', 'left TOKEN right', 'TOKEN', 'TOKEN_patched') == 'left TOKEN_patched right'
+		['missing', 'TOKEN TOKEN', 'left TOKEN_patched right'].each { input ->
+			boolean rejected = false
+			try {
+				patchExactlyOnce('fixture', input, 'TOKEN', 'TOKEN_patched')
+			} catch (GradleException expected) {
+				rejected = true
+			}
+			assert rejected : "Unexpectedly accepted patch input: ${input}"
+		}
+	}
+}
+
+def resourceEntries = { ZipInputStream archive ->
+	def names = []
+	def expectedTime = LocalDateTime.of(2000, 1, 1, 0, 0)
+	for (def entry = archive.nextEntry; entry != null; entry = archive.nextEntry) {
+		if (entry.timeLocal != expectedTime) {
+			throw new GradleException("H2 resource has unexpected timestamp: ${entry.name} (${entry.timeLocal})")
+		}
+		names.add(entry.name)
+	}
+	names
+}
+
+def verifyArchiveWriter = { File classes, Path directory ->
+	Path last = Files.writeString(directory.resolve('z.aa'), 'last')
+	Path first = Files.writeString(directory.resolve('a.zz'), 'first')
+	Path archive = directory.resolve('writer-fixture.zip')
+	new URLClassLoader([classes.toURI().toURL()] as URL[], ClassLoader.getPlatformClassLoader()).withCloseable { loader ->
+		def writer = loader.loadClass('org.h2.build.BuildBase')
+		def fileList = loader.loadClass('org.h2.build.BuildBase$FileList')
+		def files = fileList.getConstructor().newInstance()
+		files.addAll([last, first])
+		def zip = writer.getDeclaredMethod('zip', String, fileList, String, Boolean.TYPE, Boolean.TYPE)
+		if (!zip.trySetAccessible()) throw new GradleException('Could not access the pinned H2 resource archive writer')
+		zip.invoke(writer.getConstructor().newInstance(), archive.toString(), files, directory.toString(), true, false)
+	}
+	new ZipInputStream(Files.newInputStream(archive)).withCloseable { zip ->
+		if (resourceEntries(zip) != ['a.zz', 'z.aa']) {
+			throw new GradleException('Pinned H2 archive writer did not sort resource paths')
+		}
+	}
+}
+
 def buildH2 = tasks.register('buildH2', Exec) {
+	dependsOn verifyH2PatchContracts
+	inputs.file(buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
 	inputs.files(sourceArchive).withPathSensitivity(PathSensitivity.NONE)
 	inputs.property('engineVersion', engineVersion)
 	inputs.property('javaRuntime', System.getProperty('java.runtime.version'))
@@ -49,21 +121,54 @@ def buildH2 = tasks.register('buildH2', Exec) {
 		}
 		def root = source.get().asFile
 		def constants = new File(root, 'src/main/org/h2/engine/Constants.java')
-		constants.text = constants.text.replace('BUILD_VENDOR_AND_VERSION = null;', "BUILD_VENDOR_AND_VERSION = \"${project.version}\";")
-
-		// Normalize both the jar and H2's internal resource archive.
 		def buildBase = new File(root, 'src/tools/org/h2/build/BuildBase.java')
-		buildBase.text = buildBase.text
-			.replace('if (sortBySuffix) {', 'if (!jar && !sortBySuffix) {\n            files.sort(Path::compareTo);\n        } else if (sortBySuffix) {')
-			.replace('ZipEntry entry = new ZipEntry(entryName);', 'ZipEntry entry = new ZipEntry(entryName);\n                entry.setTimeLocal(java.time.LocalDateTime.of(2000, 1, 1, 0, 0));')
+		def constantsText = patchExactlyOnce('h2-vendor-identity', constants.getText('UTF-8'),
+			'BUILD_VENDOR_AND_VERSION = null;', "BUILD_VENDOR_AND_VERSION = \"${project.version}\";")
+		def buildText = patchExactlyOnce('h2-resource-entry-order', buildBase.getText('UTF-8'),
+			'if (sortBySuffix) {', 'if (!jar && !sortBySuffix) {\n' +
+				'            files.sort(Path::compareTo);\n        } else if (sortBySuffix) {')
+		buildText = patchExactlyOnce('h2-resource-entry-time', buildText,
+			'ZipEntry entry = new ZipEntry(entryName);', 'ZipEntry entry = new ZipEntry(entryName);\n' +
+				'                entry.setTimeLocal(java.time.LocalDateTime.of(2000, 1, 1, 0, 0));')
+
+		constants.setText(constantsText, 'UTF-8')
+		buildBase.setText(buildText, 'UTF-8')
 		environment 'JDK_JAVA_OPTIONS', "-Duser.home=\"${new File(root, 'home')}\""
 	}
 
 	doLast {
+		verifyArchiveWriter(source.get().dir('bin').asFile, temporaryDir.toPath())
 		def output = pinnedJar.get().asFile.toPath()
-		java.nio.file.Files.createDirectories(output.parent)
-		java.nio.file.Files.move(source.get().file("bin/h2-${engineVersion}.jar").asFile.toPath(),
+		Files.createDirectories(output.parent)
+		Files.move(source.get().file("bin/h2-${engineVersion}.jar").asFile.toPath(),
 			output, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+	}
+}
+
+def verifyH2Artifact = tasks.register('verifyH2Artifact') {
+	group = 'verification'
+	dependsOn buildH2
+	inputs.file(pinnedJar)
+	inputs.property('expectedVendor', project.version.toString())
+	doLast {
+		def artifact = pinnedJar.get().asFile
+		new URLClassLoader([artifact.toURI().toURL()] as URL[], ClassLoader.getPlatformClassLoader()).withCloseable { loader ->
+			def constants = loader.loadClass('org.h2.engine.Constants')
+			def vendor = constants.getDeclaredField('BUILD_VENDOR_AND_VERSION')
+			if (!vendor.trySetAccessible() || vendor.get(null) != project.version.toString()) {
+				throw new GradleException('Pinned H2 artifact has unexpected vendor identity')
+			}
+		}
+		new ZipFile(artifact).withCloseable { jar ->
+			def resources = jar.getEntry('org/h2/util/data.zip')
+			if (resources == null) throw new GradleException('Pinned H2 artifact is missing its resource archive')
+			new ZipInputStream(jar.getInputStream(resources)).withCloseable { zip ->
+				def names = resourceEntries(zip)
+				if (names.isEmpty() || names != names.toSorted()) {
+					throw new GradleException('Pinned H2 resource archive is empty or out of order')
+				}
+			}
+		}
 	}
 }
 
@@ -80,4 +185,8 @@ def buildH2 = tasks.register('buildH2', Exec) {
 
 tasks.named('assemble') {
 	dependsOn buildH2
+}
+
+tasks.named('check') {
+	dependsOn verifyH2PatchContracts, verifyH2Artifact
 }

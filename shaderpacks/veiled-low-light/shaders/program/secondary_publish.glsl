@@ -11,8 +11,14 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 void main() {
     uint flags = readDirectStatus(directFlags);
     writeDirectStatus(directPreviousCertificate, uint(previousDirectPublicationMatches()));
-    bool intervals = secondaryUsesIntervals();
-    bool reusable = opticalBaselineDescriptorMatches() && flags == 0u;
+    bool seedsMatch = currentSecondarySeedsMatch();
+    bool intervalMode = secondaryUsesIntervals();
+    bool intervals = intervalMode && seedsMatch && currentSecondaryRepairMatches()
+        && readDirectStatus(directValidatedFrame) == uint(frameCounter)
+        && readDirectStatus(directEnclosureFailure) == 0u;
+    if (!seedsMatch) flags |= directGenerationMismatch;
+    if (intervalMode && !intervals) flags |= directInvalidNumeric;
+    bool reusable = seedsMatch && flags == 0u;
     writeDirectStatus(directIterateReusable, reusable ? 1u : 0u);
     writeDirectStatus(directIntervalPublished, uint(intervals));
     if (!intervals && uintBitsToFloat(readDirectStatus(directResidualMaximum)) > secondaryResidualLimit) {
@@ -25,7 +31,9 @@ void main() {
         ? readDirectStatus(directStreak) : 0u;
     bool complete = (reusable && flags == 0u) || intervals;
     writeDirectStatus(directStreak, complete ? min(streak + 1u, directReadyFrames + 4u) : 0u);
-    writeDirectStatus(directFrame, uint(frameCounter));
+    writeDirectStatus(directFrame, seedsMatch ? uint(frameCounter) : 0xffffffffu);
+    writeDirectStatus(directPublishedAbi, uint(veiledRendererAbi));
+    writeDirectStatus(directPublishedCelestial, uint(secondaryCelestialActive()));
     writeDirectStatus(directWorldLow, uint(veiledRenderEpoch.x));
     writeDirectStatus(directWorldHigh, uint(veiledRenderEpoch.y));
     writeDirectStatus(directOriginX, uint(cameraPositionInt.x));

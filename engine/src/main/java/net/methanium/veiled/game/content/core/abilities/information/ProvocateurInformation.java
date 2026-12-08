@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import net.methanium.veiled.game.history.meeting.NominationRecord;
 import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailability;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionVisibility;
@@ -133,11 +134,11 @@ public final class ProvocateurInformation {
 
     private static Set<Long> qualifyingProvocateurNominations(
             net.methanium.veiled.game.session.state.GameSession session, UUID provocateur, int round) {
-        return session.ledger().nominations().stream()
-            .filter(nomination -> nomination.round() == round)
-            .filter(nomination -> nomination.nominee().equals(provocateur))
-            .filter(nomination -> !session.ledger().diedAfter(provocateur, nomination.tick()))
-            .map(net.methanium.veiled.game.history.meeting.NominationRecord::nominationId)
+        return session.ledger().facts(NominationRecord.class).stream()
+            .filter(fact -> fact.value().round() == round)
+            .filter(fact -> fact.value().nominee().equals(provocateur))
+            .filter(fact -> !session.ledger().diedAfterFact(provocateur, fact.id()))
+            .map(fact -> fact.value().nominationId())
             .collect(Collectors.toUnmodifiableSet());
     }
 

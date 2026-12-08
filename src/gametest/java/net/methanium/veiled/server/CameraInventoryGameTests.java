@@ -16,11 +16,27 @@ import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.model.ItemLocation;
 import net.methanium.veiled.game.items.item.model.MatchItem;
 import net.methanium.veiled.game.items.photography.CameraState;
+import net.methanium.veiled.game.items.photography.CaptureContext;
+import net.methanium.veiled.game.items.photography.ExposureStatus;
+import net.methanium.veiled.game.items.photography.FilmState;
+import net.methanium.veiled.game.items.photography.LensState;
+import net.methanium.veiled.game.items.photography.PhotographRepository;
+import net.methanium.veiled.game.items.photography.UploadPreparation;
+import net.methanium.veiled.game.session.state.AcousticSessionFixture;
 import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestHeader;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestProtocol;
+import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
 import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;
+import net.methanium.veiled.network.payload.photography.CameraCapturePayload;
+import net.methanium.veiled.network.payload.photography.CameraCaptureRejectedPayload;
+import net.methanium.veiled.network.payload.photography.CameraExposurePayload;
+import net.methanium.veiled.network.payload.photography.CancelCameraExposurePayload;
+import net.methanium.veiled.network.payload.photography.PhotographOutcome;
+import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
+import net.methanium.veiled.network.payload.photography.PhotographStatusRequestPayload;
 import net.methanium.veiled.server.connection.network.ParticipantNetworkRuntime;
 import net.methanium.veiled.server.item.ItemStackAdapter;
 import net.methanium.veiled.server.item.inventory.VeiledInventoryMenu;
@@ -28,8 +44,10 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.item.ItemStack;
@@ -41,20 +59,175 @@ import net.methanium.veiled.network.payload.inventory.FinishItemThrowPayload;
 
 public final class CameraInventoryGameTests {
     @GameTest
-    public void itemCommitFaultClosesTheReceiptAndOnlyFaultsTheOriginatingMatch(GameTestHelper helper) {
+    public void cameraCancellationAfterReplayExpiryRejectsPrunedExposureAndKeepsSavedResult(GameTestHelper helper) {
+        var manager = ServerRuntime.get(helper.getLevel().getServer());
+        var spawn = new PositionRegion(0, 80, 0, 0, 0, 1);
+        try (var owner = connectedPlayer(manager, "CaptureExpiry");
+                var match = new ObserverTestMatch(manager, helper.getLevel(), spawn, List.of(owner.player().getUUID()))) {
+            var player = owner.player();
+            manager.participantNetwork().join(player, owner.connection());
+            var session = match.session;
+            var operations = session.itemOperations();
+            var photography = session.photography();
+            UUID actor = player.getUUID();
+            UUID camera = equipCaptureCamera(session, player);
+            long tick = session.currentTick();
+            long issuedAt = ItemRequestIds.nowMillis();
+            var context = new CaptureContext(tick, session.phase(), player.level().dimension().identifier().toString(),
+                player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot(), null);
+
+            var saved = operations.beginExposure(actor, ItemRequestIds.createAt(issuedAt), camera, 35, false, () -> context);
+            var upload = (UploadPreparation.Start) operations.prepareUpload(actor, saved.exposureId(), tick);
+            helper.assertTrue(photography.acceptStoredImage(upload.reservation(),
+                new PhotographRepository.StoredPhoto("committed-before-expiry", 1), tick), "The first exposure must accept its image");
+            operations.commitStoredExposure(actor, saved.exposureId(), tick);
+            var pending = operations.beginExposure(actor, ItemRequestIds.createAt(issuedAt), camera, 35, false, () -> context);
+            operations.expireCaptureRequests(issuedAt + 120_000);
+            helper.assertTrue(photography.exposure(pending.exposureId()).status() == ExposureStatus.RESERVED,
+                "The active exposure must survive request retirement");
+
+            var matchId = session.matchId().value();
+            player.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(
+                new CancelCameraExposurePayload(matchId, pending.exposureId())));
+            helper.assertFalse(owner.channel().outboundMessages().stream().anyMatch(message ->
+                message instanceof ClientboundCustomPayloadPacket packet && packet.payload() instanceof ActionResultPayload),
+                "Cancellation must reply with an exposure result");
+            var rejected = nextPayload(owner.channel(), PhotographResultPayload.class);
+            helper.assertTrue(rejected.exposureId().equals(pending.exposureId()) && rejected.outcome() == PhotographOutcome.REJECTED,
+                "Cancellation of an expired capture must report rejection");
+            try {
+                photography.exposure(pending.exposureId());
+                throw new AssertionError("Cancellation left an unowned record");
+            } catch (IllegalArgumentException unknownExposure) {
+                helper.assertTrue("Unknown exposure".equals(unknownExposure.getMessage()), "The cancelled record must be pruned");
+            }
+
+            player.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(
+                new PhotographStatusRequestPayload(matchId, saved.exposureId())));
+            var recovered = nextPayload(owner.channel(), PhotographResultPayload.class);
+            helper.assertTrue(recovered.exposureId().equals(saved.exposureId()) && recovered.outcome() == PhotographOutcome.SAVED,
+                "Expiry must preserve the committed exposure's recovery response");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void cameraCaptureRetryUsesOriginalReservationAndAuthenticatedOwner(GameTestHelper helper) {
         var level = helper.getLevel();
-        var server = level.getServer();
-        var manager = ServerRuntime.get(server);
-        var cookie = CommonListenerCookie.createInitial(new GameProfile(UUID.randomUUID(), "ItemCommitFault"), false);
+        var manager = ServerRuntime.get(level.getServer());
+        var origin = helper.absolutePos(net.minecraft.core.BlockPos.ZERO);
+        var spawn = new PositionRegion(origin.getX(), origin.getY(), origin.getZ(), 0, 0, 1);
+        try (var owner = connectedPlayer(manager, "CaptureOwner");
+                var outsider = connectedPlayer(manager, "CaptureOther");
+                var match = new ObserverTestMatch(manager, level, spawn, List.of(owner.player().getUUID()))) {
+            var network = manager.participantNetwork();
+            network.join(owner.player(), owner.connection());
+            network.join(outsider.player(), outsider.connection());
+            var session = match.session;
+            var player = owner.player();
+            UUID actor = player.getUUID();
+            UUID camera = equipCaptureCamera(session, player);
+            player.startUsingItem(InteractionHand.MAIN_HAND);
+            var request = new CameraCapturePayload(session.matchId().value(), ItemRequestIds.create(), camera, 35, false);
+            player.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(request));
+            var first = nextPayload(owner.channel(), CameraExposurePayload.class);
+
+            var original = session.itemOperations().beginExposure(actor, request.requestId(), camera, 35, false, () -> {
+                throw new AssertionError("The capture packet failed to reserve an exposure");
+            }).context();
+            player.stopUsingItem();
+            player.getInventory().setItem(0, ItemStack.EMPTY);
+            player.setYRot(original.yaw() + 38);
+            AcousticSessionFixture.phase(session, MatchPhase.NIGHT_SELECTION);
+
+            player.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(request));
+            helper.assertTrue(first.equals(nextPayload(owner.channel(), CameraExposurePayload.class)),
+                "Capture retry must use the original exposure without requiring the camera again");
+            outsider.player().connection.handleCustomPayload(new ServerboundCustomPayloadPacket(request));
+            var rejected = nextPayload(outsider.channel(), CameraCaptureRejectedPayload.class);
+            helper.assertTrue(rejected.requestId().equals(request.requestId()), "Nonparticipants must not obtain the reservation");
+
+            var photography = session.photography();
+            var upload = (UploadPreparation.Start) photography.prepareUpload(actor, first.exposureId(), session.currentTick());
+            helper.assertTrue(photography.acceptStoredImage(upload.reservation(),
+                new PhotographRepository.StoredPhoto("test-image", 1), session.currentTick()), "Image storage must succeed");
+            assertCaptureReplay(helper, owner, request, first, PhotographOutcome.PROCESSING);
+
+            session.itemOperations().commitStoredExposure(actor, first.exposureId(), session.currentTick());
+            assertCaptureReplay(helper, owner, request, first, PhotographOutcome.SAVED);
+            var committed = photography.exposure(first.exposureId());
+            helper.assertTrue(committed.status() == ExposureStatus.COMMITTED, "Replay must leave the original exposure committed");
+            session.items().moveFromSystem(committed.cassetteId(), new ItemLocation.Held(actor, 3), session.currentTick());
+            photography.onNightStarted(session.currentTick() + 1);
+            var photo = photography.developedPhoto(actor, committed.cassetteId());
+            helper.assertTrue(photo.captureTick() == original.tick() && photo.phase().equals(MatchPhase.FREE_DAY.name())
+                && photo.yaw() == original.yaw(), "The resulting photo must use the original capture context");
+
+            manager.recordItemCommitFault(session, new ItemCommitFailureException(new IllegalStateException("Injected item fault")));
+            player.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(request));
+            helper.assertFalse(owner.channel().outboundMessages().stream().anyMatch(message ->
+                message instanceof ClientboundCustomPayloadPacket packet && packet.payload() instanceof CameraExposurePayload),
+                "A faulted match must not grant an exposure before rejecting the request");
+            helper.assertTrue(nextPayload(owner.channel(), CameraCaptureRejectedPayload.class).requestId().equals(request.requestId()),
+                "A faulted match must reject capture reconciliation");
+        }
+        helper.succeed();
+    }
+
+    private static void assertCaptureReplay(GameTestHelper helper, CaptureConnection owner, CameraCapturePayload request,
+            CameraExposurePayload exposure, PhotographOutcome outcome) {
+        owner.player().connection.handleCustomPayload(new ServerboundCustomPayloadPacket(request));
+        helper.assertTrue(exposure.equals(nextPayload(owner.channel(), CameraExposurePayload.class)),
+            "Capture reconciliation must identify the original exposure");
+        var status = nextPayload(owner.channel(), PhotographResultPayload.class);
+        helper.assertTrue(status.exposureId().equals(exposure.exposureId()) && status.outcome() == outcome,
+            "Capture reconciliation must report the canonical status");
+    }
+
+    private static UUID equipCaptureCamera(GameSession session, ServerPlayer player) {
+        var items = session.items();
+        var camera = items.create(ItemKind.CAMERA, new ItemLocation.Held(player.getUUID(), 0), 0, 0);
+        var lens = items.create(ItemKind.LENS, new ItemLocation.Contained(camera.id(), 0), 0, 0);
+        var film = items.create(ItemKind.FILM_COLOR, new ItemLocation.Contained(camera.id(), 1), 0, 0);
+        var photography = session.photography();
+        photography.registerCamera(new CameraState(camera.id(), 35));
+        photography.installLens(camera.id(), lens.id(), new LensState(28, 50));
+        photography.installFilm(camera.id(), film.id(), FilmState.Type.COLOR);
+        player.getInventory().setItem(0, new ItemStackAdapter().create(camera));
+        return camera.id();
+    }
+
+    private static CaptureConnection connectedPlayer(GameManager manager, String name) {
+        var server = manager.server;
+        var cookie = CommonListenerCookie.createInitial(new GameProfile(UUID.randomUUID(), name), false);
         var player = new ServerPlayer(server, server.overworld(), cookie.gameProfile(), cookie.clientInformation());
         var connection = new Connection(PacketFlow.SERVERBOUND);
         var channel = new EmbeddedChannel(connection);
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
         manager.connections.pendingConnections.remove(player.getUUID());
+        return new CaptureConnection(player, connection, channel);
+    }
+
+    private record CaptureConnection(ServerPlayer player, Connection connection, EmbeddedChannel channel) implements AutoCloseable {
+        @Override public void close() {
+            player.level().getServer().getPlayerList().remove(player);
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @GameTest
+    public void itemCommitFaultClosesTheReceiptAndOnlyFaultsTheOriginatingMatch(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var server = level.getServer();
+        var manager = ServerRuntime.get(server);
+        var client = connectedPlayer(manager, "ItemCommitFault");
+        var player = client.player();
+        var connection = client.connection();
+        var channel = client.channel();
         var spawn = new PositionRegion(0, 80, 0, 0, 0, 1);
         var participants = List.of(player.getUUID());
 
-        try {
+        try (client) {
             GameSession retired;
             ItemCommitFailureException lateFault;
             try (var original = new ObserverTestMatch(manager, level, spawn, participants)) {
@@ -101,9 +274,6 @@ public final class CameraInventoryGameTests {
                     manager.matchRuntime.retire(manager.matchRuntime.retirementReceipt(active));
                 }
             }
-        } finally {
-            server.getPlayerList().remove(player);
-            channel.finishAndReleaseAll();
         }
         helper.succeed();
     }

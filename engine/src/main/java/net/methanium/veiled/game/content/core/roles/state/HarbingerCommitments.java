@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.content.core.roles.state;
 
+import net.methanium.veiled.game.history.semantics.RuleCommitmentFact;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
@@ -30,7 +31,7 @@ import net.methanium.veiled.game.content.role.definition.Team;
 public final class HarbingerCommitments {
     private HarbingerCommitments() {}
 
-    public record HarbingerMark(UUID source, UUID target, int round, int roleGeneration) implements net.methanium.veiled.game.history.HistoryFact {}
+    public record HarbingerMark(UUID source, UUID target, int round, int roleGeneration) implements RuleCommitmentFact {}
     public record HarbingerAttackLocked(net.methanium.veiled.game.history.action.ActionExecutionId executionId,
             HarbingerMark mark, UUID holder, int roleGeneration) implements net.methanium.veiled.game.history.HistoryFact {}
 

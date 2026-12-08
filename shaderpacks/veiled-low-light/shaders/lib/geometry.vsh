@@ -18,7 +18,7 @@ void projectActorVertex(int vertexTag) {
     actorPreviousNormal = vec3(0.0);
     int row = vertexTag - int(VEILED_TEMPORAL_ACTOR_VERTEX_TAG);
     if (row < 0 || row >= int(VEILED_TEMPORAL_ACTOR_CAPACITY)) return;
-    if (textureSize(veiledActorMotion, 0).x != 5) return;
+    if (textureSize(veiledActorMotion, 0).x != int(VEILED_TEMPORAL_ACTOR_TEXTURE_COLUMNS)) return;
 
     vec2 owner = texelFetch(veiledActorMotion, ivec2(4, row), 0).xy;
     actorOwner = owner.x;

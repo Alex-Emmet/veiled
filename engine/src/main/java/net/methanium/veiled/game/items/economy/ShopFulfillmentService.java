@@ -90,7 +90,10 @@ public final class ShopFulfillmentService {
         return itemId;
     }
 
-    public void completeMaterialization(UUID itemId) { materializationObligations.remove(itemId); }
+    public void completeMaterialization(UUID itemId) {
+        materializationObligations.remove(itemId);
+        orderByPrimaryItem.remove(itemId);
+    }
 
     public void clearMaterializations() { materializationObligations.clear(); }
 

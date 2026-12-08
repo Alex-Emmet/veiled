@@ -1,19 +1,22 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.util.HexFormat;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 
 final class NavigationPageDirectory {
-    private static final int HASH_BYTES = 32;
-    private static final int REFERENCE_BYTES = Long.BYTES + Integer.BYTES + HASH_BYTES;
-    static final int DESCRIPTOR_BYTES = Long.BYTES * 2 + Integer.BYTES * 3 + HASH_BYTES;
-    static final int LEAF_BYTES = 1 + DESCRIPTOR_BYTES;
-    static final int BRANCH_BYTES = 1 + Long.BYTES + REFERENCE_BYTES * 2;
+    private static final int HASH_BYTES = NavigationFormat.HASH_BYTES;
+    static final int DESCRIPTOR_BYTES = NavigationFormat.PAGE_DESCRIPTOR_BYTES;
+    static final int LEAF_BYTES = NavigationFormat.PAGE_LEAF_BYTES;
+    static final int BRANCH_BYTES = NavigationFormat.PAGE_BRANCH_BYTES;
 
     record Descriptor(NavigationPageId id, long offset, int encodedBytes, int nodes, int edges, String hash) {
         Descriptor {
@@ -25,8 +28,7 @@ final class NavigationPageDirectory {
 
     record Reference(long offset, int length, String hash) {
         Reference {
-            if (offset < PagedNavigationFile.HEADER_BYTES || length != LEAF_BYTES && length != BRANCH_BYTES)
-                throw new IllegalArgumentException("Invalid navigation directory reference");
+            NavigationArtifactHeader.requirePageReference(offset, length);
         }
     }
 

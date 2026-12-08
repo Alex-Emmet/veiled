@@ -517,7 +517,7 @@ class CataloguePublicationTest {
             RelayTransportPolicy.load(new Properties()), false, "127.0.0.1", 8081);
     }
 
-    private static MapRelease release(String id, String description, int version) {
+    static MapRelease release(String id, String description, int version) {
         var compatibility = new MapCompatibility("26.3", 1, 1, 1, "movement", "build", "registry", List.of("minecraft:overworld"));
         return new MapRelease(id, "Map", description, 4,
             new InstalledMapSelection("0".repeat(64), "map", 1, "world", 1), 100, compatibility, null, null, version);

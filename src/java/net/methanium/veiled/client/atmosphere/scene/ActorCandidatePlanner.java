@@ -1,44 +1,41 @@
 package net.methanium.veiled.client.atmosphere.scene;
 
+import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.List;
 import java.util.PriorityQueue;
-import java.util.function.Predicate;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.phys.Vec3;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 final class ActorCandidatePlanner {
-    record Candidate(Entity entity, boolean near, double distanceSquared) {}
-    record Plan(List<Candidate> candidates, boolean complete) {}
-
-    private static final Comparator<Candidate> PRIORITY = Comparator.comparing(Candidate::near).reversed()
-        .thenComparingDouble(Candidate::distanceSquared).thenComparingInt(candidate -> candidate.entity().getId());
+    record Candidate<T>(T source, int sortKey, boolean near, double distanceSquared) {}
 
     private ActorCandidatePlanner() {}
 
-    static Plan plan(Iterable<Entity> entities, Predicate<Entity> visible, Vec3 camera, double radius,
-            int capacity, SceneCaptureBudget budget) {
-        var candidates = new PriorityQueue<Candidate>(capacity, PRIORITY.reversed());
-        boolean complete = true;
-        for (var entity : entities) {
-            if (!budget.hasCpuTime()) {
-                complete = false;
+    static <T> ActorCoveragePlan<T> plan(Iterable<T> sources, Function<T, Candidate<T>> describe, int capacity,
+            BooleanSupplier hasTime) {
+        Comparator<Candidate<T>> priority = Comparator.<Candidate<T>, Boolean>comparing(Candidate::near).reversed()
+            .thenComparingDouble(Candidate::distanceSquared).thenComparingInt(Candidate::sortKey);
+        var candidates = new PriorityQueue<Candidate<T>>(capacity, priority.reversed());
+        var evicted = new ArrayList<Candidate<T>>();
+        boolean discoveryStopped = false;
+
+        for (var source : sources) {
+            if (!hasTime.getAsBoolean()) {
+                discoveryStopped = true;
                 break;
             }
-            if (entity.isRemoved() || !visible.test(entity)) continue;
+            var candidate = describe.apply(source);
+            if (candidate == null) continue;
 
-            // A collision box can order extraction, while rendered features can extend beyond it.
-            var bounds = entity.getBoundingBox();
-            boolean near = bounds.intersects(camera.x - radius, camera.y - radius, camera.z - radius,
-                camera.x + radius, camera.y + radius, camera.z + radius);
-            var candidate = new Candidate(entity, near, entity.position().distanceToSqr(camera));
             if (candidates.size() == capacity) {
-                complete = false;
-                if (PRIORITY.compare(candidate, candidates.element()) >= 0) continue;
-                candidates.remove();
+                if (priority.compare(candidate, candidates.element()) >= 0) {
+                    evicted.add(candidate);
+                    continue;
+                }
+                evicted.add(candidates.remove());
             }
             candidates.add(candidate);
         }
-        return new Plan(candidates.stream().sorted(PRIORITY).toList(), complete);
+        return new ActorCoveragePlan<>(candidates.stream().sorted(priority).toList(), evicted, discoveryStopped);
     }
 }

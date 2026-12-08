@@ -32,11 +32,13 @@ public final class RuleResolutionCoordinator {
     private boolean timing;
     private long observedCandidates;
     private final Deque<List<GameEvent>> eventBatches = new ArrayDeque<>();
-    private record PendingEffects(List<AbilityResolution> results, DeathCause cause, Runnable committed) {}
+    private enum ApplicationMode { GAMEPLAY, TERMINAL_INFORMATION }
+
+    private record PendingEffects(List<AbilityResolution> results, DeathCause cause, ApplicationMode mode) {}
     private final Deque<PendingEffects> pendingEffects = new ArrayDeque<>();
     private record Application(List<AbilityResolution> results,
             ExactWork<net.methanium.veiled.game.mechanics.action.resolution.EffectApplicationResult> work,
-            Runnable committed) {}
+            Runnable committed, ApplicationMode mode) {}
     private Application application;
     private record PendingEvaluation(ExactWork<?> work, Runnable completed) {}
     private final Deque<PendingEvaluation> pendingEvaluations = new ArrayDeque<>();
@@ -47,7 +49,7 @@ public final class RuleResolutionCoordinator {
         if (abandoned || results.isEmpty() || status == ResolutionStatus.FAILED) return;
         var context = session.factContext();
         for (var result : results) session.actionExecutions().evaluated(result, context);
-        pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
+        pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, ApplicationMode.GAMEPLAY));
         unsettled();
     }
     public void cancelPendingResolutions() {
@@ -136,7 +138,11 @@ public final class RuleResolutionCoordinator {
     private final List<GameEvent> promptCandidates = new java.util.ArrayList<>();
     private AutomaticDispatchCursor cursor;
     private net.methanium.veiled.game.mechanics.event.PromptDiscoveryCursor promptCursor;
-    public static final class ExternalEvaluation { private ExternalEvaluation() {} }
+    public static final class ExternalEvaluation {
+        private final ApplicationMode mode;
+
+        private ExternalEvaluation(ApplicationMode mode) { this.mode = mode; }
+    }
     private ExternalEvaluation external;
     public boolean evaluating() {
         return external != null || promptCursor != null || application != null || !pendingEvaluations.isEmpty()
@@ -154,13 +160,24 @@ public final class RuleResolutionCoordinator {
     }
 
     public ExternalEvaluation beginExternalEvaluation() {
+        return beginExternalEvaluation(ApplicationMode.GAMEPLAY);
+    }
+
+    public ExternalEvaluation beginTerminalEvaluation() {
+        if (session.outcome() == null) throw new IllegalStateException("Terminal evaluation requires a fixed outcome");
+        return beginExternalEvaluation(ApplicationMode.TERMINAL_INFORMATION);
+    }
+
+    private ExternalEvaluation beginExternalEvaluation(ApplicationMode mode) {
         if (!stable() || abandoned) throw new IllegalStateException("Resolution is unsettled");
-        external = new ExternalEvaluation();
-        unsettled();
+        external = new ExternalEvaluation(mode);
+        unsettled(mode == ApplicationMode.GAMEPLAY);
         session.choices().synchronizeInputDeadlines(session.currentTick());
         return external;
     }
-    public boolean owns(ExternalEvaluation token) { return external == token && !abandoned && status != ResolutionStatus.FAILED; }
+    public boolean owns(ExternalEvaluation token) {
+        return token != null && external == token && !abandoned && status != ResolutionStatus.FAILED;
+    }
     public boolean claimExternalCandidate(ExternalEvaluation token, long tick, String position) {
         if (!owns(token)) return false;
         return claimCandidate(tick, position);
@@ -178,10 +195,20 @@ public final class RuleResolutionCoordinator {
         }
     }
     public void commitExternalEvaluation(ExternalEvaluation token, List<AbilityResolution> results, DeathCause cause) {
-        if (!owns(token)) throw new IllegalStateException("Stale evaluation");
+        commitExternalEvaluation(token, results, cause, ApplicationMode.GAMEPLAY);
+    }
+
+    public void commitTerminalInformation(ExternalEvaluation token, List<AbilityResolution> results) {
+        if (session.outcome() == null) throw new IllegalStateException("Terminal application requires a fixed outcome");
+        commitExternalEvaluation(token, results, DeathCause.ABILITY, ApplicationMode.TERMINAL_INFORMATION);
+    }
+
+    private void commitExternalEvaluation(ExternalEvaluation token, List<AbilityResolution> results, DeathCause cause,
+            ApplicationMode mode) {
+        if (!owns(token) || token.mode != mode) throw new IllegalStateException("Wrong external evaluation");
         session.views().mutate(() -> {
             try {
-                pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, () -> {}));
+                pendingEffects.addLast(new PendingEffects(List.copyOf(results), cause, mode));
                 external = null;
                 status = ResolutionStatus.RUNNING;
                 pump();
@@ -382,7 +409,12 @@ public final class RuleResolutionCoordinator {
         try {
             while (!abandoned && status != ResolutionStatus.FAILED) {
                 if (application != null) {
+                    boolean terminal = application.mode() == ApplicationMode.TERMINAL_INFORMATION;
                     if (!advanceApplication(tick)) return;
+                    if (terminal) {
+                        settle();
+                        break;
+                    }
                     continue;
                 }
                 if (!pendingEvaluations.isEmpty()) {
@@ -440,7 +472,7 @@ public final class RuleResolutionCoordinator {
                 }
                 if (!pendingEffects.isEmpty()) {
                     var pending = pendingEffects.removeFirst();
-                    beginApplication(pending.results(), pending.cause(), pending.committed());
+                    beginApplication(pending.results(), pending.cause(), () -> {}, pending.mode());
                     continue;
                 }
                 var choices = session.choices();
@@ -461,8 +493,7 @@ public final class RuleResolutionCoordinator {
                     waitForInput();
                     return;
                 }
-                status = ResolutionStatus.STABLE;
-                logicalPhase = null;
+                settle();
                 break;
             }
         } catch (RuntimeException exception) {
@@ -486,6 +517,11 @@ public final class RuleResolutionCoordinator {
                 }
             }
         }
+    }
+
+    private void settle() {
+        status = ResolutionStatus.STABLE;
+        logicalPhase = null;
     }
 
     private void waitForInput() {
@@ -577,7 +613,13 @@ public final class RuleResolutionCoordinator {
     }
 
     private void beginApplication(List<AbilityResolution> results, DeathCause cause, Runnable committed) {
-        application = new Application(results, session.effects().beginApplication(results, cause), committed);
+        beginApplication(results, cause, committed, ApplicationMode.GAMEPLAY);
+    }
+
+    private void beginApplication(List<AbilityResolution> results, DeathCause cause, Runnable committed, ApplicationMode mode) {
+        var work = mode == ApplicationMode.TERMINAL_INFORMATION ? session.effects().beginTerminalInformation(results)
+            : session.effects().beginApplication(results, cause);
+        application = new Application(results, work, committed, mode);
     }
 
     private boolean advanceApplication(long tick) {

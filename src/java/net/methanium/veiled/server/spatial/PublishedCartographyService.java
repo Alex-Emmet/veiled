@@ -18,9 +18,12 @@ import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
 import net.methanium.veiled.hosting.catalogue.PublishedCatalogue;
 import net.methanium.veiled.hosting.catalogue.release.MapFamily;
 import net.methanium.veiled.hosting.transport.OwnedResources;
+import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
+import net.methanium.veiled.map.cartography.model.MapPage;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
@@ -75,6 +78,7 @@ public final class PublishedCartographyService {
         final LiveMapPagesProtocol.Scope scope;
         final OwnedResources resources = new OwnedResources();
         final List<CompletableFuture<Void>> remoteReads = new ArrayList<>();
+        final LiveMapDiagnostics diagnostics = new LiveMapDiagnostics();
         WorldIoExecutor.CancellableSubmission<Preview> read;
         WorldIoExecutor.CancellableSubmission<byte[]> page;
         LiveMapPagesProtocol.Request pageRequest;
@@ -101,6 +105,7 @@ public final class PublishedCartographyService {
     }
     public record Inputs(net.minecraft.server.MinecraftServer server, boolean hosted,
             java.util.function.Supplier<java.util.Collection<MapDefinition>> maps,
+            java.util.function.Function<String, MapDefinition> map,
             java.util.function.LongSupplier configRevision, java.util.function.Supplier<String> waitingMap,
             java.util.function.Predicate<ServerPlayer> canEdit,
             java.util.function.Supplier<net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection> selection,
@@ -111,6 +116,8 @@ public final class PublishedCartographyService {
     private final Inputs inputs;
     private final net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor io = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Published-Maps", 8);
     private final Map<UUID, Transfer> transfers = new LinkedHashMap<>();
+    private final List<CompletableFuture<Void>> diagnosticRetirements = new ArrayList<>();
+    private final java.util.Set<CompletableFuture<Void>> packageReads = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Map<UUID, Long> requestedAt = new HashMap<>();
     private final Map<UUID, PageDelivery> deliveries = new HashMap<>();
     private Map<UUID, Boolean> access = Map.of();
@@ -130,7 +137,7 @@ public final class PublishedCartographyService {
         UUID epoch = inputs.roomEpoch().get();
         var maps = List.copyOf(inputs.maps().get());
         var release = installedRelease();
-        if (!indexing && (!epoch.equals(indexEpoch) || !maps.equals(indexedMaps) || !Objects.equals(release, indexedRelease))) {
+        if (!indexing && (!epoch.equals(indexEpoch) || !sameMaps(maps, indexedMaps) || !Objects.equals(release, indexedRelease))) {
             rebuild(maps, epoch, release);
         }
         long config = inputs.configRevision().getAsLong();
@@ -355,31 +362,45 @@ public final class PublishedCartographyService {
         }).whenComplete((next, failure) -> inputs.server().execute(() -> {
             if (closed) return;
             indexing = false;
-            if (!epoch.equals(inputs.roomEpoch().get()) || !maps.equals(List.copyOf(inputs.maps().get()))
+            if (!epoch.equals(inputs.roomEpoch().get()) || !sameMaps(maps, List.copyOf(inputs.maps().get()))
                     || !Objects.equals(installedRelease, installedRelease())) return;
             if (failure != null) {
                 net.methanium.veiled.Veiled.LOGGER.warn("Published cartography index failed", failure);
                 return;
             }
-            boolean sourceChanged = !epoch.equals(indexEpoch) || !Objects.equals(indexedRelease, installedRelease);
+            boolean sourceChanged = !epoch.equals(indexEpoch) || !sameMaps(next.maps(), index.maps())
+                || !Objects.equals(indexedRelease, installedRelease);
             indexedMaps = maps;
             indexedRelease = installedRelease;
             indexEpoch = epoch;
-            if (sourceChanged || !next.equals(index)) { index = next; revision++; }
+            if (sourceChanged || !Objects.equals(next.installedFamily(), index.installedFamily())) { index = next; revision++; }
         }));
+    }
+
+    private static boolean sameMaps(List<MapDefinition> first, List<MapDefinition> second) {
+        if (first.size() != second.size()) return false;
+        for (int i = 0; i < first.size(); i++) {
+            if (first.get(i) != second.get(i)) return false;
+        }
+        return true;
     }
 
     private Source source(ServerPlayer player, CartographyDocumentKey key) {
         if (indexing || !inputs.roomEpoch().get().equals(indexEpoch)) return null;
         var delivery = deliveries.get(player.getUUID());
-        return delivery != null && delivery.player == player && connected(delivery) && delivery.revision == revision && delivery.page != null
+        var source = delivery != null && delivery.player == player && connected(delivery) && delivery.revision == revision && delivery.page != null
             ? delivery.page.sources().get(key) : null;
+        if (source != null && source.local() != null && inputs.map().apply(source.local().id()) != source.local()) return null;
+        return source;
     }
 
     public void request(ServerPlayer player, Request request) {
         if (closed || !inputs.roomEpoch().get().equals(request.epoch()) || inputs.server().getPlayerList().getPlayer(player.getUUID()) != player) return;
         if (!ServerPlayNetworking.canSend(player, LiveMapPagesProtocol.Root.TYPE)
-                || !ServerPlayNetworking.canSend(player, LiveMapPagesProtocol.Reply.TYPE)) return;
+                || !ServerPlayNetworking.canSend(player, LiveMapPagesProtocol.Reply.TYPE)) {
+            if (ServerPlayNetworking.canSend(player, Failure.TYPE)) unavailable(player, request);
+            return;
+        }
         var source = source(player, request.key());
         long tick = inputs.server().getTickCount(); UUID id = player.getUUID();
         long preparing = transfers.values().stream().filter(transfer -> transfer.player != player && transfer.read != null).count();
@@ -392,6 +413,11 @@ public final class PublishedCartographyService {
             unavailable(player, request);
             return;
         }
+        var localBook = holdLocalBook(source, lease);
+        if (localBook == null && source.local() != null) {
+            unavailable(player, request);
+            return;
+        }
         requestedAt.put(id, tick); cancel(id, null);
         var transfer = new Transfer(player, request, source, revision);
         transfers.put(id, transfer);
@@ -399,7 +425,7 @@ public final class PublishedCartographyService {
         var catalogueOrigin = origin;
         transfer.read = io.submitCancellable(() -> {
             CartographyDefinition book;
-            if (source.local() != null) book = source.local().cartography();
+            if (localBook != null) book = localBook.document();
             else if (source.pagedRemote()) {
                 var catalogue = transfer.resources.own(new PublishedCatalogue(Objects.requireNonNull(catalogueOrigin)));
                 book = transfer.resources.own(catalogue.openPagedPreview(source.release())).document();
@@ -411,7 +437,7 @@ public final class PublishedCartographyService {
             return new Preview(book, LiveMapPagesCodec.root(book));
         }, resources::close);
         transfer.retainRemoteRead(transfer.read);
-        releaseAfterRead(lease, transfer.read);
+        releaseAfterRead(lease, localBook, transfer.read.workerFinished());
         transfer.read.completion().whenComplete((content, failure) -> inputs.server().execute(() -> {
             if (!current(transfer)) return;
             transfer.read = null;
@@ -448,11 +474,36 @@ public final class PublishedCartographyService {
     private InstalledPackageRegistry.Lease retainInstalled(Source source) {
         if (!needsInstalledLease(source)) return null;
         var installed = installedSource(source);
-        return installed == null ? null : installed.retain();
+        if (installed == null) return null;
+        try {
+            return installed.retain();
+        } catch (IllegalStateException retired) {
+            return null;
+        }
     }
 
-    private static void releaseAfterRead(InstalledPackageRegistry.Lease lease, WorldIoExecutor.CancellableSubmission<?> work) {
-        if (lease != null) work.workerFinished().thenRun(lease::close);
+    private CartographyReadLease holdLocalBook(Source source, InstalledPackageRegistry.Lease installed) {
+        if (source.local() == null) return null;
+        try {
+            return CartographyReadLease.retainDocument(source.local().cartography());
+        } catch (CartographyReadLease.BackingRetired retired) {
+            releaseAfterRead(installed, null, CompletableFuture.completedFuture(null));
+            return null;
+        } catch (RuntimeException | Error failure) {
+            releaseAfterRead(installed, null, CompletableFuture.completedFuture(null));
+            throw failure;
+        }
+    }
+
+    private void releaseAfterRead(InstalledPackageRegistry.Lease lease, CartographyReadLease book, CompletableFuture<Void> finished) {
+        if (lease == null && book == null) return;
+        var bookRelease = book == null ? finished : finished.thenCompose(ignored -> book.retire());
+        var release = lease == null ? bookRelease : bookRelease.thenCompose(ignored -> lease.requestRelease());
+        packageReads.add(release);
+        release.whenComplete((ignored, failure) -> {
+            if (failure == null) packageReads.remove(release);
+            else net.methanium.veiled.Veiled.LOGGER.warn("Could not release published cartography package", failure);
+        });
     }
 
     private void offerPreview(Transfer transfer) {
@@ -484,14 +535,38 @@ public final class PublishedCartographyService {
     public boolean requestPage(ServerPlayer player, LiveMapPagesProtocol.Request request) {
         if (!inputs.roomEpoch().get().equals(request.scope().context())) return false;
         var transfer = transfers.get(player.getUUID());
-        if (transfer == null || transfer.player != player || !transfer.scope.equals(request.scope())
-                || !current(transfer) || !transfer.rootSent || transfer.page != null) return true;
-        var book = transfer.content.book();
-        var page = book.page(request.page());
-        if (page == null || request.query() instanceof LiveMapPagesProtocol.Location) return true;
+        if (transfer == null || transfer.player != player || !transfer.scope.equals(request.scope())) return true;
+        if (!current(transfer)) {
+            cancel(player.getUUID(), transfer.request.requestId());
+            return true;
+        }
+        if (!transfer.rootSent || transfer.page != null) return true;
+        if (request.query() instanceof LiveMapPagesProtocol.Location) return true;
         var lease = retainInstalled(transfer.source);
-        if (lease == null && needsInstalledLease(transfer.source)) return true;
+        if (lease == null && needsInstalledLease(transfer.source)) {
+            cancel(player.getUUID(), transfer.request.requestId());
+            return true;
+        }
 
+        var localBook = holdLocalBook(transfer.source, lease);
+        if (localBook == null && transfer.source.local() != null) {
+            cancel(player.getUUID(), transfer.request.requestId());
+            return true;
+        }
+        var book = transfer.content.book();
+        boolean diagnostic = request.query() instanceof LiveMapPagesProtocol.Diagnostics;
+        MapPage page;
+        try {
+            page = diagnostic ? null : book.page(request.page());
+        } catch (RuntimeException | Error failure) {
+            releaseAfterRead(lease, localBook, CompletableFuture.completedFuture(null));
+            throw failure;
+        }
+        if (!diagnostic && page == null) {
+            releaseAfterRead(lease, localBook, CompletableFuture.completedFuture(null));
+            return true;
+        }
+        var cancellation = new IoCancellation();
         var work = CartographyEncoding.viewport(inputs.server()).submitCancellable(() -> switch (request.query()) {
             case LiveMapPagesProtocol.Headers headers -> LiveMapPagesCodec.headers(book, headers);
             case LiveMapPagesProtocol.Header header -> LiveMapPagesCodec.header(book, header);
@@ -500,12 +575,13 @@ public final class PublishedCartographyService {
             case LiveMapPagesProtocol.HotspotHit hit -> LiveMapPagesCodec.hotspotHit(page, hit);
             case LiveMapPagesProtocol.Connections links ->
                 LiveMapPagesCodec.connections(book.indexedPages().connections(page.id(), links.offset(), links.limit()));
-            case LiveMapPagesProtocol.Diagnostics ignored -> transfer.source.pagedRemote()
-                ? LiveMapPagesCodec.writeDiagnostics(java.util.Set.of()) : LiveMapPagesCodec.diagnostics(book);
+            case LiveMapPagesProtocol.Diagnostics query ->
+                transfer.diagnostics.read(book, query, cancellation, transfer.source.pagedRemote());
             case LiveMapPagesProtocol.Location ignored -> throw new IllegalArgumentException("Catalogue preview has no world position");
-        }, () -> {});
-        releaseAfterRead(lease, work);
+        }, cancellation::request);
+        releaseAfterRead(lease, localBook, work.workerFinished());
         if (work.admitted()) {
+            transfer.diagnostics.retain(work.workerFinished());
             transfer.retainRemoteRead(work);
             transfer.pageRequest = request;
             transfer.page = work;
@@ -541,11 +617,19 @@ public final class PublishedCartographyService {
         if (transfer.read != null) transfer.read.cancel();
         if (transfer.page != null) transfer.page.cancel();
         transfer.closeRemoteSource();
+        diagnosticRetirements.removeIf(CompletableFuture::isDone);
+        diagnosticRetirements.add(transfer.diagnostics.retire());
     }
-    public void close() {
-        closed = true;
-        for (var delivery : List.copyOf(deliveries.values())) discard(delivery);
-        for (UUID id : List.copyOf(transfers.keySet())) cancel(id, null);
-        io.terminate();
+    private CompletableFuture<Void> shutdown;
+
+    public CompletableFuture<Void> close() {
+        if (shutdown == null) {
+            closed = true;
+            for (var delivery : List.copyOf(deliveries.values())) discard(delivery);
+            for (UUID id : List.copyOf(transfers.keySet())) cancel(id, null);
+            shutdown = io.terminate().thenCompose(ignored -> CompletableFuture.allOf(packageReads.toArray(CompletableFuture[]::new)))
+                .thenCompose(ignored -> CompletableFuture.allOf(diagnosticRetirements.toArray(CompletableFuture[]::new)));
+        }
+        return shutdown.copy();
     }
 }

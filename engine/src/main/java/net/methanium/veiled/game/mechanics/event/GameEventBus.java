@@ -13,6 +13,7 @@ import java.util.function.Predicate;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityExecutor;
 import net.methanium.veiled.game.mechanics.action.resolution.AbilityResolution;
+import net.methanium.veiled.game.mechanics.action.resolution.EvaluationMode;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
@@ -42,6 +43,13 @@ public final class GameEventBus {
     }
 
     public AutomaticDispatchCursor automaticCursor(List<GameEvent> events, Predicate<AbilityInstance> filter, boolean acquireDeferred) {
+        return automaticCursor(events, filter, acquireDeferred, AbilityExecutor.EvaluationPass.GAMEPLAY);
+    }
+
+    public AutomaticDispatchCursor automaticCursor(List<GameEvent> events, Predicate<AbilityInstance> filter,
+            boolean acquireDeferred, AbilityExecutor.EvaluationPass pass) {
+        if (acquireDeferred && pass.mode() == EvaluationMode.TERMINAL_INFORMATION)
+            throw new IllegalArgumentException("Terminal dispatch cannot acquire deferred choices");
         return new AutomaticDispatchCursor() {
             private final List<AbilityResolution> results = new ArrayList<>();
             private int eventIndex;
@@ -114,8 +122,8 @@ public final class GameEventBus {
                 if (filter.test(ability) && matches(player, ability, event)
                         && ability.definition().triggerInteraction() == TriggerInteraction.AUTOMATIC
                         && executor.canTrigger(player, ability, event)) {
-                    evaluation = executor.begin(new AbilityIntent(player.id(), ability.instanceId(),
-                        new AbilityTarget.NoTarget()), event);
+                    evaluation = executor.beginInPass(new AbilityIntent(player.id(), ability.instanceId(),
+                        new AbilityTarget.NoTarget()), event, pass);
                 }
             }
 

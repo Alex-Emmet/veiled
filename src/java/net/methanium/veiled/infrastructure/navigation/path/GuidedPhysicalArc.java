@@ -3,12 +3,12 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.PhysicalArcRef;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 
 record GuidedPhysicalArc(NavigationNode source, NavigationNode target, NavigationPage.Arc geometry,
         List<Integer> endMicrosegments) {

@@ -94,7 +94,8 @@ final class EditorCheckpointPublication {
                 + ", elapsed ms=" + maps.workspace(request.capture().workspaceId()).saveStageElapsedNanos() / 1_000_000
                 + ", progress=" + progress.map(Object::toString).orElse("finishing");
         });
-        return java.util.stream.Stream.concat(admitted, detached.diagnostics()).toList();
+        return java.util.stream.Stream.concat(java.util.stream.Stream.concat(admitted, detached.diagnostics()),
+            cleanup.pathPreviewRetirements().map(Object::toString)).toList();
     }
 
     void tick() {
@@ -436,11 +437,11 @@ final class EditorCheckpointPublication {
                 if (failure == null && save.pathPreview != null && captureStillCurrent(workspace, save)) {
                     workspace.installPathPreview(request.capture(),
                         save.immutablePublication == null ? -1L : save.immutablePublication.intent().source().ordinal(), save.pathPreview,
-                        worlds, cleanup::retirePathPreview);
+                        worlds, serverTasks, cleanup::retirePathPreview);
                     save.pathPreview = null;
                 }
                 if (save.pathPreview != null) {
-                    cleanup.retirePathPreview(save.pathPreview);
+                    cleanup.retirePathPreview(save.pathPreview, CompletableFuture.completedFuture(null));
                     save.pathPreview = null;
                 }
                 if (failure == null && !save.reconciliationRequired()) releaseCheckpointIfSaved(workspace, save);

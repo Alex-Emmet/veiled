@@ -6,6 +6,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 
 public final class ShardedArcSpool implements AutoCloseable {

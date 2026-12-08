@@ -1,7 +1,7 @@
 package net.methanium.veiled.client.voice;
 
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticListeningProfile;
-import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticVoiceMix;
+import net.methanium.veiled.spatial.acoustic.AcousticVoiceMix;
 import net.methanium.veiled.infrastructure.voice.ClientVoiceListeningState;
 
 record TerminalVoiceEnvelope(double sourceGain, double targetGain, double sourceAlpha, double targetAlpha) {

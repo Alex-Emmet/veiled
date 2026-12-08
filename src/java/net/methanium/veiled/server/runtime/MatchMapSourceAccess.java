@@ -68,6 +68,12 @@ public final class MatchMapSourceAccess {
         return installedSources ? new ResolvedMatchSource(source.get().retain()) : null;
     }
 
+    public void releaseAbortedMatchSource(ResolvedMatchSource source) {
+        source.requestRelease().whenComplete((ignored, failure) -> {
+            if (failure != null) net.methanium.veiled.Veiled.LOGGER.warn("Unable to release aborted match source", failure);
+        });
+    }
+
     public PublishedMatchSource publishedMatchSource(MapDefinition map) {
         if (installedSources) return null;
         if (maps.pathSourceHead(map.id()).isEmpty()) return null;

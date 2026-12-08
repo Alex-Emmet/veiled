@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.content.core.abilities.information;
 
+import net.methanium.veiled.game.history.semantics.PassiveEvidenceFact;
 import net.methanium.veiled.game.content.core.abilities.policy.*;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -39,7 +40,7 @@ import net.methanium.veiled.game.knowledge.information.delivery.ObservationType;
 public final class SeatingDeathInformation {
     private SeatingDeathInformation() {}
 
-    private record SentinelNoAttributableAttacker(UUID victim) implements net.methanium.veiled.game.history.HistoryFact {}
+    private record SentinelNoAttributableAttacker(UUID victim) implements PassiveEvidenceFact {}
 
     public static void register() {
         AbilityBuilders.requiredNightAction("sentinel_info", TargetRules.OTHER_LIVING_PLAYER,

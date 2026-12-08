@@ -1,11 +1,17 @@
 package net.methanium.veiled.relay;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import net.methanium.veiled.hosting.catalogue.archive.PackagePaths;
+import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.telemetry.*;
 
 public final class RelayMain {
+    private static final String RETENTION_USAGE = "catalogue retention --config <file> [--retain <digest>]... [--online] [--apply]";
+
     private RelayMain() {}
     private static final class RelayRun implements AutoCloseable {
         private final ServiceSupervisor supervisor = new ServiceSupervisor(this::reportCleanupFailure);
@@ -135,7 +141,30 @@ public final class RelayMain {
             new CatalogueStore(config.catalogueRoot()).migrateLegacy();
             return;
         }
+        if (args.length >= 4 && args[0].equals("catalogue") && args[1].equals("retention") && args[2].equals("--config")) {
+            retainCatalogue(args);
+            return;
+        }
         throw new IllegalArgumentException(
-            "Usage: serve --config <file> | catalogue import --release-dir <directory> --config <file> | catalogue migrate --config <file>");
+            "Usage: serve --config <file> | catalogue import --release-dir <directory> --config <file> | catalogue migrate --config <file> | "
+                + RETENTION_USAGE);
+    }
+
+    private static void retainCatalogue(String[] args) throws IOException {
+        var rollback = new HashSet<String>();
+        boolean apply = false;
+        boolean online = false;
+        for (int i = 4; i < args.length; i++) {
+            if (args[i].equals("--apply") && !apply) apply = true;
+            else if (args[i].equals("--online") && !online) online = true;
+            else if (args[i].equals("--retain") && i + 1 < args.length) rollback.add(PackagePaths.requireHash(args[++i]));
+            else throw new IllegalArgumentException("Usage: " + RETENTION_USAGE);
+        }
+        var config = RelayConfiguration.load(Path.of(args[3]));
+        var report = new CatalogueStore(config.catalogueRoot()).collectRetiredGenerations(rollback, apply, online);
+        System.out.println(StrictJson.GSON.toJson(report));
+        if (report.failure() != null) {
+            throw new IOException("Catalogue retention stopped at " + report.failure().identity() + ": " + report.failure().reason());
+        }
     }
 }

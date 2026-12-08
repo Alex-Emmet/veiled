@@ -1,42 +1,24 @@
 package net.methanium.veiled.server;
 
-import net.methanium.veiled.game.session.error.GameRuleException;
-
-import net.methanium.veiled.game.session.state.*;
-
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import net.methanium.veiled.config.model.GameConfigOverrides;
 import net.methanium.veiled.config.model.WaitingConfig;
 import net.methanium.veiled.config.settings.GameSettingCatalog;
-
-import net.methanium.veiled.server.runtime.*;
-import net.methanium.veiled.server.setup.*;
-
-import java.util.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
+import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.network.payload.setup.snapshot.ApplySetupPayload;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupApplyResultPayload.Status;
+import net.methanium.veiled.network.payload.setup.snapshot.SetupPatch;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
+import net.methanium.veiled.server.setup.SetupAuthority;
+import net.methanium.veiled.server.setup.WaitingConfigurationCommit;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class SetupApplicationService {

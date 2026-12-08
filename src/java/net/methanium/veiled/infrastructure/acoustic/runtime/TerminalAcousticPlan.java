@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.methanium.veiled.spatial.acoustic.AcousticVoiceMix;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticPairProjection.Branch;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;

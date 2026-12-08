@@ -17,14 +17,14 @@ import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIde
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
 import net.methanium.veiled.infrastructure.navigation.path.PathGraphAccess;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
@@ -166,7 +166,7 @@ class ParallelMapCompilationTest {
             PagedNavigationFile.receiveRoad(artifact.header(), indexKey, transfer, () -> {}));
         assertEquals(List.of(id(33)), index.bindings());
         transfer[transfer.length - 1] ^= 1;
-        assertThrows(net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException.class,
+        assertThrows(net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException.class,
             () -> PagedNavigationFile.receiveRoad(artifact.header(), indexKey, transfer, () -> {}));
 
         var assets = new StagedRoadPages(artifact, new NavigationAccounting());
@@ -357,7 +357,7 @@ class ParallelMapCompilationTest {
         var bytes = Files.readAllBytes(installed);
         bytes[bytes.length - 1] ^= 1;
         Files.write(installed, bytes);
-        assertThrows(net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException.class,
+        assertThrows(net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException.class,
             () -> navigation.verifyPublishedBytes(map.worldTemplateId(), receipt, () -> {}));
     }
 

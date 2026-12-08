@@ -1,12 +1,16 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader.Totals;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Allowance;
 import net.methanium.veiled.map.persistence.PathSourceRepository.DestinationKind;
@@ -84,7 +88,7 @@ final class PagedNavigationValidation {
             var extent = verifyDirectory(directory, artifact.fileLength(), -1, Long.MAX_VALUE, 0);
             if (extent.start() != artifact.dataEnd()) throw new InvalidNavigationArtifactException("Unreferenced navigation directory bytes");
         }
-        if (nextDataOffset != artifact.dataEnd() || !new PagedNavigationFile.Totals(pages, nodes, edges).equals(artifact.totals()))
+        if (nextDataOffset != artifact.dataEnd() || !new Totals(pages, nodes, edges).equals(artifact.totals()))
             throw new InvalidNavigationArtifactException("Navigation root counts or lengths differ from its pages");
 
         if (originTarget == null) return;

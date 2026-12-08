@@ -12,6 +12,8 @@ import net.methanium.veiled.client.screen.letters.model.LetterAction;
 import net.methanium.veiled.client.screen.letters.model.LetterKind;
 import net.methanium.veiled.client.screen.letters.model.LetterSpan;
 import net.methanium.veiled.client.screen.letters.model.LetterModel;
+import net.methanium.veiled.game.content.role.definition.RoleRegistry;
+import net.methanium.veiled.game.content.role.definition.Team;
 
 import net.methanium.veiled.game.knowledge.information.value.InformationSubject;
 
@@ -22,7 +24,10 @@ import org.junit.jupiter.api.Test;
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.knowledge.information.value.InformationValue;
 import net.methanium.veiled.game.knowledge.information.delivery.ObservationType;
+import net.methanium.veiled.network.projection.gameplay.RoleViewProjector;
+import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
+import net.minecraft.network.chat.HoverEvent;
 
 class LetterModelFactoryTest {
     @Test
@@ -87,6 +92,42 @@ class LetterModelFactoryTest {
         LetterSpan span = LetterText.role(reference, "monk");
         assertInstanceOf(LetterAction.OpenRole.class, span.action());
         assertTrue(span.text().getStyle().isUnderlined());
+    }
+
+    @Test
+    void personalLetterUsesTheGoonsProjectedTeam() throws Exception {
+        try (var ignored = new LetterTranslations("en_us")) {
+            var reference = LetterTestViews.reference();
+            var goon = RoleViewProjector.project(RoleRegistry.get("goon"), Team.GOOD);
+            var game = LetterTestViews.game(reference, List.of(), goon);
+            var role = LetterModelFactory.build(reference, game).getFirst();
+            var action = new LetterAction.OpenRole("goon");
+            var span = role.paragraphs().getFirst().spans().stream()
+                .filter(candidate -> action.equals(candidate.action())).findFirst().orElseThrow();
+
+            assertTrue(span.text().getStyle().isUnderlined());
+            assertEquals("Neutral · Good\nClick to open this role in the book.", roleTooltip(span));
+            assertEquals("Neutral · Neutral\nClick to open this role in the book.", roleTooltip(LetterText.role(reference, "goon")));
+        }
+    }
+
+    @Test
+    void sameRoleWithADifferentTeamChangesThePersonalLetterRevision() {
+        var reference = LetterTestViews.reference();
+        var goon = RoleRegistry.get("goon");
+        var neutral = LetterTestViews.game(reference, List.of(), RoleViewProjector.project(goon));
+        var recruited = LetterTestViews.game(reference, List.of(), RoleViewProjector.project(goon, Team.GOOD));
+
+        assertEquals(neutral.ownRole().id(), recruited.ownRole().id());
+        assertNotEquals(roleSemantic(neutral), roleSemantic(recruited));
+    }
+
+    private static String roleTooltip(LetterSpan span) {
+        return assertInstanceOf(HoverEvent.ShowText.class, span.text().getStyle().getHoverEvent()).value().getString();
+    }
+
+    private static Object roleSemantic(PlayerGameView game) {
+        return LetterSemanticProjector.capture(game).get(game.matchId() + ":role").semantic();
     }
 
     @Test
@@ -174,6 +215,9 @@ class LetterModelFactoryTest {
                 letters.stream().map(LetterModel::kind).toList());
             assertEquals("You are the Chef.", KnowledgeSentenceFormatterTest.text(List.of(letters.getFirst().paragraphs().getFirst())));
             assertEquals(List.of(new LetterAction.OpenRole("chef")), KnowledgeSentenceFormatterTest.actions(letters.getFirst().paragraphs()));
+            var apparentSpan = letters.getFirst().paragraphs().getFirst().spans().stream()
+                .filter(span -> span.action() instanceof LetterAction.OpenRole).findFirst().orElseThrow();
+            assertEquals("Villager · Good\nClick to open this role in the book.", roleTooltip(apparentSpan));
             assertFalse(KnowledgeSentenceFormatterTest.text(letters.getFirst().paragraphs()).contains("7"));
             assertTrue(KnowledgeSentenceFormatterTest.text(letters.get(2).paragraphs()).contains("7"));
             assertTrue(KnowledgeSentenceFormatterTest.text(letters.getLast().paragraphs()).contains("night 2"));

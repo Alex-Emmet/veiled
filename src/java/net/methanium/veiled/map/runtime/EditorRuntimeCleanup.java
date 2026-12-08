@@ -5,17 +5,16 @@ import net.methanium.veiled.server.runtime.*;
 import net.methanium.veiled.map.authoring.EditorDetachReason;
 import net.methanium.veiled.map.authoring.MapAdministrationService;
 
-import java.util.ArrayDeque;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.stream.Stream;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.storage.PathPreviewStore;
-import net.methanium.veiled.server.diagnostic.FailureCauses;
+import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
+import net.methanium.veiled.server.lifecycle.DrainOutcome;
 import net.methanium.veiled.server.lifecycle.ShutdownDeadline;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,53 +26,77 @@ import net.methanium.veiled.mixin.persistence.PlayerListDataAccess;
 
 final class EditorRuntimeCleanup {
     private final MinecraftServer server;
-    private final Executor serverTasks;
     private final MapAdministrationService maps;
     private final EditorWorlds worlds;
     private final EditorRuntimeRegistry runtimes;
-    private final Map<String, RuntimeMap> deferredCleanup = new HashMap<>();
+    private record DeferredRuntime(RuntimeMap runtime, Runnable retired) {}
+    private final Map<String, DeferredRuntime> deferredCleanup = new HashMap<>();
     private java.util.function.Predicate<RuntimeMap> releaseBlocked;
-    private final ArrayDeque<PathPreviewStore> retiredPreviews = new ArrayDeque<>();
-    private CompletableFuture<Void> previewCleanup;
+    private final Map<PathPreviewStore, DetachedStorageDrain> retiredPreviews = new HashMap<>();
+    private final PreviewDeletion deletePreview;
 
-    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, EditorWorlds worlds, EditorRuntimeRegistry runtimes, Executor serverTasks) {
+    @FunctionalInterface
+    interface PreviewDeletion {
+        void delete(PathPreviewStore preview) throws IOException;
+    }
+
+    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, EditorWorlds worlds, EditorRuntimeRegistry runtimes) {
+        this(server, maps, worlds, runtimes, PathPreviewStore::close);
+    }
+
+    EditorRuntimeCleanup(MinecraftServer server, MapAdministrationService maps, EditorWorlds worlds,
+            EditorRuntimeRegistry runtimes, PreviewDeletion deletePreview) {
         this.server = server;
-        this.serverTasks = serverTasks;
         this.maps = maps;
         this.worlds = worlds;
         this.runtimes = runtimes;
+        this.deletePreview = deletePreview;
     }
 
     void setReleaseBlocked(java.util.function.Predicate<RuntimeMap> releaseBlocked) { this.releaseBlocked = releaseBlocked; }
-    void reattached(RuntimeMap runtime) { deferredCleanup.remove(runtime.runtimeId(), runtime); }
+    void reattached(RuntimeMap runtime) { completeDeferred(runtime); }
     int deferredCount() { return deferredCleanup.size(); }
-    void defer(RuntimeMap runtime) { deferredCleanup.put(runtime.runtimeId(), runtime); }
+    void defer(RuntimeMap runtime) { defer(runtime, null); }
+    void defer(RuntimeMap runtime, Runnable retired) {
+        deferredCleanup.compute(runtime.runtimeId(), (id, current) -> {
+            if (current == null) return new DeferredRuntime(runtime, retired);
+            if (current.runtime() != runtime || retired != null && current.retired() != null) {
+                throw new IllegalStateException("Editor runtime cleanup collision: " + id);
+            }
+            return retired == null ? current : new DeferredRuntime(runtime, retired);
+        });
+    }
+
+    private void completeDeferred(RuntimeMap runtime) {
+        var current = deferredCleanup.get(runtime.runtimeId());
+        if (current != null && current.runtime() == runtime) {
+            if (current.retired() != null) current.retired().run();
+            deferredCleanup.remove(runtime.runtimeId(), current);
+        }
+    }
     private boolean releaseBlocked(RuntimeMap runtime) { return releaseBlocked.test(runtime); }
 
-    void retirePathPreview(PathPreviewStore preview) {
-        retiredPreviews.add(preview);
+    DetachedStorageDrain retirePathPreview(PathPreviewStore preview, CompletableFuture<Void> readersFinished) {
+        var deletion = deletePreview;
+        return retiredPreviews.computeIfAbsent(preview, store -> DetachedStorageDrain.releaseAfterRetrying(
+            "Retired editor path preview " + store.manifest().id(), readersFinished, () -> deletion.delete(store)));
     }
 
     void advancePathPreviewRetirements() {
-        if (previewCleanup != null && !previewCleanup.isDone()) return;
-        var retired = retiredPreviews.peek();
-        if (retired == null) return;
+        retiredPreviews.values().removeIf(drain -> drain.current().isSettled());
+    }
 
-        previewCleanup = worlds.<Void>submitArtifact(PerformanceStage.DEFERRED_CLEANUP, () -> {
-            retired.close();
-            return null;
-        }).whenCompleteAsync((ignored, failure) -> {
-            if (failure != null && FailureCauses.unwrap(failure) instanceof RejectedExecutionException) return;
-            retiredPreviews.remove();
-            if (failure != null) Veiled.LOGGER.warn("Could not remove retired editor path preview", failure);
-        }, serverTasks);
+    Stream<DrainOutcome> pathPreviewRetirements() {
+        return retiredPreviews.values().stream().map(DetachedStorageDrain::current);
     }
 
     boolean drainPathPreviewRetirements(ShutdownDeadline deadline) {
-        return deadline.await(server, () -> {
+        boolean settled = deadline.await(server, () -> {
             advancePathPreviewRetirements();
             return retiredPreviews.isEmpty();
         });
+        if (!settled) Veiled.LOGGER.warn("Editor path preview cleanup remains at shutdown {}", pathPreviewRetirements().toList());
+        return settled;
     }
 
     void cancel(ServerPlayer editor) {
@@ -107,10 +130,7 @@ final class EditorRuntimeCleanup {
         maps.detach(editorId, EditorDetachReason.DISCONNECTED);
         runtimes.remove(editorId, runtime);
         if (runtimes.snapshot().containsValue(runtime)) return;
-        RuntimeMap existing = deferredCleanup.putIfAbsent(runtime.runtimeId(), runtime);
-        if (existing != null && existing != runtime) {
-            throw new IllegalStateException("Editor runtime cleanup collision: " + runtime.runtimeId());
-        }
+        defer(runtime);
     }
 
     private boolean releaseDeferredIfEmpty(RuntimeMap runtime) {
@@ -118,7 +138,6 @@ final class EditorRuntimeCleanup {
         if (!runtime.level().players().isEmpty()) return false;
         try {
             if (!advanceRuntimeRelease(runtime, false)) return false;
-            deferredCleanup.remove(runtime.runtimeId(), runtime);
             return true;
         } catch (RuntimeException failure) {
             net.methanium.veiled.Veiled.LOGGER.error(
@@ -129,8 +148,8 @@ final class EditorRuntimeCleanup {
 
     public int releaseEmptyDeferredCleanup() {
         int released = 0;
-        for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
-            if (releaseDeferredIfEmpty(runtime)) released++;
+        for (var deferred : java.util.List.copyOf(deferredCleanup.values())) {
+            if (releaseDeferredIfEmpty(deferred.runtime())) released++;
         }
         return released;
     }
@@ -146,12 +165,12 @@ final class EditorRuntimeCleanup {
     private int retryDeferredCleanup(boolean shuttingDown) {
         int released = 0;
         RuntimeException failure = null;
-        for (RuntimeMap runtime : java.util.List.copyOf(deferredCleanup.values())) {
+        for (var deferred : java.util.List.copyOf(deferredCleanup.values())) {
+            var runtime = deferred.runtime();
             if (runtimes.snapshot().containsValue(runtime) || releaseBlocked(runtime)) continue;
             try {
                 evacuateRuntime(runtime);
                 if (!advanceRuntimeRelease(runtime, shuttingDown)) continue;
-                deferredCleanup.remove(runtime.runtimeId(), runtime);
                 released++;
             } catch (RuntimeException exception) {
                 if (failure == null) failure = exception;
@@ -206,7 +225,7 @@ final class EditorRuntimeCleanup {
             if (!advanceRuntimeRelease(runtime, false)) defer(runtime);
             return true;
         } catch (RuntimeException failure) {
-            deferredCleanup.put(runtime.runtimeId(), runtime);
+            defer(runtime);
             net.methanium.veiled.Veiled.LOGGER.error(
                 "{} could not release runtime {}. Runtime entered deferred cleanup.",
                 operation, runtime.runtimeId(), failure);
@@ -218,11 +237,8 @@ final class EditorRuntimeCleanup {
             RuntimeException failure) {
         if (editorId != null) runtimes.remove(editorId, runtime);
         if (runtimes.snapshot().containsValue(runtime) || releaseBlocked(runtime)) return;
-        RuntimeMap existing = deferredCleanup.putIfAbsent(runtime.runtimeId(), runtime);
-        if (existing != null && existing != runtime) {
-            failure.addSuppressed(new IllegalStateException(
-                "Editor runtime cleanup collision: " + runtime.runtimeId()));
-        }
+        try { defer(runtime); }
+        catch (IllegalStateException conflict) { failure.addSuppressed(conflict); }
         net.methanium.veiled.Veiled.LOGGER.error(
             "{} could not evacuate runtime {}. Runtime entered deferred cleanup.",
             operation, runtime.runtimeId(), failure);
@@ -239,6 +255,7 @@ final class EditorRuntimeCleanup {
         boolean released = shuttingDown ? worlds.advanceShutdownRelease(runtime) : worlds.advanceRelease(runtime);
         if (!released) return false;
         runtimes.released(runtime);
+        completeDeferred(runtime);
         return true;
     }
 

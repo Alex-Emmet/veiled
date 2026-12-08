@@ -13,7 +13,7 @@ import net.methanium.veiled.client.navigation.NavigationPathRenderer;
 import net.methanium.veiled.client.hud.ClientUiState;
 import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.network.projection.gameplay.PlayerViewService;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload;
 import net.methanium.veiled.position.PositionAssignments;

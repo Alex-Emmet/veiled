@@ -12,7 +12,7 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.map.model.MapDefinition;

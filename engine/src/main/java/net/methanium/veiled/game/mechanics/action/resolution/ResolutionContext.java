@@ -19,6 +19,7 @@ public final class ResolutionContext {
     private final GameEvent event;
     private final RegistrationQueryScope registration;
     private final boolean unreliableInformation;
+    private final EvaluationMode evaluationMode;
     private final int selectedRound;
     private final net.methanium.veiled.game.mechanics.ability.target.AbilityTarget originalTarget;
     private final net.methanium.veiled.game.history.action.ActionExecutionId executionId;
@@ -79,21 +80,23 @@ public final class ResolutionContext {
     public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
             boolean unreliableInformation, int selectedRound, net.methanium.veiled.game.mechanics.ability.target.AbilityTarget originalTarget,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId) {
-        this(session, ability, event, observer, unreliableInformation, selectedRound, originalTarget, executionId, java.util.Optional.empty());
+        this(session, ability, event, observer, unreliableInformation, selectedRound, originalTarget, executionId, java.util.Optional.empty(), EvaluationMode.GAMEPLAY);
     }
 
     public ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
             boolean unreliableInformation, int selectedRound, net.methanium.veiled.game.mechanics.ability.target.AbilityTarget originalTarget,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId,
             net.methanium.veiled.game.mechanics.death.life.LifeBoundary ownerLife) {
-        this(session, ability, event, observer, unreliableInformation, selectedRound, originalTarget, executionId, java.util.Optional.of(ownerLife));
+        this(session, ability, event, observer, unreliableInformation, selectedRound, originalTarget, executionId,
+            java.util.Optional.of(ownerLife), EvaluationMode.GAMEPLAY);
     }
 
-    private ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
+    ResolutionContext(GameSession session, AbilityInstance ability, GameEvent event, UUID observer,
             boolean unreliableInformation, int selectedRound, net.methanium.veiled.game.mechanics.ability.target.AbilityTarget originalTarget,
             net.methanium.veiled.game.history.action.ActionExecutionId executionId,
-            java.util.Optional<net.methanium.veiled.game.mechanics.death.life.LifeBoundary> ownerLife) {
+            java.util.Optional<net.methanium.veiled.game.mechanics.death.life.LifeBoundary> ownerLife, EvaluationMode evaluationMode) {
         this.ownerLife = ownerLife;
+        this.evaluationMode = evaluationMode;
         this.session = session;
         this.ability = ability;
         this.event = event;
@@ -107,10 +110,15 @@ public final class ResolutionContext {
         this.executionId = executionId;
     }
 
+    public ResolutionContext borrowedReading(AbilityInstance ability, GameEvent event, UUID observer, boolean unreliable) {
+        return new ResolutionContext(session, ability, event, observer, unreliable, selectedRound, null, null, ownerLife, evaluationMode);
+    }
+
     public ResolutionContext(GameSession session, AbilityInstance ability, GamePlayer replacement,
             net.methanium.veiled.game.session.random.GameRandom random, boolean unreliableInformation,
             net.methanium.veiled.game.mechanics.death.life.LifeBoundary ownerLife) {
         this.ownerLife = java.util.Optional.of(ownerLife);
+        this.evaluationMode = EvaluationMode.GAMEPLAY;
         this.session = session;
         this.ability = ability;
         this.event = new GameEvent.GameStarted();
@@ -143,6 +151,7 @@ public final class ResolutionContext {
 
     public RegistrationQueryScope registration() { return registration; }
     public boolean unreliableInformation() { return unreliableInformation; }
+    public EvaluationMode evaluationMode() { return evaluationMode; }
     public int selectedRound() { return selectedRound; }
     public net.methanium.veiled.game.history.action.ActionExecutionId executionId() { return executionId; }
     public net.methanium.veiled.game.mechanics.ability.target.AbilityTarget originalTarget() { return originalTarget; }

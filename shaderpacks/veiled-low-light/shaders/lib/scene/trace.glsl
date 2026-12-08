@@ -65,13 +65,41 @@ void veiledTraceCell(ivec3 cell, vec3 origin, vec3 direction, float start, float
         result.cell = cell;
     }
 }
+
+bool veiledTraceIncomplete(uint status) {
+    return status == VEILED_TRACE_UNKNOWN || status == VEILED_TRACE_BUDGET;
+}
+
+vec3 veiledBoundaryTimes(ivec3 cell, ivec3 steps, vec3 origin, vec3 direction, float minimum) {
+    vec3 edge = vec3(cell) + vec3(greaterThan(steps, ivec3(0)));
+    vec3 times = ((edge - origin) * vec3(steps)) / max(abs(direction), vec3(1e-30));
+    return mix(max(times, vec3(minimum)), vec3(1e30), equal(steps, ivec3(0)));
+}
+
+void veiledTraceBoundaryCell(ivec3 cell, vec3 origin, vec3 direction, float start, float end, int axes,
+        float footprint, float spread, inout int work, inout VeiledSceneHit result) {
+    uint data;
+    VeiledSceneHit boundary = result;
+    veiledTraceCell(cell, origin, direction, start, end, axes, footprint, spread, work, data, boundary);
+    if (boundary.status != VEILED_TRACE_CLEAR_SEGMENT
+            && (result.status == VEILED_TRACE_CLEAR_SEGMENT || boundary.distance < result.distance
+                || (boundary.distance == result.distance && veiledTraceIncomplete(boundary.status)
+                    && !veiledTraceIncomplete(result.status)))) result = boundary;
+}
 #endif
 
+// CLEAR_SEGMENT covers both terrain and active actors from minDistance through maxDistance.
 VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, float maxDistance,
         float footprint, float spread, inout int workBudget, inout int actorBudget) {
     VeiledSceneHit result = veiledEmptySceneHit(VEILED_TRACE_UNKNOWN, minDistance);
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
-    if (!opticalBaselineDescriptorMatches() || minDistance > maxDistance) return result;
+    if (!opticalBaselineDescriptorMatches() || !(minDistance >= 0.0 && maxDistance >= minDistance)
+            || isinf(maxDistance) || any(isnan(origin)) || any(isinf(origin))
+            || any(isnan(direction)) || any(isinf(direction))) return result;
+    vec3 opticalOrigin = lpvPosition(origin);
+    vec3 start = opticalOrigin + direction * minDistance;
+    if (any(isnan(start)) || any(lessThan(start, vec3(0.0))) || any(greaterThan(start, vec3(lpvSize)))) return result;
+
     VeiledSceneHit actor = result;
     actor.status = VEILED_TRACE_CLEAR_SEGMENT;
     actor.distance = maxDistance;
@@ -79,19 +107,20 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
     if (!veiledTraceSceneReady) return result;
     actor = veiledTraceActors(origin, direction, minDistance, maxDistance, footprint, spread, actorBudget);
 #endif
-    maxDistance = actor.distance;
+    float terrainEnd = actor.distance;
+    if (!(terrainEnd >= minDistance && terrainEnd <= maxDistance)
+            || (actor.status == VEILED_TRACE_CLEAR_SEGMENT && terrainEnd != maxDistance)) return result;
 
-    vec3 opticalOrigin = lpvPosition(origin);
-    vec3 start = opticalOrigin + direction * minDistance;
     ivec3 steps = ivec3(sign(direction));
     ivec3 cell = ivec3(floor(start));
-    bvec3 onBoundary = equal(start, vec3(cell));
-    int axes = cellEventMask(notEqual(steps, ivec3(0))) & cellEventMask(onBoundary);
-    cell -= cellEventAxes(axes) * ivec3(lessThan(steps, ivec3(0)));
     bvec3 inactive = equal(steps, ivec3(0));
-    vec3 stride = 1.0 / max(abs(direction), vec3(1e-30));
-    vec3 edge = vec3(cell) + vec3(greaterThan(steps, ivec3(0)));
-    vec3 next = mix(abs(edge - start) * stride, vec3(1e30), inactive);
+    int moving = cellEventMask(not(inactive));
+    int startBoundary = cellEventMask(equal(start, vec3(cell)));
+    int parallel = startBoundary & ~moving;
+    int axes = startBoundary & moving;
+    cell -= cellEventAxes(axes) * ivec3(lessThan(steps, ivec3(0)));
+    ivec3 back = ivec3(inactive) + steps;
+    vec3 next = veiledBoundaryTimes(cell, steps, opticalOrigin, direction, minDistance);
     float distance = minDistance;
     vec2 light = vec2(0.0);
     float extinction = 0.0;
@@ -101,55 +130,64 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
     float originHeight = float(cameraPositionInt.y) + cameraPositionFract.y + origin.y;
     vec3 sky = 0.12 * skyIrradiance();
     for (int i = 0; i < LPV_SIZE * 3 + 3; i++) {
-        float eventTime = cellEventTime(next);
-        float crossing = minDistance + eventTime;
-        float end = min(crossing, maxDistance);
+        float crossing = cellEventTime(next);
+        float end = min(crossing, terrainEnd);
         uint data;
         veiledTraceCell(cell, opticalOrigin, direction, distance, end, axes,
             footprint, spread, workBudget, data, result);
-        if (result.status == VEILED_TRACE_UNKNOWN || result.status == VEILED_TRACE_BUDGET) return result;
+        if (veiledTraceIncomplete(result.status)) return result;
+
+        // Check cells touched at the start and along any grid face the ray follows.
+        int companions = i == 0 ? startBoundary : parallel;
+        for (int subset = companions; subset != 0; subset = (subset - 1) & companions) {
+            int entryAxes = axes & ~subset;
+            float companionEnd = (subset & ~parallel) != 0 ? distance : end;
+            veiledTraceBoundaryCell(cell - back * cellEventAxes(subset), opticalOrigin, direction,
+                distance, companionEnd, entryAxes, footprint, spread, workBudget, result);
+        }
+        if (veiledTraceIncomplete(result.status)) return result;
 
         uint waterHeight = (data >> VEILED_SCENE_WATER_HEIGHT_SHIFT) & VEILED_SCENE_WATER_HEIGHT_MASK;
         vec2 cellLight = veiledSceneLightLevels(data);
-        veiledSceneMedium(result.medium, opticalOrigin, direction, cell, distance, result.distance,
-            waterHeight, cellLight, originHeight, extinction, sky);
+        if (!veiledIntegrateKnownCellMedium(result.medium, opticalOrigin, direction, cell, distance, result.distance,
+                waterHeight, cellLight, originHeight, extinction, sky)) {
+            result.status = VEILED_TRACE_UNKNOWN;
+            result.distance = distance;
+            return result;
+        }
         if (result.status == VEILED_TRACE_HIT && result.distance < end) {
-            result.lightLevels = max(light, cellLight);
+            result.lightLevels = max(result.lightLevels, max(light, cellLight));
             return result;
         }
 
-        if (crossing > maxDistance) {
-            if (result.status == VEILED_TRACE_HIT && actor.status == VEILED_TRACE_CLEAR_SEGMENT) return result;
-            actor.medium = result.medium;
-            return actor;
-        }
-
-        axes = cellEventMask(equal(next, vec3(eventTime)));
-        int candidates = cellEventCandidates(next, eventTime);
-        float upper = min(minDistance + cellEventUpperTime(eventTime), maxDistance);
+        axes = cellEventMask(equal(next, vec3(crossing)));
+        int candidates = cellEventCandidates(next, crossing) & moving;
+        float upper = min(cellEventUpperTime(crossing), terrainEnd);
         for (int subset = candidates; subset != 0; subset = (subset - 1) & candidates) {
-            if (subset == axes && candidates == axes && crossing < maxDistance) continue;
+            if (subset == axes && candidates == axes && crossing < terrainEnd) continue;
             ivec3 crossed = cellEventAxes(subset);
-            float entry = minDistance + max(crossed.x != 0 ? next.x : 0.0,
+            float entryTime = max(crossed.x != 0 ? next.x : 0.0,
                 max(crossed.y != 0 ? next.y : 0.0, crossed.z != 0 ? next.z : 0.0));
-            if (entry > upper) continue;
+            // Check a possible endpoint contact even when the rounded crossing lands beyond it.
+            if (cellEventLowerTime(entryTime) > upper) continue;
+            float entry = min(entryTime, upper);
 
-            VeiledSceneHit boundary = result;
-            veiledTraceCell(cell + steps * crossed, opticalOrigin, direction, entry, upper, subset,
-                footprint, spread, workBudget, data, boundary);
-            bool incomplete = boundary.status == VEILED_TRACE_UNKNOWN || boundary.status == VEILED_TRACE_BUDGET;
-            if (boundary.status != VEILED_TRACE_CLEAR_SEGMENT
-                    && (result.status == VEILED_TRACE_CLEAR_SEGMENT || boundary.distance < result.distance
-                        || (incomplete && boundary.distance == result.distance))) result = boundary;
+            int side = parallel;
+            for (;;) {
+                veiledTraceBoundaryCell(cell + steps * crossed - cellEventAxes(side), opticalOrigin, direction,
+                    entry, upper, subset, footprint, spread, workBudget, result);
+                if (side == 0) break;
+                side = (side - 1) & parallel;
+            }
         }
-        if (result.status == VEILED_TRACE_UNKNOWN || result.status == VEILED_TRACE_BUDGET) return result;
+        if (veiledTraceIncomplete(result.status)) return result;
         if (result.status == VEILED_TRACE_HIT && result.distance <= crossing) {
             if (result.distance < actor.distance || actor.status == VEILED_TRACE_CLEAR_SEGMENT) {
                 result.lightLevels = max(result.lightLevels, cellLight);
                 return result;
             }
         }
-        if (crossing >= maxDistance) {
+        if (crossing >= terrainEnd) {
             actor.medium = result.medium;
             return actor;
         }
@@ -158,7 +196,7 @@ VeiledSceneHit veiledTraceScene(vec3 origin, vec3 direction, float minDistance, 
         distance = crossing;
         ivec3 crossed = cellEventAxes(axes);
         cell += steps * crossed;
-        next += stride * vec3(crossed);
+        next = veiledBoundaryTimes(cell, steps, opticalOrigin, direction, minDistance);
     }
     result.status = VEILED_TRACE_BUDGET;
 #endif

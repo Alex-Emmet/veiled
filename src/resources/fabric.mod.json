@@ -12,6 +12,7 @@
 	"environment": "*",
 	"mixins": [
 		"veiled.mixins.json",
+		"veiled.iris.mixins.json",
 		"veiled.itemphysic.mixins.json"
 	],
 	"entrypoints": {

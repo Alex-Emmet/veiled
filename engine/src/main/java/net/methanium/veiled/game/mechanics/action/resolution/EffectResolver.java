@@ -28,12 +28,14 @@ public final class EffectResolver {
     private final GameSession session;
     private final StatusKnowledgeEffectApplier statusKnowledge;
     private final RoleStateEffectApplier roleState;
+    private final TerminalInformationApplier terminalInformation;
     private final LethalEffectResolver lethal;
 
     public EffectResolver(GameSession session) {
         this.session = session;
         this.statusKnowledge = new StatusKnowledgeEffectApplier(session);
         this.roleState = new RoleStateEffectApplier(session);
+        this.terminalInformation = new TerminalInformationApplier(session, statusKnowledge);
         this.lethal = new LethalEffectResolver(session);
     }
 
@@ -49,6 +51,8 @@ public final class EffectResolver {
     }
 
     public ExactWork<EffectApplicationResult> beginApplication(List<AbilityResolution> results, DeathCause lethalCause) {
+        if (results.stream().anyMatch(result -> result.effects().evaluationMode() != EvaluationMode.GAMEPLAY))
+            throw new IllegalArgumentException("Terminal evaluation requires terminal application");
         var executions = session.actionExecutions();
         var context = session.factContext();
         for (var result : results) executions.applying(result, context);
@@ -56,6 +60,10 @@ public final class EffectResolver {
             .then(successful -> beginMechanicalEffects(results, successful, lethalCause)
                 .then(events -> statusKnowledge.beginObservations(successful, executions::completed)
                     .then(ignored -> beginCompletion(results, successful, events))));
+    }
+
+    public ExactWork<EffectApplicationResult> beginTerminalInformation(List<AbilityResolution> results) {
+        return terminalInformation.begin(results);
     }
 
     private ExactWork<List<GameEvent>> beginMechanicalEffects(List<AbilityResolution> all,
@@ -223,12 +231,12 @@ public final class EffectResolver {
             for (var effect : result.effects().executionWins()) session.committedEffects().addWinEffect(
                 new net.methanium.veiled.game.mechanics.effect.ExecutionWinEffect(source, effect.executionTarget(),
                     effect.nominationId(), effect.expiresAfterRound(), effect.winningTeam(), effect.priority(),
-                    effect.ruleId(), effect.descriptionTranslationKey(), effect.ownerDeathExpiryAfterTick()));
+                    effect.ruleId(), effect.descriptionTranslationKey(), effect.ownerLife()));
             for (var effect : result.effects().executionRegistrationWins()) session.committedEffects().addExecutionRegistrationWin(
                 new net.methanium.veiled.game.mechanics.effect.ExecutionRegistrationWinEffect(source, effect.registeredRoleId(),
                     effect.winningTeam(), effect.priority(), effect.ruleId(), effect.descriptionTranslationKey(),
                     effect.expiry(), effect.expiry() == net.methanium.veiled.game.mechanics.effect.CommittedEffectExpiry.END_OF_ROUND
-                        ? session.round() : Integer.MAX_VALUE, session.currentTick()));
+                        ? session.round() : Integer.MAX_VALUE, effect.ownerLife()));
             for (var effect : result.effects().executionPardons()) session.committedEffects().addPardon(
                 new net.methanium.veiled.game.mechanics.effect.ExecutionPardonEffect(source, effect.target(), effect.expiresAfterRound()));
         }

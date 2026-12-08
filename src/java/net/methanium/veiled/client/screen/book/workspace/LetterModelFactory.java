@@ -48,7 +48,7 @@ final class LetterModelFactory {
             net.methanium.veiled.network.view.reference.ReferenceKey key,
             net.methanium.veiled.network.view.reference.PublicReferenceDocument resultDocument) {
         List<LetterModel> result = new ArrayList<>();
-        if (game != null) result.add(roleLetter(reference, game));
+        if (game != null) result.add(roleLetter(game));
         var roster = rosterLetter(reference, game);
         result.add(roster);
         if (key != null) result.add(rulesLetter(key, settings, LetterKind.RULES));
@@ -176,9 +176,9 @@ final class LetterModelFactory {
         return java.util.Collections.unmodifiableMap(grouped);
     }
 
-    private static LetterModel roleLetter(BookReferenceView reference, PlayerGameView game) {
+    private static LetterModel roleLetter(PlayerGameView game) {
         List<LetterParagraph> paragraphs = new ArrayList<>();
-        paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.you_are", Map.of("role", LetterText.role(reference, game.ownRole().id()))));
+        paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.you_are", Map.of("role", LetterText.role(game.ownRole()))));
         for (String key : game.ownWinConditions()) {
             paragraphs.add(LetterTextTemplate.translated("letter.veiled.role.win_condition", Map.of("condition", LetterText.translated(key))));
         }

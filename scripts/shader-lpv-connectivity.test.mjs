@@ -8,7 +8,7 @@ const key = point => point.join(',');
 const faceOpen = (word, face) => (word.faces & (1 << face)) === 0;
 const cornerOffset = corner => [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
 
-function cornerVisibility(words, origin, fraction = [0.5, 0.5, 0.5]) {
+function cornerVisibility(words, origin, fraction = [0.5, 0.5, 0.5], allowOpaqueEmission = true) {
     const support = words.map((_, index) => cornerOffset(index).reduce((value, high, axis) =>
         value * Math.min(2 * (high ? fraction[axis] : 1 - fraction[axis]), 1), 1));
     const reached = Array(8).fill(0);
@@ -39,7 +39,7 @@ function cornerVisibility(words, origin, fraction = [0.5, 0.5, 0.5]) {
             if (faceOpen(words[donor], face ^ 1)) {
                 reached[donor] = Math.max(reached[donor], route);
                 visible[donor] = Math.max(visible[donor], route);
-            } else if (words[donor].emission > 0) {
+            } else if (allowOpaqueEmission && words[donor].emission > 0) {
                 visible[donor] = Math.max(visible[donor], route);
             }
         }
@@ -52,6 +52,14 @@ function cornerVisibility(words, origin, fraction = [0.5, 0.5, 0.5]) {
 
 const connectedCorners = (words, origin) =>
     cornerVisibility(words, origin).flatMap((weight, corner) => weight > 0 ? [corner] : []);
+
+function secondaryStencilComplete(words, origin, fraction) {
+    if (!words[origin] || words[origin].faces === 63) return false;
+
+    const optimistic = words.map(word => word ?? AIR);
+    const visibility = cornerVisibility(optimistic, origin, fraction, false);
+    return words.every((word, corner) => word || visibility[corner] === 0);
+}
 
 function sample(query, field, materials = new Map()) {
     const first = query.map(value => Math.floor(value - 0.5));
@@ -138,4 +146,23 @@ test('a donor loses contribution smoothly as its only route leaves the stencil',
 test('a closed receiver cannot contribute its own emissive radiance', () => {
     assert.deepEqual(sample([0.8, 0.8, 0.8], () => 5, new Map([['0,0,0', EMITTER]])),
         { value: 0, weights: 0 });
+});
+
+test('secondary interpolation accepts unknown cells behind a known face barrier', () => {
+    const closedPositiveX = { faces: 1, emission: 0 };
+    const words = Array.from({ length: 8 }, (_, corner) => corner & 1 ? null : closedPositiveX);
+    assert.equal(secondaryStencilComplete(words, 0, [0.25, 0.25, 0.25]), true);
+    assert.equal(secondaryStencilComplete(words, 1, [0.75, 0.25, 0.25]), false);
+});
+
+test('secondary interpolation rejects an unknown donor reachable around a closed face', () => {
+    const words = [{ faces: 1, emission: 0 }, SOLID, AIR, null, AIR, AIR, AIR, AIR];
+    assert.equal(secondaryStencilComplete(words, 0, [0.25, 0.25, 0.25]), false);
+    assert.equal(secondaryStencilComplete(words, 0, [0.25, 0, 0]), true);
+});
+
+test('secondary interpolation ignores zero support and retains arbitrarily small positive support', () => {
+    const words = [AIR, null, AIR, AIR, AIR, AIR, AIR, AIR];
+    assert.equal(secondaryStencilComplete(words, 0, [0, 0.25, 0.25]), true);
+    assert.equal(secondaryStencilComplete(words, 0, [2 ** -24, 0.25, 0.25]), false);
 });

@@ -35,6 +35,13 @@ public final class CanonicalMapFork implements AutoCloseable {
 
     CanonicalMapFork(MapStorageCoordinator storage, PublicationWorlds worlds, java.util.concurrent.Executor server,
             MapRepository repository, PublishedMatchSource selected, String target, UUID workspace, UUID actor) {
+        this(storage, worlds, server, repository, selected, target, workspace, actor, storage.reserve(target, target));
+    }
+
+    CanonicalMapFork(MapStorageCoordinator storage, PublicationWorlds worlds, java.util.concurrent.Executor server,
+            MapRepository repository, PublishedMatchSource selected, String target, UUID workspace, UUID actor,
+            MapStorageCoordinator.Reservation reservation) {
+        storage.requireIdleOwner(reservation, target, target);
         this.storage = storage;
         this.worlds = worlds;
         this.server = server;
@@ -43,7 +50,7 @@ public final class CanonicalMapFork implements AutoCloseable {
         this.target = target;
         this.workspace = workspace;
         this.actor = actor;
-        reservation = storage.reserve(target, target);
+        this.reservation = reservation;
     }
 
     public CompletableFuture<RuntimeMap> create(Supplier<CompletableFuture<RuntimeMap>> materialize) {
@@ -73,7 +80,7 @@ public final class CanonicalMapFork implements AutoCloseable {
             catch (java.io.IOException failure) { throw new java.util.concurrent.CompletionException(failure); }
             return runtime;
         }, server);
-        return ready;
+        return ready.copy();
     }
 
     public RuntimeMap runtime() { return runtime; }
@@ -97,20 +104,24 @@ public final class CanonicalMapFork implements AutoCloseable {
             reservation.close();
             return;
         }
-        ready.handle((ignored, failure) -> null).thenCompose(ignored -> storage.submit(reservation, () -> {
+        ready.handle((ignored, failure) -> {
             try {
-                if (source != null) source.close();
-            } finally {
                 try {
-                    if (publication != null) publication.close();
+                    if (source != null) source.close();
                 } finally {
-                    if (receipt != null) receipt.close();
+                    try {
+                        if (publication != null) publication.close();
+                    } finally {
+                        if (receipt != null) receipt.close();
+                    }
                 }
+            } finally {
+                reservation.close();
             }
             return null;
-        })).whenComplete((ignored, failure) -> {
-            reservation.close();
-            if (failure != null) net.methanium.veiled.Veiled.LOGGER.error("Could not release fork source pins for {}", target, failure);
+        }).exceptionally(failure -> {
+            net.methanium.veiled.Veiled.LOGGER.error("Could not release fork source pins for {}", target, failure);
+            return null;
         });
     }
 }

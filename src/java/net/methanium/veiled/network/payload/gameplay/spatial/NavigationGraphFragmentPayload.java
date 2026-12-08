@@ -2,18 +2,16 @@ package net.methanium.veiled.network.payload.gameplay.spatial;
 
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationFragmentLayout;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
+import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record NavigationGraphFragmentPayload(UUID matchId, long contextSequence, String hash, NavigationTransferAddress address,
         int length, int index, byte[] bytes) implements CustomPacketPayload {
-    private static final int FRAGMENT_BYTES = NavigationTransferData.FRAGMENT_BYTES;
+    private static final int FRAGMENT_BYTES = NavigationFormat.FRAGMENT_BYTES;
 
     public NavigationGraphFragmentPayload(UUID id, String hash, int index, byte[] bytes) {
         this(id, 0, hash, index, bytes);
@@ -31,13 +29,13 @@ public record NavigationGraphFragmentPayload(UUID matchId, long contextSequence,
         if (contextSequence < 0 || index < 0 || bytes.length < 1 || bytes.length > FRAGMENT_BYTES || !hash.matches("[0-9a-f]{64}"))
             throw new IllegalArgumentException("Invalid navigation fragment");
         if (address.value() == -1 && address.preloadPage() < 0) {
-            if (length != 0 || index >= NavigationFragmentLayout.count(NavigationArtifactCodec.MAX_BYTES, FRAGMENT_BYTES))
+            if (length != 0 || index >= NavigationFragmentLayout.count(NavigationFormat.MAX_LEGACY_BYTES, FRAGMENT_BYTES))
                 throw new IllegalArgumentException("Invalid legacy navigation fragment bounds");
         } else {
-            int maximum = address.preloadPage() >= 0 ? NavigationTransferData.PRELOAD_PAGE_BYTES
-                : address.road() != null ? PagedNavigationFile.MAX_ROAD_TRANSFER_BYTES
-                : address.physical() != null ? PagedNavigationFile.MAX_SHARDED_TRANSFER_BYTES
-                : address.value() >= 0 ? PagedNavigationFile.MAX_TRANSFER_BYTES : PagedNavigationFile.MAX_PATH_TRANSFER_BYTES;
+            int maximum = address.preloadPage() >= 0 ? NavigationFormat.PRELOAD_PAGE_BYTES
+                : address.road() != null ? NavigationFormat.MAX_ROAD_TRANSFER_BYTES
+                : address.physical() != null ? NavigationFormat.MAX_PHYSICAL_TRANSFER_BYTES
+                : address.value() >= 0 ? NavigationFormat.MAX_PAGE_TRANSFER_BYTES : NavigationFormat.MAX_PATH_TRANSFER_BYTES;
             if (length > maximum || bytes.length != NavigationFragmentLayout.length(length, FRAGMENT_BYTES, index))
                 throw new IllegalArgumentException("Invalid navigation page fragment bounds");
         }

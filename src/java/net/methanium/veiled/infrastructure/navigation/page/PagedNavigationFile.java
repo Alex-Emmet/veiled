@@ -1,5 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader.Totals;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -17,17 +20,20 @@ import java.nio.file.StandardOpenOption;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCompiler;
 import net.methanium.veiled.map.validation.ValidationIssue;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
@@ -36,29 +42,26 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.persistence.PathSourceRepository.View;
 
 public final class PagedNavigationFile implements AutoCloseable {
-    public static final int HISTORICAL_FORMAT = 4;
-    public static final int STRAIGHT_PATH_FORMAT = 5;
-    public static final int ROUTED_OVERLAY_FORMAT = 7;
-    public static final int SHARDED_ROUTED_FORMAT = 8;
-    public static final int STABLE_DESTINATION_FORMAT = 9;
-    public static final int DESTINATION_HINTS_FORMAT = 10;
-    public static final int ROUTING_HIERARCHY_FORMAT = 11;
-    public static final int CROSSING_HIERARCHY_FORMAT = 12;
-    public static final int FORMAT_VERSION = MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT;
-    public static final int CORRIDOR_PROOF_FORMAT = MapCompatibility.CORRIDOR_PROOF_NAVIGATION_FORMAT;
-    public static final int NODE_GATE_PROOF_FORMAT = MapCompatibility.NODE_GATE_PROOF_NAVIGATION_FORMAT;
-    public static final int CORRIDOR_ENVELOPE_FORMAT = MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT;
-    static final int MAGIC = 0x564e5047;
-    private static final String MOVEMENT_PROFILE_HASH = NavigationBytes.contentHash(
-        NavigationMovementProfile.V5.id().getBytes(java.nio.charset.StandardCharsets.UTF_8), () -> {});
-    public static final int HEADER_BYTES = 4 * 2 + 8 * 7 + 4 + 32 * 2;
+    public static final int HISTORICAL_FORMAT = NavigationArtifactHeader.HISTORICAL_FORMAT;
+    public static final int STRAIGHT_PATH_FORMAT = NavigationArtifactHeader.STRAIGHT_PATH_FORMAT;
+    public static final int ROUTED_OVERLAY_FORMAT = NavigationArtifactHeader.ROUTED_OVERLAY_FORMAT;
+    public static final int SHARDED_ROUTED_FORMAT = NavigationArtifactHeader.SHARDED_ROUTED_FORMAT;
+    public static final int STABLE_DESTINATION_FORMAT = NavigationArtifactHeader.STABLE_DESTINATION_FORMAT;
+    public static final int DESTINATION_HINTS_FORMAT = NavigationArtifactHeader.DESTINATION_HINTS_FORMAT;
+    public static final int ROUTING_HIERARCHY_FORMAT = NavigationArtifactHeader.ROUTING_HIERARCHY_FORMAT;
+    public static final int CROSSING_HIERARCHY_FORMAT = NavigationArtifactHeader.CROSSING_HIERARCHY_FORMAT;
+    public static final int FORMAT_VERSION = NavigationArtifactHeader.FORMAT_VERSION;
+    public static final int CORRIDOR_PROOF_FORMAT = NavigationArtifactHeader.CORRIDOR_PROOF_FORMAT;
+    public static final int NODE_GATE_PROOF_FORMAT = NavigationArtifactHeader.NODE_GATE_PROOF_FORMAT;
+    public static final int CORRIDOR_ENVELOPE_FORMAT = NavigationArtifactHeader.CORRIDOR_ENVELOPE_FORMAT;
+    static final int MAGIC = NavigationArtifactHeader.MAGIC;
+    public static final int HEADER_BYTES = NavigationArtifactHeader.HEADER_BYTES;
     // Both overlay formats retain the original physical section offsets and add a root footer.
-    public static final int CURRENT_HEADER_BYTES = HEADER_BYTES + PathAssetDirectory.ROOT_BYTES;
+    public static final int CURRENT_HEADER_BYTES = NavigationArtifactHeader.CURRENT_HEADER_BYTES;
     private static final int COMPILATION_FINGERPRINT_BYTES = 32;
-    static final int SHARDED_CONTEXT_BYTES = Long.BYTES + COMPILATION_FINGERPRINT_BYTES;
-    public static final int SHARDED_HEADER_BYTES = ShardedNavigationFile.HEADER_BYTES + SHARDED_CONTEXT_BYTES
-        + RoadAssetDirectory.ROOT_BYTES;
-    public static final int ROUTING_HEADER_BYTES = SHARDED_HEADER_BYTES + PhysicalRoutingHierarchy.BYTES;
+    static final int SHARDED_CONTEXT_BYTES = NavigationArtifactHeader.SHARDED_CONTEXT_BYTES;
+    public static final int SHARDED_HEADER_BYTES = NavigationArtifactHeader.SHARDED_HEADER_BYTES;
+    public static final int ROUTING_HEADER_BYTES = NavigationArtifactHeader.ROUTING_HEADER_BYTES;
 
     static int contextBytes(int format) { return PhysicalRoutingHeader.contextBytes(format); }
 
@@ -66,19 +69,12 @@ public final class PagedNavigationFile implements AutoCloseable {
         return PhysicalRoutingHeader.hierarchy(header);
     }
 
-    public static final int MAX_ROAD_TRANSFER_BYTES = RoadAssetDirectory.MAX_TRANSFER_BYTES;
-    public static final int MAX_PATH_TRANSFER_BYTES = PathAssetDirectory.MAX_TRANSFER_BYTES;
-    private static final int MAX_DIRECTORY_DEPTH = 63;
-    public static final int MAX_TRANSFER_BYTES = NavigationPageCodec.MAX_BYTES
-        + MAX_DIRECTORY_DEPTH * (1 + NavigationPageDirectory.BRANCH_BYTES) + 1;
-    public static final int MAX_SHARDED_TRANSFER_BYTES = ShardedNavigationDirectory.MAX_TRANSFER_BYTES;
+    public static final int MAX_ROAD_TRANSFER_BYTES = NavigationFormat.MAX_ROAD_TRANSFER_BYTES;
+    public static final int MAX_PATH_TRANSFER_BYTES = NavigationFormat.MAX_PATH_TRANSFER_BYTES;
+    private static final int MAX_DIRECTORY_DEPTH = NavigationFormat.PAGE_DIRECTORY_DEPTH;
+    public static final int MAX_TRANSFER_BYTES = NavigationFormat.MAX_PAGE_TRANSFER_BYTES;
+    public static final int MAX_SHARDED_TRANSFER_BYTES = NavigationFormat.MAX_PHYSICAL_TRANSFER_BYTES;
 
-    public record Totals(long pages, long nodes, long edges) {
-        public Totals {
-            if (pages < 0 || nodes < pages || edges < 0 || (pages == 0 && (nodes != 0 || edges != 0)))
-                throw new IllegalArgumentException("Invalid navigation page totals");
-        }
-    }
     public record ReceivedPage(NavigationPage page, NavigationPageId successor) {}
 
     private record Root(long revision, long length, long dataEnd, Totals totals, NavigationPageDirectory.Reference directory) {}
@@ -189,7 +185,7 @@ public final class PagedNavigationFile implements AutoCloseable {
         var header = ByteBuffer.allocate(HEADER_BYTES);
         header.putInt(MAGIC).putInt(HISTORICAL_FORMAT).putLong(root.revision()).putLong(root.length()).putLong(root.dataEnd())
             .putLong(root.totals().pages()).putLong(root.totals().nodes()).putLong(root.totals().edges())
-            .put(HexFormat.of().parseHex(MOVEMENT_PROFILE_HASH));
+            .put(HexFormat.of().parseHex(NavigationArtifactHeader.movementProfileHash()));
         if (root.directory() != null) NavigationPageDirectory.writeReference(header, root.directory());
         return header.position(0);
     }
@@ -244,30 +240,21 @@ public final class PagedNavigationFile implements AutoCloseable {
         return new PagedNavigationFile(file, root, identity, header, null, sharded, roads);
     }
 
-    public static boolean supports(int format) { return format == HISTORICAL_FORMAT || supportsPaths(format); }
+    public static boolean supports(int format) { return NavigationArtifactHeader.supports(format); }
 
-    public static boolean supportsPaths(int format) {
-        return format == STRAIGHT_PATH_FORMAT || routedPaths(format);
-    }
+    public static boolean supportsPaths(int format) { return NavigationArtifactHeader.supportsPaths(format); }
 
-    public static boolean routedPaths(int format) {
-        return format == ROUTED_OVERLAY_FORMAT || shardedPaths(format);
-    }
+    public static boolean routedPaths(int format) { return NavigationArtifactHeader.routedPaths(format); }
 
-    public static boolean shardedPaths(int format) { return format == SHARDED_ROUTED_FORMAT || stableDestinations(format); }
+    public static boolean shardedPaths(int format) { return NavigationArtifactHeader.shardedPaths(format); }
 
-    public static boolean stableDestinations(int format) {
-        return format == STABLE_DESTINATION_FORMAT || format == DESTINATION_HINTS_FORMAT || routingHierarchyFormat(format);
-    }
+    public static boolean stableDestinations(int format) { return NavigationArtifactHeader.stableDestinations(format); }
 
     public static boolean nodeGateProofs(int format) {
         return format == NODE_GATE_PROOF_FORMAT || format == CORRIDOR_ENVELOPE_FORMAT;
     }
 
-    static boolean routingHierarchyFormat(int format) {
-        return format == ROUTING_HIERARCHY_FORMAT || format == CROSSING_HIERARCHY_FORMAT || format == FORMAT_VERSION
-            || MapCompatibility.authoredProofFormat(format);
-    }
+    static boolean routingHierarchyFormat(int format) { return NavigationArtifactHeader.routingHierarchyFormat(format); }
 
     public static NavigationMovementProfile movement(int format) {
         return format == FORMAT_VERSION || MapCompatibility.authoredProofFormat(format)
@@ -283,19 +270,9 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     public static boolean hasHeader(InputStream input) throws IOException { return detectFormat(input) != 0; }
 
-    public static int version(byte[] header) throws IOException { return validateVersion(ByteBuffer.wrap(header)); }
+    public static int version(byte[] header) throws IOException { return NavigationArtifactHeader.version(header); }
 
-    private static int validateVersion(ByteBuffer input) throws IOException {
-        if (input.remaining() < 8 || input.getInt() != MAGIC)
-            throw new InvalidNavigationArtifactException("Invalid paged navigation magic");
-        int version = input.getInt();
-        if (!supports(version)) throw new InvalidNavigationArtifactException("Unsupported paged navigation format");
-        return version;
-    }
-
-    static long physicalLength(byte[] header) {
-        return ByteBuffer.wrap(header).getLong(Integer.BYTES * 2 + Long.BYTES);
-    }
+    static long physicalLength(byte[] header) { return NavigationArtifactHeader.physicalLength(header); }
 
     @FunctionalInterface
     public interface PathProducer {
@@ -449,29 +426,10 @@ public final class PagedNavigationFile implements AutoCloseable {
     }
 
     private static Root decodeRoot(ByteBuffer input, long length) throws IOException {
-        validateVersion(input);
-        long revision = input.getLong();
-        long declaredLength = input.getLong(), dataEnd = input.getLong();
-        try {
-            var totals = new Totals(input.getLong(), input.getLong(), input.getLong());
-            byte[] profile = new byte[32];
-            input.get(profile);
-            if (!MOVEMENT_PROFILE_HASH.equals(HexFormat.of().formatHex(profile)))
-                throw new InvalidNavigationArtifactException("Unsupported navigation movement profile");
-            if (revision < 0 || declaredLength != length || dataEnd < HEADER_BYTES || dataEnd > length)
-                throw new InvalidNavigationArtifactException("Invalid paged navigation root");
-            if (totals.pages() == 0) {
-                if (length != HEADER_BYTES) throw new InvalidNavigationArtifactException("Trailing empty navigation data");
-                while (input.hasRemaining()) if (input.get() != 0) throw new InvalidNavigationArtifactException("Invalid empty navigation directory");
-                return new Root(revision, length, dataEnd, totals, null);
-            }
-            var directory = NavigationPageDirectory.readReference(input);
-            if (directory.offset() < dataEnd || directory.offset() > length || directory.length() != length - directory.offset())
-                throw new InvalidNavigationArtifactException("Invalid navigation directory root location");
-            return new Root(revision, length, dataEnd, totals, directory);
-        } catch (IllegalArgumentException failure) {
-            throw new InvalidNavigationArtifactException("Invalid paged navigation root", failure);
-        }
+        var root = NavigationArtifactHeader.decodePageRoot(input, length);
+        var ref = root.directory();
+        return new Root(root.revision(), root.length(), root.dataEnd(), root.totals(),
+            ref == null ? null : new NavigationPageDirectory.Reference(ref.offset(), ref.length(), ref.digest()));
     }
 
     public long pageStorageOffset(NavigationPageId id, Runnable checkpoint) throws IOException {
@@ -543,11 +501,7 @@ public final class PagedNavigationFile implements AutoCloseable {
     }
 
     public static long revision(byte[] header) throws IOException {
-        if (shardedPaths(version(header))) {
-            PhysicalRoutingHeader.roads(header);
-            return shardedRevision(header);
-        }
-        return remoteRoot(header).revision();
+        return NavigationArtifactHeader.revision(header);
     }
 
     private static long shardedRevision(byte[] header) throws IOException {

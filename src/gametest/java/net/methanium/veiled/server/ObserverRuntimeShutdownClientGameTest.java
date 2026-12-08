@@ -10,10 +10,13 @@ import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.methanium.veiled.client.recap.ClientMatchRecapStore;
+import net.methanium.veiled.client.screen.recap.MatchRecapScreen;
 import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.game.session.state.AcousticSessionFixture;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.network.recap.RecapDeliveryPurpose;
 import net.methanium.veiled.audience.ObserverMode;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.core.BlockPos;
@@ -128,10 +131,16 @@ public final class ObserverRuntimeShutdownClientGameTest implements FabricClient
                         match[0] = null;
                     });
                     context.waitFor(client -> !ClientAudienceState.observing());
-                    context.waitFor(client -> client.gui.screen() instanceof net.methanium.veiled.client.screen.recap.MatchRecapScreen);
                     context.runOnClient(client -> {
-                        var screen = (net.methanium.veiled.client.screen.recap.MatchRecapScreen) client.gui.screen();
-                        if (!screen.key().matchId().equals(recapMatch[0])) throw new AssertionError("Return opened the wrong recap");
+                        var entry = ClientMatchRecapStore.latest();
+                        if (entry == null || entry.recap == null || !entry.header.key().matchId().equals(recapMatch[0])
+                                || entry.header.purpose() != RecapDeliveryPurpose.ARCHIVE_RESPONSE) {
+                            throw new AssertionError("Stopped match recap was not available in the archive");
+                        }
+                        ClientMatchRecapStore.open(entry.header.key());
+                        if (!(client.gui.screen() instanceof MatchRecapScreen screen) || !screen.key().equals(entry.header.key())) {
+                            throw new AssertionError("Could not open the stopped match recap");
+                        }
                     });
                 }
             } finally {

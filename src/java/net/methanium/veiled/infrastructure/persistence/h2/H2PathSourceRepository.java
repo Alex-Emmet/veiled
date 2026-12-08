@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.persistence.AuthoredNavigation;
@@ -17,6 +18,7 @@ import net.methanium.veiled.map.persistence.PathSourceRepository;
 public final class H2PathSourceRepository implements PathSourceRepository {
     private final H2SourceDatabase database;
     private final Map<Revision, Integer> pins = new ConcurrentHashMap<>();
+    private CompletableFuture<Void> pinsDrained;
 
     H2PathSourceRepository(H2SourceDatabase database) { this.database = database; }
 
@@ -73,12 +75,16 @@ public final class H2PathSourceRepository implements PathSourceRepository {
     }
 
     @Override
-    public View current(Revision expected) {
-        return new SourceView(database, Objects.requireNonNull(expected), null, () -> {});
+    public synchronized View current(Revision expected) {
+        Objects.requireNonNull(expected);
+        if (pinsDrained != null) throw new RepositoryFailure("Source reader admission is closed");
+        pins.merge(expected, 1, Math::addExact);
+        return new SourceView(database, expected, null, () -> releasePin(expected));
     }
 
     @Override
     public synchronized View pin(Revision revision) {
+        if (pinsDrained != null) throw new RepositoryFailure("Source reader admission is closed");
         long highWater = Jdbc.sourceCall(() -> database.read(connection -> {
             Long order = Jdbc.one(connection, "SELECT identity_high_water FROM source_revision WHERE map_id = ? AND ordinal = ? AND retained",
                 row -> row.getLong(1), revision.mapId(), revision.ordinal());
@@ -91,8 +97,18 @@ public final class H2PathSourceRepository implements PathSourceRepository {
 
     boolean pinned(Revision revision) { return pins.containsKey(revision); }
 
-    private synchronized void releasePin(Revision revision) {
-        pins.computeIfPresent(revision, (ignored, count) -> count == 1 ? null : count - 1);
+    private void releasePin(Revision revision) {
+        CompletableFuture<Void> settled;
+        synchronized (this) {
+            pins.computeIfPresent(revision, (ignored, count) -> count == 1 ? null : count - 1);
+            settled = pins.isEmpty() ? pinsDrained : null;
+        }
+        if (settled != null) settled.complete(null);
+    }
+
+    synchronized CompletableFuture<Void> drainPins() {
+        if (pinsDrained == null) pinsDrained = pins.isEmpty() ? CompletableFuture.completedFuture(null) : new CompletableFuture<>();
+        return pinsDrained;
     }
 
     public enum RetentionKind { PUBLISHED, RECOVERY, UNDO, EXPORT }

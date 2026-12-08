@@ -22,6 +22,7 @@ record SessionAssembly(MatchParameters parameters, List<RosterScenario> scenario
         var items = new MatchItemSystems(match.value(), parameters.economy(), players.size(), players.keySet(), seed,
             random.stream(RandomDomain.FORENSICS), random.stream(RandomDomain.ECONOMY),
             host.photographRepository(match.value()), host::requireOwnerThread);
+        items.shop().advancePurchaseDay(0);
         return new SessionAssembly(parameters, scenarios, random, items);
     }
 }

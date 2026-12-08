@@ -5,6 +5,7 @@ import java.nio.file.StandardOpenOption
 import net.fabricmc.loom.configuration.processors.JarProcessor
 import net.fabricmc.loom.util.ZipReprocessorUtil
 import net.methanium.veiled.gradle.UnlinkJarBeforeWriting
+import net.methanium.veiled.gradle.architecture.WireDependencyBoundary
 
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
@@ -121,6 +122,7 @@ processResources {
 def shaderFixtures = providers.gradleProperty('shaderFixtures').map { it.toBoolean() }.orElse(false)
 def shaderFixtureClasses = [
     'net.methanium.veiled.client.atmosphere.ShaderOpticsClientGameTest',
+    'net.methanium.veiled.client.atmosphere.ShaderIntervalConvergenceClientGameTest',
     'net.methanium.veiled.client.atmosphere.ShaderWaterTextClientGameTest'
 ] as Set
 
@@ -342,6 +344,7 @@ tasks.register("importLegacyPhotographs", JavaExec) {
 
 tasks.named("check") {
 	dependsOn ":engine:check"
+	dependsOn ":h2:check"
 	dependsOn "verifySourceSizes"
 	dependsOn "verifyEngineBoundary"
 	dependsOn "verifyDomainInfrastructureBoundary"
@@ -447,6 +450,8 @@ tasks.withType(JavaExec).configureEach {
 tasks.named("runClientGameTest", JavaExec) {
 	// Hosted tests need the integrated voice listener, but no physical audio device.
 	environment "ALSOFT_DRIVERS", "null"
+	def shaderTimings = providers.gradleProperty('shaderTimings').orNull
+	if (shaderTimings != null) systemProperty 'veiled.shader.timings', shaderTimings
 	inputs.property 'shaderFixtures', shaderFixtures
 	if (shaderFixtures.get()) dependsOn tasks.named('veiledShaderpack')
 	doFirst {
@@ -548,6 +553,8 @@ tasks.register('verifyCompiledNetworkBoundary') {
     inputs.files(sourceSets.main.output.classesDirs).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.files(sourceSets.main.compileClasspath).withNormalizer(ClasspathNormalizer)
     inputs.file(buildFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file('buildSrc/src/main/java/net/methanium/veiled/gradle/architecture/WireDependencyBoundary.java')
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     def success = layout.buildDirectory.file('verification/compiled-network-boundary.ok')
     outputs.file(success)
     doLast {
@@ -558,16 +565,7 @@ tasks.register('verifyCompiledNetworkBoundary') {
             args '--multi-release', '25', '-verbose:class', '-filter:none', '--class-path', sourceSets.main.compileClasspath.asPath,
                 sourceSets.main.output.classesDirs.singleFile.absolutePath
         }
-        def violations = result.standardOutput.asText.get().readLines().findAll { line ->
-            def edge = line =~ /^\s*(\S+)\s+->\s+(\S+)/
-            if (!edge.find()) return false
-            def origin = edge.group(1)
-            def target = edge.group(2)
-            if (!origin.startsWith('net.methanium.veiled.network.view.') &&
-                !origin.startsWith('net.methanium.veiled.network.codec.')) return false
-            return line.contains('not found') || target.startsWith('net.methanium.veiled.server.') ||
-                target.startsWith('net.methanium.veiled.client.') || target.startsWith('net.methanium.veiled.infrastructure.')
-        }
+        def violations = WireDependencyBoundary.violations(result.standardOutput.asText.get())
         if (!violations.isEmpty()) throw new GradleException('Wire dependencies cross the boundary:\n' + violations.join('\n'))
         marker.parentFile.mkdirs()
         marker.text = 'OK\n'

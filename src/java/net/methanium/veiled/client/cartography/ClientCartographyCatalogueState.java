@@ -119,7 +119,7 @@ public final class ClientCartographyCatalogueState {
         cancel();
         var room = ClientRoomState.view();
         if (room == null || loading || catalogueFailure != null || entries.stream().noneMatch(row -> key.equals(row.document()))) return;
-        if (!ClientPlayNetworking.canSend(Request.TYPE)) {
+        if (!ClientPlayNetworking.canSend(Request.TYPE) || !ClientPlayNetworking.canSend(LiveMapPagesProtocol.Request.TYPE)) {
             failure = "screen.veiled.catalogue.unavailable";
             return;
         }

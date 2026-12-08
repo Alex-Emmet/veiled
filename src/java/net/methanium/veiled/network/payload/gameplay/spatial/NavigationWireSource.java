@@ -2,10 +2,10 @@ package net.methanium.veiled.network.payload.gameplay.spatial;
 
 import java.util.ArrayList;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKeyCodec;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKeyCodec;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 
 record NavigationWireSource(UUID match, long sequence, String hash) {

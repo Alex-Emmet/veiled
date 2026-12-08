@@ -26,6 +26,7 @@ final class SessionSystems {
     static net.methanium.veiled.game.items.item.model.MorningItemResult beginMorningItems(
             GameSession session, MatchItemSystems items, int day) {
         long tick = session.currentTick();
+        items.shop().advancePurchaseDay(day);
         var work = items.prepareMorning(day, tick, () -> incomeBonuses(session));
         return work.advance(items.allowanceForTick(tick)) ? work.completedValue() : null;
     }

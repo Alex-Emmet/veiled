@@ -9,13 +9,17 @@ import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapFamily;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationCompiler;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
@@ -24,27 +28,46 @@ import net.methanium.veiled.infrastructure.navigation.storage.PublishedNavigatio
 
 /** Receipts are outside immutable package roots. Every lease revalidates its pinned source. */
 public final class InstalledPackageRegistry {
+    @FunctionalInterface
+    interface TreeDeletion {
+        void delete(Path path) throws IOException;
+    }
+
     private final Path packages;
     private final Path receipts;
+    private final PackageCartographyRead.Opener cartography;
+    private final TreeDeletion repairTreeDeletion;
     private final Map<String, Integer> leases = new HashMap<>();
 
     public InstalledPackageRegistry(Path packages) {
+        this(packages, MapStore::openSource);
+    }
+
+    InstalledPackageRegistry(Path packages, PackageCartographyRead.Opener cartography) {
+        this(packages, cartography, FileTreeOps::deleteTree);
+    }
+
+    InstalledPackageRegistry(Path packages, PackageCartographyRead.Opener cartography, TreeDeletion repairTreeDeletion) {
         this.packages = packages.toAbsolutePath().normalize();
         receipts = this.packages.resolveSibling(this.packages.getFileName() + "-receipts");
+        this.cartography = cartography;
+        this.repairTreeDeletion = repairTreeDeletion;
     }
 
     public Lease acquire(InstalledMapSelection selection, MapCompatibility expected) throws IOException {
         var release = installed(selection);
         if (release == null) throw new IOException("Installed receipt unavailable");
         Path root = packages.resolve(selection.archiveSha256());
-        var sourceLock = PackageSourceLocks.acquire(lockPath(selection.archiveSha256()));
-        try {
-            var source = MapPackageValidator.validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation());
-            synchronized(this) { leases.merge(selection.archiveSha256(), 1, Integer::sum); }
-            return new Lease(release, source, root, new RetainedPin(sourceLock));
-        } catch (IOException | RuntimeException | Error failure) {
-            ResourceCleanup.closeAfterFailure(sourceLock, failure);
-            throw failure;
+        try (var lock = new PackageSourceLocks.Ownership(PackageSourceLocks.acquire(lockPath(selection.archiveSha256())))) {
+            var read = new PackageCartographyRead(cartography);
+            try {
+                var source = MapPackageValidator.validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation(), read);
+                synchronized (this) { leases.merge(selection.archiveSha256(), 1, Integer::sum); }
+                return new Lease(release, source, root, new RetainedPin(lock.take()));
+            } catch (IOException | RuntimeException | Error failure) {
+                read.releaseAfterFailure(lock::retainCleanup, failure);
+                throw failure;
+            }
         }
     }
 
@@ -60,17 +83,55 @@ public final class InstalledPackageRegistry {
     }
 
     public void commit(Path staging, MapRelease release, MapCompatibility expected) throws IOException {
-        try (var pin=PackageSourceLocks.acquire(lockPath(release.selection().archiveSha256()))) { commitPinned(staging,release,expected); }
+        commit(staging, release, expected, null);
     }
-    private void commitPinned(Path staging,MapRelease release,MapCompatibility expected) throws IOException {
-        MapPackageValidator.validate(staging, release, expected);
+
+    void commit(PreparedPackage prepared, MapRelease release, MapCompatibility expected) throws IOException {
+        commit(prepared.root(), release, expected, prepared);
+    }
+
+    void validateStaging(PreparedPackage prepared, MapCompatibility expected, PackageLimits limits,
+            IoCancellation cancellation) throws IOException {
+        MapPackageValidator.validate(prepared.root(), prepared.release(), expected, limits, cancellation,
+            new PackageCartographyRead(cartography), prepared::retainCleanup);
+    }
+
+    private void validate(Path source, MapRelease release, MapCompatibility expected,
+            Consumer<CompletableFuture<Void>> retainCleanup) throws IOException {
+        MapPackageValidator.validate(source, release, expected, PackageLimits.deployment(), new IoCancellation(),
+            new PackageCartographyRead(cartography), retainCleanup);
+    }
+
+    private void commit(Path staging, MapRelease release, MapCompatibility expected, PreparedPackage prepared) throws IOException {
+        try (var pin = new PackageSourceLocks.Ownership(PackageSourceLocks.acquire(lockPath(release.selection().archiveSha256())))) {
+            Consumer<CompletableFuture<Void>> retainValidation = backing -> {
+                if (prepared != null) pin.retainCleanup(backing, prepared.takeCleanup());
+                else pin.retainCleanup(backing).join();
+            };
+            Runnable retainDeletion = () -> {
+                var ready = CompletableFuture.<Void>completedFuture(null);
+                if (prepared != null) pin.retainCleanup(ready, prepared.takeCleanup());
+                else pin.retainCleanup(ready, () -> FileTreeOps.deleteTree(staging)).join();
+            };
+            commitPinned(staging, release, expected, retainValidation, retainDeletion);
+        }
+    }
+
+    private void commitPinned(Path staging, MapRelease release, MapCompatibility expected,
+            Consumer<CompletableFuture<Void>> retainCleanup, Runnable retainDeletion) throws IOException {
+        validate(staging, release, expected, retainCleanup);
         DurableFiles.createDirectories(packages);
         DurableFiles.createDirectories(receipts);
         String digest = release.selection().archiveSha256();
         Path target = packages.resolve(digest);
         if (Files.exists(target)) {
-            MapPackageValidator.validate(target, release, expected);
-            FileTreeOps.deleteTree(staging);
+            validate(target, release, expected, retainCleanup);
+            try {
+                FileTreeOps.deleteTree(staging);
+            } catch (IOException | RuntimeException failure) {
+                retainDeletion.run();
+                throw failure;
+            }
         } else {
             DurableFiles.forceTree(staging);
             // No copy fallback: an unsupported atomic promotion must not expose partial content.
@@ -116,6 +177,7 @@ public final class InstalledPackageRegistry {
         PackagePaths.requireHash(digest);
         synchronized(this) { if (leases.containsKey(digest)) throw new IOException("Package is in use"); }
         try (var guard=PackageSourceLocks.exclusive(lockPath(digest))) {
+            if (Files.exists(journal(digest))) throw new IOException("Repair requires reconciliation");
             Files.deleteIfExists(receipts.resolve(digest + ".json"));
             if (Files.isDirectory(receipts)) DurableFiles.forceDirectory(receipts);
             FileTreeOps.deleteTree(packages.resolve(digest));
@@ -149,10 +211,11 @@ public final class InstalledPackageRegistry {
 
     public void repairValidated(PreparedPackage prepared,MapRelease release,MapCompatibility expected) throws IOException {
         if(!prepared.release().equals(release))throw new IOException("Repair descriptor mismatch");
-        MapPackageValidator.validate(prepared.root(),release,expected);
         String digest=release.selection().archiveSha256();
-        try(var lock=PackageSourceLocks.exclusive(lockPath(digest))) {
+        try(var lock = new PackageSourceLocks.Ownership(PackageSourceLocks.exclusive(lockPath(digest)))) {
             if(Files.exists(journal(digest)))throw new IOException("Repair requires reconciliation");
+            Consumer<CompletableFuture<Void>> retainCleanup = backing -> lock.retainCleanup(backing, prepared.takeCleanup());
+            validate(prepared.root(), release, expected, retainCleanup);
             Path staging=prepared.root().toAbsolutePath().normalize();
             if (!staging.startsWith(packages) || staging.getNameCount() != packages.getNameCount() + 2)
                 throw new IOException("Foreign repair staging");
@@ -166,7 +229,7 @@ public final class InstalledPackageRegistry {
                 // Transfer before the atomic replace, whose durability can be uncertain.
                 prepared.transfer();DurableFiles.replace(temporary,journal(digest));
             } finally {Files.deleteIfExists(temporary);}
-            completeRepair(record,expected);
+            completeRepair(record, expected, lock, prepared::takeCleanup);
         }
     }
     public void reconcileRepairs() throws IOException {
@@ -179,7 +242,7 @@ public final class InstalledPackageRegistry {
     }
     private void reconcileRepair(String digest) throws IOException {
         Path journal=journal(digest);if(!Files.exists(journal))return;
-        try(var lock=PackageSourceLocks.exclusive(lockPath(digest))) {
+        try(var lock = new PackageSourceLocks.Ownership(PackageSourceLocks.exclusive(lockPath(digest)))) {
             if(!Files.exists(journal))return;
             var object=StrictJson.read(journal,256*1024);
             if(!object.keySet().equals(java.util.Set.of("schema","release","staging","quarantine")))throw new IOException("Invalid repair journal fields");
@@ -194,29 +257,30 @@ public final class InstalledPackageRegistry {
                 RepairJournalPaths.quarantine(original.quarantine(),digest));
             MapCompatibility expected=net.methanium.veiled.hosting.HostCompatibility.current(canonical.release().compatibility().requiredStemIds());
             if(!canonical.equals(original)) {
-                validateRecoverable(canonical,expected);
+                validateRecoverable(canonical, expected, lock::retainCleanup);
                 Path temporary=Files.createTempFile(receipts,".repair-",".part");
                 try {
                     Files.writeString(temporary,StrictJson.GSON.toJson(canonical));
                     DurableFiles.replace(temporary,journal);
                 } finally {Files.deleteIfExists(temporary);}
             }
-            completeRepair(canonical,expected);
+            completeRepair(canonical, expected, lock, () -> null);
         } catch(IllegalArgumentException invalid){throw new IOException("Invalid repair journal",invalid);}
     }
 
     // Validates whichever content root recovery would promote, before journal metadata is rewritten.
-    private void validateRecoverable(RepairJournal record,MapCompatibility expected) throws IOException {
+    private void validateRecoverable(RepairJournal record, MapCompatibility expected,
+            Consumer<CompletableFuture<Void>> retainCleanup) throws IOException {
         Path realRoot=ownedPackageRoot();
         Path staged=resolveOwnedRepairPath(realRoot,record.staging());
         Path quarantined=resolveOwnedRepairPath(realRoot,record.quarantine());
         Path target=resolveOwnedRepairPath(realRoot,record.release().selection().archiveSha256());
         if(Files.exists(staged,LinkOption.NOFOLLOW_LINKS)) {
-            MapPackageValidator.validate(staged,record.release(),expected);
+            validate(staged, record.release(), expected, retainCleanup);
             if(Files.exists(target,LinkOption.NOFOLLOW_LINKS) && Files.exists(quarantined,LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("Ambiguous repair quarantine");
         } else {
-            MapPackageValidator.validate(target,record.release(),expected);
+            validate(target, record.release(), expected, retainCleanup);
         }
     }
 
@@ -238,14 +302,16 @@ public final class InstalledPackageRegistry {
     }
 
     // Caller holds the digest's exclusive source lock.
-    private void completeRepair(RepairJournal record,MapCompatibility expected) throws IOException {
+    private void completeRepair(RepairJournal record, MapCompatibility expected, PackageSourceLocks.Ownership lock,
+            Supplier<Closeable> stagingCleanup) throws IOException {
+        Consumer<CompletableFuture<Void>> retainCleanup = backing -> lock.retainCleanup(backing, stagingCleanup.get());
         String digest=record.release().selection().archiveSha256();
         Path realRoot=ownedPackageRoot();
         Path staging=resolveOwnedRepairPath(realRoot,record.staging());
         Path quarantine=resolveOwnedRepairPath(realRoot,record.quarantine());
         Path target=resolveOwnedRepairPath(realRoot,digest);
         if(Files.exists(staging,LinkOption.NOFOLLOW_LINKS)) {
-            MapPackageValidator.validate(staging,record.release(),expected);
+            validate(staging, record.release(), expected, retainCleanup);
             if(Files.exists(target,LinkOption.NOFOLLOW_LINKS)) {
                 if(Files.exists(quarantine,LinkOption.NOFOLLOW_LINKS))throw new IOException("Ambiguous repair quarantine");
                 Files.move(target,quarantine,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(realRoot);
@@ -253,10 +319,46 @@ public final class InstalledPackageRegistry {
             // No copy fallback: an unsupported atomic promotion must not expose partial content.
             Files.move(staging,target,StandardCopyOption.ATOMIC_MOVE);DurableFiles.forceDirectory(realRoot);
         }
-        MapPackageValidator.validate(target,record.release(),expected);
+        validate(target, record.release(), expected, retainCleanup);
         writeReceipt(record.release());
-        FileTreeOps.deleteTree(quarantine);FileTreeOps.deleteTree(staging.getParent());
-        Files.delete(journal(digest));DurableFiles.forceDirectory(receipts);DurableFiles.forceDirectory(realRoot);
+
+        var cleanup = new RepairCleanup(quarantine, staging.getParent(), journal(digest), realRoot);
+        try {
+            cleanup.close();
+        } catch (IOException | RuntimeException failure) {
+            lock.retainCleanup(CompletableFuture.completedFuture(null), cleanup, stagingCleanup.get());
+            throw failure;
+        }
+    }
+
+    private final class RepairCleanup implements Closeable {
+        private final Path quarantine;
+        private final Path staging;
+        private final Path journal;
+        private final Path packageRoot;
+        private boolean quarantineDeleted;
+        private boolean stagingDeleted;
+
+        RepairCleanup(Path quarantine, Path staging, Path journal, Path packageRoot) {
+            this.quarantine = quarantine;
+            this.staging = staging;
+            this.journal = journal;
+            this.packageRoot = packageRoot;
+        }
+
+        @Override public void close() throws IOException {
+            if (!quarantineDeleted) {
+                repairTreeDeletion.delete(quarantine);
+                quarantineDeleted = true;
+            }
+            if (!stagingDeleted) {
+                repairTreeDeletion.delete(staging);
+                stagingDeleted = true;
+            }
+            Files.deleteIfExists(journal);
+            DurableFiles.forceDirectory(receipts);
+            DurableFiles.forceDirectory(packageRoot);
+        }
     }
 
     private static final class RetainedPin {
@@ -300,7 +402,9 @@ public final class InstalledPackageRegistry {
             synchronized (InstalledPackageRegistry.this) {
                 if (releaseReceipt == null) {
                     leases.compute(selection().archiveSha256(), (key, count) -> count == 1 ? null : count - 1);
-                    releaseReceipt = --pin.users == 0 ? pin.pin.requestRelease() : CompletableFuture.completedFuture(null);
+                    releaseReceipt = --pin.users == 0
+                        ? source.cartography().retireAndAwaitBackingRelease().thenCompose(ignored -> pin.pin.requestRelease())
+                        : CompletableFuture.completedFuture(null);
                 }
                 return releaseReceipt.copy();
             }

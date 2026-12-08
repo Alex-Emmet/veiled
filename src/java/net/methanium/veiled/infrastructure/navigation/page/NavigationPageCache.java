@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+
 import java.util.LinkedHashMap;
 
 public final class NavigationPageCache implements AutoCloseable {

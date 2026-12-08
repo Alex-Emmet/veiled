@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -9,17 +10,21 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.map.model.position.PositionRegion;
 
 public final class ShardedNavigationFile implements AutoCloseable {
     private static final long MAGIC = 0x564e415650485931L;
-    static final int HEADER_BYTES = 3 * Long.BYTES + ShardedNavigationDirectory.REF_BYTES;
+    static final int HEADER_BYTES = NavigationArtifactHeader.PHYSICAL_HEADER_BYTES;
 
     public record Arc(NavigationNode source, NavigationPage.Arc geometry) {
         public CompiledPathPiece piece() {
@@ -135,23 +140,10 @@ public final class ShardedNavigationFile implements AutoCloseable {
     }
 
     static ShardedNavigationFile decodeRoot(FileChannel file, byte[] bytes, long sectorLength) throws IOException {
-        var header = ByteBuffer.wrap(bytes, 0, HEADER_BYTES);
-        header.getLong();
-        long length = header.getLong();
-        long count = header.getLong();
-        if (length != sectorLength || count < 0 || count > (length - HEADER_BYTES) / ShardedNavigationPageCodec.MIN_BYTES)
-            throw invalid("Invalid sharded physical extent");
-        ShardedNavigationDirectory.Ref root = null;
-        if (count == 0) {
-            if (length != HEADER_BYTES) throw invalid("Empty physical directory has data");
-            while (header.hasRemaining()) {
-                if (header.get() != 0) throw invalid("Empty physical directory has a root");
-            }
-        } else {
-            root = ShardedNavigationDirectory.readRef(header, length);
-            if (root.length() != length - root.offset()) throw invalid("Unexpected data after physical directory");
-        }
-        return new ShardedNavigationFile(file, count, root);
+        var root = NavigationArtifactHeader.decodePhysicalRoot(bytes, sectorLength);
+        var ref = root.directory();
+        return new ShardedNavigationFile(file, root.count(),
+            ref == null ? null : new ShardedNavigationDirectory.Ref(ref.offset(), ref.length(), ref.digest()));
     }
 
     static PhysicalRoutingHierarchy routingHierarchy(FileChannel file, int format, Runnable checkpoint) throws IOException {

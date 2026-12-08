@@ -13,6 +13,7 @@ import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;
 import net.methanium.veiled.map.publication.PublicationRepository.Digest;
 
 public final class SourceRetentionService {
+    public enum RetentionMode { DISABLED, OBSERVE_ONLY }
     public enum Phase { PUBLICATIONS, REVISIONS, VALUES, BLOBS }
     public record Cursor(Phase phase, UUID map, long ordinal, long order, UUID publication, String digest, int table) {
         public static final Cursor START = new Cursor(Phase.PUBLICATIONS, null, -1, -1, null, null, 0);
@@ -28,12 +29,14 @@ public final class SourceRetentionService {
 
     private final ObservationQuery repository;
     private Cursor cursor = Cursor.START;
-    private boolean accepting = true;
+    private RetentionMode mode = RetentionMode.OBSERVE_ONLY;
 
     SourceRetentionService(H2SourceDatabase database) { repository = new ObservationQuery(database); }
 
     public synchronized Report observe() {
-        if (!accepting) return new Report(cursor, List.of(), false, true, 0, "Retention observation is stopped");
+        if (mode == RetentionMode.DISABLED) {
+            return new Report(cursor, List.of(), false, true, 0, "Retention observation is stopped");
+        }
         long started = System.nanoTime();
         try {
             var report = repository.observe(cursor, 32, Duration.ofSeconds(1));
@@ -45,7 +48,7 @@ public final class SourceRetentionService {
         }
     }
 
-    synchronized void stopAdmission() { accepting = false; }
+    synchronized void stopAdmission() { mode = RetentionMode.DISABLED; }
 
     private static final class ObservationQuery {
         private final H2SourceDatabase database;

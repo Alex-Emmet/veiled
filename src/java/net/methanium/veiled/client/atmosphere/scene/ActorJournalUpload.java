@@ -121,6 +121,12 @@ final class ActorJournalUpload {
 
     boolean complete() { return complete; }
 
+    long revision() { return changes.revision(); }
+
+    boolean unchangedSince(long revision) {
+        return complete && capturePublished && changes.unchangedSince(revision);
+    }
+
     String captureStatus() {
         return " actorRevision=" + changes.revision() + " actorChanges=" + changes.retainedChanges();
     }

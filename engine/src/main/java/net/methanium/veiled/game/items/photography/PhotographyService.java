@@ -3,16 +3,14 @@ package net.methanium.veiled.game.items.photography;
 import net.methanium.veiled.game.items.item.model.*;
 import net.methanium.veiled.game.items.item.transaction.*;
 
-import net.methanium.veiled.game.session.state.*;
-
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.items.item.model.ItemKind;
 import net.methanium.veiled.game.items.item.transaction.ItemService;
+import net.methanium.veiled.game.items.item.transaction.ReplayRetention;
 
 public final class PhotographyService {
     public record ExposureCompletion(UUID playerId, UUID exposureId, UUID resultingItemId) {}
@@ -72,14 +70,11 @@ public final class PhotographyService {
     public FilmState ensureFilm(UUID filmId, FilmState.Type type) { return equipment.ensureFilm(filmId, type); }
 
     public PendingExposure beginExposure(UUID player, UUID cameraId, double focalLengthMm,
-            boolean flash, MatchPhase phase, long tick) {
-        return exposures.beginExposure(player, cameraId, focalLengthMm, flash, phase, tick);
+            boolean flash, CaptureContext context) {
+        return exposures.beginExposure(player, cameraId, focalLengthMm, flash, context);
     }
 
-    public void recordCaptureMetadata(UUID exposureId, String dimension, double x, double y, double z,
-            float yaw, float pitch, String phase, UUID targetEntityId) {
-        exposures.recordCaptureMetadata(exposureId, dimension, x, y, z, yaw, pitch, phase, targetEntityId);
-    }
+    public ReplayRetention<PendingExposure> replayRetention() { return exposures; }
 
     public UUID finishExposure(UUID playerId, UUID exposureId, byte[] image, long tick) throws IOException {
         return exposures.finishExposure(playerId, exposureId, image, tick);

@@ -22,8 +22,6 @@ import org.junit.jupiter.api.Test;
 
 import net.methanium.veiled.config.model.GameConfigBuilder;
 import net.methanium.veiled.config.model.WaitingConfig;
-import net.methanium.veiled.game.development.DevelopmentAbilities;
-import net.methanium.veiled.game.development.DevelopmentRoles;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
 import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent;
 import net.methanium.veiled.game.mechanics.meeting.voting.state.VoteResolution;
@@ -38,7 +36,6 @@ import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.content.role.definition.RoleInstance;
-import net.methanium.veiled.game.content.role.definition.RoleRegistry;
 import net.methanium.veiled.game.content.role.roster.model.RoleRoster;
 import net.methanium.veiled.game.content.role.roster.model.RosterCounts;
 import net.methanium.veiled.game.content.role.roster.model.RosterModifiers;
@@ -49,8 +46,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 class VoteResolverTest {
     @BeforeEach
     void setup() {
-        DevelopmentAbilities.initialize();
-        DevelopmentRoles.initialize();
+        TestSessionFactory.initializeCoreContent();
     }
 
     @Test
@@ -128,7 +124,7 @@ class VoteResolverTest {
         GamePlayer nominator = session.players().getFirst();
         GamePlayer nominee = session.players().get(1);
         session.players().forEach(player ->
-            PlayerTestAccess.setRole(player, new RoleInstance(RoleRegistry.get("test_roster_modifier"))));
+            PlayerTestAccess.setRole(player, new RoleInstance(session.content().role("monk"))));
         long start = 0;
 
         meeting.beginDiscussion(start);

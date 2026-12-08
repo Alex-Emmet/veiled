@@ -35,8 +35,10 @@ public final class ClientTemporalFrame {
 
     private ClientTemporalFrame() {}
 
-    public static void enter(CameraRenderState state, boolean alternate, boolean classicTransparency) {
-        VIEWS.push(new View(state, alternate, classicTransparency));
+    public enum TransparencyMode { CLASSIC, IMPROVED, WIREFRAME }
+
+    public static void enter(CameraRenderState state, boolean alternate, TransparencyMode transparency) {
+        VIEWS.push(new View(state, alternate, transparency));
     }
 
     public static void leave() {
@@ -57,7 +59,7 @@ public final class ClientTemporalFrame {
         var lighting = LIGHTING_CHANGES.freeze(client.level, client.getConnection(), lightingWork, localEmissionSupported);
         long lightingRevision = LIGHTING_REVISION.get();
         boolean interactive = camera.initialized;
-        boolean active = compatible && interactive && view.classic()
+        boolean active = compatible && interactive && view.transparency() == TransparencyMode.CLASSIC
             && width > 0 && height > 0 && camera.projectionMatrix.isFinite()
             && Math.abs(camera.projectionMatrix.determinant()) > 1e-8f;
         Vec3 displacement = camera.pos.subtract(previousCamera);
@@ -120,6 +122,11 @@ public final class ClientTemporalFrame {
         return view != null && !view.alternate() ? view.camera() : null;
     }
 
+    public static TransparencyMode transparencyMode() {
+        var view = VIEWS.peek();
+        return view != null && !view.alternate() ? view.transparency() : null;
+    }
+
     public static void trackLightingChange(ClientLevel level, long position, int previousEmission, int nextEmission,
             ChangeKind kind) {
         if (level != Minecraft.getInstance().level) return;
@@ -163,5 +170,5 @@ public final class ClientTemporalFrame {
                         int width, int height, float shadowCoverage, LightingInvalidationPlan lighting,
                         Vector4f localLightMin, Vector4f localLightMax, Vector4f cameraDelta) {}
 
-    private record View(CameraRenderState camera, boolean alternate, boolean classic) {}
+    private record View(CameraRenderState camera, boolean alternate, TransparencyMode transparency) {}
 }

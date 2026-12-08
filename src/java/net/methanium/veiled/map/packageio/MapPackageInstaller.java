@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 import net.methanium.veiled.hosting.catalogue.*;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 
@@ -51,7 +52,7 @@ public final class MapPackageInstaller implements AutoCloseable {
             LongConsumer progress,java.util.function.Consumer<PackageWorkPhase> phase) throws IOException,InterruptedException {
         try(var prepared=prepare(release,expected,cancelled,progress,phase)) {
             if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
-            phase.accept(PackageWorkPhase.PROMOTING_CACHE);registry.commit(prepared.root(),release,expected);return release.selection();
+            phase.accept(PackageWorkPhase.PROMOTING_CACHE);registry.commit(prepared,release,expected);return release.selection();
         }
     }
     public PreparedPackage prepare(MapRelease release,MapCompatibility expected,BooleanSupplier cancelled,
@@ -92,10 +93,14 @@ public final class MapPackageInstaller implements AutoCloseable {
             net.methanium.veiled.hosting.catalogue.release.MapFamily family, long expansion, PackageScratch scratch)
             throws IOException, InterruptedException {
         Path work = Files.createTempDirectory(packages, ".install-");
-        java.io.Closeable ownership = null;
-        boolean prepared=false;
+        PreparedPackage prepared;
         try {
-            ownership = PackageSourceLocks.exclusive(PreparedPackage.lockPath(work));
+            prepared = new PreparedPackage(work, release, PackageSourceLocks.exclusive(PreparedPackage.lockPath(work)));
+        } catch (IOException | RuntimeException | Error failure) {
+            ResourceCleanup.closeAfterFailure(() -> FileTreeOps.deleteTree(work), failure);
+            throw failure;
+        }
+        try {
             Path archive = work.resolve("download.part");
             Path staging = Files.createDirectory(work.resolve("payload"));
             URI uri = origin.resolve("v1/map-packages/" + release.selection().archiveSha256());
@@ -152,20 +157,12 @@ public final class MapPackageInstaller implements AutoCloseable {
             PackageArchive.extract(archive, staging, release, limits, cancelled, phase, scratch);
             if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException("Installation cancelled");
             phase.accept(PackageWorkPhase.VALIDATING_CONTENT);
-            MapPackageValidator.validateSource(staging, release, expected, limits, new IoCancellation(cancelled));
+            registry.validateStaging(prepared, expected, limits, new IoCancellation(cancelled));
             registry.rememberProvenance(family,release);
-            prepared=true;
-            return new PreparedPackage(work,release,ownership);
-        } finally {
-            if(!prepared) {
-                try {FileTreeOps.deleteTree(work);}
-                finally {
-                    if (ownership != null) {
-                        ownership.close();
-                        Files.deleteIfExists(PreparedPackage.lockPath(work));
-                    }
-                }
-            }
+            return prepared;
+        } catch (IOException | InterruptedException | RuntimeException | Error failure) {
+            ResourceCleanup.closeAfterFailure(prepared, failure);
+            throw failure;
         }
     }
 

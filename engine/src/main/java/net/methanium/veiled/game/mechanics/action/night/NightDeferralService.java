@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.mechanics.action.night;
 
+import net.methanium.veiled.game.history.semantics.RuleCommitmentFact;
 import net.methanium.veiled.game.mechanics.death.life.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -24,7 +25,7 @@ import net.methanium.veiled.game.mechanics.event.GameEvent;
 public final class NightDeferralService {
     private final GameSession session;
     private final List<LockedNightAction> pending = new ArrayList<>();
-    public record NightDeferred(int round, UUID source) implements net.methanium.veiled.game.history.HistoryFact {}
+    public record NightDeferred(int round, UUID source) implements RuleCommitmentFact {}
 
     public NightDeferralService(GameSession session) { this.session = session; }
     public boolean receivingDeferredNight() {

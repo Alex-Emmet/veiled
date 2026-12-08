@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.content.role.transition;
 
+import net.methanium.veiled.game.history.semantics.PassiveEvidenceFact;
 import net.methanium.veiled.game.mechanics.death.life.*;
 
 import net.methanium.veiled.game.knowledge.information.delivery.*;
@@ -44,6 +45,7 @@ import net.methanium.veiled.game.mechanics.action.effect.knowledge.KnowledgeGran
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.ObservationRequest;
 import net.methanium.veiled.game.mechanics.action.effect.memory.RoleMemoryEffect;
 import net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulator;
+import net.methanium.veiled.game.mechanics.action.resolution.ProducedLethalValidator;
 import net.methanium.veiled.game.mechanics.action.resolution.ResolutionContext;
 import net.methanium.veiled.game.mechanics.resolution.ExactWork;
 
@@ -259,6 +261,7 @@ public final class RoleAcquisitionService {
                 } catch (java.util.NoSuchElementException | IllegalStateException unavailable) {
                     throw new AcquisitionRejected("ACQUISITION_INFORMATION_UNAVAILABLE");
                 }
+                ProducedLethalValidator.validate(session.content(), ability.definition(), effects);
                 result = information(detached, ability, dud, unreliable, context, effects, facts);
                 return true;
             }
@@ -278,6 +281,11 @@ public final class RoleAcquisitionService {
 
     private PrivateInformation information(GamePlayer detached, AbilityInstance ability, boolean dud, boolean unreliable,
             ResolutionContext context, ResolutionAccumulator effects, List<net.methanium.veiled.game.history.HistoryFact> facts) {
+        var emittedFacts = effects.causalFacts();
+        if (ability.definition().dysfunctionPolicy() == DysfunctionPolicy.UNRELIABLE_INFORMATION
+                && emittedFacts.stream().anyMatch(fact -> !(fact instanceof PassiveEvidenceFact))) {
+            throw new AcquisitionRejected("ACQUISITION_INFORMATION_UNAVAILABLE");
+        }
         for (var effect : effects.roleMemoryEffects()) {
             if (!effect.target().equals(detached.id())) throw new IllegalStateException("Acquisition changed another role's memory");
             switch (effect) {
@@ -285,7 +293,7 @@ public final class RoleAcquisitionService {
                 case RoleMemoryEffect.Remove remove -> detached.role().memory().remove(remove.key());
             }
         }
-        facts.addAll(effects.causalFacts());
+        facts.addAll(emittedFacts);
         if (ability.definition().id().equals("twin_pair") && detached.role().definition().id().equals("evil_twin")) {
             var good = session.playersBySeat().stream().filter(player -> !player.id().equals(detached.id())
                 && player.role().definition().id().equals("good_twin")).findFirst().orElseThrow();

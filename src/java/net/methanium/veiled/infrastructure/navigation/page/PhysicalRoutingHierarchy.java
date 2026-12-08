@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
 import java.io.IOException;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,12 +10,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.ToDoubleFunction;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionTarget;
 import net.minecraft.world.phys.Vec3;
 
 public final class PhysicalRoutingHierarchy {
-    public static final int BYTES = 4096;
+    public static final int BYTES = NavigationArtifactHeader.HIERARCHY_BYTES;
     private static final int MAX_CELLS = 128;
     private static final int MAX_ARCS = 159;
     record Cell(int x, int y, int z) {

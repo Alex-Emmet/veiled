@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
@@ -396,10 +397,19 @@ public final class NavigationArtifactStore {
         }
 
         @Override public synchronized void close() throws IOException {
-            if (!anchorsClosed) {
-                anchors.close();
-                anchorsClosed = true;
+            try {
+                if (!anchorsClosed) {
+                    anchors.close();
+                    anchorsClosed = true;
+                }
+            } catch (IOException | RuntimeException | Error failure) {
+                ResourceCleanup.closeAfterFailure(this::closePin, failure);
+                throw failure;
             }
+            closePin();
+        }
+
+        private void closePin() {
             if (!pinClosed) {
                 pinned.close();
                 pinClosed = true;

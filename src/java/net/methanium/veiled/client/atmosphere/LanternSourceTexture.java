@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.atmosphere;
 
 import java.util.List;
+import java.util.function.LongConsumer;
 import net.methanium.veiled.client.atmosphere.scene.OpticalPixelUnpack;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.opengl.GL45C;
@@ -26,7 +27,7 @@ public final class LanternSourceTexture implements AutoCloseable {
         return new LanternSourceTexture(texture);
     }
 
-    boolean upload(List<ClientLanternFrame.Source> sources, Vec3 camera, boolean changed) {
+    boolean upload(List<ClientLanternFrame.Source> sources, Vec3 camera, boolean changed, LongConsumer submitted) {
         int[] rows = new int[sources.size() * SOURCE_TEXELS * 4];
         for (int i = 0; i < sources.size(); i++) {
             var source = sources.get(i);
@@ -55,11 +56,13 @@ public final class LanternSourceTexture implements AutoCloseable {
         try (var unpack = new OpticalPixelUnpack()) {
             GL45C.glTextureSubImage2D(texture, 0, 1, 0, sources.size() * SOURCE_TEXELS, 1,
                 GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, rows);
+            if (submitted != null) submitted.accept((long) rows.length * Integer.BYTES);
             if (GL45C.glGetError() != GL45C.GL_NO_ERROR) return false;
 
             int next = changed ? Math.max(1, generation + 1) : generation;
             GL45C.glTextureSubImage2D(texture, 0, 0, 0, 1, 1,
                 GL45C.GL_RGBA_INTEGER, GL45C.GL_UNSIGNED_INT, new int[] {next, sources.size(), 0, 0});
+            if (submitted != null) submitted.accept(4L * Integer.BYTES);
             if (GL45C.glGetError() != GL45C.GL_NO_ERROR) return false;
 
             generation = next;

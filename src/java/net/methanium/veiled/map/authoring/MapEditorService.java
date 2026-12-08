@@ -49,8 +49,8 @@ public final class MapEditorService {
     private final MapRepository maps;
     final EditorRuntimeRegistry editorWorlds;
     private final MapEditorListener listener;
-    final WorldBrushController worldBrush = new WorldBrushController();
-    final CartographyTerrainPainter terrainPainter = new CartographyTerrainPainter(new CartographyBlockColorSampler());
+    final WorldBrushController worldBrush;
+    final CartographyTerrainPainter terrainPainter;
 
     public MapEditorService(MapRepository maps, EditorRuntimeRegistry editorWorlds) {
         this(maps, editorWorlds, MapEditorListener.NO_OP);
@@ -66,6 +66,9 @@ public final class MapEditorService {
         this.cartography = new MapEditorCartographyCommands(this);
         this.panoramaCommands = new MapEditorPanoramaCommands(this);
         this.listener = listener;
+        var sampler = new CartographyBlockColorSampler();
+        worldBrush = new WorldBrushController(editorWorlds, sampler);
+        terrainPainter = new CartographyTerrainPainter(sampler);
     }
 
     public synchronized void requireCanCreate(ServerPlayer admin, String id) {
@@ -602,7 +605,20 @@ public final class MapEditorService {
             notifySafely("progress", participant.administrator(), () -> listener.progress(participant.administrator(), participant.sessionId(), progress));
     }
 
+    private int firstWorldWork;
+
     public synchronized void advanceWorldValidation(net.methanium.veiled.infrastructure.world.WorldWorkBudget budget) {
+        firstWorldWork = (firstWorldWork + 1) % 3;
+        for (int offset = 0; offset < 3 && budget.canProbe(); offset++) {
+            switch ((firstWorldWork + offset) % 3) {
+                case 0 -> advanceTerrainValidation(budget);
+                case 1 -> cartography.advance(budget);
+                case 2 -> worldBrush.advance(budget);
+            }
+        }
+    }
+
+    private void advanceTerrainValidation(net.methanium.veiled.infrastructure.world.WorldWorkBudget budget) {
         validationProjection.advanceTerrain(budget, workspace -> {
             workspace.document().refreshPresentation();
             publishWorkspaceChanged(workspace);
@@ -615,7 +631,7 @@ public final class MapEditorService {
             if (runtime == null) continue;
             var player = runtime.level().getServer().getPlayerList().getPlayer(session.administrator());
             if (player == null) worldBrush.clear(session.administrator());
-            else worldBrush.tick(player, session);
+            else worldBrush.record(player, session);
         }
     }
 

@@ -3,6 +3,7 @@
 #include "/lib/lpv/direct_status.glsl"
 #include "/lib/lpv/secondary_domain.glsl"
 #include "/lib/lpv/secondary_certificate.glsl"
+#include "/lib/lpv/interval.glsl"
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 uniform sampler3D veiledSecondaryATex;
@@ -28,9 +29,10 @@ void main() {
     bool intervals = readDirectStatus(directIntervalPublished) != 0u;
     if (currentSecondarySolveIsPublished() && secondaryCellInSolveDomain(cell) && opticalCellKnown(cell)
             && materialTransportKind(opticalMaterial(cell)) == OPTICAL_TRANSPORT_EXACT) {
-        float error = intervals ? texelFetch(veiledSecondaryATex, cell, 0).a
+        vec4 field = texelFetch(veiledSecondaryATex, cell, 0);
+        float error = intervals ? field.a
             : uintBitsToFloat(readDirectStatus(directResidualMaximum)) / (1.0 - secondaryContractionUpper);
-        if (error <= secondaryRadianceBudget) {
+        if (validStoredSecondaryInterval(field) && error <= secondaryRadianceBudget) {
             atomicOr(covered[index / 32u], 1u << (index & 31u));
             atomicMax(maximumError, floatBitsToUint(error));
         }

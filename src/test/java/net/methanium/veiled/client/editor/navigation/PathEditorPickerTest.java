@@ -12,7 +12,7 @@ import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathDestinationBinding;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Destination;
 import net.methanium.veiled.map.persistence.PathSourceRepository.DestinationKind;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;

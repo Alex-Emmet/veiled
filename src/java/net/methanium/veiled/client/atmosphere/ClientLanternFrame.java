@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.LongConsumer;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.item.LanternObservation;
@@ -44,6 +45,8 @@ public final class ClientLanternFrame {
     private ClientLanternFrame() {}
 
     public static boolean clear() {
+        var view = VIEWS.peek();
+        if (view != null) view.sourceHistoryComplete = false;
         boolean changed = !current.isEmpty();
         current = List.of();
         return changed;
@@ -115,12 +118,17 @@ public final class ClientLanternFrame {
         if (capture.positions.putIfAbsent(handle, position) != null) capture.ambiguous.add(handle);
     }
 
-    public static boolean prepare(Minecraft client, CameraRenderState camera, LanternSourceTexture texture) {
+    public static boolean prepare(Minecraft client, CameraRenderState camera, LanternSourceTexture texture,
+            LongConsumer submitted) {
         var previous = current;
-        current = List.of();
+        clear();
         var capture = VIEWS.peek();
-        if (capture == null || capture.camera != camera || capture.snapshot == null
-                || capture.snapshot != ClientLanternEmitters.current(client) || texture == null) return !previous.isEmpty();
+        if (capture == null || capture.camera != camera || capture.snapshot != ClientLanternEmitters.current(client)
+                || texture == null) return !previous.isEmpty();
+        if (capture.snapshot == null) {
+            capture.sourceHistoryComplete = true;
+            return !previous.isEmpty();
+        }
 
         capture.positions.clear();
         capture.ambiguous.clear();
@@ -153,7 +161,8 @@ public final class ClientLanternFrame {
 
         var prepared = List.copyOf(next);
         boolean changed = !previous.equals(prepared);
-        if (!prepared.isEmpty() && texture.upload(prepared, camera.pos, changed)) current = prepared;
+        if (!prepared.isEmpty() && texture.upload(prepared, camera.pos, changed, submitted)) current = prepared;
+        capture.sourceHistoryComplete = current.size() == capture.snapshot.emitters().size();
         return !previous.equals(current);
     }
 
@@ -272,12 +281,18 @@ public final class ClientLanternFrame {
 
     public static boolean active() { return !current.isEmpty(); }
 
+    public static boolean sourceHistoryComplete() {
+        var view = VIEWS.peek();
+        return view != null && view.sourceHistoryComplete;
+    }
+
     record Source(Emitter grant, BlockPos proxy, int first, int count, int selfHand, Vec3 point) {}
     private record Replay(LocalLanternProxyPayload payload, Matrix4f worldFromHand, Vector3f[] positions) {}
     private record WorldAnchor(UUID entityUuid, int networkId, LanternObservation groundReceipt) {}
 
     private static final class WorldCapture {
         List<Source> previousSources;
+        boolean sourceHistoryComplete;
         final CameraRenderState camera;
         final LanternEmitterPayload snapshot;
         final HashMap<UUID, Vector3f> positions = new HashMap<>();

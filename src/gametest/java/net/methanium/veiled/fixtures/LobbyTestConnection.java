@@ -11,6 +11,12 @@ import net.minecraft.server.network.CommonListenerCookie;
 
 public record LobbyTestConnection(MinecraftServer server, ServerPlayer player, Connection connection,
         EmbeddedChannel channel) implements AutoCloseable {
+    public static LobbyTestConnection replace(ServerPlayer previous) {
+        var server = previous.level().getServer();
+        server.getPlayerList().remove(previous);
+        return join(server, previous.getGameProfile());
+    }
+
     public static LobbyTestConnection join(MinecraftServer server, GameProfile profile) {
         var cookie = CommonListenerCookie.createInitial(profile, false);
         var player = new ServerPlayer(server, server.overworld(), profile, cookie.clientInformation());

@@ -3,7 +3,9 @@ package net.methanium.veiled.client.atmosphere.scene;
 import static net.methanium.veiled.client.atmosphere.scene.SceneActorGeometry.store;
 
 import it.unimi.dsi.fastutil.ints.IntArrays;
+import java.util.Arrays;
 import net.methanium.veiled.client.atmosphere.RendererContract;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.opengl.GL45C;
 
 final class ActorSceneIndex {
@@ -65,11 +67,21 @@ final class ActorSceneIndex {
         return Float.intBitsToFloat(rows[row * SceneActorGeometry.STRIDE + word]);
     }
 
-    void writeHeader(int[] rows, int actorCount, int partCount, boolean overflow) {
+    static void writeAggregate(int[] rows, int row, ActorChangeJournal.Bounds bounds, Vec3 camera) {
+        int offset = row * SceneActorGeometry.STRIDE;
+        Arrays.fill(rows, offset, offset + SceneActorGeometry.STRIDE, 0);
+        store(rows, offset, Math.nextDown((float) (bounds.minX() - camera.x)),
+            Math.nextDown((float) (bounds.minY() - camera.y)), Math.nextDown((float) (bounds.minZ() - camera.z)), 0);
+        store(rows, offset + 4, Math.nextUp((float) (bounds.maxX() - camera.x)),
+            Math.nextUp((float) (bounds.maxY() - camera.y)), Math.nextUp((float) (bounds.maxZ() - camera.z)), 0);
+        rows[offset + 8] = 1;
+    }
+
+    void writeHeader(int[] rows, int actorCount, int partCount, boolean unbounded) {
         rows[0] = actorCount;
-        rows[1] = overflow ? 1 : 0;
+        rows[1] = unbounded ? 1 : 0;
         rows[2] = partCount;
-        rows[3] = overflow ? 0 : count;
+        rows[3] = unbounded ? 0 : count;
     }
 
     long uploadBytes() {

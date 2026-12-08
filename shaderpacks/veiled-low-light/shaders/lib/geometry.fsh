@@ -282,9 +282,13 @@ void main() {
 #if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
     float lanternReplacementWeight = 0.0;
     if (hasNormal) {
+#if VEILED_RENDER_DEBUG == 29
+        sampleSecondaryRadiance(playerPosition + normalWorld * lightReceiverOffset);
+#else
         DirectLightReceiver receiver = DirectLightReceiver(normalWorld, shadingNormal, -incident, physical);
         localDiffuse = resolveSecondaryBlockLight(playerPosition + normalWorld * lightReceiverOffset, receiver,
-            localDiffuse, localSpecular, lanternReplacementWeight, localIndirect);
+            localDiffuse, true, localSpecular, lanternReplacementWeight, localIndirect);
+#endif
     }
 #if VEILED_RENDER_DEBUG == 23
     vec3 directDebug = veiledDirectDebugIrradiance;
@@ -394,9 +398,15 @@ void main() {
 #endif
         float strength, roughness;
         VeiledReflection reflection;
+#ifdef VEILED_ACTOR_BLOCKERS
+        bool primaryActorShadowReactive = veiledActorShadowReactive;
+#endif
         reflectiveReceiver = veiledReceiverReflection(surfaceMaterial, physical, uv, materialLod,
             playerPosition, normalWorld, shadingNormal, incident, water, optics, reconstructReflection,
             lanternReplacementWeight, strength, roughness, reflection);
+#ifdef VEILED_ACTOR_BLOCKERS
+        if (reconstructReflection) veiledActorShadowReactive = primaryActorShadowReactive;
+#endif
         reflectionStatus = reflection.status;
         bool complete = reflectiveReceiver && veiledReflectionComplete(reflectionStatus);
         vec3 contribution = complete ? reflection.radiance : vec3(0.0);
@@ -409,16 +419,20 @@ void main() {
         if (reconstructReflection && complete) {
             uint flags = veiledReflectionFlags(reflection, roughness);
             rawReflection = vec4(contribution, float(flags));
-            if ((flags & VEILED_REFLECTION_HISTORY_ELIGIBLE) != 0u) {
+            if ((flags & veiledReflectionReuseMask) != 0u) {
                 uint mode = reflection.planarHistoryValid ? VEILED_REFLECTION_GUIDE_PLANAR : VEILED_REFLECTION_GUIDE_ROUGH;
                 uint guideBits = uint(surfaceMaterial) & VEILED_SCENE_ID_MASK;
                 guideBits |= mode | (reflection.hasFirstHit ? VEILED_REFLECTION_GUIDE_HAS_HIT : 0u);
                 float distance = reflection.hasFirstHit ? length(reflection.firstHit - playerPosition) : 0.0;
                 reflectionGuide = vec4(float(guideBits), reflection.planarHistoryValid ? 0.0 : roughness,
                     reflection.planarHistoryValid ? dot(normalWorld, playerPosition) : distance, 0.0);
-                reflectionPath = reflection.planarHistoryValid
-                    ? vec4(reflection.virtualPoint, float(reflection.planarPathKey))
-                    : vec4(0.0);
+                if (reflection.planarHistoryValid) {
+                    reflectionPath = vec4(reflection.virtualPoint, float(reflection.planarPathKey));
+                } else {
+                    uint kind = !reflection.hasFirstHit && (flags & VEILED_REFLECTION_ENVIRONMENT) != 0u
+                        ? VEILED_REFLECTION_FIRST_HIT_ENVIRONMENT : reflection.firstHitKind;
+                    reflectionPath = vec4(0.0, float(kind), veiledEncodeReflectionActorKey(reflection.firstSourceKey));
+                }
                 veiledEncodeDependencies(reflection.dependencies, veiledReflectionActorJournal(), reflectionGuide, reflectionPath);
             }
             contribution = vec3(0.0);
@@ -530,14 +544,7 @@ void main() {
 #elif VEILED_RENDER_DEBUG == 29
     radiance = vec3(0.0);
 #if defined(VEILED_SECONDARY_LIGHT_ACTIVE) && defined(HAS_SURFACE_NORMAL)
-    if (publishedDirectSceneMatches(frameCounter)) {
-        uint flags = readDirectStatus(directFlags);
-        if (flags == 0u) radiance = vec3(0.12, 0.8, 0.2);
-        else if (readDirectStatus(directIntervalPublished) != 0u) radiance = vec3(0.8, 0.55, 0.1);
-        else if ((flags & directPrecisionLimited) != 0u) radiance = vec3(1.0, 0.0, 0.6);
-        else if ((flags & directUnconverged) != 0u) radiance = vec3(1.0, 0.4, 0.0);
-        else radiance = vec3(1.0, 0.0, 0.0);
-    }
+    radiance = secondaryCertificationDebugColor();
 #endif
 #elif VEILED_RENDER_DEBUG == 30
     radiance = reflectedRadiance;

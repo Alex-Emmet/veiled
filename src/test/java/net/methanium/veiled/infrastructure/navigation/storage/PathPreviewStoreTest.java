@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.map.navigation.CompiledPathPreview.Cell;
 import net.methanium.veiled.map.navigation.CompiledPathPreview.Manifest;
 import net.methanium.veiled.map.navigation.CompiledPathPreview.Piece;

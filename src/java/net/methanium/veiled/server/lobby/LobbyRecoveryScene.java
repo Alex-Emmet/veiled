@@ -3,6 +3,7 @@ package net.methanium.veiled.server.lobby;
 import net.methanium.veiled.infrastructure.world.WorldLocation;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.validation.MapWorldValidator;
+import net.methanium.veiled.map.validation.TerrainProbe;
 import net.methanium.veiled.position.boundary.BoundaryCompiler;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
@@ -13,6 +14,7 @@ import net.methanium.veiled.spatial.SpatialContextId;
 import net.methanium.veiled.spatial.SpatialContextKind;
 import net.methanium.veiled.spatial.SpatialContextView;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 
 public final class LobbyRecoveryScene {
@@ -33,6 +35,10 @@ public final class LobbyRecoveryScene {
             throw new IllegalArgumentException("Recovery requires the installed lobby's primary destination");
         }
 
+        // Server startup can build the recovery scene before spawn chunks are resident.
+        for (long chunk : TerrainProbe.standingChunks(destination.position())) {
+            level.getChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk));
+        }
         MapWorldValidator.requireSafeStanding(level, destination.position());
         var context = new SpatialContextView(SpatialContextId.create(), SpatialContextKind.LOBBY_RECOVERY,
             level.dimension().identifier().toString(), map.id(), map.revision(), map.artifactRevision());

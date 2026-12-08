@@ -76,7 +76,7 @@ public final class NativePrimaryLobbyClientGameTest implements FabricClientGameT
             LobbyRelease release;
             try (var authoring = test.worldBuilder().create()) {
                 var server = runAsOperator(test, authoring.getServer(), (minecraft, player) ->
-                    ServerRuntime.get(minecraft).lobbyReleaseAdministration().createLobbyEditor(player, ID, 6));
+                    ServerRuntime.get(minecraft).mapOperations().createLobbyEditor(player, ID, 6));
                 test.waitFor(client -> {
                     var view = ClientMapEditorState.view();
                     return view != null && client.level != null && client.level.dimension().identifier().toString().equals(view.levelId());
@@ -215,6 +215,7 @@ public final class NativePrimaryLobbyClientGameTest implements FabricClientGameT
                 var context = ClientSpatialState.context();
                 return context != null && context.kind() == SpatialContextKind.PUBLIC_LOBBY && context.mapId().equals(ID);
             }, TIMEOUT);
+            world.getServer().waitFor(server -> ServerRuntime.get(server).maps().sourcePublication(ID).isPresent(), TIMEOUT);
             world.getServer().runOnServer(server -> {
                 var installed = PrimaryLobbyBootstrap.find(server).installed();
                 var manager = ServerRuntime.get(server);

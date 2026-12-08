@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
 import java.io.IOException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -14,19 +16,19 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 
 final class ShardedNavigationDirectory {
-    private static final int HASH_BYTES = 32;
-    static final int REF_BYTES = Long.BYTES + Integer.BYTES + HASH_BYTES;
+    static final int REF_BYTES = NavigationFormat.REFERENCE_BYTES;
     private static final int LEAF_BYTES = 1 + ShardedNavigationPageCodec.KEY_BYTES + REF_BYTES;
-    private static final int BRANCH_BYTES = 1 + ShardedNavigationPageCodec.KEY_BYTES + 2 * REF_BYTES;
+    private static final int BRANCH_BYTES = NavigationFormat.PHYSICAL_BRANCH_BYTES;
     private static final int MAX_DEPTH = Long.SIZE;
     private static final int BATCH_VERSION = 2;
     private static final int BATCH_HEADER_BYTES = 1 + 2 * Integer.BYTES;
     private static final int RECORD_HEADER_BYTES = Long.BYTES + Integer.BYTES;
-    static final int MAX_TRANSFER_BYTES = 1 + MAX_DEPTH * BRANCH_BYTES + ShardedNavigationPageCodec.MAX_BYTES;
+    static final int MAX_TRANSFER_BYTES = NavigationFormat.MAX_PHYSICAL_TRANSFER_BYTES;
 
     record Ref(long offset, int length, String digest) {}
     record Transfer(byte[] payload, ShardedNavigationPage.Key successor) {}
@@ -399,13 +401,8 @@ final class ShardedNavigationDirectory {
     }
 
     static Ref readRef(ByteBuffer in, long before) throws IOException {
-        long offset = in.getLong();
-        int length = in.getInt();
-        var digest = new byte[HASH_BYTES];
-        in.get(digest);
-        if (offset < ShardedNavigationFile.HEADER_BYTES || offset > before || length <= 0 || length > before - offset)
-            throw invalid("Physical page is outside its recorded extent");
-        return new Ref(offset, length, HexFormat.of().formatHex(digest));
+        var ref = NavigationArtifactHeader.readPhysicalReference(in, before);
+        return new Ref(ref.offset(), ref.length(), ref.digest());
     }
 
     private static InvalidNavigationArtifactException invalid(String reason) { return new InvalidNavigationArtifactException(reason); }

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const staged = process.env.VEILED_SHADER_DIRECTORY ?? 'build/staged/veiled-shaderpack/shaders';
 const read = name => readFileSync(join(staged, name), 'utf8');
@@ -16,21 +18,65 @@ const unpack = (word, field) => {
     return (word >>> shift) & ((1 << bits) - 1);
 };
 
+test('actor shadow history checks both ray outcomes and rejects incomplete direct lighting', () => {
+    const shadow = read('lib/lpv/block_shadow.glsl');
+    const direct = read('lib/lpv/secondary_sample.glsl');
+    const geometry = read('lib/geometry.fsh');
+
+    assert.match(shadow, /bool resolved = status == VEILED_TRACE_HIT \|\| status == VEILED_TRACE_CLEAR_SEGMENT;/);
+    assert.match(shadow, /if \(!resolved \|\| !historyEligible\) veiledActorShadowReactive = true;/);
+    assert.match(shadow, /recordActorShadowQuery\(actor.status, actorShadowHistoryEligible\);\s*if \(actor.status == VEILED_TRACE_HIT\)/);
+    assert.match(shadow, /if \(!veiledLanternAdmitted\(group, lanternCount\)\) \{\s*#ifdef VEILED_ACTOR_BLOCKERS\s*veiledActorShadowReactive = true;/);
+    assert.match(direct, /actorShadowHistoryEligible = primaryReceiver && veiledActorShadowHistoryStable\s*&& readDirectStatus\(directCutoutDependency\) == 0u;/);
+    assert.match(direct, /if \(direct.flags != 0u\) \{\s*#ifdef VEILED_ACTOR_BLOCKERS\s*veiledActorShadowReactive = true;/);
+    assert.match(geometry, /if \(reconstructReflection\) veiledActorShadowReactive = primaryActorShadowReactive;/);
+    assert.match(geometry, /if \(veiledActorShadowReactive\) reactive = 1\.0;/);
+});
+
+test('shadow-map and cloud-shadow samples independently reject reflection history', () => {
+    const trace = read('lib/reflection/trace.glsl');
+    for (const option of ['VEILED_SURFACE_SHADOWS', 'VEILED_CLOUD_SHADOWS']) {
+        assert.match(trace, new RegExp(`#ifdef ${option}\\s*dependencies.complete = false;`));
+    }
+});
+
 test('reflection targets share the generated raw flags and consume them before forward blending', () => {
     const flags = [...read('lib/pipeline/generated_contract.glsl').matchAll(
-        /^#define VEILED_REFLECTION_(SAMPLE_COMPLETE|HISTORY_ELIGIBLE|HAS_FIRST_HIT|PLANAR_VALID|ENVIRONMENT|TERMINAL_APPROXIMATION) (\d+)u$/gm
+        /^#define VEILED_REFLECTION_(SAMPLE_COMPLETE|HISTORY_ELIGIBLE|HAS_FIRST_HIT|PLANAR_VALID|ENVIRONMENT|TERMINAL_APPROXIMATION|SPATIAL_ELIGIBLE) (\d+)u$/gm
     )].map(match => Number(match[2]));
-    assert.deepEqual(flags, [1, 2, 4, 8, 16, 32]);
-    assert.ok(flags.reduce((all, bit) => all | bit, 0) <= 2048);
+    assert.deepEqual(flags, [1, 2, 4, 8, 16, 32, 64]);
+    assert.match(read('lib/pipeline/generated_contract.glsl'), /^#define VEILED_REFLECTION_FLAG_MASK 127u$/m);
+    assert.match(read('lib/reflection/sample_flags.glsl'),
+        /veiledReflectionReuseMask = VEILED_REFLECTION_HISTORY_ELIGIBLE \| VEILED_REFLECTION_SPATIAL_ELIGIBLE/);
     const geometry = read('lib/geometry.fsh');
     assert.ok(geometry.indexOf('radiance * retainedDiffuse + terms.emission + terms.directSpecular')
         < geometry.indexOf('reflectiveReceiver = veiledReceiverReflection('));
     assert.match(geometry, /reflection\.hasFirstHit \? length/);
-    assert.match(read('program/reflection_temporal.glsl'), /veiledReflectionHistoryEligible\(raw.a\)/);
-    assert.match(read('lib/reflection/reconstruction.glsl'), /veiledReflectionHistoryEligible\(raw.a\)/);
-    assert.match(read('program/reflection_spatial.glsl'), /veiledReflectionHistoryEligible\(texelFetch\(colortex25/);
-    assert.match(read('program/reflection_composite.glsl'), /flags & VEILED_REFLECTION_SAMPLE_COMPLETE/);
+    assert.match(geometry, /flags & veiledReflectionReuseMask/);
+    assert.match(geometry, /reflectionPath = vec4\(0\.0, float\(kind\), veiledEncodeReflectionActorKey\(reflection\.firstSourceKey\)\)/);
+    const trace = read('lib/reflection/trace.glsl');
+    assert.match(trace, /actorSpatial = result\.segments == 1 && result\.hasFirstHit\s*&& result\.firstHitKind == VEILED_SCENE_HIT_ACTOR && result\.firstSourceKey != 0u/);
+    assert.match(trace, /result\.staticPath && !environment && \(rough \|\| result\.planarHistoryValid\)/);
+    const temporal = read('program/reflection_temporal.glsl');
+    assert.match(temporal, /flags & veiledReflectionReuseMask[\s\S]*radianceOut = vec4\(raw.rgb, 1.0\)[\s\S]*pathOut = path;\s*if \(!veiledReflectionHistoryEligible\(raw.a\)\) return;/);
+    assert.match(temporal, /sameRoughSurface\(flags, guide, path,/);
+    const reconstruction = read('lib/reflection/reconstruction.glsl');
+    assert.match(reconstruction, /veiledReflectionSpatialEligible\(raw.a\)/);
+    assert.match(reconstruction, /notEqual\(path.yzw, donorPath.yzw\)/);
+    const spatial = read('program/reflection_spatial.glsl');
+    assert.match(spatial, /veiledReflectionSpatialEligible\(encodedFlags\)/);
+    assert.match(spatial, /sameRoughSurface\(flags, guide, pathOut,/);
+    const composite = read('program/reflection_composite.glsl');
+    assert.match(composite, /flags & VEILED_REFLECTION_SAMPLE_COMPLETE[\s\S]*flags & veiledReflectionReuseMask/);
     assert.doesNotMatch(read('program/taa_resolve.glsl'), /veiledReflectionSampleFlags/);
+});
+
+test('reflection flags and packed metadata survive their texture formats', () => {
+    const fixture = fileURLToPath(new URL('./ReflectionCodecCheck.java', import.meta.url));
+    const contract = read('lib/pipeline/generated_contract.glsl');
+    const macros = ['FLAG_MASK', 'GUIDE_MASK', 'DEPENDENCY_MASK', 'DEPENDENCY_AXIS_BITS'];
+    const values = macros.map(name => contract.match(new RegExp(`^#define VEILED_REFLECTION_${name} (\\d+)u$`, 'm'))[1]);
+    execFileSync('java', [fixture, ...values]);
 });
 
 test('direct material variants leave the public presets and scene sampler requirements alone', () => {

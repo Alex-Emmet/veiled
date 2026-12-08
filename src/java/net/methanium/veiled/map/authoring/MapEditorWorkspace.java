@@ -10,10 +10,14 @@ import net.methanium.veiled.map.navigation.CompiledPathPreview;
 import net.methanium.veiled.map.authoring.progress.EditorSaveProgress;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 
 public final class MapEditorWorkspace {
@@ -36,7 +40,9 @@ public final class MapEditorWorkspace {
     private long previewRepositoryRevision = -1;
     private PathPreviewStore pathPreview;
     private EditorInspectionWorlds previewWorker;
-    private java.util.function.Consumer<PathPreviewStore> retirePreview;
+    private Executor previewOwner;
+    private BiConsumer<PathPreviewStore, CompletableFuture<Void>> retirePreview;
+    private final HashSet<CompletableFuture<CompiledPathPreview.Page>> previewReads = new HashSet<>();
     private long progressSequence;
     private net.methanium.veiled.map.authoring.progress.EditorSaveProgress progress;
 
@@ -72,12 +78,13 @@ public final class MapEditorWorkspace {
         document.refreshPresentation();
     }
     public void installPathPreview(EditorCaptureIdentity capture, long repositoryRevision, PathPreviewStore preview,
-            EditorInspectionWorlds worker, java.util.function.Consumer<PathPreviewStore> retire) {
+            EditorInspectionWorlds worker, Executor owner, BiConsumer<PathPreviewStore, CompletableFuture<Void>> retire) {
         clearPathPreview();
         previewCapture = capture;
         previewRuntime = runtime;
         previewRepositoryRevision = repositoryRevision;
         previewWorker = worker;
+        previewOwner = owner;
         retirePreview = retire;
         pathPreview = preview;
     }
@@ -89,21 +96,34 @@ public final class MapEditorWorkspace {
         return pathPreview;
     }
 
-    public java.util.concurrent.CompletableFuture<CompiledPathPreview.Page> readPathPreview(PathPreviewStore preview,
+    public CompletableFuture<CompiledPathPreview.Page> readPathPreview(PathPreviewStore preview,
             CompiledPathPreview.Cell cell, long sequence) {
-        if (preview != pathPreview) throw new IllegalStateException("Path preview has changed");
-        return previewWorker.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_READ,
+        if (preview == null || preview != pathPreview) throw new IllegalStateException("Path preview has changed");
+        var read = previewWorker.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_READ,
             () -> preview.read(cell, sequence));
+        if (!read.isDone()) {
+            previewReads.add(read);
+            read.whenCompleteAsync((ignored, failure) -> previewReads.remove(read), previewOwner);
+        }
+        return read.copy();
     }
 
     public void clearPathPreview() {
         if (pathPreview == null) return;
-        retirePreview.accept(pathPreview);
+        var preview = pathPreview;
+        var retire = retirePreview;
         pathPreview = null;
         previewCapture = null;
         previewRuntime = null;
         previewWorker = null;
+        previewOwner = null;
         retirePreview = null;
+
+        // The private read results settle after the worker returns, even when the read fails.
+        CompletableFuture<Void> readersFinished = CompletableFuture.allOf(previewReads.toArray(CompletableFuture[]::new))
+            .handle((ignored, failure) -> null);
+        previewReads.clear();
+        retire.accept(preview, readersFinished);
     }
 
     public CompilationDiagnostics compilationDiagnostics() { return compilationDiagnostics; }

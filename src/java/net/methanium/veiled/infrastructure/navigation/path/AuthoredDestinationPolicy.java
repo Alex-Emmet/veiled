@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.minecraft.core.BlockPos;
 

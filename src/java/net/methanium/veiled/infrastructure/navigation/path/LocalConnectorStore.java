@@ -8,9 +8,9 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationScratchIndex;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
@@ -49,7 +49,7 @@ final class LocalConnectorStore implements AutoCloseable {
                 var previous = input.readBoolean() ? ref(input) : null;
                 var traversal = TraversalType.values()[input.readUnsignedByte()];
                 int count = input.readInt();
-                if (count < 0 || count > net.methanium.veiled.infrastructure.navigation.search.NavigationRoute.MAX_WAYPOINTS)
+                if (count < 0 || count > net.methanium.veiled.spatial.navigation.NavigationRoute.MAX_WAYPOINTS)
                     throw new IOException("Invalid connector passage length");
                 var points = new ArrayList<Vec3>(count);
                 for (int i = 0; i < count; i++) points.add(position(input));

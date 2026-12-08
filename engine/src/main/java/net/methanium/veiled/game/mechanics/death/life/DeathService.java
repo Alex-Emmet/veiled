@@ -1,6 +1,5 @@
 package net.methanium.veiled.game.mechanics.death.life;
 
-import net.methanium.veiled.game.content.core.roles.policies.CorePotentialManRules;
 import net.methanium.veiled.game.history.output.CommittedHistoryBatch;
 
 import net.methanium.veiled.game.mechanics.death.model.*;
@@ -28,8 +27,6 @@ import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.participant.player.GamePlayer;
 import net.methanium.veiled.game.history.role.RoleSnapshot;
 import net.methanium.veiled.game.history.role.HistoricalIdentity;
-import net.methanium.veiled.game.history.action.ResultContextRecord;
-import net.methanium.veiled.game.history.role.SuccessionRecord;
 import net.methanium.veiled.game.content.role.definition.RoleModifierBinding;
 import net.methanium.veiled.game.mechanics.action.effect.memory.RoleMemoryEffect;
 import net.methanium.veiled.game.mechanics.action.effect.life.LethalAttempt;
@@ -40,9 +37,6 @@ public final class DeathService {
     private final GameSession session;
     private long nextBatchId;
     private long nextDeathSequence;
-    private record PendingFangGu(HistoricalIdentity predecessor, HistoricalIdentity before,
-            HistoricalIdentity after, long attackFactId, long replacementFactId) {}
-    private final Map<UUID, PendingFangGu> pendingFangGu = new LinkedHashMap<>();
 
     public DeathService(GameSession session) { this.session = session; }
 
@@ -84,17 +78,18 @@ public final class DeathService {
 
     private List<DeathRecord> finalizeRequests(Collection<DeathRequest> requests, boolean intercept,
             ObjLongConsumer<DeathRequest> committed) {
-        return beginFinalizeRequests(requests, intercept, committed).finishBlocking();
+        return beginFinalizeRequests(requests, intercept, committed, Map.of()).finishBlocking();
     }
 
     public ExactWork<List<DeathRecord>> beginFinalizeResolved(Collection<DeathRequest> requests,
             ObjLongConsumer<DeathRequest> committed) {
-        return beginFinalizeRequests(requests, false, committed);
+        return beginFinalizeRequests(requests, false, committed, Map.of());
     }
 
     private ExactWork<List<DeathRecord>> beginFinalizeRequests(Collection<DeathRequest> requests, boolean intercept,
-            ObjLongConsumer<DeathRequest> committed) {
+            ObjLongConsumer<DeathRequest> committed, Map<UUID, List<ReplacementDeathEvidence.Committed>> replacementEvidence) {
         long batchId = nextBatchId++;
+        var contributions = session.content().ruleContributions().deathSettlement();
         int[] livingBefore = {0};
         Map<UUID, DeathRequest> merged = new LinkedHashMap<>();
         List<GamePlayer> victims = new ArrayList<>();
@@ -131,17 +126,12 @@ public final class DeathService {
                 return ExactWork.once(() -> {
                     long deathFactId = session.ledger().death(session.factContext(), record).id();
                     if (committed != null) committed.accept(request, deathFactId);
-                    if (request.successionCause() == SuccessionCause.POTENTIAL_MAN_REDIRECTION) {
-                        CorePotentialManRules.redirectFact(session, request).ifPresent(source ->
-                            session.ledger().causalFact(session.factContext(), new ResultContextRecord(ResultContextRecord.Kind.REDIRECTED_SUCCESSION,
-                                source.value().originalIdentity(), List.of(HistoricalIdentity.from(victim)), List.of(source.id(), deathFactId), "")));
-                    }
-                    PendingFangGu jump = pendingFangGu.remove(victim.id());
-                    if (jump != null && request.sources().stream().anyMatch(source ->
-                            source.actor().equals(victim.id()) && source.abilityId().equals("fang_gu_succession"))) {
-                        session.ledger().causalFact(session.factContext(), new SuccessionRecord(new SuccessionRecord.Ability("fang_gu_kill"),
-                            jump.predecessor(), jump.before(), jump.after(), record, null,
-                            List.of(jump.attackFactId(), jump.replacementFactId(), deathFactId)));
+                    var death = new DeathSettlementContribution.CommittedDeath(request, record, deathFactId);
+                    for (var contribution : contributions) contribution.evidence(session, death).ifPresent(evidence ->
+                        session.ledger().causalFact(session.factContext(), evidence));
+                    for (var replacement : replacementEvidence.getOrDefault(victim.id(), List.of())) {
+                        replacement.evidence(death).ifPresent(evidence ->
+                            session.ledger().causalFact(session.factContext(), evidence));
                     }
                     if (session.journal() != null) session.journal().committed(CommittedHistoryBatch.single(new CommittedHistoryBatch.Death(record)));
                     return deathFactId;
@@ -155,11 +145,9 @@ public final class DeathService {
                     session.audit("death", record.toString());
                     return null;
                 });
-            })).then(ignored -> ExactWork.once(() -> {
-                pendingFangGu.clear();
-                CorePotentialManRules.finalized(session, records, merged);
-                return null;
-            })).then(ignored -> ExactWork.forEach(victims, session.actions()::reconcilePlayer))
+            })).then(ignored -> ExactWork.forEach(contributions, contribution -> contribution.afterBatch(session,
+                java.util.Collections.unmodifiableList(records), java.util.Collections.unmodifiableMap(merged))))
+            .then(ignored -> ExactWork.forEach(victims, session.actions()::reconcilePlayer))
             .map(ignored -> {
                 List<DeathRecord> finalized = List.copyOf(records);
                 session.onDeathsFinalized(finalized);
@@ -239,6 +227,7 @@ public final class DeathService {
         });
 
         Map<UUID, DeathRequest> merged = new HashMap<>();
+        Map<UUID, List<ReplacementDeathEvidence.Committed>> replacementEvidence = new HashMap<>();
         List<UUID> victims = new ArrayList<>();
         return ExactWork.forEach(requests, request -> {
             if (!merged.containsKey(request.victim())) victims.add(request.victim());
@@ -251,8 +240,8 @@ public final class DeathService {
                     if (attempt.sourceRole() != null) sourceRoles.putIfAbsent(attempt.source(), attempt.sourceRole());
                 }).map(indexed -> new ReplacementInput(request, sourceRoles));
             }))
-            .then(inputs -> beginReplaceFinalLethal(inputs, events))
-            .then(replaced -> beginFinalizeResolved(replaced, committed))
+            .then(inputs -> beginReplaceFinalLethal(inputs, events, replacementEvidence))
+            .then(replaced -> beginFinalizeRequests(replaced, false, committed, replacementEvidence))
             .map(finalized -> {
                 finished.accept(finalized);
                 return null;
@@ -261,8 +250,8 @@ public final class DeathService {
 
     private record ReplacementInput(DeathRequest request, Map<UUID, LethalAttempt.SourceRole> sourceRoles) {}
 
-    private ExactWork<List<DeathRequest>> beginReplaceFinalLethal(List<ReplacementInput> inputs, List<GameEvent> events) {
-        pendingFangGu.clear();
+    private ExactWork<List<DeathRequest>> beginReplaceFinalLethal(List<ReplacementInput> inputs, List<GameEvent> events,
+            Map<UUID, List<ReplacementDeathEvidence.Committed>> replacementEvidence) {
         record BoundRule(GamePlayer owner, int roleGeneration, RoleModifierBinding<LethalReplacementRule> binding) {}
         List<DeathRequest> finalRequests = new ArrayList<>();
         return ExactWork.sequence(inputs, input -> {
@@ -285,27 +274,22 @@ public final class DeathService {
                 if (owner.roleGeneration() != entry.roleGeneration() || !binding.active(session, owner)) return ExactWork.completed(null);
                 LethalReplacement replacement = binding.modifier().resolve(
                     new LethalReplacementContext(session, owner, owner.role()), current[0]);
-                var fangGu = binding.id().equals("fang_gu_jump") && !replacement.transformations().isEmpty();
-                HistoricalIdentity predecessor = fangGu ? HistoricalIdentity.from(owner) : null;
-                HistoricalIdentity before = fangGu ? HistoricalIdentity.from(session.player(current[0].victim())) : null;
-                long attackFactId = 0;
-                if (fangGu) {
-                    var attack = current[0].attempts().stream().filter(attempt -> attempt.source().equals(owner.id())
-                        && attempt.abilityId().equals("fang_gu_kill") && attempt.sourceRole() != null
-                        && attempt.sourceRole().roleId().equals("fang_gu")).findFirst().orElseThrow();
-                    attackFactId = session.ledger().recordFact(session.factContext(), attack).id();
-                }
+                var evidence = replacement.deathEvidence();
+                if (evidence != null && !current[0].attempts().contains(evidence.attack()))
+                    throw new IllegalArgumentException("Replacement evidence requires an admitted attack");
+                long attackFactId = evidence == null ? 0 : session.ledger().recordFact(session.factContext(), evidence.attack()).id();
                 long[] replacementFactId = {0};
-                long retainedAttackFactId = attackFactId;
                 var executions = current[0].executionIds();
                 return ExactWork.forEach(replacement.causalFacts(), fact -> {
                     long id = session.ledger().recordFact(session.factContext(), fact).id();
-                    if (fact instanceof net.methanium.veiled.game.history.life.LethalReplacementRecord) replacementFactId[0] = id;
+                    if (evidence != null && evidence.replacement().equals(fact)) replacementFactId[0] = id;
                 }).then(ignored -> ExactWork.forEach(replacement.transformations(), transform -> {
                     events.add(session.roles().transform(transform.target(), session.content().role(transform.newRoleId())));
                 })).then(ignored -> ExactWork.once(() -> {
-                    if (fangGu) pendingFangGu.put(owner.id(), new PendingFangGu(predecessor, before,
-                        HistoricalIdentity.from(session.player(current[0].victim())), retainedAttackFactId, replacementFactId[0]));
+                    if (evidence != null) {
+                        var continuation = evidence.capture().capture(session, attackFactId, replacementFactId[0]);
+                        replacementEvidence.computeIfAbsent(evidence.victim(), key -> new ArrayList<>()).add(continuation);
+                    }
                     return null;
                 })).then(ignored -> ExactWork.forEach(replacement.roleMemory(), effect -> {
                     switch (effect) {

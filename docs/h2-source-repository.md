@@ -112,6 +112,18 @@ A native publication fork copies live canonical rows from the selected revision 
 
 `/veiled debug performance source-retention` reads one observation page at a time. A sweep visits publication records, source revisions, historical values and blob references. Reports include reasons such as active readers, retained heads and recovery ownership.
 
+Source retention runs in observation-only mode while the repository is open and stops admitting observations at shutdown. The age and revision-count thresholds identify observations for inspection. Collection requires a retention policy and verified ownership for every use of historical data.
+
+| Source or publication owner | Ownership and remaining verification |
+| --- | --- |
+| Draft head | `retire` locks the map and checks its current head before updating the revision. Current editor window reads check the expected head before and after each query. |
+| Source views | Current and historical views pin their revision under the same repository monitor as `retire`. Storage shutdown drains writes and waits for admitted pins to close before closing the database. |
+| Pending and committed publications | A pending intent records `PUBLICATION_INTENT` with its publication ID. The commit transaction replaces that root with `PUBLICATION`, publishes the manifest and moves the head. Cancelling an intent releases its source root and artifact references. These transactions write the durable roots directly. The generic `PUBLISHED` source-root kind has no production callers. Committed roots also protect older publications. Retirement would have to honor active publication leases, rollback, and other consumers of older publications. |
+| Native draft recovery | The checkpoint seals its staging evidence and persists a `RECOVERY` root before advancing the journal. Ordinary cleanup releases the root. When settlement is uncertain, startup recovery resolves the receipt and releases the root. An older journal from before this ordering may need reconciliation. |
+| Fork recovery | A fork stores its request on disk and leases the selected publication and source during the copy. A reopened fork relies on the committed publication root and its artifacts. Any future publication retirement policy must account for durable fork requests. |
+| Undo and export | Editor document history retains its in-memory state and cartography backing. Native export leases the publication and pins the historical source while reading canonical rows. The `UNDO` and `EXPORT` source-root kinds have no production callers. Confirm all retained editor and export paths before enabling collection. |
+| Shared publication blobs | Every pending or committed artifact reference, explicit blob root, photograph row and active stream protects its blob. Cancelling one intent removes only that intent's artifact references. The blob claim checks all remaining references. |
+
 | Storage | What retains it |
 | --- | --- |
 | Source database, named drafts and editable terrain | Draft heads, published revisions, pinned source readers and pending publication intents |
@@ -123,7 +135,7 @@ A native publication fork copies live canonical rows from the selected revision 
 
 Use the source-retention report to inspect candidate revisions and objects before changing retention policy. A candidate may still be needed for recovery. Retire catalogue generations only through the offline procedure in the private hosting guide.
 
-The collector works in digest order with a bounded page allowance. Restart its scan at the beginning on the next sweep. Database references and open readers prevent a claim. A claimed object is ineligible for new references and readers until interrupted collection finishes or a caller reinstalls it after collection. Keep loose files for a quiescent audit with the repository and its workers stopped. The collector operates on registered objects and stops at its configured allowance.
+The publication-blob collector works in digest order with a bounded page allowance. Restart its scan at the beginning on the next sweep. Database references and open readers prevent a claim. A claimed object is ineligible for new references and readers until interrupted collection finishes or a caller reinstalls it after collection. Keep loose files for a quiescent audit with the repository and its workers stopped. The collector operates on registered objects and stops at its configured allowance.
 
 Run backup and restore on workers. Backup uses H2 `BACKUP TO` and records the reachable blob metadata while reference changes and collection are paused. It pins that set while copying and hashing the files. An incomplete snapshot can have files in its destination. Restore requires an empty isolated directory, matches the archived reachability manifest against the restored database and verifies every copied blob before publishing the owner marker. Use a separately verified deployment procedure to switch the active owner.
 

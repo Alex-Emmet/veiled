@@ -1,14 +1,15 @@
 package net.methanium.veiled.game.mechanics.action.effect.life;
 
-import net.methanium.veiled.game.mechanics.win.model.*;
+import java.util.UUID;
 
 import net.methanium.veiled.game.content.role.definition.Team;
+import net.methanium.veiled.game.mechanics.death.life.LifeBoundary;
 import net.methanium.veiled.game.mechanics.win.model.WinPriority;
 
-public record ExecutionWinCommitment(java.util.UUID executionTarget, Long nominationId, int expiresAfterRound,
+public record ExecutionWinCommitment(UUID executionTarget, Long nominationId, int expiresAfterRound,
         Team winningTeam, WinPriority priority, String ruleId, String descriptionTranslationKey,
-        Long ownerDeathExpiryAfterTick) {
-    public ExecutionWinCommitment(java.util.UUID executionTarget, Long nominationId, int expiresAfterRound,
+        LifeBoundary ownerLife) {
+    public ExecutionWinCommitment(UUID executionTarget, Long nominationId, int expiresAfterRound,
             Team winningTeam, WinPriority priority, String ruleId, String descriptionTranslationKey) {
         this(executionTarget, nominationId, expiresAfterRound, winningTeam, priority, ruleId,
             descriptionTranslationKey, null);

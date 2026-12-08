@@ -43,6 +43,7 @@ public final class HostedMapService implements AutoCloseable {
     private boolean closing;
     private boolean closed;
     private CompletableFuture<Void> storageDrained;
+    private CompletableFuture<Void> packagesDrained;
     private final net.methanium.veiled.server.hosting.map.HostedMapProgressPublisher progress;
 
     public HostedMapService(net.minecraft.server.MinecraftServer server, HostedServerContext context,
@@ -67,15 +68,13 @@ public final class HostedMapService implements AutoCloseable {
                 throw new java.util.concurrent.CompletionException(new net.methanium.veiled.server.hosting.HostedBootstrapResolver.IntentMismatchException());
             var retained = initial.retain();
             room.source = retained;
-            rollback.own("hosted map context", () -> { retained.close(); return true; });
+            rollback.ownStorage("hosted map context", retained::requestRelease);
             rollback.prioritize(storageRollback);
             // Bootstrap ownership ends here. Match and room sources now retain their own pins.
-            initial.close();
+            initial.requestRelease();
         } catch (RuntimeException | Error failure) {
             preparation.shutdownNow();
-            if (room.source != null) {
-                net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup.closeAfterFailure(room.source, failure);
-            }
+            if (room.source != null) room.closeLease(room.source);
             throw failure;
         }
     }
@@ -168,8 +167,13 @@ public final class HostedMapService implements AutoCloseable {
                 return DrainOutcome.retained(resource, "Room storage worker is still running");
 
             storageDrained.join();
-            room.finishShutdown();
-            preparation.closePrepared();
+            if (packagesDrained == null) {
+                preparation.closePrepared(room::closeLease);
+                packagesDrained = room.finishShutdown();
+            }
+            if (!deadline.await(server, packagesDrained::isDone))
+                return DrainOutcome.retained(resource, "Package backing releases are still running");
+            packagesDrained.join();
             closed = true;
             return DrainOutcome.settled(resource);
         } catch (RuntimeException failure) {

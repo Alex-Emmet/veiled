@@ -82,10 +82,10 @@ public final class MapCommands {
                     .then(Commands.argument("new", StringArgumentType.word())
                         .executes(context -> CommandRunner.run(context, "Clone map", () -> {
                             var source = context.getSource();
-                            CommandManagers.require(source).mapOperations().forkMap(source.getPlayerOrException(),
+                            var admission = CommandManagers.require(source).mapOperations().forkMap(source.getPlayerOrException(),
                                 StringArgumentType.getString(context, "source"),
                                 StringArgumentType.getString(context, "new"));
-                            CommandOutput.sendTranslated(source, "command.veiled.maps.clone_loading");
+                            MapCreateCommands.reportAdmission(source, "Clone map", admission, "command.veiled.maps.clone_loading");
                         })))))
             .then(Commands.literal("preview").requires(CommandAccess::administratorPlayer)
                 .then(Commands.literal("exit").requires(CommandAccess::canExitPreview)

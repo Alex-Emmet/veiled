@@ -2,7 +2,7 @@
 #define VEILED_FOG_INTEGRATE_GLSL
 
 #include "/lib/color.glsl"
-#include "/lib/atmosphere/transfer.glsl"
+#include "/lib/atmosphere/segment.glsl"
 #include "/lib/atmosphere.glsl"
 #include "/lib/atmosphere/endpoint.glsl"
 #include "/lib/pipeline/coordinates.glsl"
@@ -181,24 +181,20 @@ float fogTravelLimit(FogRay ray, float extinction, float distanceToSurface) {
 }
 
 JointFog integrateFog(AtmosphereEndpoint endpoint, float extinction, float cloudDistance) {
-    FogResult result = clearFog();
-    FogResult prefix = clearFog();
-    if (extinction <= 0.0 || isEyeInWater != 0) return JointFog(prefix, result);
+    if (extinction <= 0.0 || isEyeInWater != 0) return JointFog(clearFog(), clearFog());
 
     FogRay ray = describeFogRay(endpoint, extinction);
     float distanceToSurface = endpoint.distanceAlongRay;
     float endTau = fogOpticalDepth(ray, extinction, distanceToSurface);
     float cloudTau = fogOpticalDepth(ray, extinction, cloudDistance);
-    result.transmittance = exp(-endTau);
-    prefix.transmittance = exp(-cloudTau);
     float travelLimit = fogTravelLimit(ray, extinction, distanceToSurface);
     vec3 ambient = fogAmbient(ray, ray.access);
+    FogResult result = integrateMediumSegment(MediumSegment(endTau, ambient, 0.0));
+    FogResult prefix = integrateMediumSegment(MediumSegment(cloudTau, ambient, 0.0));
 
     float remaining = 1.0;
-    float endAbsorption = absorbedFraction(endTau);
-    float cloudAbsorption = absorbedFraction(cloudTau);
-    vec3 scattering = ambient * endAbsorption;
-    vec3 prefixScattering = ambient * cloudAbsorption;
+    vec3 scattering = result.radiance;
+    vec3 prefixScattering = prefix.radiance;
 #ifdef VEILED_BLOCK_SHADOWS_ACTIVE
     if (opticalBaselineDescriptorMatches()) {
         const int ambientSamples = 12;
@@ -239,8 +235,8 @@ JointFog integrateFog(AtmosphereEndpoint endpoint, float extinction, float cloud
     }
 #elif !defined(VEILED_CLOUD_SHADOWS)
     if (ray.hasDirectLight) {
-        shafts = ray.directional * endAbsorption;
-        prefixShafts = ray.directional * cloudAbsorption;
+        shafts = integrateMediumSegment(MediumSegment(endTau, ray.directional, 0.0)).radiance;
+        prefixShafts = integrateMediumSegment(MediumSegment(cloudTau, ray.directional, 0.0)).radiance;
     }
 #endif
     bool march = ray.hasLocalLight;

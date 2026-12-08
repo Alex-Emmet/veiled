@@ -80,13 +80,12 @@ public final class CatalogueStore {
         return root.resolve("preview-page-indexes").resolve(PackagePaths.requireHash(identity));
     }
 
-    /** Offline operator operation. Publisher access is the service account's filesystem permission. */
+    /** Operator operation. Publisher access is the service account's filesystem permission. */
     public void importRelease(Path directory) throws IOException {
         importRelease(directory, "operator", null, null);
     }
     public void importRelease(Path directory, String publisherId, String versionLabel, Boolean preferred) throws IOException {
-        try (var channel = openPublisherLock();
-                var lock = channel.lock()) {
+        try (var lock = publisherLock(true)) {
             importLocked(directory, publisherId, versionLabel, preferred);
         } catch (IllegalArgumentException invalid) {
             throw new IOException("Invalid catalogue publication", invalid);
@@ -238,8 +237,7 @@ public final class CatalogueStore {
     }
 
     public void migrateLegacy() throws IOException {
-        try (var channel = openPublisherLock();
-                var lock = channel.lock()) {
+        try (var lock = publisherLock(true)) {
             String active = activationId();
             if (active != null && Files.isRegularFile(databaseFile(database(active)))) {
                 snapshot(active);
@@ -293,9 +291,40 @@ public final class CatalogueStore {
         }
     }
 
-    private FileChannel openPublisherLock() throws IOException {
-        Files.createDirectories(root);
-        return FileChannel.open(root.resolve(".publisher.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+    CatalogueFileLock publisherLock(boolean wait) throws IOException {
+        return CatalogueFileLock.acquire(root.resolve(".publisher.lock"), wait, "Catalogue publisher is busy");
+    }
+
+    CatalogueFileLock readPublisherLock() throws IOException {
+        return CatalogueFileLock.read(root.resolve(".publisher.lock"), "Catalogue publisher is busy");
+    }
+
+    CatalogueFileLock useGate() throws IOException {
+        return CatalogueFileLock.acquire(root.resolve(".catalogue-use.lock"), false, "Catalogue is already in use");
+    }
+
+    Path generationLock(String identity) throws IOException {
+        Path directory = root.resolve(".generation-leases");
+        if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(directory);
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Catalogue generation leases must use a real directory");
+        }
+        return directory.resolve(PackagePaths.requireHash(identity) + ".lock");
+    }
+
+    CatalogueGenerationLease leaseGeneration(String identity) throws IOException {
+        return CatalogueGenerationLease.read(generationLock(identity));
+    }
+
+    CatalogueRetention.Report collectRetiredGenerations(Set<String> rollback, boolean apply) throws IOException {
+        return collectRetiredGenerations(rollback, apply, false);
+    }
+
+    CatalogueRetention.Report collectRetiredGenerations(Set<String> rollback, boolean apply, boolean online) throws IOException {
+        try (var use = online ? null : useGate(); var publisher = publisherLock(false)) {
+            var plan = CatalogueRetention.plan(this, rollback);
+            return CatalogueRetention.execute(this, plan, apply ? Files::delete : null, online);
+        }
     }
 
     private UUID catalogueId(Path staging, PackageScratch scratch) throws IOException {
@@ -342,8 +371,12 @@ public final class CatalogueStore {
     }
 
     private Path database(String identity) {
-        return root.resolve("generations").resolve(PackagePaths.requireHash(identity));
+        return generationDirectory().resolve(PackagePaths.requireHash(identity));
     }
+
+    Path generationDirectory() { return root.resolve("generations"); }
+
+    Path generationFile(String identity) { return databaseFile(database(identity)); }
 
     private static Path databaseFile(Path database) {
         return database.resolveSibling(database.getFileName() + ".mv.db");

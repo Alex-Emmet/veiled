@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.navigation.storage.PublishedNavigationInput;
@@ -11,6 +13,7 @@ import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationC
 import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPublication;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.packageio.InstalledPackageRegistry;
 import net.methanium.veiled.map.publication.PublicationProducts;
@@ -29,11 +32,12 @@ public final class ResolvedMatchSource implements AutoCloseable {
         final PublicationProducts products;
         final long navigationRevision;
         final RuntimePreparationCompiler.Plan runtimePreparation;
-        final Runnable release;
+        final Supplier<CompletableFuture<Void>> release;
         int users = 1;
 
         Files(String namespace, UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation,
-                PublicationLease publication, PublicationProducts products, long navigationRevision, RuntimePreparationCompiler.Plan runtimePreparation, Runnable release) {
+                PublicationLease publication, PublicationProducts products, long navigationRevision,
+                RuntimePreparationCompiler.Plan runtimePreparation, Supplier<CompletableFuture<Void>> release) {
             this.namespace = namespace;
             this.publicationId = publicationId;
             this.definition = definition;
@@ -51,16 +55,21 @@ public final class ResolvedMatchSource implements AutoCloseable {
     private final Files files;
     private boolean closed;
     private boolean releasePending;
-    private boolean releasing;
+    private CompletableFuture<Void> releaseReceipt;
 
     public ResolvedMatchSource(InstalledPackageRegistry.Lease lease) {
         this(new Files(Objects.requireNonNull(lease).selection().archiveSha256(), null, lease.definition(),
-            lease.root().resolve("payload/worlds"), lease.navigation(), null, null, lease.navigationRevision(), lease.runtimePreparation(), lease::close));
+            lease.root().resolve("payload/worlds"), lease.navigation(), null, null, lease.navigationRevision(),
+            lease.runtimePreparation(), lease::requestRelease));
     }
 
     ResolvedMatchSource(UUID publicationId, MapDefinition definition, Path worlds, PublishedNavigationInput navigation,
             PublicationLease publication, PublicationProducts products, Runnable release) {
-        this(new Files("publication:" + publicationId, publicationId, definition, worlds, navigation, publication, products, definition.artifactRevision(), null, release));
+        this(new Files("publication:" + publicationId, publicationId, definition, worlds, navigation, publication, products,
+            definition.artifactRevision(), null, () -> {
+                release.run();
+                return CompletableFuture.completedFuture(null);
+            }));
     }
 
     private ResolvedMatchSource(Files files) {
@@ -108,25 +117,45 @@ public final class ResolvedMatchSource implements AutoCloseable {
         }
     }
 
-    @Override public void close() {
+    public CompletableFuture<Void> requestRelease() {
+        CompletableFuture<Void> receipt;
         synchronized (files) {
             if (!closed) {
                 closed = true;
                 releasePending = --files.users == 0;
             }
-            if (!releasePending || releasing) return;
-            releasing = true;
+            if (!releasePending) return CompletableFuture.completedFuture(null);
+            if (releaseReceipt != null) return releaseReceipt.copy();
+            receipt = new CompletableFuture<>();
+            releaseReceipt = receipt;
         }
 
-        boolean settled = false;
         try {
-            files.release.run();
-            settled = true;
-        } finally {
-            synchronized (files) {
-                if (settled) releasePending = false;
-                releasing = false;
-            }
+            files.release.get().whenComplete((ignored, failure) -> settleRelease(receipt, failure));
+        } catch (RuntimeException failure) {
+            settleRelease(receipt, failure);
+        } catch (Error failure) {
+            settleRelease(receipt, failure);
+            throw failure;
+        }
+        return receipt.copy();
+    }
+
+    private void settleRelease(CompletableFuture<Void> receipt, Throwable failure) {
+        synchronized (files) {
+            if (failure == null) releasePending = false;
+            releaseReceipt = null;
+        }
+        if (failure == null) receipt.complete(null);
+        else receipt.completeExceptionally(failure);
+    }
+
+    @Override public void close() {
+        var release = requestRelease();
+        try {
+            ResourceCleanup.awaitIoRelease(release);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not release the match source", failure);
         }
     }
 }

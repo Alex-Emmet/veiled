@@ -11,11 +11,15 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import com.google.gson.stream.JsonReader;
+import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.session.error.RuleErrorCode;
+import net.methanium.veiled.network.ActionFailureProjector;
 import net.minecraft.locale.Language;
 import org.junit.jupiter.api.Test;
 
@@ -138,6 +142,18 @@ final class LocalizationParityTest {
                     "error.veiled.not_open_day",
                     "error.veiled.not_night")) {
                 assertTrue(translations.containsKey(key), () -> locale + " is missing " + key);
+            }
+        }
+    }
+
+    @Test
+    void everyRuleCodeProjectsToBothLocales() throws IOException {
+        for (String locale : List.of("en_us", "de_de")) {
+            var translations = load(locale);
+            for (RuleErrorCode code : RuleErrorCode.values()) {
+                var projected = ActionFailureProjector.project(GameRuleException.of(code));
+                assertTrue(translations.containsKey(projected.messageKey()),
+                    () -> locale + " is missing " + projected.messageKey());
             }
         }
     }

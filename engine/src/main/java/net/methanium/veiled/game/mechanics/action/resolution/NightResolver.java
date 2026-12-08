@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.mechanics.action.resolution;
 
+import net.methanium.veiled.game.history.semantics.PassiveEvidenceFact;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -26,7 +27,7 @@ import net.methanium.veiled.game.participant.player.GamePlayer;
 
 public final class NightResolver {
     public record DeferredActionResolved(UUID actor, String abilityId, net.methanium.veiled.game.mechanics.ability.target.AbilityTarget target,
-            int selectedRound, int resolveRound) implements net.methanium.veiled.game.history.HistoryFact {}
+            int selectedRound, int resolveRound) implements PassiveEvidenceFact {}
     private final GameSession session;
     private final AbilityExecutor executor;
     private List<LockedNightAction> lockedActions = List.of();
@@ -48,6 +49,7 @@ public final class NightResolver {
         final List<Integer> rounds = resolutionRounds;
         final List<AbilityResolution> results = new ArrayList<>();
         final AbilityExecutor.EvaluationStage stage;
+        final AbilityExecutor.EvaluationPass pass;
         final net.methanium.veiled.game.mechanics.resolution.RuleResolutionCoordinator.ExternalEvaluation token;
         int roundIndex, lockedIndex;
         net.methanium.veiled.game.mechanics.event.AutomaticDispatchCursor automatic;
@@ -55,7 +57,8 @@ public final class NightResolver {
         StepCursor(ResolutionStep step, boolean terminal) {
             this.step = step; this.terminal = terminal;
             stage = terminal ? null : executor.newEvaluationStage();
-            token = session.resolution().beginExternalEvaluation();
+            pass = terminal ? executor.terminalPass() : AbilityExecutor.EvaluationPass.GAMEPLAY;
+            token = terminal ? session.resolution().beginTerminalEvaluation() : session.resolution().beginExternalEvaluation();
         }
         boolean slice(long tick) {
             var budget = session.resolution().workBudgetForTick(tick);
@@ -76,7 +79,7 @@ public final class NightResolver {
                             lockedIndex++;
                             continue;
                         }
-                        evaluation = executor.beginLocked(action);
+                        evaluation = executor.beginLocked(action, pass);
                     }
                     if (!evaluation.advance(budget)) return false;
                     var resolved = evaluation.completedValue();
@@ -89,7 +92,7 @@ public final class NightResolver {
                 }
                 if (!mergedNight && selectedRound == session.round()) {
                     if (automatic == null) automatic = session.events().automaticCursor(
-                        List.of(new GameEvent.NightStep(session.round(), step)), ability -> ability.definition().resolutionStep() == step, false);
+                        List.of(new GameEvent.NightStep(session.round(), step)), ability -> ability.definition().resolutionStep() == step, false, pass);
                     while (automatic.hasNext()) {
                         if (!automatic.evaluating() && !session.resolution().claimExternalCandidate(token, tick, "night automatic:" + step)) return false;
                         if (!automatic.advance(budget)) return false;
@@ -263,15 +266,8 @@ public final class NightResolver {
     }
 
     private void finishTerminalInformation(StepCursor work) {
-        var results = work.results;
-        var safe = results.stream().filter(result -> result.successful()
-            && result.effects().hasOnlyObservations()).toList();
-        for (var result : results) {
-            if (safe.contains(result)) continue;
-            session.actionExecutions().recordExcluded(session.factContext(), result);
-        }
         afterSettlement = this::completeTerminalInformation;
-        session.resolution().commitExternalEvaluation(work.token, safe, DeathCause.ABILITY);
+        session.resolution().commitTerminalInformation(work.token, work.results);
         if (session.resolution().stable()) {
             afterSettlement = null;
             completeTerminalInformation();

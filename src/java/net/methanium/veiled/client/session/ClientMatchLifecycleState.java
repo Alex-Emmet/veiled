@@ -18,6 +18,11 @@ public final class ClientMatchLifecycleState {
 
     public static MatchLifecyclePayload current() { return current; }
 
+    public static boolean inMatch(java.util.UUID matchId) {
+        return current != null && current.matchId().equals(matchId)
+            && (current.lifecycle() == MatchClientLifecycle.ACTIVE || current.lifecycle() == MatchClientLifecycle.GAME_END);
+    }
+
     public static boolean returningToLobby() {
         return current != null && current.lifecycle() == MatchClientLifecycle.RETURNING_TO_LOBBY;
     }

@@ -1,5 +1,6 @@
 package net.methanium.veiled.game.content.core.abilities.event;
 
+import net.methanium.veiled.game.history.semantics.RuleCommitmentFact;
 import net.methanium.veiled.game.content.core.abilities.policy.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -53,8 +54,8 @@ import net.methanium.veiled.game.mechanics.status.StatusLifetime;
 public final class RoleLifecycleEvents {
     private RoleLifecycleEvents() {}
 
-    public record PariahNominated(UUID owner, int round) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record HeirInherited(UUID owner) implements net.methanium.veiled.game.history.HistoryFact {}
+    public record PariahNominated(UUID owner, int round) implements RuleCommitmentFact {}
+    public record HeirInherited(UUID owner) implements RuleCommitmentFact {}
 
     public static void register() {
         AbilityBuilders.eventTrigger("heir_patron", AbilityTrigger.START_OF_GAME, EventRules.ANY,

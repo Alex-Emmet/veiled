@@ -1,8 +1,10 @@
 package net.methanium.veiled.game.mechanics.death.life;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
+import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
 import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
 import net.methanium.veiled.game.mechanics.death.model.ExecutionProtectionPrevented;
@@ -12,16 +14,75 @@ import net.methanium.veiled.game.mechanics.action.effect.life.ExecutionEffect;
 import net.methanium.veiled.game.history.life.ExecutionOrigin;
 import net.methanium.veiled.game.history.life.ExecutionRecord;
 import net.methanium.veiled.game.history.meeting.BallotRef;
+import net.methanium.veiled.game.history.role.RoleSnapshot;
+import net.methanium.veiled.game.mechanics.effect.ExecutionRegistrationWinEffect;
 import net.methanium.veiled.game.mechanics.event.GameEvent;
 
 public final class ExecutionService {
-    public record ScapegoatSubstitution(UUID original, UUID substitute, ExecutionOrigin origin, long deathBatchId)
-            implements net.methanium.veiled.game.history.HistoryFact {}
+    private record PreparedSubstitution(UUID candidate, ExecutionSubstitutionRule.Completion completion) {}
+
     private boolean discarded;
     public void discardForGameEnd() { discarded = true; pending.clear(); }
     private final GameSession session;
     private final java.util.Deque<ExecutionRecord> pending = new java.util.ArrayDeque<>();
     public ExecutionService(GameSession session) { this.session = session; }
+
+    public static final class PreparedExecution {
+        private final ExecutionService owner;
+        private final UUID victim;
+        private final RoleSnapshot role;
+        private final ExecutionOrigin origin;
+        private final List<ExecutionRegistrationWinEffect> registrationMatches;
+        private ExecutionRecord committed;
+
+        private PreparedExecution(ExecutionService owner, UUID victim, RoleSnapshot role, ExecutionOrigin origin,
+                List<ExecutionRegistrationWinEffect> registrationMatches) {
+            this.owner = owner;
+            this.victim = victim;
+            this.role = role;
+            this.origin = origin;
+            this.registrationMatches = registrationMatches;
+        }
+
+        public ExecutionOrigin origin() { return origin; }
+    }
+
+    public PreparedExecution prepareExecution(UUID victim, ExecutionOrigin origin) {
+        if (discarded) throw new IllegalStateException("Execution service has been discarded");
+        Objects.requireNonNull(origin, "origin");
+        var target = session.player(victim);
+        if (!target.alive()) throw new IllegalArgumentException("Execution requires a living victim");
+        return new PreparedExecution(this, victim, RoleSnapshot.from(target), origin,
+            session.committedEffects().prepareExecutionRegistrationMatches(victim));
+    }
+
+    public ExecutionRecord recordPrevented(PreparedExecution prepared) {
+        return commitExecution(prepared, -1L);
+    }
+
+    public ExecutionRecord recordSuccessful(PreparedExecution prepared, DeathRecord death) {
+        if (death.cause() != DeathCause.EXECUTION || !prepared.victim.equals(death.victim()) || death.batchId() < 0)
+            throw new IllegalArgumentException("Death does not settle the prepared execution");
+        return commitExecution(prepared, death.batchId());
+    }
+
+    private ExecutionRecord commitExecution(PreparedExecution prepared, long deathBatchId) {
+        if (prepared.owner != this) throw new IllegalArgumentException("Foreign execution preparation");
+        if (prepared.committed != null) {
+            if (prepared.committed.deathBatchId() != deathBatchId)
+                throw new IllegalStateException("Conflicting execution settlement");
+            return prepared.committed;
+        }
+
+        if (discarded) throw new IllegalStateException("Execution service has been discarded");
+        var execution = new ExecutionRecord(session.round(), session.currentTick(), prepared.victim, prepared.role,
+            deathBatchId, prepared.origin);
+        session.ledger().execution(session.factContext(), execution);
+        session.committedEffects().commitExecutionRegistrationMatches(execution, prepared.registrationMatches);
+        pending.addLast(execution);
+        prepared.committed = execution;
+        return execution;
+    }
 
     public ExecutionResolution execute(ExecutionEffect effect) {
         return execute(effect, true, null);
@@ -44,36 +105,21 @@ public final class ExecutionService {
             origin = new ExecutionOrigin(session.round(), session.currentTick(), ballot);
         }
 
-        var registrationMatches = session.committedEffects().prepareExecutionRegistrationMatches(target.id());
-        var role = target.role().definition();
-        var roleBeforeExecution = new net.methanium.veiled.game.history.role.RoleSnapshot(
-            role.id(), target.effectiveTeam(), role.archetype());
+        var prepared = prepareExecution(target.id(), origin);
         long before = session.ledger().latestFactId();
         List<DeathRecord> deaths = session.deaths().resolve(List.of(
             DeathRequest.execution(effect.victim(), origin, true)));
         ExecutionRecord execution = deaths.isEmpty()
-            ? ExecutionRecord.preventedWithOrigin(session.round(), session.currentTick(), effect.victim(),
-                roleBeforeExecution, origin)
-            : ExecutionRecord.successfulWithOrigin(session.round(), session.currentTick(), effect.victim(),
-                roleBeforeExecution, deaths.getFirst().batchId(), origin);
-        session.ledger().execution(session.factContext(), execution);
-        session.committedEffects().commitExecutionRegistrationMatches(execution, registrationMatches);
-        pending.addLast(execution);
-        boolean protectedExecution = deaths.isEmpty() && session.ledger().timeline().stream()
-            .anyMatch(fact -> fact.id() > before && fact.value() instanceof ExecutionProtectionPrevented protection
-                && protection.victim().equals(effect.victim()));
+            ? recordPrevented(prepared) : recordSuccessful(prepared, deaths.getFirst());
+        boolean protectedExecution = deaths.isEmpty() && session.ledger().factsAfter(ExecutionProtectionPrevented.class, before)
+            .stream().anyMatch(fact -> fact.value().victim().equals(effect.victim()));
         if (allowSubstitution && protectedExecution) {
-            var scapegoat = session.playersBySeat().stream().filter(player -> player.alive() && !player.id().equals(effect.victim())
-                && player.role().definition().id().equals("scapegoat")
-                && !session.statuses().hasFlag(player, net.methanium.veiled.game.mechanics.status.StatusFlag.DUD_ABILITIES)
-                && session.selectedRoles().facts(ScapegoatSubstitution.class).stream().noneMatch(used -> used.substitute().equals(player.id())))
-                .findFirst();
-            if (scapegoat.isPresent()) {
-                var replacement = execute(new ExecutionEffect(effect.source(), scapegoat.get().id(), false, effect.nominationId()), false, origin);
+            var substitute = prepareSubstitution(execution);
+            if (substitute != null) {
+                var replacement = execute(new ExecutionEffect(effect.source(), substitute.candidate(), false, effect.nominationId()), false, origin);
                 if (replacement.execution() != null && replacement.execution().died()) {
                     deaths = replacement.deaths();
-                    session.ledger().causalFact(session.factContext(), new ScapegoatSubstitution(effect.victim(), scapegoat.get().id(),
-                        origin, replacement.execution().deathBatchId()));
+                    session.ledger().causalFact(session.factContext(), substitute.completion().evidence(replacement.execution()));
                 }
             }
         }
@@ -82,6 +128,20 @@ public final class ExecutionService {
             session.meeting().registerExecutionAttempt();
         }
         return new ExecutionResolution(execution, deaths);
+    }
+
+    private PreparedSubstitution prepareSubstitution(ExecutionRecord prevented) {
+        var substitutions = session.content().ruleContributions().executionSubstitutions();
+        if (substitutions.isEmpty()) return null;
+
+        for (var candidate : session.playersBySeat()) {
+            if (!candidate.alive() || candidate.id().equals(prevented.player()) || candidate.role() == null) continue;
+            var rule = substitutions.get(candidate.role().definition().id());
+            if (rule == null) continue;
+            var completion = rule.prepare(session, candidate, prevented);
+            if (completion.isPresent()) return new PreparedSubstitution(candidate.id(), completion.orElseThrow());
+        }
+        return null;
     }
 
     private boolean ready(ExecutionRecord execution) {

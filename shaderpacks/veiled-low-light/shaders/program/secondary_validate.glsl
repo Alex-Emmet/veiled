@@ -1,5 +1,6 @@
 #ifdef VEILED_SECONDARY_LIGHT_ACTIVE
 #define DIRECT_STATUS_WRITE
+#define DIRECT_STATUS_PUBLISH
 #define SECONDARY_INPUT veiledSecondaryATex
 #include "/lib/lpv/secondary_transport.glsl"
 #include "/lib/lpv/secondary_reduce.glsl"
@@ -19,9 +20,7 @@ bool boundSecondaryResidual(ivec3 cell, out float residual, out float storageDel
 
     vec3 seed = texelFetch(veiledSecondarySeedTex, cell, 0).rgb;
     vec3 coefficient = secondaryTransportCoefficient(receiver);
-    if (!validSecondaryNumber(seed) || !validSecondaryNumber(coefficient)) return false;
-    precise vec3 rowMaximum = coefficient * 6.0;
-    if (any(greaterThan(upperSecondaryBound(rowMaximum), vec3(secondaryContractionUpper)))) return false;
+    if (!validSecondaryNumber(seed) || !secondaryTransportRowBoundValid(coefficient)) return false;
 
     precise vec3 gathered = vec3(0.0);
     vec3 lower = vec3(0.0);
@@ -61,18 +60,18 @@ void main() {
     if ((readDirectStatus(directReuse) & directReuseSecondary) != 0u) return;
     ivec3 cell = ivec3(gl_GlobalInvocationID);
     float residual = 0.0, storageDelta = 0.0;
-    bool valid;
-    if (secondaryUsesIntervals()) {
+    if (currentSecondaryRepairMatches()) {
+        if (all(equal(cell, ivec3(0)))) writeDirectStatus(directValidatedFrame, uint(frameCounter));
         vec4 stored = texelFetch(SECONDARY_INPUT, cell, 0);
-        valid = validSecondaryNumber(stored.rgb) && stored.a >= 0.0 && !isinf(stored.a);
-        if (valid) residual = stored.a;
+        RadianceInterval interval;
+        if (readBoundedSecondaryInterval(stored, secondaryFieldBound(), interval)) residual = stored.a;
+        else rejectSecondaryEnclosure();
     } else {
-        valid = boundSecondaryResidual(cell, residual, storageDelta);
-    }
-    if (!valid) {
-        flagDirectStatus(directInvalidNumeric);
+        if (readDirectStatus(directEnclosureFailure) != 0u) return;
+        if (!boundSecondaryResidual(cell, residual, storageDelta)) flagDirectStatus(directInvalidNumeric);
     }
     reduceSecondaryMaximum(residual, directResidualMaximum);
+    barrier();
     reduceSecondaryMaximum(storageDelta, directStorageDeltaMaximum);
 }
 #endif

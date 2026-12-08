@@ -1,5 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
 import static net.methanium.veiled.hosting.catalogue.archive.PackageHashes.merkleBranch;
 import static net.methanium.veiled.hosting.catalogue.archive.PackageHashes.merkleLeaf;
 
@@ -9,7 +11,6 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -19,15 +20,14 @@ import java.util.UUID;
 import java.util.function.IntFunction;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.infrastructure.navigation.compilation.PathNetworkCompiler;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetAddress;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.PathAssetAddress;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
 import net.methanium.veiled.infrastructure.navigation.path.PathPortalDigest;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.navigation.PathDefinitionDigest;
@@ -37,16 +37,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class PathAssetDirectory {
-    private static final int HASH_BYTES = 32;
-    private static final int DESCRIPTOR_BYTES = 8 + 8 + 4 + HASH_BYTES;
-    private static final int MAX_ASSETS = 1 << 18;
-    static final int ROOT_BYTES = 2 * Long.BYTES + Integer.BYTES + 3 * HASH_BYTES;
-    static final int MAX_TRANSFER_BYTES = PathAssetCodec.MAX_BYTES + DESCRIPTOR_BYTES + Integer.BYTES + 18 * HASH_BYTES;
-    private static final byte[] STRAIGHT_CONTRACT = digest(NavigationMetadata.AUTHORED_PATH_SEMANTICS.getBytes(StandardCharsets.US_ASCII));
-    private static final byte[] ROUTED_CONTRACT = digest(NavigationMetadata.ROUTED_OVERLAY_SEMANTICS.getBytes(StandardCharsets.US_ASCII));
-    private static final byte[] SHARDED_CONTRACT = digest(NavigationMetadata.SHARDED_ROUTED_SEMANTICS.getBytes(StandardCharsets.US_ASCII));
-    private static final byte[] EMPTY_HASH = digest(new byte[] {2});
-    private static final String EMPTY_PATHS = PathDefinitionDigest.of(PathNetworkDefinition.EMPTY);
+    private static final int HASH_BYTES = NavigationFormat.HASH_BYTES;
+    private static final int DESCRIPTOR_BYTES = NavigationFormat.PATH_DESCRIPTOR_BYTES;
+    private static final int MAX_ASSETS = NavigationFormat.MAX_PATH_ASSETS;
+    static final int ROOT_BYTES = NavigationArtifactHeader.PATH_ROOT_BYTES;
+    static final int MAX_TRANSFER_BYTES = NavigationFormat.MAX_PATH_TRANSFER_BYTES;
+
+    private static final byte[] EMPTY_HASH = NavigationArtifactHeader.emptyPathHash();
 
     record Root(long length, long directory, int count, byte[] hash, String pathDigest) {}
     record Descriptor(long key, long offset, int bytes, byte[] hash) {}
@@ -186,7 +183,7 @@ final class PathAssetDirectory {
             byte[] hash = writeDirectory(file, entries, checkpoint);
             long length = Math.addExact(file.position(), ROOT_BYTES);
             var encoded = ByteBuffer.allocate(ROOT_BYTES);
-            encoded.putLong(length).putLong(directory).putInt(entries.size()).put(contract(format)).put(hash)
+            encoded.putLong(length).putLong(directory).putInt(entries.size()).put(NavigationArtifactHeader.pathContract(format)).put(hash)
                 .put(HexFormat.of().parseHex(PathDefinitionDigest.of(source)));
             PagedNavigationFile.writeFully(file, encoded.flip());
         }
@@ -217,7 +214,7 @@ final class PathAssetDirectory {
 
     private static byte[] writeDirectory(FileChannel file, List<byte[]> entries, Runnable checkpoint) throws IOException {
         if (entries.isEmpty()) return EMPTY_HASH;
-        int leaves = leaves(entries.size());
+        int leaves = NavigationArtifactHeader.leaves(entries.size());
         var tree = new byte[leaves * 2][];
         for (int i = 0; i < leaves; i++) {
             checkpoint.run();
@@ -240,35 +237,9 @@ final class PathAssetDirectory {
         return tree[1];
     }
 
-    private static byte[] contract(int format) {
-        return switch (format) {
-            case PagedNavigationFile.SHARDED_ROUTED_FORMAT -> SHARDED_CONTRACT;
-            case PagedNavigationFile.ROUTED_OVERLAY_FORMAT -> ROUTED_CONTRACT;
-            default -> STRAIGHT_CONTRACT;
-        };
-    }
-
     static Root decodeRoot(ByteBuffer in, long physicalLength, long fileLength, int format) throws IOException {
-        long length = in.getLong();
-        long directory = in.getLong();
-        int count = in.getInt();
-        byte[] contract = new byte[HASH_BYTES];
-        byte[] hash = new byte[HASH_BYTES];
-        byte[] source = new byte[HASH_BYTES];
-        in.get(contract).get(hash).get(source);
-        String pathDigest = HexFormat.of().formatHex(source);
-        if (length != fileLength || physicalLength < PagedNavigationFile.HEADER_BYTES || length < ROOT_BYTES)
-            throw invalid("Invalid authored navigation file extent");
-        long end = length - ROOT_BYTES;
-        if (end < physicalLength || directory < physicalLength || directory > end
-                || count < 0 || count > MAX_ASSETS || !Arrays.equals(contract, contract(format))
-                || (count == 0) != pathDigest.equals(EMPTY_PATHS)
-                || count == 0 && (directory != physicalLength || !Arrays.equals(hash, EMPTY_HASH))) {
-            throw invalid("Invalid authored navigation root");
-        }
-        long directoryBytes = count == 0 ? 0 : (long) count * DESCRIPTOR_BYTES + (2L * leaves(count) - 1) * HASH_BYTES;
-        if (directoryBytes != end - directory) throw invalid("Invalid authored navigation directory extent");
-        return new Root(length, directory, count, hash, pathDigest);
+        var root = NavigationArtifactHeader.decodePathRoot(in, physicalLength, fileLength, format);
+        return new Root(root.length(), root.directory(), root.count(), root.hash(), root.pathDigest());
     }
 
     static byte[] transfer(FileChannel file, Root root, long physicalLength, PathAssetKey key, Runnable checkpoint)
@@ -290,7 +261,7 @@ final class PathAssetDirectory {
     private static byte[] transferAt(FileChannel file, Root root, long physicalLength, int index, byte[] entry,
             Runnable checkpoint) throws IOException {
         var descriptor = descriptor(entry, root, physicalLength);
-        int leaves = leaves(root.count());
+        int leaves = NavigationArtifactHeader.leaves(root.count());
         long tree = root.directory() + (long) root.count() * DESCRIPTOR_BYTES;
         var out = new ByteArrayOutputStream();
         out.writeBytes(ByteBuffer.allocate(Integer.BYTES).putInt(index).array());
@@ -311,7 +282,7 @@ final class PathAssetDirectory {
         var entry = new byte[DESCRIPTOR_BYTES];
         in.get(entry);
         var descriptor = descriptor(entry, root, physicalLength);
-        int leaves = leaves(root.count());
+        int leaves = NavigationArtifactHeader.leaves(root.count());
         int levels = Integer.numberOfTrailingZeros(leaves);
         if (descriptor.key() != PathAssetAddress.encode(key) || descriptor.bytes() != in.remaining() - levels * HASH_BYTES)
             throw invalid("Invalid authored navigation asset proof");
@@ -369,7 +340,7 @@ final class PathAssetDirectory {
         }
 
         private void validateTree() throws IOException {
-            int leaves = leaves(root.count());
+            int leaves = NavigationArtifactHeader.leaves(root.count());
             long tree = root.directory() + (long) root.count() * DESCRIPTOR_BYTES;
             for (int node = 1; node < leaves * 2; node++) {
                 checkpoint.run();
@@ -401,12 +372,6 @@ final class PathAssetDirectory {
         if (offset < physicalLength || offset > root.directory() || bytes <= 0 || bytes > PathAssetCodec.MAX_BYTES
                 || bytes > root.directory() - offset) throw invalid("Invalid authored navigation payload extent");
         return new Descriptor(key, offset, bytes, hash);
-    }
-
-    private static int leaves(int count) { return count == 1 ? 1 : Integer.highestOneBit(count - 1) << 1; }
-
-    private static byte[] digest(byte[] input) {
-        return PackageHashes.sha256Digest().digest(input);
     }
 
     private static byte[] payloadDigest(byte[] payload, Runnable checkpoint) {

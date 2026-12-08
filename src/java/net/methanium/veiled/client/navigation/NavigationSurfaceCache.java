@@ -2,7 +2,7 @@ package net.methanium.veiled.client.navigation;
 
 import java.util.concurrent.CompletionException;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 

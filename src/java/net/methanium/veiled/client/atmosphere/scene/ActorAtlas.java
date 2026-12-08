@@ -24,8 +24,7 @@ final class ActorAtlas {
     private boolean atlasFull;
     private int resourceEpoch;
     private SceneCaptureBudget budget;
-    private boolean transferDeferred;
-    private long copyNanos;
+    private boolean transferDeferred, capacityDeferred;
 
     ActorAtlas(int atlas) {
         this.atlas = atlas;
@@ -42,8 +41,7 @@ final class ActorAtlas {
     void beginFrame(SceneCaptureBudget publicationBudget, int epoch) {
         budget = publicationBudget;
         resourceEpoch = epoch;
-        transferDeferred = false;
-        copyNanos = 0;
+        transferDeferred = capacityDeferred = false;
         textures.clear();
         refreshed.clear();
         if (atlasFull) reset();
@@ -55,7 +53,13 @@ final class ActorAtlas {
         return deferred;
     }
 
-    long copyNanos() { return copyNanos; }
+    boolean takeCapacityDeferred() {
+        boolean deferred = capacityDeferred;
+        capacityDeferred = false;
+        return deferred;
+    }
+
+    long copyNanos() { return budget.phaseNanos(SceneCaptureBudget.Phase.ACTOR_SPRITE_COPY); }
 
     void close() {
         GL45C.glDeleteTextures(atlas);
@@ -111,8 +115,11 @@ final class ActorAtlas {
 
         int format = GL45C.glGetTextureLevelParameteri(view.glId(), mip, GL45C.GL_TEXTURE_INTERNAL_FORMAT);
         if ((format == GL45C.GL_RGBA8 || format == GL45C.GL_SRGB8_ALPHA8)
-                && x + regionWidth <= width && y + regionHeight <= height
-                && regionWidth <= ATLAS_SIZE && regionHeight <= ATLAS_SIZE) {
+                && x + regionWidth <= width && y + regionHeight <= height) {
+            if (regionWidth > ATLAS_SIZE || regionHeight > ATLAS_SIZE) {
+                capacityDeferred = true;
+                return null;
+            }
             if (atlasX + regionWidth > ATLAS_SIZE) {
                 atlasX = 0;
                 atlasY += shelfHeight;
@@ -128,7 +135,7 @@ final class ActorAtlas {
                 atlasX += regionWidth;
                 shelfHeight = Math.max(shelfHeight, regionHeight);
             } else {
-                atlasFull = true;
+                atlasFull = capacityDeferred = true;
             }
         }
         return position;
@@ -146,15 +153,17 @@ final class ActorAtlas {
     }
 
     private boolean copyRegion(GlTextureView view, Region region, Position position) {
-        if (!budget.hasCpuTime() || !budget.reserveTransfer(4L * region.width * region.height)) {
+        long bytes = 4L * region.width * region.height;
+        if (!budget.hasCpuTime() || !budget.reserveTransfer(bytes)) {
             transferDeferred = true;
             return false;
         }
-        long start = System.nanoTime();
+        long start = budget.startPhase();
         GL45C.glCopyImageSubData(view.glId(), GL45C.GL_TEXTURE_2D, region.level, region.x, region.y, 0,
             atlas, GL45C.GL_TEXTURE_2D, 0, region.x + position.offsetX, region.y + position.offsetY,
             0, region.width, region.height, 1);
-        copyNanos += System.nanoTime() - start;
+        budget.endPhase(SceneCaptureBudget.Phase.ACTOR_SPRITE_COPY, start);
+        budget.submitted(bytes);
         if (GL45C.glGetError() != GL45C.GL_NO_ERROR) {
             regions.remove(region);
             refreshed.remove(region);

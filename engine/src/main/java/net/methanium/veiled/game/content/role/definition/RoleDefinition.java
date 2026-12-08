@@ -123,7 +123,7 @@ public record RoleDefinition(String id, RoleIdentitySpec identity, List<String> 
     }
 
     public String nameTranslationKey() { return identity.text().name(); }
-    public RoleArchetype rosterArchetype() { return id.equals("mummer") ? RoleArchetype.VILLAGER : identity.archetype(); }
+    public RoleArchetype rosterArchetype() { return identity.rosterArchetype(); }
     public String timingTranslationKey() { return identity.text().timing(); }
     public String abilityTranslationKey() { return identity.text().ability(); }
     public String afterDeathTranslationKey() { return identity.text().afterDeath(); }

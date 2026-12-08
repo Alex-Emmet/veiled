@@ -5,6 +5,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.session.error.RuleErrorCode;
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.session.state.MatchPhase;
 
@@ -29,7 +30,9 @@ public final class MatchActionAdmission {
             throw new GameRuleException("MATCH_TERMINATING");
         if (!active.matchId().value().equals(matchId)) throw new GameRuleException("STALE_MATCH");
         if (!healthy.test(active)) throw new GameRuleException("MATCH_FAULTED");
-        if (!inputsAllowed.test(active)) throw new GameRuleException(active.paused() ? "MATCH_PAUSED" : "MATCH_STARTING");
+        if (!inputsAllowed.test(active)) {
+            throw GameRuleException.of(active.paused() ? RuleErrorCode.MATCH_PAUSED : RuleErrorCode.MATCH_STARTING);
+        }
         return active;
     }
 

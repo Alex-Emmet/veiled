@@ -33,7 +33,7 @@ public record TargetSpec(TargetInputKind kind, int minimumPlayers, int maximumPl
     public Set<UUID> excludedPlayers() {
         return exclusions.stream().map(TargetExclusion::player).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
-    ExactWork<Set<UUID>> beginExcludedPlayers() {
+    public ExactWork<Set<UUID>> beginExcludedPlayers() {
         var players = new TreeSet<UUID>();
         return ExactWork.forEach(exclusions, exclusion -> players.add(exclusion.player()))
             .map(ignored -> java.util.Collections.unmodifiableSet(players));

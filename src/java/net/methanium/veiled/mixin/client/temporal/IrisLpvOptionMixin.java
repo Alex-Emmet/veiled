@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
-import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.features.FeatureFlags;
 import net.irisshaders.iris.helpers.StringPair;
 import net.irisshaders.iris.shaderpack.include.IncludeGraph;
@@ -19,6 +18,7 @@ import net.methanium.veiled.client.atmosphere.RendererContract;
 import net.methanium.veiled.client.atmosphere.RendererOptionPolicy;
 import net.methanium.veiled.client.atmosphere.RendererResourceRequirements;
 import net.methanium.veiled.client.atmosphere.VeiledPackIdentity;
+import net.methanium.veiled.infrastructure.compat.IrisAdapterPolicy;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL43C;
 import org.spongepowered.asm.mixin.Mixin;
@@ -58,11 +58,8 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
             requested.put("VEILED_LPV_REPLACE", requestedValues.getBooleanValueOrDefault("VEILED_LPV_REPLACE"));
         }
 
-        boolean supportedAdapter = FabricLoader.getInstance().getModContainer("iris")
-            .map(mod -> mod.getMetadata().getVersion().getFriendlyString().equals("1.11.7+mc26.3"))
-            .orElse(false);
         String bridgeFailure = switch (identity) {
-            case HOST -> supportedAdapter ? null : "unsupported Iris bridge version";
+            case HOST -> IrisAdapterPolicy.isPinned() ? null : "unsupported Iris bridge version";
             case STANDALONE -> "standalone shader build";
             default -> "unsupported Veiled shader ABI";
         };
@@ -130,9 +127,12 @@ abstract class IrisLpvOptionMixin implements IrisShaderOptionsAccess {
         veiled$optionFailures = decision.disabled();
         boolean diagnostics = RendererContract.DIAGNOSTIC_OPTIONS.stream()
             .anyMatch(name -> Boolean.TRUE.equals(requested.get(name)) || !"0".equals(stringOptions.getOrDefault(name, "0")));
-        LogUtils.getLogger().info("Veiled shader pack {} ABI {} requested {} values {}, compile options {}, unavailable {}, diagnostics {}",
-            identity, RendererContract.ABI, veiled$enabledOptions(decision.requested()), stringOptions,
+        LogUtils.getLogger().info("Veiled shader pack {} ABI {} Iris {} requested {} values {}, compile options {}, unavailable {}, diagnostics {}",
+            identity, RendererContract.ABI, IrisAdapterPolicy.SUPPORTED_FRIENDLY_VERSION, veiled$enabledOptions(decision.requested()), stringOptions,
             veiled$enabledOptions(decision.effective()), veiled$optionFailures, diagnostics);
+        if (diagnostics && identity == VeiledPackIdentity.HOST && IrisAdapterPolicy.isPinned()) {
+            LogUtils.getLogger().info("Veiled active scheduled passes {}", RendererOptionPolicy.activePasses(decision, environment));
+        }
         if (!veiled$optionFailures.isEmpty()) {
             veiled$requestedOptions = parsed;
             arguments.set(1, decision.apply(savedOptions));

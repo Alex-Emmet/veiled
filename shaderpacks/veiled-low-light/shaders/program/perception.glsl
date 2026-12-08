@@ -1,6 +1,8 @@
 #include "/lib/color.glsl"
-#include "/lib/atmosphere.glsl"
 
+#ifdef LIGHT_GLARE
+#include "/lib/bloom/response.glsl"
+#endif
 #if defined(LIGHT_GLARE) && !defined(VEILED_FILTERED_BLOOM_ACTIVE)
 const bool colortex5MipmapEnabled = true;
 #endif
@@ -136,25 +138,20 @@ void main() {
     float persistenceSignal = clamp(luminance(response), 0.0, 0.08);
 #endif
 
+#ifdef LIGHT_GLARE
 #ifdef VEILED_FILTERED_BLOOM_ACTIVE
-    vec4 glare = textureLod(colortex18, uv, 0.0);
-    vec3 bloom = max(glare.rgb, vec3(0.0))
-        + vec3(0.87, 0.94, 1.0) * max(glare.a, 0.0) * 0.32;
-    response += bloom * (float(BLOOM_STRENGTH) * 0.01);
-#elif defined(LIGHT_GLARE)
-    float daylightExposure = daylight() * smoothstep(0.12, 0.80, cameraSkylight());
-    vec4 nearGlow = textureLod(colortex5, uv, 1.4);
-    vec4 softGlow = textureLod(colortex5, uv, 3.0);
-    vec4 wideGlow = textureLod(colortex5, uv, 5.2);
-    vec3 bloom = nearGlow.rgb * 0.18 + softGlow.rgb * 0.14 + wideGlow.rgb * 0.07;
-    vec3 daylightBloom = max(nearGlow.rgb - wideGlow.rgb * 0.80, vec3(0.0)) * 0.18
-        + max(softGlow.rgb - wideGlow.rgb * 0.80, vec3(0.0)) * 0.14 + wideGlow.rgb * 0.025;
-    bloom = mix(bloom, daylightBloom, daylightExposure);
-    float shaftGlow = nearGlow.a * 0.17 + softGlow.a * 0.28 + wideGlow.a * 0.15;
-    float localShaftGlow = max(nearGlow.a - wideGlow.a, 0.0) * 0.34
-        + max(softGlow.a - wideGlow.a, 0.0) * 0.25;
-    bloom += vec3(0.87, 0.94, 1.0) * mix(shaftGlow, localShaftGlow, daylightExposure);
-    response = response / (1.0 + 1.55 * luminance(bloom)) + bloom;
+    vec4 filtered = textureLod(colortex18, uv, 0.0);
+#else
+    ivec2 glareExtent = textureSize(colortex5, 0);
+    float maxLod = floor(log2(float(max(glareExtent.x, glareExtent.y))));
+    // Use pyramid radii in units of display height and match each diameter to a mip footprint.
+    vec3 lod = clamp(log2(vec3(0.004, 0.016, 0.064) * (2.0 * float(glareExtent.y))), 0.0, maxLod);
+    const vec3 weights = vec3(0.18, 0.14, 0.07);
+    vec4 filtered = (weights.x * textureLod(colortex5, uv, lod.x)
+        + weights.y * textureLod(colortex5, uv, lod.y)
+        + weights.z * textureLod(colortex5, uv, lod.z)) / (weights.x + weights.y + weights.z);
+#endif
+    response = composeBloomResponse(response, filtered);
 #endif
 
 #ifdef VEILED_PERSISTENCE_ACTIVE

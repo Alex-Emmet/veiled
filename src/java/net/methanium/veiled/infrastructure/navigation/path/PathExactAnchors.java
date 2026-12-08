@@ -5,12 +5,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage.Key;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner.Result;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.core.BlockPos;
 
 final class PathExactAnchors {

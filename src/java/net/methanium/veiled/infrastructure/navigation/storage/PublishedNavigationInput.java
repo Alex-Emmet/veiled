@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.navigation.storage;
 
 import java.io.IOException;
 import java.util.function.Function;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Revision;

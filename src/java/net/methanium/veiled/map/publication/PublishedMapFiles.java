@@ -55,7 +55,7 @@ public final class PublishedMapFiles {
             String mapId, Path metadata, Path worlds, PackageScratch scratch, IoCancellation cancellation, int maximumJsonBytes,
             long maximumCartographyBytes) throws IOException {
         return materialize(repository, manifest, mapId, metadata, worlds, scratch, cancellation,
-            maximumJsonBytes, maximumCartographyBytes, true, true, true);
+            maximumJsonBytes, maximumCartographyBytes, true, false, true);
     }
 
     public static MapDefinition materializeMatch(PublicationRepository repository, Manifest manifest, String mapId,

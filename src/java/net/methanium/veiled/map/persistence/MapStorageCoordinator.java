@@ -33,6 +33,12 @@ public final class MapStorageCoordinator implements AutoCloseable {
     public synchronized Reservation reserve(String mapId, String templateId) {
         return reserveKeys(java.util.Set.of("map:" + mapId, "template:" + templateId));
     }
+    synchronized void requireIdleOwner(Reservation reservation, String mapId, String templateId) {
+        if (!active.contains(reservation) || reservation.workers != 0
+                || !reservation.keys.equals(java.util.Set.of("map:" + mapId, "template:" + templateId))) {
+            throw new IllegalStateException("Reservation does not own the map and template identities");
+        }
+    }
     public synchronized boolean conflicts(String mapId, String templateId) {
         var keys = java.util.Set.of("map:" + mapId, "template:" + templateId);
         return active.stream().anyMatch(owner -> owner.keys.isEmpty() || owner.keys.stream().anyMatch(keys::contains));

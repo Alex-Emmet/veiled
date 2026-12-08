@@ -1,57 +1,44 @@
 package net.methanium.veiled.spatial;
 
-import net.methanium.veiled.server.*;
-
-import net.methanium.veiled.map.cartography.model.*;
-
-import net.methanium.veiled.client.cartography.*;
-import net.methanium.veiled.client.session.*;
-
-import net.methanium.veiled.map.model.position.PositionAnchor;
-import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.model.position.PositionTarget;
-
-import java.util.*;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.client.*;
+import net.methanium.veiled.client.cartography.ClientCartographyState;
+import net.methanium.veiled.client.cartography.ClientLiveCartographyState;
 import net.methanium.veiled.client.navigation.ClientNavigationService;
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-import net.methanium.veiled.network.payload.spatial.*;
-import net.methanium.veiled.server.spatial.*;
-import net.methanium.veiled.spatial.*;
+import net.methanium.veiled.client.session.ClientGameState;
+import net.methanium.veiled.client.session.ClientSpatialState;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationEdge;
+import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLease;
+import net.methanium.veiled.map.cartography.model.CartographyDefinition;
+import net.methanium.veiled.map.cartography.model.MapDrawing;
+import net.methanium.veiled.map.cartography.model.MapPage;
+import net.methanium.veiled.map.cartography.model.MapProjection;
+import net.methanium.veiled.map.model.position.PositionAnchor;
+import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.model.position.PositionTarget;
+import net.methanium.veiled.network.codec.cartography.LiveMapPagesCodec;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
+import net.methanium.veiled.network.payload.spatial.BoundaryPayload;
+import net.methanium.veiled.network.payload.spatial.GuidancePayload;
+import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
+import net.methanium.veiled.network.payload.spatial.SpatialContextPayload;
+import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.spatial.LiveMapPagesDelivery;
+import net.methanium.veiled.server.spatial.SpatialNavigationDelivery;
+import net.methanium.veiled.server.spatial.VoiceRoutingRegistry;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
-import net.minecraft.world.phys.Vec3;
 
 @SuppressWarnings("UnstableApiUsage")
 public final class SpatialContextClientGameTest implements FabricClientGameTest {

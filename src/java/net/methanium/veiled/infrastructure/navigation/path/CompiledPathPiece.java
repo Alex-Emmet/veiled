@@ -1,8 +1,9 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
 import java.util.List;
 import java.util.Objects;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -25,7 +26,6 @@ public record CompiledPathPiece(Vec3 from, TraversalType traversal, double cost,
     }
 
     static boolean validPosition(Vec3 point) {
-        return point != null && Math.abs(point.x) <= 30_000_000 && Math.abs(point.y) <= 4096
-            && Math.abs(point.z) <= 30_000_000;
+        return NavigationPage.validPoint(point);
     }
 }

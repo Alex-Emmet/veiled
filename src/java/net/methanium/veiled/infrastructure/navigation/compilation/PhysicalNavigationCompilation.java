@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.compilation.CapturedAcousticSections;
 import net.methanium.veiled.infrastructure.lifecycle.RetainedDisposal;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedArcSpool;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;

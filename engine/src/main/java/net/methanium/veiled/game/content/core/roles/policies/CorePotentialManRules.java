@@ -8,6 +8,7 @@ import net.methanium.veiled.game.content.core.InstigatorSuccessionRules;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.history.HistoryFact;
 import net.methanium.veiled.game.history.RecordedFact;
+import net.methanium.veiled.game.history.action.ResultContextRecord;
 import net.methanium.veiled.game.history.role.HistoricalIdentity;
 import net.methanium.veiled.game.history.role.SuccessionRecord;
 import net.methanium.veiled.game.mechanics.action.effect.role.RoleTransformEffect;
@@ -16,10 +17,28 @@ import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
 import net.methanium.veiled.game.mechanics.death.model.SuccessionCause;
 import net.methanium.veiled.game.mechanics.death.rules.DeathInterception;
 import net.methanium.veiled.game.mechanics.death.rules.DeathInterceptor;
+import net.methanium.veiled.game.mechanics.death.rules.DeathSettlementContribution;
 import net.methanium.veiled.game.session.state.GameSession;
 
 public final class CorePotentialManRules {
     private CorePotentialManRules() {}
+
+    public static final DeathSettlementContribution SETTLEMENT = new DeathSettlementContribution() {
+        @Override
+        public Optional<ResultContextRecord> evidence(GameSession session, CommittedDeath death) {
+            if (death.request().successionCause() != SuccessionCause.POTENTIAL_MAN_REDIRECTION) return Optional.empty();
+            return redirectFact(session, death.request()).map(source -> new ResultContextRecord(
+                ResultContextRecord.Kind.REDIRECTED_SUCCESSION, source.value().originalIdentity(),
+                List.of(HistoricalIdentity.from(session.player(death.record().victim()))),
+                List.of(source.id(), death.factId()), ""));
+        }
+
+        @Override
+        public void afterBatch(GameSession session, List<DeathRecord> deaths, Map<UUID, DeathRequest> requests) {
+            finalized(session, deaths, requests);
+        }
+    };
+
     public record RedirectedAttack(UUID originalVictim, UUID instigator, int round, SuccessionCause cause,
             HistoricalIdentity originalIdentity, DeathRequest request) implements HistoryFact {}
 
@@ -44,7 +63,7 @@ public final class CorePotentialManRules {
         };
     }
 
-    public static Optional<RecordedFact<RedirectedAttack>> redirectFact(GameSession session, DeathRequest request) {
+    private static Optional<RecordedFact<RedirectedAttack>> redirectFact(GameSession session, DeathRequest request) {
         var matches = session.ledger().facts(RedirectedAttack.class).stream().filter(fact -> {
             var attack = fact.value();
             return attack.instigator().equals(request.victim()) && (attack.request().equals(request)
@@ -54,7 +73,7 @@ public final class CorePotentialManRules {
         return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
     }
 
-    public static void finalized(GameSession session, List<DeathRecord> deaths,
+    private static void finalized(GameSession session, List<DeathRecord> deaths,
             Map<UUID, DeathRequest> requests) {
         for (var death : deaths) {
             var candidates = InstigatorSuccessionRules.potentialManImpFallbackCandidates(

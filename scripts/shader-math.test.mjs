@@ -81,6 +81,120 @@ test('reflection moments accumulate only complete samples from the same receiver
     assert.equal(integrate(4, 'gold', 1, estimate).age, 1);
 });
 
+const reflectionFlags = { complete: 1, history: 2, hit: 4, planar: 8, environment: 16, spatial: 64 };
+const reflectionReuse = reflectionFlags.history | reflectionFlags.spatial;
+const reflectionGuide = { rough: 1 << 16, planar: 2 << 16, hit: 4 << 16 };
+
+function splitReflectionKey(key) {
+    return [Math.fround(key & 0xffff), Math.fround(key >>> 16)];
+}
+
+function validReflectionGuide(flags, guide, path) {
+    if (![...guide, ...path].every(Number.isFinite) || !Number.isInteger(guide[0])
+            || guide[0] < 0 || guide[0] > 0x7ffff) return false;
+    const mode = guide[0] & (reflectionGuide.rough | reflectionGuide.planar);
+    const hasHit = Boolean(guide[0] & reflectionGuide.hit);
+    if (hasHit !== Boolean(flags & reflectionFlags.hit)) return false;
+    if (mode === reflectionGuide.planar) {
+        return hasHit && Boolean(flags & reflectionFlags.planar) && Boolean(flags & reflectionFlags.history)
+            && !(flags & (reflectionFlags.spatial | reflectionFlags.environment));
+    }
+    if (mode !== reflectionGuide.rough || flags & reflectionFlags.planar || guide[1] < 0) return false;
+    const [, kind, low, high] = path;
+    const emptyKey = low === 0 && high === 0;
+    const environment = Boolean(flags & reflectionFlags.environment);
+    if (environment && flags & reflectionFlags.history) return false;
+    if (!hasHit) return guide[2] === 0 && emptyKey && kind === (environment ? 3 : 0);
+    if (guide[2] <= 0) return false;
+    if (kind === 1) {
+        return !(flags & reflectionFlags.history) && !emptyKey
+            && [low, high].every(half => Number.isInteger(half) && half >= 0 && half <= 0xffff);
+    }
+    return emptyKey && (kind === 0 || kind === 2);
+}
+
+test('reflection bootstrap replaces retained estimates before temporal validation', () => {
+    const { complete, hit, history, planar, spatial } = reflectionFlags;
+    const roughGuide = [reflectionGuide.rough | reflectionGuide.hit | 7, 0.3, 5, -1];
+    const actorPath = [0, 1, ...splitReflectionKey(0x01000001)];
+    const actor = { flags: complete | hit | spatial, radiance: 4, guide: roughGuide, path: actorPath };
+    const stale = { radiance: 99, age: 12, moments: [99, 99 ** 2, 14, 8] };
+    const bootstrap = ({ flags, radiance, guide, path }, retained, serial, sequence, canReuse) => {
+        if (!(flags & complete) || !(flags & reflectionReuse) || !Number.isFinite(radiance)
+                || !validReflectionGuide(flags, guide, path)) return null;
+        const historySequence = flags & history ? sequence : -1;
+        const current = { radiance, age: 1, moments: [radiance, radiance ** 2, historySequence, serial], guide, path };
+        return historySequence >= 0 && canReuse && retained?.moments[3] === serial ? retained : current;
+    };
+
+    assert.deepEqual(bootstrap(actor, stale, 8, 14, true), {
+        radiance: 4, age: 1, moments: [4, 16, -1, 8], guide: roughGuide, path: actorPath
+    });
+    assert.equal(bootstrap({ ...actor, flags: actor.flags | history }, stale, 8, 14, true), null);
+    assert.equal(bootstrap({ ...actor, guide: [roughGuide[0] | reflectionGuide.planar, ...roughGuide.slice(1)] },
+        stale, 8, 14, true), null);
+    assert.equal(bootstrap({ ...actor, path: [0, 1, 1, 65536] }, stale, 8, 14, true), null);
+    assert.equal(bootstrap({ ...actor, radiance: NaN }, stale, 8, 14, true), null);
+    assert.equal(bootstrap({ ...actor, flags: spatial | hit }, stale, 8, 14, true), null);
+
+    const terrain = { ...actor, flags: actor.flags | history, path: [5, 0, 0, 0] };
+    assert.equal(bootstrap(terrain, stale, 8, 14, true), stale);
+    assert.deepEqual(bootstrap(terrain, stale, 8, 14, false).moments, [4, 16, 14, 8]);
+    assert.deepEqual(bootstrap(terrain, stale, 9, 14, true).moments, [4, 16, 14, 9]);
+    assert.equal(bootstrap(terrain, stale, 8, -1, true).age, 1);
+
+    const mirror = { ...actor, flags: complete | hit | planar | history,
+        guide: [reflectionGuide.planar | reflectionGuide.hit | 7, 5, -3, 0], path: [100, 25, -12, 42] };
+    assert.equal(bootstrap(mirror, stale, 8, 14, true), stale);
+    assert.equal(bootstrap(mirror, stale, 9, 14, true).path, mirror.path);
+
+    const carry = ({ flags, radiance }, estimate) => {
+        if (!(flags & complete) || !Number.isFinite(radiance)) return 0;
+        return flags & reflectionReuse && estimate?.age >= 1 && Number.isFinite(estimate.radiance)
+            ? estimate.radiance : radiance;
+    };
+    assert.equal(carry(actor, { radiance: 3, age: 1 }), 3);
+    assert.equal(carry(actor, { radiance: Infinity, age: 1 }), 4);
+    assert.equal(carry(actor, null), 4);
+    assert.equal(carry({ ...actor, flags: complete }, stale), 4);
+    assert.equal(carry({ ...actor, flags: spatial }, stale), 0);
+});
+
+test('rough reflection donors preserve exact actor identity and environment boundaries', () => {
+    for (const key of [0, 1, 0x01000001, 0xffffffff]) {
+        const [low, high] = splitReflectionKey(key);
+        assert.equal(((high << 16) | low) >>> 0, key >>> 0);
+    }
+
+    const { complete, hit, history, environment, spatial } = reflectionFlags;
+    const guide = [reflectionGuide.rough | reflectionGuide.hit | 7, 0.3, 5, -1];
+    const actor = { flags: complete | hit | spatial, guide, path: [0, 1, ...splitReflectionKey(0x01000001)] };
+    const admits = (center, donor) => {
+        if (!(donor.flags & complete) || !(donor.flags & spatial) || !validReflectionGuide(donor.flags, donor.guide, donor.path)
+                || (center.flags ^ donor.flags) & (environment | hit)) return false;
+        const distance = Math.abs(center.guide[2] - donor.guide[2]);
+        const tolerance = Math.max(0.02, 0.005 * Math.max(center.guide[2], donor.guide[2]));
+        return distance <= tolerance && center.path.slice(1).every((part, i) => part === donor.path[i + 1]);
+    };
+    assert.equal(Math.fround(0x01000000), Math.fround(0x01000001));
+    assert.ok(admits(actor, { ...actor, guide: [guide[0], guide[1], 5.02, guide[3]] }));
+    assert.ok(!admits(actor, { ...actor, path: [0, 1, ...splitReflectionKey(0x01000000)] }));
+    assert.ok(!admits(actor, { ...actor, path: [0, 1, ...splitReflectionKey(1)] }));
+    assert.ok(!admits(actor, { ...actor, guide: [guide[0], guide[1], 5.03, guide[3]] }));
+    assert.ok(!admits(actor, { ...actor, flags: complete | hit }));
+    const terrain = { flags: complete | hit | spatial | history, guide, path: [0, 0, 0, 0] };
+    const continuation = { ...terrain, flags: complete | hit | spatial | environment };
+    assert.ok(admits(terrain, terrain));
+    assert.ok(!admits(actor, terrain));
+    assert.ok(admits(continuation, continuation));
+    assert.ok(!admits(terrain, continuation));
+    const sky = { flags: complete | spatial | environment, guide: [reflectionGuide.rough | 7, 0.3, 0, -1],
+        path: [0, 3, 0, 0] };
+    assert.ok(admits(sky, sky));
+    assert.ok(!admits(sky, { ...sky, path: terrain.path }));
+    assert.ok(!admits(sky, continuation));
+});
+
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
 const add = (a, b) => a.map((value, i) => value + b[i]);
 const subtract = (a, b) => a.map((value, i) => value - b[i]);
@@ -318,33 +432,101 @@ test('current ownership can seed after old history rejects, and reactive overlay
 });
 
 test('normalized bloom filters preserve constant fields', () => {
-  const weights = [];
-  for (let y = -1; y <= 1; y++) {
-    for (let x = -1; x <= 1; x++) {
-      weights.push((x === 0 ? 2 : 1) * (y === 0 ? 2 : 1) / 16);
+    const tentWeights = [];
+    for (let y = -1; y <= 1; y++) {
+        for (let x = -1; x <= 1; x++) {
+            tentWeights.push((x === 0 ? 2 : 1) * (y === 0 ? 2 : 1) / 16);
+        }
     }
-  }
-  near(weights.reduce((sum, weight) => sum + weight, 0), 1);
-  for (const value of [0, 0.01, 1, 16]) {
-    near(weights.reduce((sum, weight) => sum + weight * value, 0), value);
-    for (const coarseWeight of [0, 0.25, 0.5, 1]) {
-      near(value * (1 - coarseWeight) + value * coarseWeight, value);
+
+    const mipWeights = [0.18, 0.14, 0.07];
+    const mipWeightSum = mipWeights.reduce((sum, weight) => sum + weight, 0);
+    for (const weights of [tentWeights, [0.45, 0.55], scale(mipWeights, 1 / mipWeightSum)]) {
+        assert.ok(weights.every(weight => weight >= 0));
+        near(weights.reduce((sum, weight) => sum + weight, 0), 1);
+        for (const value of [0, 0.01, 1, 16]) {
+            near(weights.reduce((sum, weight) => sum + weight * value, 0), value);
+        }
     }
-  }
 });
 
-test('area extraction preserves every source impulse across the bloom grid', () => {
-    for (const [source, destination] of [[3840, 512], [2160, 256], [855, 512], [1, 512]]) {
+test('area extraction preserves every source impulse across both bloom grids', () => {
+    for (const [source, destination] of [
+        [3840, 512], [2160, 256], [855, 512], [1, 512],
+        [1920, 480], [1919, 479], [1081, 270], [11, 2], [4, 1], [3, 3]
+    ]) {
         const extent = source / destination;
         const weights = Array(source).fill(0);
         for (let pixel = 0; pixel < destination; pixel++) {
             const lo = pixel * extent;
             const hi = Math.min(lo + extent, source);
-            for (let sample = Math.floor(lo); sample < Math.ceil(hi); sample++) {
-                weights[sample] += Math.max(0, Math.min(hi, sample + 1) - Math.max(lo, sample));
+            let constant = 0;
+            for (let sample = Math.floor(lo); sample < Math.min(source, Math.ceil(hi)); sample++) {
+                const overlap = Math.max(0, Math.min(hi, sample + 1) - Math.max(lo, sample));
+                const contribution = overlap / (hi - lo);
+                constant += contribution;
+                weights[sample] += contribution * (hi - lo);
             }
+            near(constant, 1);
         }
         for (const weight of weights) near(weight, 1);
+    }
+});
+
+test('inexpensive bloom radii use display height and stay inside the allocated mip chain', () => {
+    const radii = [0.004, 0.016, 0.064];
+    for (const [width, height] of [[1, 1], [2, 4], [4, 2], [480, 270], [1919, 1081]]) {
+        const maxLod = Math.floor(Math.log2(Math.max(width, height)));
+        assert.equal(Math.max(width, height) >> maxLod, 1);
+        assert.equal(Math.max(width, height) >> (maxLod + 1), 0);
+        for (const radius of radii) {
+            const lod = Math.min(Math.max(Math.log2(2 * radius * height), 0), maxLod);
+            assert.ok(lod >= 0 && lod <= maxLod);
+            if (lod > 0) near(2 ** lod / height, 2 * radius);
+        }
+    }
+});
+
+test('bloom response preserves bright saturated radiance and treats shaft light separately', () => {
+    const smoothstep = (lo, hi, value) => {
+        const t = Math.min(Math.max((value - lo) / (hi - lo), 0), 1);
+        return t * t * (3 - 2 * t);
+    };
+    const extract = (radiance, signedShaft, gaze) => {
+        const color = radiance.map(value => Math.max(value, 0));
+        const brightness = dot(color, [0.2126, 0.7152, 0.0722]);
+        const threshold = 0.72 * (1 - 0.55 * gaze);
+        const knee = 0.24;
+        const soft = Math.min(Math.max(brightness - threshold + knee, 0), 2 * knee);
+        const excess = Math.max(brightness - threshold, soft ** 2 / (4 * knee));
+        const light = Math.abs(signedShaft);
+        const shaft = signedShaft < 0
+            ? 0.32 * light * smoothstep(0.0002, 0.005, light)
+            : Math.min(light, 1) * smoothstep(0.012, 0.15, light);
+        return [...scale(color, excess / Math.max(brightness, 1e-6)), shaft];
+    };
+    const compose = (response, [r, g, b, shaft]) =>
+        add(response, scale(add([r, g, b], scale([0.87, 0.94, 1], 0.32 * shaft)), 0.32));
+
+    const response = [0.4, 0.3, 0.2];
+    const emitters = [[50, 0, 0], [0, 50, 0], [0, 0, 100]];
+    for (const [channel, radiance] of emitters.entries()) {
+        for (const gaze of [0, 0.5, 1]) {
+            const extracted = extract(radiance, 0, gaze);
+            const brightness = dot(radiance, [0.2126, 0.7152, 0.0722]);
+            near(extracted[channel], radiance[channel] * (1 - 0.72 * (1 - 0.55 * gaze) / brightness));
+            const result = compose(response, extracted);
+            for (const [i, value] of result.entries()) {
+                near(value, response[i] + (i === channel ? 0.32 * extracted[channel] : 0));
+            }
+        }
+    }
+
+    const shafts = [extract([0, 0, 0], 2, 0), extract([0, 0, 0], -2, 1)];
+    assert.deepEqual(shafts, [[0, 0, 0, 1], [0, 0, 0, 0.64]]);
+    for (const extracted of shafts) {
+        const gain = subtract(compose(response, extracted), response);
+        gain.forEach((value, i) => near(value, [0.87, 0.94, 1][i] * extracted[3] * 0.32 ** 2));
     }
 });
 
@@ -435,6 +617,56 @@ test('constant-source absorption is accurate for optically thin air', () => {
         const exact = -Math.expm1(-referenceDepth);
         assert.ok(Math.abs(absorbed - exact) <= 4e-5 * exact, `depth ${referenceDepth}: ${absorbed} != ${exact}`);
     }
+});
+
+function mediumSegment(tau, sourceRadiance, signedShaftSource = 0) {
+    tau = Math.max(tau, 0);
+    const transmission = Math.exp(-tau);
+    const absorbed = tau < 1e-3 ? tau * (1 - tau * (0.5 - tau / 6)) : 1 - transmission;
+    return [sourceRadiance * absorbed, transmission, signedShaftSource * absorbed];
+}
+
+function composeMedium([nearRadiance, nearTransmission, nearShaft], [farRadiance, farTransmission, farShaft]) {
+    return [nearRadiance + nearTransmission * farRadiance, nearTransmission * farTransmission,
+        nearShaft + nearTransmission * farShaft];
+}
+
+test('homogeneous medium agrees for a primary interval and reflected cell splits with the same source', () => {
+    const sameTransfer = (actual, expected) => actual.forEach((value, i) => {
+        assert.ok(Math.abs(value - expected[i]) <= 1e-10 * Math.abs(expected[i]), `${value} != ${expected[i]}`);
+    });
+
+    for (const tau of [0, 1e-10, 0.0009, 0.001, 0.7, 30]) {
+        const primary = mediumSegment(tau, 0.73);
+        const reflected = [0.2, 0.3, 0.5].map(fraction => mediumSegment(tau * fraction, 0.73))
+            .reduce(composeMedium);
+        sameTransfer(reflected, primary);
+
+        const fullPrefix = mediumSegment(tau, 0.73, -0.29);
+        const splitPrefix = composeMedium(mediumSegment(0.7 * tau, 0.73, -0.29),
+            mediumSegment(0.3 * tau, 0.73, -0.29));
+        sameTransfer(splitPrefix, fullPrefix);
+        if (tau > 0) assert.ok(splitPrefix[2] < 0);
+    }
+});
+
+test('known water and air intervals compose in ray order', () => {
+    const surface = 5 / 9;
+    const airTau = (0.9 - surface) * 0.025;
+    const waterTau = (surface - 0.1) * 0.065;
+    const airSource = 0.72;
+    const waterSource = 0.16;
+    const water = mediumSegment(waterTau, waterSource);
+    const air = mediumSegment(airTau, airSource);
+    const upward = composeMedium(water, air);
+    const downward = composeMedium(air, water);
+    const background = 1.4;
+    const apply = ([radiance, transmission]) => radiance + transmission * background;
+    const through = (tau, source, far) => -Math.expm1(-tau) * source + Math.exp(-tau) * far;
+    near(apply(upward), through(waterTau, waterSource, through(airTau, airSource, background)));
+    near(apply(downward), through(airTau, airSource, through(waterTau, waterSource, background)));
+    near(upward[1], downward[1]);
+    assert.ok(upward[0] < downward[0]);
 });
 
 test('fog prefixes recover partial homogeneous slices using optical depth', () => {

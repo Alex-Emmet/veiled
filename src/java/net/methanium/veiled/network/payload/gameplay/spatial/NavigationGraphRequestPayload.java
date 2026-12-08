@@ -2,7 +2,7 @@ package net.methanium.veiled.network.payload.gameplay.spatial;
 
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

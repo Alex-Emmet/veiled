@@ -1,5 +1,9 @@
 package net.methanium.veiled.infrastructure.navigation.graph;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
@@ -18,7 +22,7 @@ public final class NavigationGraphValidator {
     private NavigationGraphValidator() {}
     static void validate(long revision, String profile, List<NavigationNode> nodes,
             List<List<NavigationEdge>> adjacency, List<BlockPos> portals, Runnable checkpoint) {
-        if (revision < 0 || !net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile.supported(profile)
+        if (revision < 0 || !net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.supported(profile)
                 || nodes.size() > MAX_NODES
                 || adjacency.size() != nodes.size() || portals.size() > 65536)
             throw new IllegalArgumentException("Invalid navigation graph header");

@@ -1,72 +1,40 @@
 package net.methanium.veiled.network.projection.gameplay;
 
-import net.methanium.veiled.game.mechanics.death.model.*;
-
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
 import java.util.List;
 import java.util.UUID;
-
-import net.methanium.veiled.game.session.state.GameSession;
-import net.methanium.veiled.game.session.state.MatchPhase;
-import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
-import net.methanium.veiled.game.mechanics.action.night.CollectiveNightActionService;
-import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
+import net.methanium.veiled.game.content.role.definition.RoleDefinition;
+import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
-import net.methanium.veiled.game.mechanics.ability.availability.AbilityAvailabilityContext;
 import net.methanium.veiled.game.mechanics.ability.policy.ActionWindow;
+import net.methanium.veiled.game.mechanics.ability.policy.ChoiceRequirement;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpec;
 import net.methanium.veiled.game.mechanics.ability.target.TargetSpecContext;
-import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.game.mechanics.action.night.CollectiveNightActionService;
+import net.methanium.veiled.game.mechanics.action.night.NightDecisionState;
+import net.methanium.veiled.game.mechanics.choice.ChoiceEffectDue;
 import net.methanium.veiled.game.mechanics.meeting.MeetingState;
-import net.methanium.veiled.game.content.role.definition.RoleDefinition;
-import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
-import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
-import net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData;
-import net.methanium.veiled.network.view.setup.roster.RosterConfigurationView;
-import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
-import net.methanium.veiled.network.view.gameplay.publicview.MeetingPublicView;
+import net.methanium.veiled.game.mechanics.prompt.PromptAnswer;
+import net.methanium.veiled.game.participant.player.GamePlayer;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.network.receiver.gameplay.ClientActionHandles;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
-import net.methanium.veiled.network.view.gameplay.publicview.PlayerPublicView;
-import net.methanium.veiled.network.view.gameplay.participant.PrivateVoteView;
-import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
+import net.methanium.veiled.network.view.gameplay.participant.AbilityTargetData;
+import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
 import net.methanium.veiled.network.view.gameplay.participant.ChoiceProgressView;
 import net.methanium.veiled.network.view.gameplay.participant.ChoiceViewState;
-import net.methanium.veiled.game.mechanics.choice.ChoiceEffectDue;
-import net.methanium.veiled.game.mechanics.prompt.PromptAnswer;
-import net.methanium.veiled.network.view.recap.GameResultView;
-import net.methanium.veiled.network.view.recap.FinalPlayerView;
+import net.methanium.veiled.network.view.gameplay.participant.KnowledgeView;
+import net.methanium.veiled.network.view.gameplay.participant.PendingPromptView;
 import net.methanium.veiled.network.view.gameplay.participant.PositionView;
+import net.methanium.veiled.network.view.gameplay.participant.PrivateVoteView;
+import net.methanium.veiled.network.view.gameplay.publicview.MeetingPublicView;
+import net.methanium.veiled.network.view.gameplay.publicview.PlayerPublicView;
 import net.methanium.veiled.network.view.gameplay.publicview.PublicActionView;
 import net.methanium.veiled.network.view.gameplay.publicview.RolePublicView;
+import net.methanium.veiled.network.view.recap.FinalPlayerView;
+import net.methanium.veiled.network.view.recap.GameResultView;
+import net.methanium.veiled.network.view.setup.roster.RosterConfigurationView;
 
 public final class PlayerViewService {
     private GameSession publicActionSession;

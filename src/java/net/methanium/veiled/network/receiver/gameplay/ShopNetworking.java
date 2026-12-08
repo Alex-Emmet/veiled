@@ -1,56 +1,25 @@
 package net.methanium.veiled.network.receiver.gameplay;
 
-import net.methanium.veiled.network.receiver.common.ParticipantRequestRoute;
-import net.methanium.veiled.server.item.physical.*;
-
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.network.VeiledNetworking;
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
 import java.util.List;
 import java.util.UUID;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.game.session.state.GameSession;
-import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.items.economy.ShopFailureCode;
 import net.methanium.veiled.game.items.economy.ShopOrder;
 import net.methanium.veiled.game.items.economy.ShopPurchaseException;
 import net.methanium.veiled.game.items.economy.ShopReceipt;
+import net.methanium.veiled.game.session.state.GameSession;
+import net.methanium.veiled.game.session.state.MatchPhase;
+import net.methanium.veiled.network.VeiledNetworking;
 import net.methanium.veiled.network.payload.gameplay.shop.CancelShopOrderPayload;
 import net.methanium.veiled.network.payload.gameplay.shop.PlaceShopOrderPayload;
+import net.methanium.veiled.network.payload.gameplay.shop.PublicShopOrderStatus;
 import net.methanium.veiled.network.payload.gameplay.shop.RequestShopViewPayload;
 import net.methanium.veiled.network.payload.gameplay.shop.ShopAction;
 import net.methanium.veiled.network.payload.gameplay.shop.ShopOrderResultPayload;
 import net.methanium.veiled.network.payload.gameplay.shop.ShopResultCode;
 import net.methanium.veiled.network.payload.gameplay.shop.ShopViewPayload;
-import net.methanium.veiled.network.payload.gameplay.shop.PublicShopOrderStatus;
+import net.methanium.veiled.network.receiver.common.ParticipantRequestRoute;
 import net.methanium.veiled.server.ServerRuntime;
 
 public final class ShopNetworking {
@@ -72,9 +41,9 @@ public final class ShopNetworking {
         ParticipantRequestRoute.SHOP_READ.register((payload, context) -> {
             var player = context.player();
             try {
-                var manager = ServerRuntime.get(context.server());
-                GameSession session = manager.session();
-                requireParticipant(session, payload.matchId(), player.getUUID());
+                var session = ServerRuntime.get(context.server()).session();
+                if (session == null || !session.matchId().value().equals(payload.matchId())) return;
+                session.requireParticipant(player.getUUID());
                 ((net.methanium.veiled.server.match.MinecraftMatchHost) session.host()).shopViews().send(session, player, payload.openRequestId());
             } catch (RuntimeException failure) { VeiledNetworking.sendFailure(player, "request_shop_view", failure); }
         });

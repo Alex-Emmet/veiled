@@ -529,7 +529,7 @@ public final class MatchStartupCoordinator {
             if (pending.atmosphere != null) pending.atmosphere.cancel(false);
             previous.cancelRoster();
             if (pending.source != null) {
-                pending.source.close();
+                runtime.sources().releaseAbortedMatchSource(pending.source);
                 pending.source = null;
             }
             if (participants != null) participants.close();

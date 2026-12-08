@@ -199,7 +199,7 @@ public final class PlayerConnectionCoordinator {
         }
         match.requireWaiting();
         if (requireCurrentRow && roster.find(player).isEmpty() && server.getPlayerList().getPlayer(player) == null) {
-            throw new GameRuleException("UNKNOWN_PLAYER");
+            throw new GameRuleException("UNKNOWN_PLAYER", java.util.List.of(player.toString()));
         }
         if (rosterOperations.size() >= RETAINED_ROSTER_OPERATIONS) {
             var expired = rosterOperations.entrySet().iterator();

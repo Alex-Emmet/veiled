@@ -1,5 +1,9 @@
 package net.methanium.veiled.game.mechanics.action.resolution;
 
+import net.methanium.veiled.game.history.HistoryFact;
+import net.methanium.veiled.game.history.semantics.PassiveEvidenceFact;
+import net.methanium.veiled.game.history.semantics.RuleCommitmentFact;
+import net.methanium.veiled.game.knowledge.information.publicmodel.LethalDeclaration.Production;
 import net.methanium.veiled.game.knowledge.information.delivery.*;
 
 import net.methanium.veiled.game.mechanics.action.effect.knowledge.KnowledgeGrant;
@@ -31,6 +35,7 @@ import net.methanium.veiled.game.session.state.GameSession;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import net.methanium.veiled.game.history.action.TerminalInformationProjectionRecord.OmittedOutput;
 import net.methanium.veiled.game.knowledge.information.delivery.InformationUnreliabilityCause;
 import net.methanium.veiled.game.knowledge.information.registration.RegistrationResolution;
 
@@ -38,6 +43,10 @@ public final class ResolutionAccumulator {
     private final java.util.List<Long> committedFactIds = new java.util.ArrayList<>();
     public java.util.List<Long> committedFactIds() { return java.util.List.copyOf(committedFactIds); }
     void committedFact(long id) { committedFactIds.add(id); }
+    private EvaluationMode evaluationMode = EvaluationMode.GAMEPLAY;
+    void evaluatedIn(EvaluationMode mode) { evaluationMode = mode; }
+    EvaluationMode evaluationMode() { return evaluationMode; }
+
     private boolean invalidated;
     private boolean applied;
     void invalidate() { invalidated = true; }
@@ -98,20 +107,46 @@ public final class ResolutionAccumulator {
 
     public List<java.util.UUID> explicitTargets() { return List.copyOf(explicitTargets); }
 
-    public void causalFact(net.methanium.veiled.game.history.HistoryFact fact) { commitments.add(new CommitmentEmission.Fact(java.util.Objects.requireNonNull(fact))); }
+    public void causalFact(HistoryFact fact) {
+        java.util.Objects.requireNonNull(fact);
+        if (fact instanceof PassiveEvidenceFact evidence) {
+            if (fact instanceof RuleCommitmentFact) throw new IllegalArgumentException("Fact has conflicting semantic classifications");
+            commitments.add(new CommitmentEmission.Evidence(evidence));
+        } else if (fact instanceof RuleCommitmentFact rule) {
+            commitments.add(new CommitmentEmission.Rule(rule));
+        } else {
+            commitments.add(new CommitmentEmission.Unclassified(fact));
+        }
+    }
     public void borrow(net.methanium.veiled.game.mechanics.action.effect.role.BorrowAbilityEffect effect) {
         commitments.add(new CommitmentEmission.Borrow(java.util.Objects.requireNonNull(effect)));
     }
     public void veto(net.methanium.veiled.game.mechanics.action.effect.meeting.BoardVetoEffect effect) {
         commitments.add(new CommitmentEmission.Veto(java.util.Objects.requireNonNull(effect)));
     }
-    List<CommitmentEmission> commitmentEmissions() { return List.copyOf(commitments); }
-    public List<net.methanium.veiled.game.history.HistoryFact> causalFacts() {
+    List<CommitmentEmission> commitmentEmissions() { return java.util.Collections.unmodifiableList(commitments); }
+    public List<HistoryFact> causalFacts() {
         return commitments.stream().filter(CommitmentEmission.Fact.class::isInstance)
             .map(CommitmentEmission.Fact.class::cast).map(CommitmentEmission.Fact::value).toList();
     }
     private boolean hasMechanicalCommitment() {
-        return commitments.stream().anyMatch(emission -> !(emission instanceof CommitmentEmission.Fact));
+        return commitments.stream().anyMatch(emission -> !(emission instanceof CommitmentEmission.Evidence));
+    }
+
+    boolean hasUnclassifiedFact() {
+        return commitments.stream().anyMatch(CommitmentEmission.Unclassified.class::isInstance);
+    }
+
+    Set<Production> producedLethals() {
+        var produced = java.util.EnumSet.noneOf(Production.class);
+        if (!lethalAttempts.isEmpty()) produced.add(Production.DIRECT);
+        if (!scheduledLethals.isEmpty()) produced.add(Production.SCHEDULED);
+        if (!executions.isEmpty()) produced.add(Production.EXECUTION);
+        for (var emission : commitments) {
+            if (emission instanceof CommitmentEmission.Rule rule) produced.addAll(rule.value().lethalProductions());
+        }
+        produced.remove(Production.NONE);
+        return produced;
     }
 
     public void suppress(net.methanium.veiled.game.mechanics.ability.availability.AbilitySuppression suppression) { suppressions.add(suppression); }
@@ -193,15 +228,29 @@ public final class ResolutionAccumulator {
 
     public boolean hasUnsafeMechanicalEffects() { return hasWorldEffects(); }
 
-    public boolean hasOnlyObservations() {
-        return !hasMechanicalCommitment() && teamChanges.isEmpty() && pairedTransforms.isEmpty() && !observations.isEmpty() && lethalAttempts.isEmpty() && protections.isEmpty()
-            && lethalRedirects.isEmpty() && statusApplications.isEmpty() && knowledgeGrants.isEmpty()
-            && executions.isEmpty() && transformations.isEmpty() && scheduledLethals.isEmpty()
-            && executionWins.isEmpty() && executionRegistrationWins.isEmpty() && executionPardons.isEmpty()
-            && revivals.isEmpty() && statusRemovals.isEmpty() && roleMemoryEffects.isEmpty()
-            && roleMemorySets.isEmpty() && roleMemoryRemovals.isEmpty() && matchMemoryEffects.isEmpty()
-            && abilityMemoryEffects.isEmpty() && nominationPlacementEffects.isEmpty() && suppressions.isEmpty()
-            && notices.isEmpty() && publicNotices.isEmpty() && commitments.isEmpty() && explicitTargets.isEmpty();
+    Set<OmittedOutput> terminalOmissions() {
+        var omitted = java.util.EnumSet.noneOf(OmittedOutput.class);
+        if (!lethalAttempts.isEmpty()) omitted.add(OmittedOutput.LETHAL_ATTEMPTS);
+        if (!protections.isEmpty()) omitted.add(OmittedOutput.PROTECTIONS);
+        if (!lethalRedirects.isEmpty()) omitted.add(OmittedOutput.LETHAL_REDIRECTS);
+        if (!statusApplications.isEmpty() || !statusRemovals.isEmpty()) omitted.add(OmittedOutput.STATUSES);
+        if (!executions.isEmpty()) omitted.add(OmittedOutput.EXECUTIONS);
+        if (!scheduledLethals.isEmpty() || !executionWins.isEmpty() || !executionRegistrationWins.isEmpty()
+                || !executionPardons.isEmpty()) {
+            omitted.add(OmittedOutput.RULE_COMMITMENTS);
+        }
+        if (!transformations.isEmpty() || !pairedTransforms.isEmpty()) omitted.add(OmittedOutput.ROLE_TRANSFORMS);
+        if (!teamChanges.isEmpty()) omitted.add(OmittedOutput.TEAM_CHANGES);
+        if (!revivals.isEmpty()) omitted.add(OmittedOutput.REVIVALS);
+        if (!roleMemoryEffects.isEmpty() || !roleMemorySets.isEmpty() || !roleMemoryRemovals.isEmpty()) omitted.add(OmittedOutput.ROLE_MEMORY);
+        if (!abilityMemoryEffects.isEmpty()) omitted.add(OmittedOutput.ABILITY_MEMORY);
+        if (!matchMemoryEffects.isEmpty()) omitted.add(OmittedOutput.MATCH_MEMORY);
+        if (!nominationPlacementEffects.isEmpty()) omitted.add(OmittedOutput.NOMINATION_PLACEMENTS);
+        if (!suppressions.isEmpty()) omitted.add(OmittedOutput.SUPPRESSIONS);
+        if (!knowledgeGrants.isEmpty()) omitted.add(OmittedOutput.KNOWLEDGE_GRANTS);
+        if (!notices.isEmpty()) omitted.add(OmittedOutput.PLAYER_NOTICES);
+        if (!publicNotices.isEmpty()) omitted.add(OmittedOutput.PUBLIC_NOTICES);
+        return omitted;
     }
 
     /** Everything except private failure feedback and resolution provenance. */

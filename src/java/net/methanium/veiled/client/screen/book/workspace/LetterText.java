@@ -14,6 +14,7 @@ import net.methanium.veiled.presentation.text.GameTerm;
 import net.methanium.veiled.client.presentation.VeiledRoleText;
 import net.methanium.veiled.network.view.reference.BookReferenceView;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.network.view.gameplay.publicview.RolePublicView;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -24,12 +25,16 @@ final class LetterText {
     static LetterSpan role(BookReferenceView reference, String roleId) {
         var role = reference.roles().stream().filter(candidate -> candidate.id().equals(roleId)).findFirst()
             .orElseThrow(() -> new IllegalArgumentException("Unknown letter role: " + roleId));
+        return role(role);
+    }
+
+    static LetterSpan role(RolePublicView role) {
         Component tooltip = Component.empty().append(VeiledRoleText.archetype(role))
             .append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY)).append(VeiledRoleText.team(role))
             .append("\n").append(Component.translatable("tooltip.veiled.role.open_book").withStyle(ChatFormatting.GRAY));
         return new LetterSpan(VeiledRoleText.roleName(role).withStyle(style -> style
             .withUnderlined(true)
-            .withHoverEvent(new HoverEvent.ShowText(tooltip))), new LetterAction.OpenRole(roleId));
+            .withHoverEvent(new HoverEvent.ShowText(tooltip))), new LetterAction.OpenRole(role.id()));
     }
 
     static LetterSpan player(PlayerGameView game, UUID id) {

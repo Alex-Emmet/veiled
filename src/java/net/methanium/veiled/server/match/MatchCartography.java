@@ -26,5 +26,6 @@ public final class MatchCartography {
     }
     public void request(ServerPlayer player, LiveMapPagesProtocol.Request request) { delivery.request(player, request); }
     public void cancel(ServerPlayer player, LiveMapPagesProtocol.Cancel cancel) { delivery.cancel(player, cancel); }
+    public java.util.concurrent.CompletableFuture<Void> close() { return delivery.close(); }
     public void forget(UUID player) { delivery.forget(player); }
 }

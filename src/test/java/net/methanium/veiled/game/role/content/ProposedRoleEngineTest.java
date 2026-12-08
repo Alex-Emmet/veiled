@@ -323,7 +323,8 @@ class ProposedRoleEngineTest {
     }
 
     @Test void twinBlockerAppliesToAResolvedDeferredGoodClaim() {
-        var session = session("good_twin", "evil_twin", "headsman", "chef");
+        var session = TestSessionFactory.createLegacyConfiguredRoles("good_twin", "evil_twin", "headsman", "chef");
+        session.players().forEach(player -> ExpandedRoleTestSupport.assign(session, player, player.role().definition()));
         var good = session.players().getFirst();
         var evil = session.players().get(1);
         session.ledger().causalFact(session.factContext(), new TwinRules.TwinPair(good.id(), evil.id()));

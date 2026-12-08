@@ -2,22 +2,44 @@ package net.methanium.veiled.map.runtime;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 
 /** Server-thread registry for physical editor writes, including command-driven writes. */
 public final class EditorWorldMutationTracker {
     private record Binding(RuntimeMap runtime, EditorRuntimeRegistry registry,
-            net.methanium.veiled.infrastructure.acoustic.compilation.GeometrySnapshotStore geometry) {}
+            net.methanium.veiled.infrastructure.acoustic.compilation.GeometrySnapshotStore geometry,
+            AtomicLong chunkReadiness) {}
     private static final Map<ServerLevel, Binding> bindings = new IdentityHashMap<>();
     private static final Map<ServerLevel, Integer> protectedLevels = new IdentityHashMap<>();
 
     private EditorWorldMutationTracker() {}
 
+    public static void registerChunkReadiness() {
+        ServerChunkEvents.CHUNK_LOAD.register((level, chunk, generated) -> readinessChanged(level));
+        ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> readinessChanged(level));
+        ServerChunkEvents.FULL_CHUNK_STATUS_CHANGE.register((level, chunk, previous, next) -> {
+            if (previous == FullChunkStatus.INACCESSIBLE || next == FullChunkStatus.INACCESSIBLE) readinessChanged(level);
+        });
+    }
+
+    private static void readinessChanged(ServerLevel level) {
+        var binding = mutationBinding(level);
+        if (binding != null) binding.chunkReadiness().incrementAndGet();
+    }
+
+    public static long chunkReadinessRevision(ServerLevel level) {
+        var binding = bindings.get(level);
+        return binding == null ? 0 : binding.chunkReadiness().get();
+    }
+
     static void bind(RuntimeMap runtime, EditorRuntimeRegistry registry) {
         if (runtime.level() != null && runtime.purpose() == net.methanium.veiled.infrastructure.world.WorldPurpose.EDIT
                 && net.methanium.veiled.infrastructure.world.runtime.RuntimeDimensionIds.isRuntime(runtime.level()))
             bindings.computeIfAbsent(runtime.level(), ignored -> new Binding(runtime, registry,
-                new net.methanium.veiled.infrastructure.acoustic.compilation.GeometrySnapshotStore()));
+                new net.methanium.veiled.infrastructure.acoustic.compilation.GeometrySnapshotStore(), new AtomicLong()));
     }
 
     static void release(RuntimeMap runtime) {

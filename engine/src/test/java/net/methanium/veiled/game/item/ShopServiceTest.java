@@ -22,6 +22,7 @@ import net.methanium.veiled.game.items.economy.EconomyConfig;
 import net.methanium.veiled.game.items.economy.IncomePolicy;
 import net.methanium.veiled.game.items.economy.IncomeService;
 import net.methanium.veiled.game.items.economy.ShopFailureCode;
+import net.methanium.veiled.game.items.economy.ShopOrder;
 import net.methanium.veiled.game.items.economy.ShopOrderStatus;
 import net.methanium.veiled.game.items.economy.ShopPricePolicy;
 import net.methanium.veiled.game.items.economy.ShopPurchaseException;
@@ -29,6 +30,9 @@ import net.methanium.veiled.game.items.economy.ShopService;
 import net.methanium.veiled.game.items.economy.StockPolicy;
 import net.methanium.veiled.game.items.economy.WalletService;
 import net.methanium.veiled.game.items.item.model.ItemKind;
+import net.methanium.veiled.game.items.item.transaction.ItemRequestIds;
+import net.methanium.veiled.game.fixtures.TestSessionFactory;
+import net.methanium.veiled.game.session.state.SessionTestAccess;
 import org.junit.jupiter.api.Test;
 
 class ShopServiceTest {
@@ -64,6 +68,8 @@ class ShopServiceTest {
         shop.cancelOrder(alice, purchase.orderId());
         assertEquals(before, shop.balance(alice));
         assertEquals(1, shop.availableStock("camera"));
+        var replacement = shop.placeOrder(alice, UUID.randomUUID(), "camera", 1, true, price);
+        shop.cancelOrder(alice, replacement.orderId());
         var second = shop.placeOrder(bob, UUID.randomUUID(), "camera", 1, true, price(shop, bob, "camera", 1));
         var settlement = shop.settleMorning(2);
         assertEquals(second.orderId(), settlement.deliveries().getFirst().id());
@@ -77,13 +83,142 @@ class ShopServiceTest {
         var shop = new ShopService(EconomyConfig.defaults(), wallets, 1, 9);
         var first = shop.placeOrder(player, request, "notebook", 1, true, 25);
         shop.cancelOrder(player, first.orderId());
+        wallets.credit(player, 10);
         var replay = shop.placeOrder(player, request, "notebook", 2, false, -1);
         assertEquals(first.orderId(), replay.orderId());
         assertEquals(ShopOrderStatus.CANCELLED, replay.status());
-        assertEquals(1000, shop.balance(player));
+        assertEquals(1010, replay.balance());
         var conflict = assertThrows(ShopPurchaseException.class,
             () -> shop.placeOrder(player, request, "seal", 2, true, 10));
         assertEquals(ShopFailureCode.CONFLICTING_REQUEST, conflict.code());
+    }
+
+    @Test
+    void indexedLimitsAndVisibleOrderSequenceFollowStatusTransitions() {
+        UUID buyer = UUID.randomUUID();
+        var defaults = EconomyConfig.defaults();
+        var config = new EconomyConfig(defaults.startingCoins(), defaults.income(), defaults.catalog(), 1, defaults.products());
+        var shop = new ShopService(config, wallets(1000, buyer), 1, 9);
+        var history = new java.util.LinkedHashMap<UUID, ShopOrder>();
+        int cameraPrice = price(shop, buyer, "camera", 1);
+        long issuedAt = ItemRequestIds.nowMillis();
+        var camera = shop.placeOrder(buyer, ItemRequestIds.createAt(issuedAt), "camera", 1, true, cameraPrice).orderId();
+        history.put(camera, shop.order(camera));
+        int notebookPrice = price(shop, buyer, "notebook", 1);
+        assertEquals(ShopFailureCode.TOO_MANY_PENDING, assertThrows(ShopPurchaseException.class,
+            () -> shop.placeOrder(buyer, UUID.randomUUID(), "notebook", 1, true, notebookPrice)).code());
+
+        shop.settleMorning(2);
+        history.put(camera, shop.order(camera));
+        var notebook = shop.placeOrder(buyer, UUID.randomUUID(), "notebook", 1, true, notebookPrice).orderId();
+        history.put(notebook, shop.order(notebook));
+        assertVisibleOrders(shop, buyer, history);
+        shop.markPrepared(camera);
+        shop.markPrepared(camera);
+        history.put(camera, shop.order(camera));
+        assertVisibleOrders(shop, buyer, history);
+        shop.markDelivered(camera);
+        shop.markDelivered(camera);
+        history.put(camera, shop.order(camera));
+        assertVisibleOrders(shop, buyer, history);
+        shop.expireRequests(issuedAt + 120_000);
+        assertThrows(IllegalArgumentException.class, () -> shop.order(camera));
+
+        assertEquals(ShopFailureCode.PURCHASE_LIMIT, assertThrows(ShopPurchaseException.class,
+            () -> shop.placeOrder(buyer, UUID.randomUUID(), "camera", 1, true, cameraPrice)).code());
+        shop.cancelOrder(buyer, notebook);
+        history.put(notebook, shop.order(notebook));
+        assertVisibleOrders(shop, buyer, history);
+    }
+
+    @Test
+    void expiredPurchasesRemainCancellableAndOnlyRetainedReceiptsKeepTerminalOrders() {
+        UUID buyer = UUID.randomUUID();
+        var shop = new ShopService(EconomyConfig.defaults(), wallets(1000, buyer), 1, 9);
+        long now = ItemRequestIds.nowMillis();
+        int price = price(shop, buyer, "notebook", 1);
+        var completed = new java.util.ArrayList<UUID>();
+        for (int cycle = 0; cycle < 4; cycle++) {
+            shop.expireRequests(now);
+            var purchase = ItemRequestIds.createAt(now);
+            var order = shop.placeOrder(buyer, purchase, "notebook", 1, true, price).orderId();
+            now += 120_000;
+            shop.expireRequests(now);
+            assertEquals(ShopOrderStatus.PENDING, shop.order(order).status());
+            var cancel = ItemRequestIds.createAt(now);
+            var receipt = shop.cancelOrder(buyer, order, cancel);
+            assertEquals(ShopOrderStatus.CANCELLED, receipt.status());
+            assertEquals(receipt, shop.cancelOrder(buyer, order, cancel));
+            assertEquals(1000, shop.balance(buyer));
+            assertTrue(shop.pendingOrders(buyer).isEmpty());
+            completed.forEach(id -> assertThrows(IllegalArgumentException.class, () -> shop.order(id)));
+            completed.add(order);
+        }
+        shop.expireRequests(now + 120_000);
+        completed.forEach(id -> assertThrows(IllegalArgumentException.class, () -> shop.order(id)));
+    }
+
+    @Test
+    void earlierRefundKeepsCurrentDayLimitAndSchedulesOneFollowingDayBonus() {
+        UUID buyer = UUID.randomUUID();
+        var config = config(configured("camera", new StockPolicy(0, 0, 1, 1, 0, 0, 1)));
+        var wallets = wallets(1000, buyer);
+        var income = new IncomeService(config.income(), 9, wallets);
+        var control = new IncomeService(config.income(), 9, wallets(1000, buyer));
+        var shop = new ShopService(config, wallets, 1, 9);
+        shop.advancePurchaseDay(1);
+        var firstRequest = UUID.randomUUID();
+        var first = shop.placeOrder(buyer, firstRequest, "camera", 1, true, price(shop, buyer, "camera", 1));
+        shop.advancePurchaseDay(2);
+        int todayPrice = price(shop, buyer, "camera", 2);
+        var second = shop.placeOrder(buyer, UUID.randomUUID(), "camera", 2, true, todayPrice);
+
+        var settlement = shop.settleMorning(2, income);
+        assertEquals(List.of(first.orderId()), settlement.refunds().stream().map(ShopOrder::id).toList());
+        assertEquals(settlement, shop.settleMorning(2, income));
+        assertEquals(List.of(second.orderId()), shop.pendingOrders(buyer).stream().map(ShopOrder::id).toList());
+        assertEquals(ShopFailureCode.PURCHASE_LIMIT, assertThrows(ShopPurchaseException.class,
+            () -> shop.placeOrder(buyer, UUID.randomUUID(), "camera", 2, true, todayPrice)).code());
+        assertEquals(ShopFailureCode.SHOP_UNAVAILABLE, assertThrows(ShopPurchaseException.class,
+            () -> shop.placeOrder(buyer, UUID.randomUUID(), "camera", 1, true, first.chargedCoins())).code());
+        var replay = shop.placeOrder(buyer, firstRequest, "camera", 1, false, first.chargedCoins());
+        assertEquals(first.orderId(), replay.orderId());
+        assertEquals(ShopOrderStatus.REFUNDED, replay.status());
+        assertEquals(1000 - todayPrice, replay.balance());
+        assertEquals(control.payForDay(buyer, 2), income.payForDay(buyer, 2));
+        assertEquals(control.payForDay(buyer, 3, true), income.payForDay(buyer, 3));
+        assertEquals(0, income.payForDay(buyer, 3));
+        assertEquals(control.payForDay(buyer, 4), income.payForDay(buyer, 4));
+    }
+
+    private static void assertVisibleOrders(ShopService shop, UUID buyer, Map<UUID, ShopOrder> history) {
+        var expected = history.values().stream().filter(order -> switch (order.status()) {
+            case PENDING, READY_FOR_FULFILLMENT, PREPARED -> true;
+            case DELIVERED, CANCELLED, REFUNDED -> false;
+        }).toList();
+        assertEquals(expected, shop.pendingOrders(buyer));
+    }
+
+    @Test
+    void morningPreparationOpensTheNextPurchaseDayForMatchActions() {
+        var session = TestSessionFactory.createConfiguredRoles("chef", "monk", "imp");
+        SessionTestAccess.beginFreeDay(session, 0);
+        var buyer = session.playersBySeat().getFirst().id();
+        var actions = session.playerActions();
+        assertEquals(1, actions.placeShopOrder(buyer, UUID.randomUUID(), "notebook", 25, true).deliveryDay());
+
+        SessionTestAccess.advanceRound(session);
+        var premature = assertThrows(ShopPurchaseException.class,
+            () -> actions.placeShopOrder(buyer, UUID.randomUUID(), "notebook", 25, true));
+        assertEquals(ShopFailureCode.SHOP_UNAVAILABLE, premature.code());
+        for (int attempts = 0; session.beginMorningItems(session.round()) == null; attempts++) {
+            assertTrue(attempts < 32, "Morning item preparation did not finish");
+            session.tick(session.sampledServerTick() + 1);
+        }
+
+        SessionTestAccess.beginFreeDay(session, session.sampledServerTick());
+        var next = actions.placeShopOrder(buyer, UUID.randomUUID(), "notebook", 25, true);
+        assertEquals(2, next.deliveryDay());
     }
 
     @Test
@@ -146,6 +281,8 @@ class ShopServiceTest {
         assertEquals(second.orderId(), settlement.refunds().getFirst().id());
         assertEquals(ShopOrderStatus.REFUNDED, shop.order(second.orderId()).status());
         assertEquals(1, shop.availableStock("camera"));
+        var reordered = shop.placeOrder(bob, UUID.randomUUID(), "camera", 1, true, price(shop, bob, "camera", 1));
+        assertEquals(ShopOrderStatus.PENDING, reordered.status());
     }
 
     @Test
@@ -270,7 +407,8 @@ class ShopServiceTest {
         UUID player = UUID.randomUUID();
         var systems = new net.methanium.veiled.game.items.item.MatchItemSystems(UUID.randomUUID(), EconomyConfig.defaults(), 1,
             Set.of(player), 88, new GameRandom(88), new GameRandom(89), new MemoryPhotoRepository());
-        var receipt = systems.shop().placeOrder(player, UUID.randomUUID(), "notebook", 1, true,
+        long issuedAt = ItemRequestIds.nowMillis();
+        var receipt = systems.shop().placeOrder(player, ItemRequestIds.createAt(issuedAt), "notebook", 1, true,
             price(systems.shop(), player, "notebook", 1));
         var delivery = systems.beginMorning(2, 20, Map.of(player, false)).deliveries().getFirst();
         systems.retainMaterialization(delivery);
@@ -285,6 +423,10 @@ class ShopServiceTest {
         systems.onItemMaterialized(moved);
         systems.onItemMaterialized(moved);
         assertEquals(ShopOrderStatus.DELIVERED, systems.shop().order(receipt.orderId()).status());
+        assertEquals(null, systems.fulfillment().pollMaterialization());
+        systems.shop().expireRequests(issuedAt + 120_000);
+        assertThrows(IllegalArgumentException.class, () -> systems.shop().order(receipt.orderId()));
+        systems.onItemMaterialized(moved);
         assertEquals(null, systems.fulfillment().pollMaterialization());
     }
 

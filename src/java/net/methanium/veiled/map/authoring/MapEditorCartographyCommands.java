@@ -1,21 +1,25 @@
 package net.methanium.veiled.map.authoring;
 
+import net.methanium.veiled.map.authoring.capture.SparseTerrainCoverage;
 import net.methanium.veiled.map.cartography.editing.*;
 import net.methanium.veiled.map.cartography.model.*;
 import net.methanium.veiled.map.cartography.validation.*;
 
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
+import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.infrastructure.world.WorldWorkBudget;
+import net.methanium.veiled.server.runtime.ServerThreadExecutor;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -46,110 +50,216 @@ final class MapEditorCartographyCommands {
         boolean commit(MapEditorDocument document, MapEditorDocument.CartographyInput input, String author);
     }
 
-    private record PendingCartography(MapEditorSession session, MapEditorDocument.CartographyInput input,
-            CapturedEdit edit, String author,
-            WorldIoExecutor.CancellableSubmission<CartographyAdoption> work) {}
+    private record CapturePlan(WorldBrushController.Finish brush, Function<WorldWorkBudget, Edit> advance) {}
 
-    private final Map<MapEditorWorkspace, PendingCartography> pendingCartography = new HashMap<>();
+    private static final class PendingCartography {
+        final ServerPlayer admin;
+        final MapEditorSession session;
+        final CartographyInput input;
+        final RuntimeMap runtime;
+        final long geometryRevision;
+        final String author;
+        final WorldIoExecutor worker;
+        final CompletableFuture<MapEditorService.CartographyCommit> result = new CompletableFuture<>();
+        final CompletableFuture<Void> retired = new CompletableFuture<>();
+        CapturePlan capture;
+        WorldBrushController.Finish brush;
+        WorldIoExecutor.CancellableSubmission<CartographyAdoption> work;
+
+        PendingCartography(ServerPlayer admin, MapEditorSession session, CartographyInput input, RuntimeMap runtime,
+                long geometryRevision, WorldIoExecutor worker) {
+            this.admin = admin;
+            this.session = session;
+            this.input = input;
+            this.runtime = runtime;
+            this.geometryRevision = geometryRevision;
+            author = admin.getName().getString();
+            this.worker = worker;
+        }
+    }
+
+    private final Map<MapEditorWorkspace, PendingCartography> pendingCartography = new LinkedHashMap<>();
+    private int firstCapture;
 
     CompletableFuture<MapEditorService.CartographyCommit> submit(ServerPlayer admin, MapEditorSession current,
             MapEditorAction action, WorldIoExecutor worker) {
-        current.workspace().requireEditable();
-        editorWorlds.requireCurrent(admin);
-        if (pendingCartography.containsKey(current.workspace()))
+        var workspace = current.workspace();
+        workspace.requireEditable();
+        var runtime = editorWorlds.requireCurrent(admin);
+        if (pendingCartography.containsKey(workspace))
             throw VeiledOperationException.translated("screen.veiled.cartography.worker_busy");
 
         var document = current.document();
         var input = document.captureCartography();
-        CapturedEdit edit;
-        MapEditorDocument.HistoryMove historyMove;
-        Function<Runnable, CartographyAdoption> calculate;
+        MapEditorDocument.HistoryMove move = null;
         if (action instanceof MapEditorAction.HistoryEdit history) {
-            var move = document.captureHistoryMove(history);
+            move = document.captureHistoryMove(history);
             if (move == null) {
                 var message = history instanceof MapEditorAction.Undo || history instanceof MapEditorAction.UndoCartography
                     ? "error.veiled.map.nothing_to_undo" : "error.veiled.map.nothing_to_redo";
                 throw VeiledOperationException.translated(message);
             }
-            edit = null;
-            historyMove = move;
-            calculate = checkpoint -> {
-                var change = move.calculate(input, checkpoint);
-                return (target, captured, author) -> target.commitHistory(captured, change);
-            };
-        } else {
-            edit = capture(admin, current, action, input.current().cartography());
-            historyMove = null;
-            var operation = edit.operation();
-            calculate = checkpoint -> {
-                var change = MapEditorCartographyCommands.calculate(input, operation, checkpoint);
-                return (target, captured, author) -> {
-                    if (change == null) return false;
-                    target.commitCartography(captured, change, author);
-                    return true;
-                };
-            };
         }
 
-        var server = admin.level().getServer();
-        var author = admin.getName().getString();
+        long geometry = action instanceof MapEditorAction.PaintMapTerrain ? editorWorlds.geometryRevision(runtime) : -1;
+        var pending = new PendingCartography(admin, current, input, runtime, geometry, worker);
+        var backing = document.retainCartographyWork(move);
+        document.releaseCartographyAfter(backing, pending.retired);
+        pendingCartography.put(workspace, pending);
+        try {
+            if (move != null) {
+                startWorker(pending, historyCalculation(input, move));
+            } else if (action instanceof MapEditorAction.PaintMapTerrain || action instanceof MapEditorAction.ControlWorldBrush) {
+                pending.capture = beginCapture(admin, current, action, input.current().cartography());
+                pending.brush = pending.capture.brush();
+            } else {
+                var edit = capture(admin, current, action, input.current().cartography());
+                startWorker(pending, editCalculation(input, edit.operation()));
+            }
+        } catch (RuntimeException | Error failure) {
+            pendingCartography.remove(workspace, pending);
+            if (pending.brush != null) owner.worldBrush.fail(admin, pending.brush);
+            pending.retired.complete(null);
+            throw failure;
+        }
+        return pending.result.copy();
+    }
+
+    private static Function<Runnable, CartographyAdoption> historyCalculation(CartographyInput input, MapEditorDocument.HistoryMove move) {
+        return checkpoint -> {
+            var change = move.calculate(input, checkpoint);
+            return (target, captured, author) -> target.commitHistory(captured, change);
+        };
+    }
+
+    private static Function<Runnable, CartographyAdoption> editCalculation(CartographyInput input, Edit operation) {
+        return checkpoint -> {
+            var change = calculate(input, operation, checkpoint);
+            return (target, captured, author) -> {
+                if (change == null) return false;
+                target.commitCartography(captured, change, author);
+                return true;
+            };
+        };
+    }
+
+    private void startWorker(PendingCartography pending, Function<Runnable, CartographyAdoption> calculate) {
         var cancelled = new AtomicBoolean();
-        var backing = document.retainCartographyWork(historyMove);
-        var work = worker.submitCancellable(() -> calculate.apply(() -> {
+        var work = pending.worker.submitCancellable(() -> calculate.apply(() -> {
             if (cancelled.get()) throw new CancellationException();
             checkInterrupted();
         }), () -> cancelled.set(true));
-        document.releaseCartographyAfter(backing, work.workerFinished());
+        pending.work = work;
         if (!work.admitted()) {
-            failed(admin, edit);
-            throw VeiledOperationException.translated("screen.veiled.cartography.worker_busy");
+            settle(pending, null, VeiledOperationException.translated("screen.veiled.cartography.worker_busy"));
+            return;
         }
-
-        var pending = new PendingCartography(current, input, edit, author, work);
-        pendingCartography.put(current.workspace(), pending);
-        return work.workerFinished().thenCompose(ignored -> work.completion())
-            .handleAsync((change, failure) -> {
+        var executor = ServerThreadExecutor.duringShutdown(pending.runtime.level().getServer());
+        work.workerFinished().thenCompose(ignored -> work.completion())
+            .whenCompleteAsync((change, failure) -> {
                 synchronized (owner) {
-                    return adopt(admin, pending, change, failure);
+                    settle(pending, change, failure);
                 }
-            }, server);
+            }, executor);
     }
 
-    private MapEditorService.CartographyCommit adopt(ServerPlayer admin, PendingCartography pending,
-            CartographyAdoption adoption, Throwable failure) {
-        var session = pending.session();
-        var workspace = session.workspace();
-        var document = session.document();
-        var server = admin.level().getServer();
-
-        boolean changed;
-        try {
-            if (!pendingCartography.remove(workspace, pending) || server.getPlayerList().getPlayer(admin.getUUID()) != admin
-                    || !owner.ownsSession(session) || !VeiledPermissions.canAdminister(admin.createCommandSourceStack())
-                    || !document.owns(pending.input()) || !canFinish(admin, pending.edit())) {
-                throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
-            }
-            editorWorlds.requireCurrent(admin);
-            workspace.requireEditable();
-            if (failure != null) throw new CompletionException(failure);
-            changed = adoption.commit(document, pending.input(), pending.author());
-        } catch (RuntimeException rejected) {
-            failed(admin, pending.edit());
-            throw rejected;
-        }
-
-        return new MapEditorService.CartographyCommit(document.draftRevision(), () -> {
+    void advance(WorldWorkBudget budget) {
+        var ordered = List.copyOf(pendingCartography.values());
+        if (ordered.isEmpty()) return;
+        firstCapture = Math.floorMod(firstCapture, ordered.size());
+        for (int i = 0; i < ordered.size() && budget.canProbe(); i++) {
+            var pending = ordered.get(firstCapture);
+            firstCapture = (firstCapture + 1) % ordered.size();
+            if (pending.capture == null) continue;
             try {
-                finish(admin, pending.edit());
-            } finally {
-                if (changed) owner.publishWorkspaceChanged(workspace);
+                requireCurrent(pending);
+                var edit = pending.capture.advance().apply(budget);
+                if (edit != null) {
+                    pending.capture = null;
+                    startWorker(pending, editCalculation(pending.input, edit));
+                }
+            } catch (RuntimeException failure) {
+                settle(pending, null, failure);
             }
-        });
+        }
+    }
+
+    private void requireCurrent(PendingCartography pending) {
+        var admin = pending.admin;
+        var session = pending.session;
+        var workspace = session.workspace();
+        var server = pending.runtime.level().getServer();
+        if (pendingCartography.get(workspace) != pending || admin.isRemoved()
+                || server.getPlayerList().getPlayer(admin.getUUID()) != admin
+                || !owner.ownsSession(session) || !VeiledPermissions.canAdminister(admin.createCommandSourceStack())
+                || !session.document().owns(pending.input) || workspace.runtime() != pending.runtime
+                || editorWorlds.requireCurrent(admin) != pending.runtime
+                || pending.geometryRevision >= 0 && editorWorlds.geometryRevision(pending.runtime) != pending.geometryRevision
+                || pending.brush != null && !owner.worldBrush.owns(admin, pending.brush)) {
+            throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
+        }
+        workspace.requireEditable();
+    }
+
+    private void settle(PendingCartography pending, CartographyAdoption adoption, Throwable failure) {
+        var workspace = pending.session.workspace();
+        var document = pending.session.document();
+        MapEditorService.CartographyCommit commit = null;
+        try {
+            if (failure == null) {
+                requireCurrent(pending);
+                boolean changed = adoption.commit(document, pending.input, pending.author);
+                commit = new MapEditorService.CartographyCommit(document.draftRevision(), () -> {
+                    try {
+                        if (pending.brush != null) owner.worldBrush.finish(pending.admin, pending.brush);
+                    } finally {
+                        if (changed) owner.publishWorkspaceChanged(workspace);
+                    }
+                });
+            }
+        } catch (RuntimeException rejected) {
+            failure = rejected;
+        } finally {
+            pendingCartography.remove(workspace, pending);
+            pending.capture = null;
+            pending.retired.complete(null);
+        }
+        if (failure == null) {
+            pending.result.complete(commit);
+        } else {
+            if (pending.brush != null) owner.worldBrush.fail(pending.admin, pending.brush);
+            pending.result.completeExceptionally(failure);
+        }
     }
 
     void cancel(MapEditorSession session) {
         var pending = pendingCartography.get(session.workspace());
-        if (pending != null && pending.session() == session) pending.work().cancel();
+        if (pending != null && pending.session == session) {
+            if (pending.work == null) settle(pending, null, new CancellationException());
+            else pending.work.cancel();
+        }
+    }
+
+    private CapturePlan beginCapture(ServerPlayer admin, MapEditorSession session, MapEditorAction action, CartographyDefinition source) {
+        if (action instanceof MapEditorAction.PaintMapTerrain terrain) {
+            var page = CartographyEdits.requirePage(requireBook(source), terrain.pageId());
+            try {
+                var capture = owner.terrainPainter.begin(admin.level(), page, terrain.coverage());
+                return new CapturePlan(null, budget -> capture.advance(budget)
+                    ? pixelPaint(new MapEditorAction.PaintMapPixels(terrain.pageId(), capture.spans())) : null);
+            } catch (SparseTerrainCoverage.BudgetExceeded exceeded) {
+                throw VeiledOperationException.translated("screen.veiled.cartography.terrain_sample_limit");
+            }
+        }
+        var brush = owner.worldBrush.captureFinish(admin, session, ((MapEditorAction.ControlWorldBrush) action).command());
+        return new CapturePlan(brush, budget -> {
+            var stroke = owner.worldBrush.advanceFinish(admin, brush, budget);
+            return stroke == null ? null : (book, checkpoint) -> pixelPaint(stroke.paint(checkpoint)).apply(book, checkpoint);
+        });
+    }
+
+    private static Edit pixelPaint(MapEditorAction.PaintMapPixels paint) {
+        return (book, checkpoint) -> paint.spans().isEmpty() ? book : applyEdit(book, paint, checkpoint);
     }
 
     static boolean requiresWork(MapEditorAction action) {
@@ -171,7 +281,10 @@ final class MapEditorCartographyCommands {
         switch (action) {
             case MapEditorAction.StartWorldBrush value -> owner.worldBrush.start(admin, current, value);
             case MapEditorAction.ControlWorldBrush value when !requiresWork(value) ->
-                owner.worldBrush.control(admin, current, value.command());
+                owner.worldBrush.control(admin, current, value.command(), finish -> {
+                    var pending = pendingCartography.get(current.workspace());
+                    if (pending != null && finish.equals(pending.brush)) cancel(current);
+                });
             case MapEditorAction.CaptureMapCorner value when value.first() -> captureMapCorner(admin, current, value);
             default -> {
                 var document = current.document();
@@ -200,16 +313,8 @@ final class MapEditorCartographyCommands {
                     return new CartographyDefinition("base", false, CartographyDefinition.PageFallback.BASE_PAGE, List.of(page));
                 }, null);
             }
-            case MapEditorAction.PaintMapTerrain value -> {
-                var page = CartographyEdits.requirePage(requireBook(source), value.pageId());
-                var spans = owner.terrainPainter.paintSurface((net.minecraft.server.level.ServerLevel) admin.level(), page, value.coverage());
-                yield captureAction(new MapEditorAction.PaintMapPixels(value.pageId(), spans));
-            }
-            case MapEditorAction.ControlWorldBrush value -> {
-                var brush = owner.worldBrush.captureFinish(admin, current, value.command());
-                var paint = brush.paint();
-                yield new CapturedEdit((book, checkpoint) -> paint.spans().isEmpty() ? book : applyEdit(book, paint, checkpoint), brush);
-            }
+            case MapEditorAction.PaintMapTerrain ignored -> finishCapture(admin, current, action, source);
+            case MapEditorAction.ControlWorldBrush ignored -> finishCapture(admin, current, action, source);
             case MapEditorAction.CaptureMapCorner value -> {
                 var region = captureMapCorner(admin, current, value);
                 yield new CapturedEdit((book, checkpoint) -> editPage(requireBook(book), value.pageId(), page -> {
@@ -226,8 +331,11 @@ final class MapEditorCartographyCommands {
         return new CapturedEdit((book, checkpoint) -> applyEdit(book, action, checkpoint), null);
     }
 
-    boolean canFinish(ServerPlayer admin, CapturedEdit edit) {
-        return edit == null || edit.brush() == null || owner.worldBrush.owns(admin, edit.brush());
+    private CapturedEdit finishCapture(ServerPlayer admin, MapEditorSession session, MapEditorAction action, CartographyDefinition source) {
+        var plan = beginCapture(admin, session, action, source);
+        var operation = plan.advance().apply(new WorldWorkBudget(() -> 0L, 1, Integer.MAX_VALUE, 1));
+        if (operation == null) throw new IllegalStateException("Cartography capture is incomplete");
+        return new CapturedEdit(operation, plan.brush());
     }
 
     void finish(ServerPlayer admin, CapturedEdit edit) {

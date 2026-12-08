@@ -6,8 +6,8 @@ import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageCache;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage.Key;
 import net.methanium.veiled.map.model.position.PositionRegion;
 
 final class PagedNavigationRequests {

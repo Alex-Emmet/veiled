@@ -15,8 +15,11 @@ import net.methanium.veiled.game.content.role.definition.PublicRoleExpansion;
 import net.methanium.veiled.game.content.role.definition.RoleArchetype;
 import net.methanium.veiled.game.content.role.definition.RoleDefinition;
 import net.methanium.veiled.game.content.role.definition.RoleDefinitions;
+import net.methanium.veiled.game.content.role.definition.RoleIdentitySpec;
 import net.methanium.veiled.game.content.role.definition.RoleRegistry;
 import net.methanium.veiled.game.content.role.definition.RoleScores;
+import net.methanium.veiled.game.content.role.definition.RoleSetupSpec;
+import net.methanium.veiled.game.content.role.setup.RoleSetupConstraints;
 import net.methanium.veiled.game.content.role.setup.RoleSetupHooks;
 import net.methanium.veiled.game.content.role.definition.RoleTextKeys;
 import net.methanium.veiled.game.content.role.roster.model.RosterModifiers;
@@ -73,9 +76,11 @@ public final class IdentityRoleDefinitions {
     }
 
     public static void registerMummer() {
-        RoleRegistry.register(new RoleDefinition("mummer", RoleTextKeys.veiled("mummer", "timing.veiled.always"),
-                Team.GOOD, RoleArchetype.BURDENER, List.of(), RosterModifiers.EXTRA_VILLAGER, List.of(), List.of(), List.of(), List.of(),
-                RoleScores.UNSCORED, MummerRoleSetup.mummer(), List.of(), List.of())
-                .withSetupConstraints(net.methanium.veiled.game.content.role.setup.RoleSetupConstraints.apparentVillager()));
+        RoleRegistry.register(RoleDefinition.builder("mummer")
+            .identity(new RoleIdentitySpec(RoleTextKeys.veiled("mummer", "timing.veiled.always"), Team.GOOD,
+                RoleArchetype.BURDENER, RoleScores.UNSCORED, RoleArchetype.VILLAGER))
+            .setup(new RoleSetupSpec(RosterModifiers.EXTRA_VILLAGER, MummerRoleSetup.mummer(),
+                List.of(RoleSetupConstraints.apparentVillager())))
+            .build());
     }
 }

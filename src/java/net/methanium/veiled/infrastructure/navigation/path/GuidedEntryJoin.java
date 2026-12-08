@@ -2,9 +2,10 @@ package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.world.phys.Vec3;
 
 record GuidedEntryJoin(RoadAssetKey.EntryJoin key, RoadIndex.EntryJoin proof, RoadIndex.Point marker, GuidedPhysicalArc physical) {

@@ -52,6 +52,7 @@ public final class Veiled implements ModInitializer {
         PlayerRestrictionHooks.register();
         ServerRuntime.register();
         AcousticChunkEvents.register();
+        net.methanium.veiled.map.runtime.EditorWorldMutationTracker.registerChunkReadiness();
 
         LOGGER.info("Veiled initialized");
         } catch (RuntimeException | LinkageError failure) {

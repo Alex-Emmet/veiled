@@ -1,7 +1,9 @@
 package net.methanium.veiled.client.navigation;
 
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.*;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.debug.client.DiagnosticStage;
 import net.methanium.veiled.debug.performance.PerformanceCounter;

@@ -1,74 +1,26 @@
 package net.methanium.veiled.network.receiver.mapeditor;
 
-import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
-import net.methanium.veiled.network.payload.cartography.PathEditProtocol;
-import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
-import net.methanium.veiled.map.authoring.MapAdministrationService;
-import net.methanium.veiled.map.cartography.editing.EditorOperationHistory;
-import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
-import net.methanium.veiled.network.payload.cartography.MapEditorActionPayload;
-import net.methanium.veiled.server.diagnostic.OperationContext;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
-import net.methanium.veiled.server.runtime.*;
-
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
-import java.util.UUID;
-import net.methanium.veiled.Veiled;
-import net.methanium.veiled.game.session.state.GameSession;
+import static net.methanium.veiled.network.VeiledNetworking.sendFailure;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.methanium.veiled.network.payload.gameplay.meeting.NominatePayload;
-import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
-import net.methanium.veiled.network.payload.gameplay.action.SelectAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.action.ClearAbilityDecisionPayload;
-import net.methanium.veiled.network.payload.gameplay.action.PassAbilityPayload;
-import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;
-import net.methanium.veiled.network.payload.match.SessionEndedPayload;
-import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
-import net.methanium.veiled.network.payload.inventory.HandStatePayload;
-import net.methanium.veiled.network.payload.match.SplashPayload;
-import net.methanium.veiled.network.payload.gameplay.action.AnswerPromptPayload;
-import net.methanium.veiled.network.payload.setup.roster.RosterSetupPayload;
-import net.methanium.veiled.network.payload.setup.snapshot.MatchSetupPayload;
-import net.methanium.veiled.network.payload.setup.snapshot.RequestMatchSetupPayload;
-import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
-import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotFailurePayload;
-import net.methanium.veiled.network.payload.match.StartMatchPayload;
+import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.game.session.error.RuleErrorCode;
+import net.methanium.veiled.map.authoring.MapAdministrationService;
+import net.methanium.veiled.map.cartography.editing.EditorOperationHistory;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
+import net.methanium.veiled.network.payload.cartography.CartographyEditorAckPayload;
+import net.methanium.veiled.network.payload.cartography.MapEditorActionPayload;
+import net.methanium.veiled.network.payload.cartography.PathEditProtocol;
+import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
+import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestProtocol;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
-import net.methanium.veiled.game.session.error.GameRuleException;
+import net.methanium.veiled.server.diagnostic.OperationContext;
+import net.methanium.veiled.server.runtime.VeiledOperationException;
 import net.methanium.veiled.server.runtime.VeiledPermissions;
-import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
-
-import static net.methanium.veiled.network.VeiledNetworking.sendFailure;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 
 public final class MapEditorNetworking {
     private MapEditorNetworking() {}
@@ -122,7 +74,7 @@ public final class MapEditorNetworking {
                 var operation = new net.methanium.veiled.server.diagnostic.OperationContext(
                     "error.veiled.operation.action", java.util.List.of("map_editor_action"));
                 if (!VeiledPermissions.canAdminister(player.createCommandSourceStack())) {
-                    sendFailure(player, "map_editor_action", "PERMISSION_DENIED");
+                    sendFailure(player, "map_editor_action", RuleErrorCode.PERMISSION_DENIED);
                     return;
                 }
                 long actionRevision = -1;
@@ -142,7 +94,7 @@ public final class MapEditorNetworking {
                     if ((pending || previousOperation != null) && !history.matches(payload.operationId(), fingerprint)) {
                         ServerPlayNetworking.send(player, new CartographyEditorAckPayload(
                             payload.sessionId(), payload.operationId(), payload.revision(), status.draftRevision(), false));
-                        sendFailure(player, "map_editor_action", "MAP_EDITOR_OPERATION_ID_CONFLICT");
+                        sendFailure(player, "map_editor_action", RuleErrorCode.MAP_EDITOR_OPERATION_ID_CONFLICT);
                         return;
                     }
                     if (pending) return;
@@ -151,7 +103,7 @@ public final class MapEditorNetworking {
                             payload.sessionId(), payload.operationId(), payload.revision(), previousOperation.revision(), previousOperation.accepted()));
                         manager.mapAdmin().resendView(player.getUUID(), payload.sessionId());
                         if (!previousOperation.accepted())
-                            sendFailure(player, "map_editor_action", "MAP_EDITOR_STALE_ACTION");
+                            sendFailure(player, "map_editor_action", RuleErrorCode.MAP_EDITOR_STALE_ACTION);
                         return;
                     }
                     operation = switch (payload.action()) {
@@ -159,6 +111,8 @@ public final class MapEditorNetworking {
                             "error.veiled.operation.publish_map", java.util.List.of(status.definition().id()));
                         case net.methanium.veiled.map.authoring.MapEditorAction.SaveAndExit ignored -> new net.methanium.veiled.server.diagnostic.OperationContext(
                             "error.veiled.operation.publish_map", java.util.List.of(status.definition().id()));
+                        case net.methanium.veiled.map.authoring.MapEditorAction.Exit ignored -> new net.methanium.veiled.server.diagnostic.OperationContext(
+                            "error.veiled.operation.exit_editor", java.util.List.of(status.definition().id()));
                         case net.methanium.veiled.map.authoring.MapEditorAction.SetGameDefault setting -> new net.methanium.veiled.server.diagnostic.OperationContext(
                             "error.veiled.operation.set_setting", java.util.List.of(setting.setting()));
                         default -> new net.methanium.veiled.server.diagnostic.OperationContext(
@@ -183,7 +137,8 @@ public final class MapEditorNetworking {
                               reportMapSave(player, status.definition().id(), manager.mapOperations().saveMapDraft(player), "command.veiled.maps.draft_saved");
                          case net.methanium.veiled.map.authoring.MapEditorAction.SaveDraftAndExit ignored ->
                               reportMapSave(player, status.definition().id(), manager.mapOperations().saveDraftAndExitMapEditor(player), "command.veiled.maps.draft_saved_closed");
-                         case net.methanium.veiled.map.authoring.MapEditorAction.Exit ignored -> manager.mapOperations().exitMapEditor(player);
+                         case net.methanium.veiled.map.authoring.MapEditorAction.Exit ignored ->
+                              reportMapSave(player, manager.mapOperations().exitMapEditor(player), "command.veiled.maps.exited_editor", operation);
                          case net.methanium.veiled.map.authoring.MapEditorAction.SaveAndExit ignored ->
                               reportMapSave(player, status.definition().id(), manager.mapOperations().saveAndExitMapEditor(player), "command.veiled.maps.saved_closed");
                         case net.methanium.veiled.map.authoring.MapEditorAction.Cancel ignored -> manager.mapOperations().cancelMapEditor(player);
@@ -256,6 +211,12 @@ public final class MapEditorNetworking {
         var operation = new net.methanium.veiled.server.diagnostic.OperationContext(
             successKey.startsWith("command.veiled.maps.draft_") ? "error.veiled.operation.save_draft" : "error.veiled.operation.publish_map",
             java.util.List.of(mapId));
+        reportMapSave(player, save, successKey, operation);
+    }
+
+    private static void reportMapSave(net.minecraft.server.level.ServerPlayer player,
+            java.util.concurrent.CompletableFuture<Void> save, String successKey,
+            net.methanium.veiled.server.diagnostic.OperationContext operation) {
         save.whenCompleteAsync((ignored, failure) -> {
             if (failure == null) player.sendSystemMessage(net.minecraft.network.chat.Component.translatable(successKey));
             else sendFailure(player, "save_map", operation, failure);

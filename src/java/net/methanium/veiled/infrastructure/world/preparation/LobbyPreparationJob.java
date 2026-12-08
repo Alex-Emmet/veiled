@@ -17,7 +17,6 @@ import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.map.validation.MapCompilationException;
 import net.methanium.veiled.map.validation.MapWorldValidationJob;
-import net.methanium.veiled.map.validation.MapWorldValidator;
 import net.methanium.veiled.server.lobby.LobbyPreparationStage;
 import net.methanium.veiled.server.lobby.bootstrap.InstalledLobby;
 import net.methanium.veiled.server.spatial.VoiceContributionSink;
@@ -176,8 +175,6 @@ final class LobbyPreparationJob {
 
         var report = validation.report();
         if (!report.valid()) throw new MapCompilationException(report.issues());
-        if (!budget.tryProbe()) return;
-        MapWorldValidator.requireSafeStanding(runtime.level(), runtime.definition().daySpawn());
         validation = null;
         handle.advance(LobbyPreparationStage.ATTACHING_SCENE);
     }

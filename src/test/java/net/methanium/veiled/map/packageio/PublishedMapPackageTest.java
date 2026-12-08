@@ -1,6 +1,7 @@
 package net.methanium.veiled.map.packageio;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,13 +28,14 @@ import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.json.VersionedCatalogueJson;
 import net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection;
 import net.methanium.veiled.hosting.catalogue.release.MapRelease;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticValidationReceipt;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.path.RoadAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
@@ -221,6 +223,10 @@ class PublishedMapPackageTest {
                 expectedCompatibility.withNavigationFormat(PagedNavigationFile.FORMAT_VERSION)));
         }
         packages.commit(unpacked, release, expectedCompatibility);
+        if (!pinned) {
+            verifyPackageReadOwnership(packages, release, expectedCompatibility);
+            PackageReadOwnershipChecks.verifyOuterCleanup(root, exported, release, expectedCompatibility);
+        }
         Path installRoot = installed.resolve(release.selection().archiveSha256());
         try (var runtime = new ResolvedMatchSource(packages.acquire(release.selection(), expectedCompatibility))) {
             assertEquals(map, runtime.definition());
@@ -258,6 +264,31 @@ class PublishedMapPackageTest {
             assertThrows(IOException.class, () -> packages.acquire(release.selection(), expectedCompatibility));
             rejectRepackedReceipt(exported, release, manifest, packages);
             rejectRepackedPreparation(exported, release, manifest, packages);
+        }
+    }
+
+    private static void verifyPackageReadOwnership(InstalledPackageRegistry packages, MapRelease release,
+            MapCompatibility expected) throws Exception {
+        var acquired = packages.acquire(release.selection(), expected);
+        var nested = acquired.retain();
+        var cartography = acquired.definition().cartography();
+        var reader = net.methanium.veiled.map.cartography.model.CartographyReadLease.retainDocument(cartography);
+        try {
+            acquired.requestRelease().get(5, java.util.concurrent.TimeUnit.SECONDS);
+            var released = nested.requestRelease();
+            assertFalse(released.isDone());
+            assertThrows(PackageInUseException.class, () -> packages.remove(release.selection().archiveSha256()));
+            assertEquals(cartography.basePageId(), reader.document().pages().getFirst().id());
+            reader.retire().get(5, java.util.concurrent.TimeUnit.SECONDS);
+            released.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            nested.requestRelease().get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThrows(IllegalStateException.class, () -> nested.retain());
+            assertThrows(IllegalStateException.class,
+                () -> net.methanium.veiled.map.cartography.model.CartographyReadLease.retainDocument(cartography));
+        } finally {
+            reader.retire();
+            nested.close();
+            acquired.close();
         }
     }
 

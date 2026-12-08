@@ -1,5 +1,7 @@
 package net.methanium.veiled.game.content.core.roles.state;
 
+import net.methanium.veiled.game.history.semantics.RuleCommitmentFact;
+import net.methanium.veiled.game.knowledge.information.publicmodel.LethalDeclaration.Production;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.session.state.*;
@@ -33,7 +35,10 @@ import net.methanium.veiled.game.content.role.definition.Team;
 public final class HostageOrders {
     private HostageOrders() {}
 
-    public record HostageOrder(UUID source, UUID target, UUID ability, int round, LethalAttempt.SourceRole sourceRole) implements net.methanium.veiled.game.history.HistoryFact {}
+    public record HostageOrder(UUID source, UUID target, UUID ability, int round,
+            LethalAttempt.SourceRole sourceRole) implements RuleCommitmentFact {
+        @Override public java.util.Set<Production> lethalProductions() { return java.util.Set.of(Production.SCHEDULED); }
+    }
 
     public static boolean authorized(GameSession session, net.methanium.veiled.game.participant.player.GamePlayer player) {
         return player.role() != null && player.alive() && player.effectiveTeam() == Team.BAD

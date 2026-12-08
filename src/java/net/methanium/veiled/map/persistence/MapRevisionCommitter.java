@@ -79,6 +79,12 @@ public final class MapRevisionCommitter {
         return new CanonicalMapFork(storage, worlds, server, repository, source, target, workspace, actor);
     }
 
+    public CanonicalMapFork reserveFork(MapRepository repository,
+            net.methanium.veiled.infrastructure.world.PublishedMatchSource source, String target,
+            java.util.UUID workspace, java.util.UUID actor, MapStorageCoordinator.Reservation reservation) {
+        return new CanonicalMapFork(storage, worlds, server, repository, source, target, workspace, actor, reservation);
+    }
+
     public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationRecoveryEvidence> recover(
             MapDefinition definition, net.methanium.veiled.map.publication.PublicationOutcome retained) {
         var immutable = immutableRecoveries.get(definition.id());

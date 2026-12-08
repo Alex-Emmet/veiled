@@ -15,7 +15,8 @@ public final class PixelStroke {
     public int size() { return cells.size(); }
 
     public void segment(MapPoint a, MapPoint b) {
-        cells.segment(a, b, (x, y, along) -> color, "World brush reached its pixel budget. Finish or discard the trace.");
+        cells.advance(cells.begin(a, b), () -> true, (x, y, along) -> color,
+            "World brush reached its pixel budget. Finish or discard the trace.");
     }
 
     public List<PixelSpan> spans(int limit) { return cells.spans(limit); }

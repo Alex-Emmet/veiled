@@ -9,7 +9,7 @@ import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
 import net.methanium.veiled.server.lifecycle.PendingPortalPreparation;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.server.item.inventory.*;
 import net.methanium.veiled.server.item.physical.*;
 
@@ -173,6 +173,11 @@ public final class MinecraftMatchHost implements MatchHost {
     public void releaseLanternLights() {
         requireOwnerThread();
         lanternLights.clear(runtimeLevel());
+    }
+
+    public CompletableFuture<Void> retireCartography() {
+        requireOwnerThread();
+        return cartography == null ? CompletableFuture.completedFuture(null) : cartography.close();
     }
 
     private void drainShopEvents(GameSession session) {

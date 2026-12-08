@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.game.mechanics.action.effect.life.LethalAttempt;
+import net.methanium.veiled.game.mechanics.death.life.LifeBoundary;
 import net.methanium.veiled.game.mechanics.death.model.DeathCause;
 import net.methanium.veiled.game.mechanics.death.model.DeathRequest;
 import net.methanium.veiled.game.history.information.RegistrationCheckRecord;
@@ -75,8 +76,7 @@ public final class CommittedEffectService {
             if (effect.expiry() == CommittedEffectExpiry.END_OF_ROUND
                     && session.round() > effect.expiresAfterRound()) continue;
             if (effect.expiry() == CommittedEffectExpiry.OWNER_DEATH
-                    && (!session.player(effect.source().actor()).alive()
-                        || session.ledger().diedAfter(effect.source().actor(), effect.ownerLifeSinceTick()))) continue;
+                    && !effect.ownerLife().sameLivingLife(session.player(effect.source().actor()))) continue;
             var query = session.registration().beginQuery(effect.source().actor(),
                 net.methanium.veiled.game.knowledge.information.registration.RegistrationPurpose.WIN_EVALUATION);
             var registered = query.resolve(victim);
@@ -93,11 +93,11 @@ public final class CommittedEffectService {
         if (!execution.died()) return;
         for (ExecutionRegistrationWinEffect effect : matches) {
             if (effect.source().actor().equals(execution.player())) continue;
-            Long ownerDeathTick = effect.expiry() == CommittedEffectExpiry.OWNER_DEATH
-                ? effect.ownerLifeSinceTick() : null;
+            LifeBoundary ownerLife = effect.expiry() == CommittedEffectExpiry.OWNER_DEATH
+                ? effect.ownerLife() : null;
             addWinEffect(new ExecutionWinEffect(effect.source(), execution.player(), execution.nominationId(),
                 effect.expiresAfterRound(), effect.winningTeam(), effect.priority(), effect.ruleId(),
-                effect.descriptionTranslationKey(), ownerDeathTick));
+                effect.descriptionTranslationKey(), ownerLife));
         }
     }
 
@@ -105,8 +105,8 @@ public final class CommittedEffectService {
         List<WinClaim> claims = new ArrayList<>();
         for (ExecutionWinEffect effect : executionWins) {
             if (session.round() > effect.expiresAfterRound()) continue;
-            if (effect.ownerDeathExpiryAfterTick() != null
-                    && session.ledger().diedAfter(effect.source().actor(), effect.ownerDeathExpiryAfterTick())) continue;
+            if (effect.ownerLife() != null
+                    && !effect.ownerLife().sameLivingLife(session.player(effect.source().actor()))) continue;
             boolean satisfied = session.ledger().executions().stream().anyMatch(execution ->
                 execution.died() && execution.player().equals(effect.executionTarget())
                     && (effect.nominationId() == null || java.util.Objects.equals(execution.nominationId(), effect.nominationId())));

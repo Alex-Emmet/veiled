@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.search;
 
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
 import net.methanium.veiled.infrastructure.navigation.graph.*;
@@ -9,7 +10,7 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 
 
 import net.minecraft.world.phys.Vec3;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 
 /** Forward-only cursor projected onto nearby route segments. */
 public final class NavigationRouteProgress {

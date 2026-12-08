@@ -4,13 +4,13 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationNodeRef;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage.Key;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 

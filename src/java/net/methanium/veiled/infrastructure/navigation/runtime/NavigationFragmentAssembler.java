@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.navigation.runtime;
 
 import java.io.IOException;
 import java.util.BitSet;
+import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;

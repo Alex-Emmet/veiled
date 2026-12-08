@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInput;
@@ -9,18 +10,21 @@ import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.util.ArrayList;
-import net.methanium.veiled.infrastructure.navigation.geometry.LinearMotion;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationMovementProfile;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNodeKind;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.LinearMotion;
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationBytes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 final class NavigationPageCodec {
-    static final int MAX_BYTES = 24 << 20;
+    static final int MAX_BYTES = NavigationFormat.MAX_PAGE_BYTES;
     private NavigationPageCodec() {}
 
     static byte[] encode(NavigationPage page, Runnable checkpoint) throws IOException {

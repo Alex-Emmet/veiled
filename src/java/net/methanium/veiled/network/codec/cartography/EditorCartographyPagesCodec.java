@@ -32,7 +32,7 @@ public final class EditorCartographyPagesCodec {
         }
     }
 
-    public static final int HEADER_WINDOW = 24;
+    public static final int HEADER_WINDOW = CartographyLimits.PAGE_HEADER_WINDOW;
     private static final int MAX_ROOT_HEADERS = CartographyLimits.PAGES;
 
     public record HeaderRow(int ordinal, MapPage page, Counts counts) {}
@@ -59,14 +59,14 @@ public final class EditorCartographyPagesCodec {
             : headerWindow(book, request.page(), request.offset()).rows().stream().map(row -> row.page().id()).toList();
         return encodeEditor(out -> {
             out.writeVarLong(0); // Reserved slot for the former JSON size.
-            out.writeByteArray(LiveMapPagesCodec.writeDiagnostics(invalid.apply(scope)));
+            out.writeByteArray(LiveMapPagesCodec.writeDiagnostics(invalid.apply(scope), MAX_ROOT_HEADERS));
         });
     }
 
     public static Metadata readMetadata(byte[] bytes) {
         return decode(bytes, in -> {
             if (in.readVarLong() < 0) throw new IllegalArgumentException("Invalid editor cartography metadata");
-            return new Metadata(LiveMapPagesCodec.readDiagnostics(in.readByteArray(EditorCartographyPages.MAX_BYTES)));
+            return new Metadata(LiveMapPagesCodec.readDiagnostics(in.readByteArray(EditorCartographyPages.MAX_BYTES), MAX_ROOT_HEADERS));
         });
     }
 

@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import net.methanium.veiled.map.cartography.editing.CartographyIssueTarget;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.CartographyPages;
 import net.methanium.veiled.map.cartography.model.CartographyRows;
@@ -286,29 +285,32 @@ public final class LiveMapPagesCodec {
         return decode(bytes, in -> new Location(in.readUtf(CartographyLimits.ID_LENGTH), in.readEnum(MapPlayerMarker.Presence.class)));
     }
 
-    public static byte[] diagnostics(CartographyDefinition book) {
-        var invalid = new HashSet<String>();
-        for (var issue : new CartographyValidator().validate(book).issues()) {
-            var target = CartographyIssueTarget.resolve(book, issue.path());
-            if (target != null) invalid.add(target.pageId());
-        }
-        return writeDiagnostics(invalid);
-    }
-
-    public static byte[] writeDiagnostics(Set<String> invalid) {
+    public static byte[] writeDiagnostics(Set<String> invalid, int limit) {
+        if (invalid.size() > limit || invalid.stream().anyMatch(id -> !CartographyValidator.validId(id)))
+            throw new IllegalArgumentException("Invalid diagnostics page IDs");
         return page(out -> {
             out.writeVarInt(invalid.size());
             invalid.stream().sorted().forEach(id -> out.writeUtf(id, CartographyLimits.ID_LENGTH));
         });
     }
 
-    public static Set<String> readDiagnostics(byte[] bytes) {
+    public static Set<String> readDiagnostics(byte[] bytes, int limit) {
         return decode(bytes, in -> {
-            int count = MapElementCodec.count(in, CartographyLimits.PAGES);
+            int count = MapElementCodec.count(in, limit);
             var invalid = new HashSet<String>();
-            for (int i = 0; i < count; i++) invalid.add(in.readUtf(CartographyLimits.ID_LENGTH));
+            for (int i = 0; i < count; i++) {
+                String id = in.readUtf(CartographyLimits.ID_LENGTH);
+                if (!CartographyValidator.validId(id) || !invalid.add(id))
+                    throw new IllegalArgumentException("Invalid diagnostics reply page ID");
+            }
             return Set.copyOf(invalid);
         });
+    }
+
+    public static Set<String> readDiagnostics(byte[] bytes, LiveMapPagesProtocol.Diagnostics query) {
+        var invalid = readDiagnostics(bytes, query.pageIds().size());
+        if (!query.pageIds().containsAll(invalid)) throw new IllegalArgumentException("Diagnostics reply exceeds request scope");
+        return invalid;
     }
 
     private static byte[] page(Consumer<FriendlyByteBuf> write) {

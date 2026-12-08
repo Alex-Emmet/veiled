@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader.Totals;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
@@ -9,16 +10,20 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
+import net.methanium.veiled.spatial.navigation.page.NavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraphValidator;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationNode;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathNetwork;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.infrastructure.navigation.search.PagedNavigationPlanner;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.map.navigation.DestinationKey;
@@ -124,7 +129,7 @@ final class PagedNavigationFileTest {
 
         try (var artifact = PagedNavigationFile.open(file, CHECKPOINT)) {
             assertEquals(1, artifact.revision());
-            assertEquals(new PagedNavigationFile.Totals(2, 3, 4), artifact.totals());
+            assertEquals(new Totals(2, 3, 4), artifact.totals());
         }
     }
 

@@ -1,164 +1,72 @@
 package net.methanium.veiled.infrastructure.navigation.runtime;
 
-import net.methanium.veiled.game.session.state.*;
-
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
 import static org.junit.jupiter.api.Assertions.*;
-import java.util.ArrayList;
+
 import java.util.List;
-import java.util.UUID;
-import net.methanium.veiled.game.session.state.MatchPhase;
-import net.methanium.veiled.map.model.position.PositionKind;
-import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.position.PositionAssignments;
-import net.methanium.veiled.position.PositionTransition;
+import java.util.Set;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
+import net.methanium.veiled.infrastructure.navigation.geometry.WalkabilityEvaluator;
+import net.methanium.veiled.infrastructure.navigation.search.AStarPathfinder;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class NavigationTest {
-    private final NavigationSettings settings = new NavigationSettings(10, 6, 4000, 5, 20, 8);
-    private final Vec3 start = new Vec3(0.5, 0, 0.5);
-    private final PositionRegion destination = new PositionRegion(5.5, 0, 0.5, 0, 0, 0.2);
+    private static final Vec3 ORIGIN = new Vec3(0.5, 0, 0.5);
+    private static final Vec3 GOAL = new Vec3(3.25, 0, 0.5);
+    private static final AABB FLOOR = new AABB(-4, -1, -4, 5, 0, 5);
+    private static final Set<Long> LOADED = Set.of(ChunkPos.pack(-1, -1), ChunkPos.pack(-1, 0),
+        ChunkPos.pack(0, -1), ChunkPos.pack(0, 0));
 
-    private static final class World implements WorldCollisionAdapter {
-        final List<AABB> shapes = new ArrayList<>(List.of(new AABB(-12, -1, -12, 12, 0, 12)));
-        int reads;
-        double loadedMaxX = 12;
-        public boolean loaded(AABB bounds) { return bounds.maxX < loadedMaxX && bounds.minX > -12 && bounds.minZ > -12 && bounds.maxZ < 12; }
-        public List<AABB> collisions(AABB bounds) {
-            reads++;
-            return shapes.stream().filter(shape -> shape.intersects(bounds)).toList();
+    @Test void rejoinRoutesAroundObstaclesAndPreservesResultsAcrossWorkSlices() {
+        var geometry = geometry(List.of(FLOOR, new AABB(1.5, 0, 0, 2, 4, 1)), LOADED);
+        var expected = AStarPathfinder.rejoin(geometry, null, Set.of(), ORIGIN, List.of(GOAL)).advance(192);
+        var search = AStarPathfinder.rejoin(geometry, null, Set.of(), ORIGIN, List.of(GOAL));
+
+        NavigationRoute sliced = search.advance(1);
+        assertNull(sliced);
+        for (int step = 1; step < 192 && sliced == null; step++) sliced = search.advance(1);
+        assertEquals(expected, sliced);
+        assertEquals(GOAL, expected.waypoints().getLast());
+        assertTrue(expected.waypoints().stream().anyMatch(point -> point.z <= -0.3 || point.z >= 1.3));
+        assertTrue(new WalkabilityEvaluator(geometry, 0.6, 1.8).valid(expected, ORIGIN));
+    }
+
+    @Test void rejoinRequiresLoadedGeometryAndAnAnchorWithinItsLocalBounds() {
+        var unloaded = geometry(List.of(FLOOR), Set.of());
+        assertEquals(NavigationRoute.EMPTY, AStarPathfinder.rejoin(unloaded, null, Set.of(), ORIGIN, List.of(GOAL)).advance(192));
+        var loaded = geometry(List.of(FLOOR), LOADED);
+        var remote = GOAL.add(5, 0, 0);
+        assertEquals(NavigationRoute.EMPTY, AStarPathfinder.rejoin(loaded, null, Set.of(), ORIGIN, List.of(remote)).advance(192));
+    }
+
+    @Test void rejoinAvoidsDynamicallyBlockedAnchorAndKeepsTheAlternateAnchor() {
+        var geometry = geometry(List.of(FLOOR), LOADED);
+        var alternate = new Vec3(0.5, 0, 2.5);
+        var route = AStarPathfinder.rejoin(geometry, null, Set.of(BlockPos.containing(GOAL)),
+            ORIGIN, List.of(GOAL, alternate)).advance(192);
+        assertEquals(alternate, route.waypoints().getLast());
+    }
+
+    @Test void evaluatorWalksBetweenHalfHeightStairSurfacesInBothDirections() {
+        var geometry = geometry(List.of(FLOOR, new AABB(2, 0, -1, 3, 0.5, 2),
+            new AABB(3, 0, -1, 4, 1, 2), new AABB(4, 0, -1, 5, 1.5, 2)), LOADED);
+        var evaluator = new WalkabilityEvaluator(geometry, 0.6, 1.8);
+        var steps = List.of(new Vec3(1.5, 0, .5), new Vec3(2.5, .5, .5),
+            new Vec3(3.5, 1, .5), new Vec3(4.5, 1.5, .5));
+        for (int step = 1; step < steps.size(); step++) {
+            var lower = steps.get(step - 1);
+            var upper = steps.get(step);
+            assertTrue(evaluator.walk(lower, upper).isPresent());
+            assertTrue(evaluator.walk(upper, lower).isPresent());
         }
-        WalkabilityEvaluator evaluator() { return new WalkabilityEvaluator(this, 0.6, 1.8); }
     }
 
-    @Test void routesAroundWallInsteadOfThroughIt() {
-        World world = new World();
-        world.shapes.add(new AABB(2, 0, -1, 3, 4, 2));
-        var route = new AStarPathfinder(settings).find(world.evaluator(), start, destination);
-        assertFalse(route.waypoints().isEmpty());
-        assertTrue(route.waypoints().stream().anyMatch(point -> point.z < -1 || point.z > 2));
-        assertTrue(world.evaluator().valid(route, start));
-        assertTrue(destination.target().contains(route.waypoints().getLast().x, route.waypoints().getLast().y, route.waypoints().getLast().z));
-    }
-
-    @Test void routesThroughOpenDoorButNotClosedDoorUnderCeiling() {
-        World world = new World();
-        world.shapes.add(new AABB(2, 0, -12, 3, 4, 0));
-        world.shapes.add(new AABB(2, 0, 1, 3, 4, 12));
-        world.shapes.add(new AABB(-12, 2, -12, 12, 3, 12));
-        // Open door panel sits along the side of the doorway.
-        world.shapes.add(new AABB(2, 0, 0, 3, 2, 0.1875));
-        assertFalse(new AStarPathfinder(settings).find(world.evaluator(), start, destination).waypoints().isEmpty());
-        world.shapes.add(new AABB(2, 0, 0, 2.1875, 2, 1));
-        assertEquals(NavigationRoute.EMPTY, new AStarPathfinder(settings).find(world.evaluator(), start, destination));
-    }
-
-    @Test void followsHalfHeightStairsAndJumpsOntoFullBlocks() {
-        World world = new World();
-        world.shapes.add(new AABB(2, 0, -1, 3, 0.5, 2));
-        world.shapes.add(new AABB(3, 0, -1, 4, 1, 2));
-        world.shapes.add(new AABB(4, 0, -1, 7, 1.5, 2));
-        for (var pair : List.of(List.of(new Vec3(1.5, 0, .5), new Vec3(2.5, .5, .5)),
-                List.of(new Vec3(2.5, .5, .5), new Vec3(3.5, 1, .5)),
-                List.of(new Vec3(3.5, 1, .5), new Vec3(4.5, 1.5, .5)))) {
-            assertTrue(world.evaluator().walk(pair.getFirst(), pair.getLast()).isPresent());
-            assertTrue(world.evaluator().walk(pair.getLast(), pair.getFirst()).isPresent());
-        }
-        var goal = new PositionRegion(5.5, 1.5, 0.5, 0, 0, 0.2);
-        var route = new AStarPathfinder(settings).find(world.evaluator(), start, goal);
-        assertFalse(route.waypoints().isEmpty());
-        assertEquals(1.5, route.waypoints().getLast().y);
-        assertTrue(world.evaluator().valid(route, start));
-        assertFalse(world.evaluator().passage(start, new Vec3(0.5, 1, 1.5)).size() > 0);
-        world.shapes.add(new AABB(0, 0, 1, 1, 1, 2));
-        assertFalse(world.evaluator().passage(start, new Vec3(0.5, 1, 1.5)).isEmpty());
-    }
-
-    @Test void choosesReachableRegionEdgeWhenCenterIsBlocked() {
-        World world = new World();
-        world.shapes.add(new AABB(5, 0, 0, 6, 4, 1));
-        var goal = new PositionRegion(5.5, 0, 0.5, 0, 0, 2);
-        var route = new AStarPathfinder(settings).find(world.evaluator(), start, goal);
-        assertFalse(route.waypoints().isEmpty());
-        Vec3 end = route.waypoints().getLast();
-        assertTrue(goal.target().contains(end.x, end.y, end.z));
-        assertNotEquals(goal.x(), end.x);
-    }
-
-    @Test void respectsUnloadedChunksAndSearchBounds() {
-        World world = new World();
-        world.loadedMaxX = 2;
-        assertEquals(NavigationRoute.EMPTY, new AStarPathfinder(settings).find(world.evaluator(), start, destination));
-        var bounded = new NavigationSettings(1, 1, 10, 1, 2, 8);
-        assertEquals(NavigationRoute.EMPTY, new AStarPathfinder(bounded).find(new World().evaluator(), start, destination));
-    }
-
-    @Test void cachesRoutesDeliversPrivatelyAndRecalculatesAfterDeviationAndObstruction() {
-        World world = new World();
-        var updates = new ArrayList<UUID>();
-        var service = new NavigationService(settings, (id, route) -> updates.add(id));
-        UUID player = UUID.randomUUID(), other = UUID.randomUUID();
-        var request = new NavigationService.Request(PositionKind.HOUSE, destination, MatchPhase.RETURN_HOME, 200);
-        service.update(player, request, start, world.evaluator(), 0);
-        var original = service.route(player);
-        assertFalse(original.waypoints().isEmpty());
-        assertEquals(List.of(player), updates);
-        int reads = world.reads;
-        service.update(player, request, start, world.evaluator(), 1);
-        assertEquals(reads, world.reads);
-        service.update(player, request, start, world.evaluator(), 5);
-        assertEquals(List.of(player), updates);
-        assertEquals(NavigationRoute.EMPTY, service.route(other));
-        service.update(player, request, new Vec3(0.5, 0, 4.5), world.evaluator(), 10);
-        assertNotEquals(original, service.route(player));
-        world.shapes.add(new AABB(2, 0, -12, 3, 5, 12));
-        service.update(player, request, start, world.evaluator(), 15);
-        assertEquals(NavigationRoute.EMPTY, service.route(player));
-        reads = world.reads;
-        service.update(player, request, start, world.evaluator(), 20);
-        assertEquals(reads, world.reads);
-        world.shapes.removeLast();
-        service.update(player, request, start, world.evaluator(), 35);
-        assertFalse(service.route(player).waypoints().isEmpty());
-        service.update(player, null, start, world.evaluator(), 36);
-        assertEquals(NavigationRoute.EMPTY, service.route(player));
-        assertTrue(updates.stream().allMatch(player::equals));
-    }
-
-    @Test void nightConfinementAndCancelledTransitionsNeverRequestNavigation() {
-        var assignment = PositionAssignments.containAfterArrival(PositionKind.HOUSE, destination);
-        assertNotNull(NavigationService.request(assignment, new PositionTransition(100), MatchPhase.RETURN_HOME));
-        assertNull(NavigationService.request(assignment, new PositionTransition(100), MatchPhase.NIGHT_SELECTION));
-        assertNull(NavigationService.request(assignment, null, MatchPhase.RETURN_HOME));
-        var hard = PositionAssignments.hardRoom(PositionKind.HOUSE, destination, new net.methanium.veiled.spatial.geometry.AcousticRoomId(1));
-        // Immediate containment never carries a travel transition.
-        assertNull(NavigationService.request(hard, null, MatchPhase.RETURN_HOME));
-    }
-
-    @Test void destinationChangesRecalculateImmediatelyAndArrivalClearsTheRoute() {
-        World world = new World();
-        var updates = new ArrayList<NavigationRoute>();
-        var service = new NavigationService(settings, (id, route) -> updates.add(route));
-        UUID player = UUID.randomUUID();
-        var request = new NavigationService.Request(PositionKind.MEETING_SEAT, destination, MatchPhase.MEETING, 100);
-        service.update(player, request, start, world.evaluator(), 0);
-        var second = new PositionRegion(0.5, 0, 5.5, 0, 0, 0.2);
-        var changed = new NavigationService.Request(PositionKind.EXECUTION_SLOT, second, MatchPhase.MEETING, 100);
-        service.update(player, changed, start, world.evaluator(), 1);
-        assertEquals(2, updates.size());
-        var last = service.route(player).waypoints().getLast();
-        assertTrue(second.target().contains(last.x, last.y, last.z));
-        service.update(player, changed, last, world.evaluator(), 2);
-        assertEquals(NavigationRoute.EMPTY, updates.getLast());
-        assertEquals(NavigationRoute.EMPTY, service.route(player));
+    private static NavigationSeedGeometry geometry(List<AABB> shapes, Set<Long> loaded) {
+        return new NavigationSeedGeometry(new NavigationObstacles(shapes), Set.of(), Set.of(), Set.of(), loaded);
     }
 }

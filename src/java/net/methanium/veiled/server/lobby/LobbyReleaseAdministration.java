@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
 
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.persistence.AtomicDocumentStore;
@@ -16,7 +15,6 @@ import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.persistence.MapRepository;
 import net.methanium.veiled.map.persistence.MapSaveTransactionStore;
 import net.methanium.veiled.map.persistence.MapStorageCoordinator;
-import net.methanium.veiled.map.runtime.MapEditorWorldController;
 import net.methanium.veiled.mixin.persistence.MinecraftServerWorldAccess;
 import net.methanium.veiled.network.view.setup.room.LobbyAdminView.NextRestart;
 import net.methanium.veiled.network.view.setup.room.LobbyAdminView.SelectionAvailability;
@@ -28,14 +26,10 @@ import net.methanium.veiled.server.lobby.selection.LobbySelectionChange;
 import net.methanium.veiled.server.lobby.selection.LobbySelectionDocument;
 import net.methanium.veiled.server.lobby.selection.LobbySelectionStore;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
 public final class LobbyReleaseAdministration {
     private final Runnable requireWaiting;
-    private final Consumer<ServerPlayer> requireNoMapPreview;
-    private final Consumer<String> requireUnusedMapId;
-    private final MapEditorWorldController editorWorlds;
     private final MapRepository maps;
     private final MapAdministrationService mapAdmin;
     private final MapStorageCoordinator mapStorage;
@@ -47,15 +41,11 @@ public final class LobbyReleaseAdministration {
     private final MinecraftServer server;
     private final boolean enrolled;
 
-    public LobbyReleaseAdministration(Runnable requireWaiting, Consumer<ServerPlayer> requireNoMapPreview,
-            Consumer<String> requireUnusedMapId, MapEditorWorldController editorWorlds, MapRepository maps,
+    public LobbyReleaseAdministration(Runnable requireWaiting, MapRepository maps,
             MapAdministrationService mapAdmin, MapStorageCoordinator mapStorage, MapSaveTransactionStore transactions,
             LobbyReleaseStore releases, LobbyWorlds worldHost, Path worldConfigPath, MinecraftServer server,
             Runnable selectionChanged) {
         this.requireWaiting = requireWaiting;
-        this.requireNoMapPreview = requireNoMapPreview;
-        this.requireUnusedMapId = requireUnusedMapId;
-        this.editorWorlds = editorWorlds;
         this.maps = maps;
         this.mapAdmin = mapAdmin;
         this.mapStorage = mapStorage;
@@ -68,20 +58,6 @@ public final class LobbyReleaseAdministration {
         enrolled = startup.enrolled();
         selection = new LobbySelectionCoordinator(server, selectionStore, releases, mapStorage, requireWaiting,
             startup.config(), startup.applicable(), primary(), enrolled, selectionChanged);
-    }
-
-    public void createLobbyEditor(ServerPlayer editor, String mapId, double radius) {
-        requireWaiting.run();
-        requireNoMapPreview.accept(editor);
-        requireUnusedMapId.accept(mapId);
-        editorWorlds.createLobby(editor, mapId, radius);
-    }
-
-    public void forkLobbyEditor(ServerPlayer editor, String sourceId, String targetId) {
-        requireWaiting.run();
-        requireNoMapPreview.accept(editor);
-        requireUnusedMapId.accept(targetId);
-        editorWorlds.forkLobby(editor, sourceId, targetId);
     }
 
     public CompletableFuture<DurableWriteResult<LobbyReleaseCodec.Document>> sealLobbyRelease(

@@ -15,7 +15,7 @@ import net.methanium.veiled.infrastructure.navigation.path.RoadIndex.CorridorCro
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex.CorridorTransition;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex.CorridorWitness;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex.DirectedCorridor;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Direction;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Envelope;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Traversal;

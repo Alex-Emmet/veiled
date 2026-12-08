@@ -10,6 +10,7 @@ import net.methanium.veiled.game.history.action.ActionResolutionRecord;
 import net.methanium.veiled.game.history.action.DeferredChoiceCommitted;
 import net.methanium.veiled.game.history.action.PublicActionRecord;
 import net.methanium.veiled.game.history.action.PublicActionMarker;
+import net.methanium.veiled.game.history.index.MeetingRuleIndex;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.game.knowledge.presentation.PublicDeathAnnouncement;
 import net.methanium.veiled.game.knowledge.presentation.PublicDeclaration;
@@ -35,14 +36,18 @@ import net.methanium.veiled.game.history.role.PlayerInitialState;
 import net.methanium.veiled.game.history.role.RoleChangeRecord;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import net.methanium.veiled.game.session.state.MatchPhase;
 import net.methanium.veiled.game.mechanics.death.model.DeathRecord;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 import net.methanium.veiled.game.mechanics.resolution.SegmentedList;
+import net.methanium.veiled.game.mechanics.meeting.voting.state.FirstYesVoteRule;
+import net.methanium.veiled.game.mechanics.schedule.ScheduledDeath;
 
 public final class MatchLedger implements HistoryView {
     private final SegmentedList.Builder<RecordedFact<?>> timeline = new SegmentedList.Builder<>();
@@ -52,6 +57,9 @@ public final class MatchLedger implements HistoryView {
     private final java.util.Map<Integer, SegmentedList.Builder<RecordedFact<AbilityDecisionRecord>>> decisionsByRound = new java.util.HashMap<>();
     private final java.util.Map<UUID, java.util.NavigableMap<Long, RecordedFact<?>>> lifeByPlayer = new java.util.HashMap<>();
     private final java.util.Map<UUID, Long> latestDeathTicks = new java.util.HashMap<>();
+    private final java.util.Map<UUID, Long> latestDeathFactIds = new java.util.HashMap<>();
+    private final Set<UUID> scheduledDeathVictims = new HashSet<>();
+    private final MeetingRuleIndex meetingRules = new MeetingRuleIndex();
     private long firstDeath = Long.MAX_VALUE;
     private long firstOutcomeFactId;
 
@@ -81,6 +89,31 @@ public final class MatchLedger implements HistoryView {
     public <T> List<RecordedFact<T>> facts(Class<T> type) {
         return projection(type).entries.snapshot();
     }
+
+    public <T> List<RecordedFact<T>> factsAfter(Class<T> type, long exclusiveFactId) {
+        var values = facts(type);
+        int low = 0;
+        int high = values.size();
+        while (low < high) {
+            int middle = low + (high - low) / 2;
+            if (values.get(middle).id() <= exclusiveFactId) low = middle + 1;
+            else high = middle;
+        }
+        return values.subList(low, values.size());
+    }
+
+    public List<FirstYesVoteRule> meetingRulesForVoter(int round, UUID voter) {
+        return meetingRules.rulesForVoter(round, voter);
+    }
+
+    public boolean meetingRuleConsumed(int round, String ruleId) {
+        return meetingRules.consumed(round, ruleId);
+    }
+
+    public void advanceMeetingRound(int round) { meetingRules.advanceRound(round); }
+
+    public boolean hasScheduledDeathHistory(UUID victim) { return scheduledDeathVictims.contains(victim); }
+
     public <T> List<T> factValues(Class<T> type) {
         return projection(type).values.snapshot();
     }
@@ -155,6 +188,7 @@ public final class MatchLedger implements HistoryView {
         if (value instanceof ActionResolutionRecord resolution) resolvedActions.put(resolution.executionId(), fact);
         projection(value.getClass()).append(fact);
         for (var projection : polymorphicProjections.values()) projection.append(fact);
+        meetingRules.append(value);
         if (value instanceof RoleChangeRecord change) changesByPlayer.computeIfAbsent(change.player(), ignored -> new ArrayList<>())
             .add(new RecordedFact<>(fact.id(), context, change));
         if (value instanceof AbilityDecisionRecord decision) decisionsByRound.computeIfAbsent(context.round(), ignored -> new SegmentedList.Builder<>())
@@ -162,9 +196,12 @@ public final class MatchLedger implements HistoryView {
         if (value instanceof DeathRecord death) {
             firstDeath = Math.min(firstDeath, fact.id());
             latestDeathTicks.merge(death.victim(), context.tick(), Math::max);
+            latestDeathFactIds.put(death.victim(), fact.id());
             recordLifeFact(death.victim(), fact);
         } else if (value instanceof RevivalRecord revival) {
             recordLifeFact(revival.target(), fact);
+        } else if (value instanceof ScheduledDeath death) {
+            scheduledDeathVictims.add(death.request().victim());
         }
         if (value instanceof MatchOutcomeRecord && firstOutcomeFactId == 0) firstOutcomeFactId = fact.id();
         if (notify) notifyCapture(fact);
@@ -194,6 +231,11 @@ public final class MatchLedger implements HistoryView {
     public boolean diedAfter(java.util.UUID playerId, long tick) {
         var latest = latestDeathTicks.get(playerId);
         return latest != null && latest > tick;
+    }
+
+    public boolean diedAfterFact(UUID playerId, long exclusiveFactId) {
+        var latest = latestDeathFactIds.get(playerId);
+        return latest != null && latest > exclusiveFactId;
     }
 
     private void recordLifeFact(UUID player, RecordedFact<?> fact) {

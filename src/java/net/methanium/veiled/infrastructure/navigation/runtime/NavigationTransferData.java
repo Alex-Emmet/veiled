@@ -1,22 +1,24 @@
 package net.methanium.veiled.infrastructure.navigation.runtime;
 
+import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
-import net.methanium.veiled.infrastructure.navigation.storage.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile.EncodedPages;
-import net.methanium.veiled.infrastructure.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.minecraft.core.BlockPos;
@@ -24,8 +26,8 @@ import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLe
 import net.methanium.veiled.server.lifecycle.DetachedStorageDrain;
 
 public final class NavigationTransferData {
-    public static final int FRAGMENT_BYTES = 16384;
-    public static final int PRELOAD_PAGE_BYTES = 256 * 1024;
+    public static final int FRAGMENT_BYTES = NavigationFormat.FRAGMENT_BYTES;
+    public static final int PRELOAD_PAGE_BYTES = NavigationFormat.PRELOAD_PAGE_BYTES;
     private final NavigationSourceLease source;
     private final WorldIoExecutor worker;
     private final NavigationAccounting accounting;

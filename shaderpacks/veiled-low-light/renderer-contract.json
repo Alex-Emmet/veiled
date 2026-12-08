@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "rendererAbi": 9,
+  "rendererAbi": 10,
   "booleanDefaults": {
     "VEILED_LPV": false,
     "VEILED_DIRECT_BLOCK_LIGHTS": false,
@@ -169,6 +169,7 @@
       "combinedImages": 1
     }
   },
+  "secondaryContractionUpper": 0.851,
   "sourceBinSize": 8,
   "lanternSourceCapacity": 16
 }

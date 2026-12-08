@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -40,9 +39,6 @@ public final class ClientLiveMapViewport implements AutoCloseable {
     private static final long MAX_RASTER_BYTES = 16L * 1024 * 1024;
     private static final int MAX_RASTER_PAGES = 4096;
     private static final int REQUEST_TIMEOUT = 60;
-    private static final CartographyValidationCache.Result DIAGNOSTICS_PENDING =
-        new CartographyValidationCache.Result(CartographyValidationCache.Status.PENDING, Set.of());
-
     private record RasterKey(String page, RasterPageAddress position) {}
     private record PlayerSample(int x, int y, int z) {}
     private record RasterValue(PixelTile tile) {
@@ -92,8 +88,7 @@ public final class ClientLiveMapViewport implements AutoCloseable {
     private HotspotSearch hotspotSearch;
     private Connections connections;
     private CartographyPages.ConnectionWindow connectionWindow;
-    private CartographyValidationCache.Result diagnostics;
-    private boolean diagnose;
+    private final ClientLiveMapDiagnostics diagnostics = new ClientLiveMapDiagnostics();
     private LiveMapPagesCodec.Location location;
     private boolean locate;
     private PlayerSample locationSample;
@@ -231,7 +226,11 @@ public final class ClientLiveMapViewport implements AutoCloseable {
     public MapPage header(String id) { return id != null && id.equals(page) ? selectedHeader : headers.page(id); }
     public boolean missingHeader(String id) { return headers.missing(id); }
     public void requestHeader(String id) { headers.request(id); }
-    public HeaderWindow pageHeaders(String search, int offset, int visible) { return headers.window(search, offset, visible); }
+    public HeaderWindow pageHeaders(String search, int offset, int visible) {
+        var window = headers.window(search, offset, visible);
+        diagnostics.visible(window.rows().stream().map(row -> row.page().id()).toList());
+        return window;
+    }
 
     public CartographyPages.ConnectionWindow connections(String pageId, int offset, int limit) {
         select(pageId);
@@ -245,10 +244,7 @@ public final class ClientLiveMapViewport implements AutoCloseable {
         return connectionWindow;
     }
 
-    public CartographyValidationCache.Result diagnostics() {
-        diagnose = true;
-        return diagnostics == null ? DIAGNOSTICS_PENDING : diagnostics;
-    }
+    public CartographyValidationCache.Result diagnostics(String id) { return diagnostics.status(id); }
 
     public LiveMapPagesCodec.Location location(String pageId) {
         select(pageId);
@@ -278,7 +274,11 @@ public final class ClientLiveMapViewport implements AutoCloseable {
     public void tick() {
         if (closed || page == null || !current.getAsBoolean()) return;
         tick++;
-        if (pending != null && tick >= deadline) cancelPending();
+        if (pending != null && tick >= deadline) {
+            var timedOut = pending.query();
+            cancelPending();
+            if (timedOut instanceof Diagnostics) failed(timedOut);
+        }
         if (pending != null || tick < retryAt || !ClientPlayNetworking.canSend(Request.TYPE)) return;
         var query = query();
         if (query == null) return;
@@ -294,7 +294,8 @@ public final class ClientLiveMapViewport implements AutoCloseable {
         if (metadata != null) return metadata;
         if (hotspotSearch != null && hotspotSearch.offset >= 0 && hotspotSearch.readyAt <= tick)
             return new HotspotHit(hotspotSearch.point, hotspotSearch.offset);
-        if (diagnose && diagnostics == null) return new Diagnostics();
+        var diagnostic = diagnostics.next(page, tick);
+        if (diagnostic != null) return diagnostic;
         if (locate) return new Location();
         if (connections != null && connectionWindow == null) return connections;
 
@@ -332,11 +333,10 @@ public final class ClientLiveMapViewport implements AutoCloseable {
     }
 
     private void failed(Query query) {
-        retryAt = tick + 20;
-        if (query instanceof Diagnostics) {
-            diagnostics = new CartographyValidationCache.Result(CartographyValidationCache.Status.FAILED, Set.of());
+        if (query instanceof Diagnostics diagnostic) {
+            diagnostics.fail(diagnostic, tick);
             widgetsChanged.run();
-        }
+        } else retryAt = tick + 20;
     }
 
     private static Object decode(Query query, byte[] bytes) {
@@ -348,8 +348,7 @@ public final class ClientLiveMapViewport implements AutoCloseable {
             case HotspotHit hit -> LiveMapPagesCodec.readHotspotHit(bytes, hit);
             case Connections connection -> LiveMapPagesCodec.readConnections(bytes, connection.limit());
             case Location ignored -> LiveMapPagesCodec.readLocation(bytes);
-            case Diagnostics ignored -> new CartographyValidationCache.Result(CartographyValidationCache.Status.READY,
-                LiveMapPagesCodec.readDiagnostics(bytes));
+            case Diagnostics diagnostic -> LiveMapPagesCodec.readDiagnostics(bytes, diagnostic);
         };
     }
 
@@ -413,8 +412,8 @@ public final class ClientLiveMapViewport implements AutoCloseable {
                 locationSample = requestedLocation;
                 locate = false;
             }
-            case Diagnostics ignored -> {
-                diagnostics = (CartographyValidationCache.Result) decoded;
+            case Diagnostics diagnostic -> {
+                diagnostics.accept(diagnostic, (java.util.Set<?>) decoded);
                 widgetsChanged.run();
             }
         }

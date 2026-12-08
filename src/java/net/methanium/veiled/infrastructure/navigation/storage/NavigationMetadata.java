@@ -1,15 +1,16 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
 import java.util.List;
+import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
 import java.util.Objects;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.minecraft.core.BlockPos;
 
 public record NavigationMetadata(long artifactRevision, int formatVersion, String movementProfile,
         String contentHash, long encodedBytes, List<BlockPos> portals) {
-    public static final String ROUTED_OVERLAY_SEMANTICS = "navigation-authored-paths-routed-overlay-v1";
-    public static final String AUTHORED_PATH_SEMANTICS = "navigation-authored-paths-v1";
-    public static final String SHARDED_ROUTED_SEMANTICS = "navigation-authored-paths-v3";
+    public static final String ROUTED_OVERLAY_SEMANTICS = NavigationArtifactHeader.ROUTED_OVERLAY_SEMANTICS;
+    public static final String AUTHORED_PATH_SEMANTICS = NavigationArtifactHeader.AUTHORED_PATH_SEMANTICS;
+    public static final String SHARDED_ROUTED_SEMANTICS = NavigationArtifactHeader.SHARDED_ROUTED_SEMANTICS;
 
     public static final String STABLE_DESTINATION_SEMANTICS = "navigation-authored-paths-v4";
     public static final String CORRIDOR_PROOF_SEMANTICS = "navigation-authored-corridor-proof-v1";

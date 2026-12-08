@@ -1,15 +1,9 @@
 package net.methanium.veiled.infrastructure.navigation.runtime;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
+import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.infrastructure.navigation.geometry.WalkabilityEvaluator;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.server.match.MinecraftNavigationWorld;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -39,30 +33,25 @@ public final class NavigationGameTests {
         var player = helper.makeMockServerPlayerInLevel();
         try {
             Vec3 start = new Vec3(base.getX() + 0.5, base.getY(), base.getZ() + 1.5);
-            var goal = new PositionRegion(start.x + 5, start.y, start.z, 0, 0, 0.2);
-            var pathfinder = new AStarPathfinder(new NavigationSettings(8, 1, 2000, 5, 20, 8));
+            Vec3 goal = start.add(5, 0, 0);
             var denied = new WalkabilityEvaluator(new MinecraftNavigationWorld(level, player, (pos, approach) -> false), 0.6, 1.8);
-            var closed = pathfinder.find(denied, start, goal);
-            helper.assertTrue(closed.waypoints().isEmpty(), "An unauthorized closed door must block the corridor");
+            helper.assertTrue(denied.walk(start, goal).isEmpty(), "An unauthorized closed door must block the corridor");
             var owner = new WalkabilityEvaluator(new MinecraftNavigationWorld(level, player, (pos, approach) -> true), 0.6, 1.8);
-            var owned = pathfinder.find(owner, start, goal);
-            helper.assertTrue(!owned.waypoints().isEmpty(), "Owner may plan to open a closed door");
-            helper.assertTrue(owner.valid(owned, start), "Closed owned doors must not invalidate cached routes");
-            helper.assertFalse(denied.valid(owned, start), "Revoked access must invalidate cached routes");
+            helper.assertTrue(owner.walk(start, goal).isPresent(), "Owner may plan to open a closed door");
+            var route = new NavigationRoute(List.of(start, goal));
+            helper.assertTrue(owner.valid(route, start), "Closed owned doors must not invalidate cached routes");
+            helper.assertFalse(denied.valid(route, start), "Revoked access must invalidate cached routes");
             player.setPos(start.x, start.y, start.z);
             var guest = new WalkabilityEvaluator(new MinecraftNavigationWorld(level, player,
                 (pos, approach) -> approach.x >= door.getX() + 1), 0.6, 1.8);
-            helper.assertTrue(pathfinder.find(guest, start, goal).waypoints().isEmpty(), "Guest outside cannot enter an owned room");
-            var home = new PositionRegion(start.x, start.y, start.z, 0, 0, 0.2);
-            var exit = pathfinder.find(guest, new Vec3(goal.x(), goal.y(), goal.z()), home);
-            helper.assertTrue(!exit.waypoints().isEmpty(), "Guest may open from their projected room even when currently outside it");
-            helper.assertTrue(guest.valid(exit, new Vec3(goal.x(), goal.y(), goal.z())), "Guest exit route must remain valid");
+            helper.assertTrue(guest.walk(start, goal).isEmpty(), "Guest outside cannot enter an owned room");
+            helper.assertTrue(guest.walk(goal, start).isPresent(), "Guest may open from their projected room even when currently outside it");
+            helper.assertTrue(guest.valid(new NavigationRoute(List.of(goal, start)), goal), "Guest exit route must remain valid");
             level.setBlockAndUpdate(door, state.setValue(BlockStateProperties.OPEN, true));
             level.setBlockAndUpdate(door.above(), state.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER)
                 .setValue(BlockStateProperties.OPEN, true));
-            var open = pathfinder.find(new WalkabilityEvaluator(new MinecraftNavigationWorld(level, player,
-                (pos, approach) -> false), 0.6, 1.8), start, goal);
-            helper.assertTrue(!open.waypoints().isEmpty(), "Open door collision must allow a player-sized route");
+            var open = new WalkabilityEvaluator(new MinecraftNavigationWorld(level, player, (pos, approach) -> false), 0.6, 1.8);
+            helper.assertTrue(open.walk(start, goal).isPresent(), "Open door collision must allow a player-sized route");
         } finally {
             player.discard();
         }

@@ -9,10 +9,10 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
-import net.fabricmc.loader.api.FabricLoader;
 import net.irisshaders.iris.uniforms.CapturedRenderingState;
 import net.methanium.veiled.client.atmosphere.scene.IrisOpticalScene.TerrainSnapshot;
 import net.methanium.veiled.hosting.catalogue.*;
+import net.methanium.veiled.infrastructure.compat.IrisAdapterPolicy;
 import net.methanium.veiled.mixin.client.panorama.PanoramaRendererAccess;
 import net.minecraft.client.*;
 import net.minecraft.world.attribute.EnvironmentAttributes;
@@ -54,15 +54,16 @@ public final class MinecraftPanoramaCapture {
                 probe.getValue(EnvironmentAttributes.MOON_ANGLE, delta),
                 probe.getValue(EnvironmentAttributes.MOON_PHASE, delta).index(),
                 Math.clamp(client.level.getRainLevel(delta), 0.0f, 1.0f),
-                new Vec3(sky.x(), sky.y(), sky.z()), capturedFogColor());
+                new Vec3(sky.x(), sky.y(), sky.z()), IrisAdapterPolicy.isPinned() ? IrisFog.color() : Vec3.ZERO);
         }
     }
     private MinecraftPanoramaCapture() {}
 
-    private static Vec3 capturedFogColor() {
-        if (!FabricLoader.getInstance().isModLoaded("iris")) return Vec3.ZERO;
-        Vector3d color = CapturedRenderingState.INSTANCE.getFogColor();
-        return new Vec3(color.x, color.y, color.z);
+    private static final class IrisFog {
+        private static Vec3 color() {
+            Vector3d color = CapturedRenderingState.INSTANCE.getFogColor();
+            return new Vec3(color.x, color.y, color.z);
+        }
     }
 
     private static final class CaptureTarget extends RenderTarget {

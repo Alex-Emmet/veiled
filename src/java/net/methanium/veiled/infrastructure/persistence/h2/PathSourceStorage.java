@@ -351,9 +351,9 @@ public final class PathSourceStorage {
                     retained == null ? null : retained.definition(), source, operation, actor, cancellation)) {
             evidence = prepared.evidence();
             checkpointStaging.seal(directory, evidence);
-            journal.accept(evidence);
             recoveryPinned = true;
             database.repository().retain(expected, H2PathSourceRepository.RetentionKind.RECOVERY, operation);
+            journal.accept(evidence);
 
             var connection = database.acquire(false);
             H2Transactions.Settlement<Outcome> settlement;
@@ -586,7 +586,8 @@ public final class PathSourceStorage {
     public synchronized CompletableFuture<Void> close() {
         if (shutdown == null) {
             database.retention().stopAdmission();
-            var readers = writes.drain().thenCompose(ignored -> CompletableFuture.allOf(drafts.retireAll(), publications.retireAll()));
+            var readers = writes.drain().thenCompose(ignored -> CompletableFuture.allOf(
+                drafts.retireAll(), publications.retireAll(), database.repository().drainPins()));
             shutdown = DetachedStorageDrain.releaseAfterRetrying("source repository", readers, () -> {
                 database.close();
                 ownerLock.close();

@@ -237,8 +237,8 @@ class InstigatorSuccessionTest {
         int successorIndex = expectedRandom.betweenInclusive(2, 3);
         long nextRandom = expectedRandom.nextLong();
 
-        var session = TestSessionFactory.createConfiguredRoles(seed, TestSessionFactory.fastConfig().build(),
-            java.util.Set.of(), "imp", "potential_man_villager", "poisoner", "baron", "washerwoman");
+        var session = TestSessionFactory.createLegacyConfiguredRoles(seed, TestSessionFactory.fastConfig().build(),
+            "imp", "potential_man_villager", "poisoner", "baron", "washerwoman");
         SessionTestAccess.beginLaterNight(session, 0);
         var imp = session.players().getFirst();
         var potentialMan = session.players().get(1);

@@ -366,7 +366,7 @@ class SelectedRolesTest {
         assertEquals(1, executed.size());
         assertEquals(session.players().getFirst().id(), executed.getFirst().player());
         assertEquals(17L, executed.getFirst().execution().nominationId());
-        assertEquals(1, session.selectedRoles().facts(net.methanium.veiled.game.mechanics.death.life.ExecutionService.ScapegoatSubstitution.class).size());
+        assertEquals(1, session.selectedRoles().facts(net.methanium.veiled.game.content.core.roles.policies.ScapegoatSubstitution.class).size());
         var ordinary = session("scapegoat", "monk", "imp", "soldier");
         ordinary.execution().execute(new ExecutionEffect(ordinary.players().get(2).id(), ordinary.players().get(1).id(), true));
         assertTrue(ordinary.players().getFirst().alive());

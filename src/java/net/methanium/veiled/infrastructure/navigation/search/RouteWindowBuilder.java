@@ -1,7 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.search;
 
 import java.util.ArrayList;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.world.phys.Vec3;
 
 public final class RouteWindowBuilder {

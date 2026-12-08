@@ -1,7 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.search;
 
 import java.util.Objects;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 
 public record RouteWindow(NavigationRoute route, long startSegment, double startDistance, boolean last) {
     public RouteWindow {

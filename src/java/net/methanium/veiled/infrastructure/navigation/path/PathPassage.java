@@ -1,5 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
+import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
+
 import java.io.IOException;
 import java.util.List;
 import net.minecraft.world.phys.Vec3;

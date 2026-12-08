@@ -1,7 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import java.util.Objects;
-import net.methanium.veiled.infrastructure.navigation.graph.TraversalType;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 
 public record GuidanceSpan(long sourceSegment, long occurrence, PassageOrigin origin, long piece, int segment,
         RoadIndex.CorridorWitness witness, GuidedPhysicalArc physical, RoadIndex.DirectedCorridor corridor, GuidedEntryJoin entry) {

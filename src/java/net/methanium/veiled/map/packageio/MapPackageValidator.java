@@ -10,7 +10,6 @@ import net.methanium.veiled.hosting.catalogue.release.MapRelease;
 
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
-import net.methanium.veiled.map.persistence.MapStore;
 import net.methanium.veiled.map.publication.MapValidationService;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
@@ -25,6 +24,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
@@ -35,21 +36,29 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
+import net.methanium.veiled.map.cartography.model.CartographyReadLease;
 import net.methanium.veiled.position.*;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 
-public final class MapPackageValidator {
+final class MapPackageValidator {
     private MapPackageValidator() {}
 
-    public static MapDefinition validate(Path root, MapRelease release, MapCompatibility expected) throws IOException {
-        return validateSource(root, release, expected, PackageLimits.deployment(), new IoCancellation()).definition();
+    record ValidatedSource(MapDefinition definition, PublishedNavigationInput navigation, long navigationRevision,
+            RuntimePreparationCompiler.Plan runtimePreparation, CartographyReadLease cartography) {}
+
+    static void validate(Path root, MapRelease release, MapCompatibility expected, PackageLimits limits,
+            IoCancellation cancellation, Consumer<CompletableFuture<Void>> retainCleanup) throws IOException {
+        validate(root, release, expected, limits, cancellation, new PackageCartographyRead(), retainCleanup);
     }
 
-    record ValidatedSource(MapDefinition definition, PublishedNavigationInput navigation, long navigationRevision,
-            RuntimePreparationCompiler.Plan runtimePreparation) {}
+    static void validate(Path root, MapRelease release, MapCompatibility expected, PackageLimits limits,
+            IoCancellation cancellation, PackageCartographyRead read, Consumer<CompletableFuture<Void>> retainCleanup)
+            throws IOException {
+        read.validateAndRelease(() -> validateSource(root, release, expected, limits, cancellation, read), retainCleanup);
+    }
 
     static ValidatedSource validateSource(Path root, MapRelease release, MapCompatibility expected, PackageLimits limits,
-            IoCancellation cancellation) throws IOException {
+            IoCancellation cancellation, PackageCartographyRead read) throws IOException {
         if (!release.compatibility().canLoadOn(expected)) throw new IOException("Incompatible host profile");
         PackageManifest manifest = PackageArchive.validate(root, release, limits, cancellation::requested);
         if (!MapDefinition.supportsInstalledSchema(expected.mapSchema()) || !PagedAcousticFile.supports(expected.acousticFormat())
@@ -65,7 +74,7 @@ public final class MapPackageValidator {
             long artifactRevision = StrictJson.integer(json, "artifactRevision");
             if (schema != release.compatibility().mapSchema() || revision != manifest.metadataRevision()
                     || artifactRevision != manifest.artifactRevision()) throw new IOException("Map revision mismatch");
-            var map = MapStore.decodeSource(json, manifest.mapId(), true, metadata.getParent());
+            var map = read.open(json, manifest.mapId(), metadata.getParent());
             if (map == null || map.kind() != MapKind.MATCH || !map.id().equals(manifest.mapId()) || !map.worldTemplateId().equals(manifest.worldTemplateId())
                     || map.capacity() != release.capacity() || !new MapValidationService().validateDefinition(map).valid()) {
                 throw new IOException("Invalid published map");
@@ -121,7 +130,7 @@ public final class MapPackageValidator {
                     }
                 }
             }
-            return new ValidatedSource(map, pinned, manifest.encodedNavigationRevision(), runtimePreparation);
+            return new ValidatedSource(map, pinned, manifest.encodedNavigationRevision(), runtimePreparation, read.cartography());
         } catch (java.util.concurrent.CancellationException cancelled) {
             throw cancelled;
         } catch (RuntimeException malformed) { throw new IOException("Invalid map package payload", malformed); }

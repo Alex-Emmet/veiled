@@ -46,6 +46,13 @@ public final class TestSessionFactory {
         return ContentCatalog.fromRegistries();
     }
 
+    public static ContentCatalog withRuleContributions(ContentCatalog content,
+            net.methanium.veiled.game.content.ContentRuleContributions rules) {
+        return new ContentCatalog(content.roles(), content.abilities(), content.presets(), content.winBlockers(),
+            content.winEvidence(), content.publicLethalDeclarations(), content.acquisitionPolicies(), content.lifecycle(),
+            content.lethalProductionContract(), rules);
+    }
+
     public static List<net.methanium.veiled.map.model.position.PlayerSlot> playerSlots(int count) {
         return java.util.stream.IntStream.range(0, count).mapToObj(index ->
             new net.methanium.veiled.map.model.position.PlayerSlot(new PositionRegion(index, 0, 0, 0, 0, 1),
@@ -66,13 +73,15 @@ public final class TestSessionFactory {
             .collect(java.util.stream.Collectors.toUnmodifiableSet()));
     }
 
-    public static GameSession minimalPromptSession() {
+    public static GameSession minimalLegacyPromptSession() {
+        var content = legacyCoreContent();
         List<UUID> ids = List.of(UUID.randomUUID(), UUID.randomUUID());
         var counts = new RosterCounts(2, 0, 0, 0);
         var rosterConfiguration = new net.methanium.veiled.game.content.role.roster.model.RosterConfiguration(counts, allRoleIds());
         var roster = new RoleRoster(Map.of(), List.of(), counts);
         var map = testMap();
-        return create(MatchId.create(), fastConfig().build(), rosterConfiguration, ids, map, roster);
+        return create(MatchId.create(), fastConfig().build(), rosterConfiguration, ids, map, roster,
+            net.methanium.veiled.game.content.setup.MatchSetupPlan.empty(), 0L, content);
     }
 
     public static GameSession create(int count) {
@@ -102,6 +111,26 @@ public final class TestSessionFactory {
         return createConfiguredRoles(testConfig(1), roleIds);
     }
 
+    public static GameSession createConfiguredRoles(GameConfig config, ContentCatalog content, String... roleIds) {
+        return createConfiguredRoles(0L, config, Set.of(), content, roleIds);
+    }
+
+    public static GameSession createLegacyConfiguredRoles(String... roleIds) {
+        return createLegacyConfiguredRoles(0L, testConfig(1), roleIds);
+    }
+
+    public static GameSession createLegacyConfiguredRoles(long seed, GameConfig config, String... roleIds) {
+        return createConfiguredRoles(seed, config, Set.of(), legacyCoreContent(), roleIds);
+    }
+
+    private static ContentCatalog legacyCoreContent() {
+        var core = initializeCoreContent();
+        return new ContentCatalog(core.roles(), core.abilities(), core.presets(),
+            core.winBlockers(), core.winEvidence(), core.publicLethalDeclarations(), core.acquisitionPolicies(),
+            core.lifecycle(), net.methanium.veiled.game.content.contract.LethalProductionContract.LEGACY_PERMISSIVE,
+            core.ruleContributions());
+    }
+
     public static GameSession createConfiguredRoles(GameConfig config, String... roleIds) {
         return createConfiguredRoles(config, java.util.Set.of(), roleIds);
     }
@@ -115,7 +144,11 @@ public final class TestSessionFactory {
             String... roleIds) {
         net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry.initialize();
         net.methanium.veiled.game.content.role.definition.RoleRegistry.initialize();
-        ContentCatalog content = ContentCatalog.fromRegistries();
+        return createConfiguredRoles(seed, config, additionalPossibleRoles, ContentCatalog.fromRegistries(), roleIds);
+    }
+
+    private static GameSession createConfiguredRoles(long seed, GameConfig config, Set<String> additionalPossibleRoles,
+            ContentCatalog content, String... roleIds) {
         List<UUID> ids = java.util.stream.IntStream.range(0, roleIds.length)
             .mapToObj(ignored -> UUID.randomUUID()).toList();
         List<net.methanium.veiled.game.content.role.definition.RoleDefinition> roles = java.util.Arrays.stream(roleIds)

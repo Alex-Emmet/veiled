@@ -598,6 +598,19 @@ public final class MapStore {
         return MapCartographyFiles.resolve(decodeMetadata(json, directoryId, installed), reference, directory);
     }
 
+    public record OpenedSource(MapDefinition metadata, CartographyReadLease cartography,
+            java.util.concurrent.CompletableFuture<Void> firstReleaseAttempt) {
+        public MapDefinition definition() { return metadata.withCartography(cartography.document()); }
+        @Override public java.util.concurrent.CompletableFuture<Void> firstReleaseAttempt() { return firstReleaseAttempt.copy(); }
+    }
+
+    public static OpenedSource openSource(JsonObject json, String directoryId, boolean installed, Path directory,
+            java.util.function.Consumer<java.util.concurrent.CompletableFuture<Void>> failedOpenRelease) throws IOException {
+        var reference = MapCartographyFiles.reference(json);
+        if (reference != null && directory == null) throw new IOException("Map cartography archive path required");
+        return MapCartographyFiles.openSource(decodeMetadata(json, directoryId, installed), reference, directory, failedOpenRelease);
+    }
+
     public static MapDefinition decodeMetadata(JsonObject json, String directoryId, boolean installed) throws IOException {
         if (MapCartographyFiles.reference(json) != null) {
             json = json.deepCopy();

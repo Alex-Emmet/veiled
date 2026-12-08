@@ -1,6 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferAddress;
+import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRuntime;
 
 import java.util.*;
@@ -72,6 +72,7 @@ public final class PublicLobbyRuntime {
         cartography.forget(player);
         destinations.forget(player);
     }
+    public java.util.concurrent.CompletableFuture<Void> closeCartography() { return cartography.close(); }
     public void requestCartography(ServerPlayer player, LiveMapPagesProtocol.Request request) {
         if (contains(player)) cartography.request(player, request);
     }

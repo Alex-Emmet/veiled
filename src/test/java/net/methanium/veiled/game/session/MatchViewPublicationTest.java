@@ -1,58 +1,23 @@
 package net.methanium.veiled.game.session;
 
-import net.methanium.veiled.game.participant.player.PlayerTestAccess;
-import net.methanium.veiled.game.session.state.*;
+import static org.junit.jupiter.api.Assertions.*;
 
-import net.methanium.veiled.game.session.state.SessionTestAccess;
+import io.netty.buffer.Unpooled;
+import java.util.List;
 import net.methanium.veiled.game.fixtures.EngineTestHost;
 import net.methanium.veiled.game.fixtures.TestSessionFactory;
-
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityRegistry;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
-
+import net.methanium.veiled.game.participant.player.PlayerTestAccess;
+import net.methanium.veiled.game.session.state.SessionTestAccess;
 import net.methanium.veiled.network.codec.gameplay.PlayerGameViewCodec;
-
-import static org.junit.jupiter.api.Assertions.*;
-import java.util.List;
-import org.junit.jupiter.api.Test;
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-import net.methanium.veiled.network.view.gameplay.*;
-import net.methanium.veiled.network.view.gameplay.publicview.*;
-import net.methanium.veiled.network.view.gameplay.participant.*;
-import net.methanium.veiled.network.view.setup.settings.*;
-import net.methanium.veiled.network.view.setup.roster.*;
-import net.methanium.veiled.network.view.setup.room.*;
-import net.methanium.veiled.network.view.cartography.*;
-import net.methanium.veiled.network.view.reference.*;
-import net.methanium.veiled.network.view.recap.*;
+import net.methanium.veiled.network.projection.gameplay.MatchSnapshots;
+import net.methanium.veiled.network.projection.gameplay.PlayerViewService;
+import net.methanium.veiled.network.view.gameplay.publicview.MatchClockView;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
-import io.netty.buffer.Unpooled;
+import org.junit.jupiter.api.Test;
 
 class MatchViewPublicationTest {
     @Test

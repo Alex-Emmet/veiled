@@ -1,58 +1,28 @@
 package net.methanium.veiled.network.receiver.mapeditor;
 
-import net.methanium.veiled.map.cartography.model.*;
-
-import net.methanium.veiled.network.*;
-import net.methanium.veiled.network.codec.cartography.*;
-import net.methanium.veiled.network.codec.common.*;
-import net.methanium.veiled.network.codec.gameplay.*;
-import net.methanium.veiled.network.codec.reference.*;
-import net.methanium.veiled.network.codec.setup.*;
-import net.methanium.veiled.network.payload.gameplay.action.*;
-import net.methanium.veiled.network.payload.gameplay.feedback.*;
-import net.methanium.veiled.network.payload.gameplay.meeting.*;
-import net.methanium.veiled.network.payload.gameplay.shop.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.*;
-import net.methanium.veiled.network.payload.setup.map.*;
-import net.methanium.veiled.network.payload.setup.room.*;
-import net.methanium.veiled.network.payload.setup.roster.*;
-import net.methanium.veiled.network.payload.setup.settings.*;
-import net.methanium.veiled.network.payload.setup.snapshot.*;
-import net.methanium.veiled.network.projection.gameplay.*;
-import net.methanium.veiled.network.projection.reference.*;
-import net.methanium.veiled.network.receiver.documents.*;
-import net.methanium.veiled.network.receiver.gameplay.*;
-import net.methanium.veiled.network.receiver.inventory.*;
-import net.methanium.veiled.network.receiver.mapeditor.*;
-import net.methanium.veiled.network.receiver.photography.*;
-import net.methanium.veiled.network.receiver.setup.*;
-import net.methanium.veiled.network.receiver.spatial.*;
-
-
 import java.util.UUID;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.world.api.EditorInspectionWorlds;
+import net.methanium.veiled.map.authoring.MapEditorListener;
+import net.methanium.veiled.map.authoring.MapEditorStatus;
+import net.methanium.veiled.map.authoring.MapEditorWorkspace;
 import net.methanium.veiled.map.navigation.CompiledPathPreview;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.persistence.PathSourceRepository.Cell;
 import net.methanium.veiled.map.persistence.PathSourceRepository.HeadConflict;
-import net.methanium.veiled.network.payload.cartography.PathSourceProtocol;
-import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
-import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
-import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
-import net.methanium.veiled.server.runtime.VeiledPermissions;
-
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
-import net.methanium.veiled.map.authoring.MapEditorListener;
-import net.methanium.veiled.map.authoring.MapEditorStatus;
-import net.methanium.veiled.map.authoring.MapEditorWorkspace;
 import net.methanium.veiled.map.runtime.RuntimeMap;
+import net.methanium.veiled.network.payload.cartography.AuthoredPathWindowProtocol;
 import net.methanium.veiled.network.payload.cartography.MapEditorClosedPayload;
 import net.methanium.veiled.network.payload.cartography.MapEditorPathPreviewPayload;
 import net.methanium.veiled.network.payload.cartography.MapEditorViewPayload;
+import net.methanium.veiled.network.payload.cartography.PathPreviewProtocol;
+import net.methanium.veiled.network.payload.cartography.PathSourceProtocol;
+import net.methanium.veiled.network.payload.cartography.PathSourceWindowProtocol;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.runtime.VeiledPermissions;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 

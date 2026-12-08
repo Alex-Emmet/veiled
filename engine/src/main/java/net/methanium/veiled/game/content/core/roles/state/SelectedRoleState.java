@@ -1,5 +1,8 @@
 package net.methanium.veiled.game.content.core.roles.state;
 
+import net.methanium.veiled.game.history.semantics.PassiveEvidenceFact;
+import net.methanium.veiled.game.history.semantics.RuleCommitmentFact;
+import net.methanium.veiled.game.knowledge.information.publicmodel.LethalDeclaration.Production;
 import net.methanium.veiled.game.mechanics.death.model.*;
 
 import net.methanium.veiled.game.knowledge.information.delivery.*;
@@ -23,7 +26,6 @@ import net.methanium.veiled.game.history.role.HistoricalIdentity;
 import net.methanium.veiled.game.knowledge.information.delivery.Observation;
 
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityInstance;
-import net.methanium.veiled.game.mechanics.ability.definition.AbilityIntent;
 import net.methanium.veiled.game.mechanics.ability.definition.AbilityNature;
 import net.methanium.veiled.game.mechanics.ability.event.AbilityTrigger;
 import net.methanium.veiled.game.mechanics.ability.target.AbilityTarget;
@@ -36,7 +38,6 @@ import net.methanium.veiled.game.mechanics.action.effect.role.PairedRoleTransfor
 import net.methanium.veiled.game.mechanics.action.effect.role.TeamChangeEffect;
 import net.methanium.veiled.game.mechanics.action.effect.status.StatusApplication;
 import net.methanium.veiled.game.mechanics.action.resolution.EffectProvenance;
-import net.methanium.veiled.game.mechanics.action.resolution.ResolutionAccumulator;
 
 import java.util.*;
 import net.methanium.veiled.game.mechanics.action.*;
@@ -53,29 +54,30 @@ import net.methanium.veiled.game.mechanics.status.StatusLifetime;
 
 /** Commitments belong to the match, not to replaceable role or ability instances. */
 public final class SelectedRoleState {
-    public record Redirect(UUID source, UUID from, UUID to, int dueRound) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record Redirected(UUID decisionId, UUID source, UUID from, UUID to, int round) implements net.methanium.veiled.game.history.HistoryFact {}
+    public record Redirect(UUID source, UUID from, UUID to, int dueRound) implements RuleCommitmentFact {}
+    public record Redirected(UUID decisionId, UUID source, UUID from, UUID to, int round) implements PassiveEvidenceFact {}
     public record LockedDecision(UUID decisionId, long lockedOrder, UUID actor, UUID ability, AbilityTarget originalTarget, int round) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record Suppression(UUID source, UUID target, int round) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record Collection(UUID source, UUID target, int selectedRound, int resolveRound, ActionExecutionId executionId) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record Guard(UUID source, UUID target, int round, int selectedRound, ActionExecutionId executionId) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record Patron(UUID heir, UUID patron) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record Retaliation(UUID source, String executionId, List<UUID> voters, int round, LethalAttempt.SourceRole role) implements net.methanium.veiled.game.history.HistoryFact {
+    public record Suppression(UUID source, UUID target, int round) implements RuleCommitmentFact {}
+    public record Collection(UUID source, UUID target, int selectedRound, int resolveRound, ActionExecutionId executionId) implements RuleCommitmentFact {}
+    public record Guard(UUID source, UUID target, int round, int selectedRound, ActionExecutionId executionId) implements RuleCommitmentFact {}
+    public record Patron(UUID heir, UUID patron) implements RuleCommitmentFact {}
+    public record Retaliation(UUID source, String executionId, List<UUID> voters, int round, LethalAttempt.SourceRole role) implements RuleCommitmentFact {
         public Retaliation { voters = List.copyOf(voters); }
+
+        @Override public Set<Production> lethalProductions() { return Set.of(Production.SCHEDULED); }
     }
-    public record Borrow(UUID owner, String role, String ability, int round) implements net.methanium.veiled.game.history.HistoryFact {}
+    public record Borrow(UUID owner, String role, String ability, int round) implements RuleCommitmentFact {}
     public record AllegianceChanged(int round, UUID player, Team former, Team next, UUID source, String reason) implements net.methanium.veiled.game.history.HistoryFact {}
     public record PairedTransformation(PairedRoleTransformEffect effect) implements net.methanium.veiled.game.history.HistoryFact {}
-    public record ObservationCopied(long deliveryId, UUID collector, UUID recipient) implements net.methanium.veiled.game.history.HistoryFact {}
+    public record ObservationCopied(long deliveryId, UUID collector, UUID recipient) implements PassiveEvidenceFact {}
     public record BoardVeto(UUID councillor, UUID target, long nominationId, HistoricalIdentity sourceIdentity,
-            HistoricalIdentity targetIdentity) implements net.methanium.veiled.game.history.HistoryFact {
+            HistoricalIdentity targetIdentity) implements RuleCommitmentFact {
         public BoardVeto(UUID councillor, UUID target, long nominationId) { this(councillor, target, nominationId, null, null); }
     }
     public record OncePerMatchUse(UUID owner, String abilityId, UUID instance) implements net.methanium.veiled.game.history.HistoryFact {}
     public record RetaliationResolved(Retaliation commitment, UUID target) implements net.methanium.veiled.game.history.HistoryFact {}
     public record VigilantTriggered(Guard choice, UUID poisonedPlayer) implements net.methanium.veiled.game.history.HistoryFact {}
     private final GameSession session;
-    private final ActionCommitments actions;
     private final ObservationCopyCommitments observationCopies;
     private final AttackReactionCommitments attackReactions;
     private final BorrowedAbilityGrants grants;
@@ -86,7 +88,6 @@ public final class SelectedRoleState {
         this.grants = new BorrowedAbilityGrants(session);
         this.observationCopies = new ObservationCopyCommitments(session);
         this.attackReactions = new AttackReactionCommitments(session);
-        this.actions = new ActionCommitments(session);
     }
 
     public <T> List<T> facts(Class<T> type) {
@@ -167,14 +168,6 @@ public final class SelectedRoleState {
         }
     }
 
-    public boolean suppress(GamePlayer actor, AbilityInstance ability) { return actions.suppress(actor, ability); }
-    public AbilityIntent rewrite(AbilityIntent intent, AbilityInstance ability, int selectedRound,
-            net.methanium.veiled.game.mechanics.ability.target.TargetSpec selectionSpec) {
-        return actions.rewrite(intent, ability, selectedRound, selectionSpec);
-    }
-    public void finishRewrite(UUID ability, boolean successful, ResolutionAccumulator output) {
-        actions.finishRewrite(ability, successful, output);
-    }
 
     public void copyObservation(Observation observation) { observationCopies.copy(observation); }
 

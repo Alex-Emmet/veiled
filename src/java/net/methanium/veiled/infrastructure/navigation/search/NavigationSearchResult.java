@@ -4,7 +4,8 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationPage.Key;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage.Key;
 
 public sealed interface NavigationSearchResult {
     record Found(NavigationRoutePlan plan) implements NavigationSearchResult {
