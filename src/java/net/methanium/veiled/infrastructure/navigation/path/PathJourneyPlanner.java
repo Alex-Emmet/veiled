@@ -68,7 +68,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
     private final PositionTarget target;
     private final PathSearchContext context;
     private final PathAttachmentPolicy policy = PathAttachmentPolicy.DEFAULT;
-    private final PathPassage.Gate gate;
+    private final JourneyPassageValidation passageValidation;
     private final RoadDetour detour;
     private Set<PathPassage.Id> rejected = new HashSet<>();
     private PathGraphAccess.Asset.Available<PathCatalogue> catalogueLease;
@@ -96,7 +96,6 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
     private JourneyPassages passages;
     private GuidanceJourney journey;
     private GuidanceJourney.WindowBuilder window;
-    private long validationOffset, validatedSegments;
     private int examinedMarkers, batchNumber;
     private int totalWork, connectorWork;
     private RoadAttachmentRanking ranking;
@@ -138,7 +137,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         exactAnchors = new PathExactAnchors(graph, context, ROAD_LABEL_LIMIT);
         this.destination = java.util.Objects.requireNonNull(destination);
         this.target = target;
-        gate = new PathPassage.Gate(assets, context);
+        passageValidation = new JourneyPassageValidation(assets, context);
         detour = new RoadDetour(graph, context);
         spatial = new SpatialRoadPages(assets, origin, policy);
         nearest = new PriorityQueue<>(Comparator
@@ -278,7 +277,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         stage = Stage.PASSAGE;
         try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_PASSAGE)) {
             long requiredSegments = assets.pagedRoads() ? RouteWindowBuilder.WINDOW_SEGMENTS : Long.MAX_VALUE;
-            var validation = validatePassages(work, requiredSegments);
+            var validation = passageValidation.advance(passages, detour, work, requiredSegments, this::rejectPassage);
             if (validation != null) return validation;
         }
         var improvement = improveAttachment(work);
@@ -558,45 +557,14 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         return null;
     }
 
-    private Result validatePassages(PathWork work, long requiredSegments) throws IOException {
-        while (validatedSegments < requiredSegments && validationOffset < passages.size() && work.available()) {
-            var passage = passages.get(validationOffset);
-            var replacement = detour.replacement();
-            if (replacement != null && replacement.replaces(passage)) {
-                work.spend(1);
-                validatedSegments = Math.addExact(validatedSegments, replacement.route().segments().size());
-                validationOffset++;
-                continue;
-            }
-            if (passage.firstPiece() != 0) {
-                work.spend(1);
-                validationOffset++;
-                continue;
-            }
-            int before = work.remaining();
-            long remaining = requiredSegments - validatedSegments;
-            var availability = gate.check(passage, work, remaining);
-            if (availability == PathPassage.Availability.INCOMPLETE && gate.segments() >= remaining) return null;
-            if (work.remaining() == before) work.spend(1);
-            switch (availability) {
-                case MISSING -> { return new Result.AwaitingPaths(passages.requestedGeometry(assets, validationOffset, gate.chunk(), work.checkpoint())); }
-                case INCOMPLETE -> { return new Result.Incomplete(); }
-                case ALLOWED -> {
-                    validatedSegments = Math.addExact(validatedSegments, gate.segments());
-                    validationOffset++;
-                }
-                case BLOCKED -> {
-                    selectedTail = null;
-                    if (tailUse == RoadTail.Use.REUSED) tailUse = RoadTail.Use.INVALIDATED;
-                    if (journey != null) return fallback(FallbackReason.NO_ALLOWED_TAIL);
-                    rejected.add(passage.id());
-                    detour.begin(passage);
-                    discardCandidate();
-                    return new Result.Incomplete();
-                }
-            }
-        }
-        return validatedSegments >= requiredSegments || validationOffset == passages.size() ? null : new Result.Incomplete();
+    private Result rejectPassage(PathPassage passage) throws IOException {
+        selectedTail = null;
+        if (tailUse == RoadTail.Use.REUSED) tailUse = RoadTail.Use.INVALIDATED;
+        if (journey != null) return fallback(FallbackReason.NO_ALLOWED_TAIL);
+        rejected.add(passage.id());
+        detour.begin(passage);
+        discardCandidate();
+        return new Result.Incomplete();
     }
 
     private void discardCandidate() throws IOException {
@@ -604,8 +572,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         passages.close();
         passages = null;
         candidate = null;
-        validationOffset = 0;
-        validatedSegments = 0;
+        passageValidation.reset();
     }
 
     private Result advanceWindow(RouteWindow previous, PathWork work) throws IOException {
@@ -614,7 +581,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
             try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_PASSAGE)) {
                 long requiredSegments = Math.addExact(previous.startSegment(),
                     previous.route().segments().size() + RouteWindowBuilder.WINDOW_SEGMENTS);
-                var validation = validatePassages(work, requiredSegments);
+                var validation = passageValidation.advance(passages, detour, work, requiredSegments, this::rejectPassage);
                 if (validation != null) return validation;
             }
         }

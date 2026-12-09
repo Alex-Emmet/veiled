@@ -14,38 +14,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.ToDoubleFunction;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
-import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageCache;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationPageLookup;
-import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
-import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.page.PhysicalRoutingHierarchy;
-import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
-import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
-import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
-import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationBatchHistory;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings;
+import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.infrastructure.navigation.search.PagedNavigationPlanner;
 import net.methanium.veiled.infrastructure.navigation.search.PagedRouteResult;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
-import net.methanium.veiled.infrastructure.navigation.runtime.NavigationBatchHistory;
-import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
-import net.methanium.veiled.spatial.navigation.TraversalType;
-import net.methanium.veiled.server.runtime.AssetSendScheduler;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.methanium.veiled.infrastructure.persistence.h2.H2SourceDatabase;
@@ -57,13 +40,18 @@ import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.position.PositionTarget;
-import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.DestinationKey;
+import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
+import net.methanium.veiled.server.runtime.AssetSendScheduler;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
+import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
+import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
@@ -93,11 +81,7 @@ class NavigationPathComparisonTest {
     }
 
     @Test void comparesEquivalentRequestsWithColdAndWarmAssets(@TempDir Path root) throws Exception {
-        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
-        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) palette.set(x, 4, z, Blocks.STONE.defaultBlockState());
-        var section = new AcousticSectionSnapshot(palette);
-        var terrain = new HashMap<Long, AcousticSectionSnapshot>();
-        for (int x = 0; x < 4; x++) terrain.put(SectionPos.asLong(x, 0, 0), section);
+        var terrain = flatTerrain();
         compare(root.resolve("physical"), terrain, PathNetworkDefinition.EMPTY);
         compare(root.resolve("authored"), terrain, road(5, 17, 29, 41, 53, 58));
     }
@@ -152,7 +136,7 @@ class NavigationPathComparisonTest {
                 for (int i = 0; i < 24; i++) {
                     var modes = authored ? List.of(true) : i % 2 == 0 ? List.of(false, true) : List.of(true, false);
                     for (boolean grouped : modes) {
-                        try (var cache = new Cache(file, true, new NavigationBatchHistory(), grouped)) {
+                        try (var cache = new NavigationComparisonCache(file, true, new NavigationBatchHistory(), grouped)) {
                             for (boolean cached : List.of(false, true)) {
                                 cache.resetCounters();
                                 long before = System.nanoTime();
@@ -202,7 +186,7 @@ class NavigationPathComparisonTest {
                 var timings = new LinkedHashMap<String, List<WindingNavigationCourse.Sample>>();
                 for (int i = 0; i < 72; i++) {
                     for (var mode : i % 2 == 0 ? modes : modes.reversed()) {
-                        try (var cache = new Cache(file, true, new NavigationBatchHistory(), true)) {
+                        try (var cache = new NavigationComparisonCache(file, true, new NavigationBatchHistory(), true)) {
                             for (String cacheState : List.of("cold", "repeat")) {
                                 cache.resetCounters();
                                 var sample = measureWinding(cache, origins.get(modes.indexOf(mode)), region, boundary, mode);
@@ -219,11 +203,7 @@ class NavigationPathComparisonTest {
     }
 
     @Test void routesThroughAnotherDestinationsMarkerAndRegion(@TempDir Path root) throws Exception {
-        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
-        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) palette.set(x, 4, z, Blocks.STONE.defaultBlockState());
-        var section = new AcousticSectionSnapshot(palette);
-        var terrain = new HashMap<Long, AcousticSectionSnapshot>();
-        for (int x = 0; x < 4; x++) terrain.put(SectionPos.asLong(x, 0, 0), section);
+        var terrain = flatTerrain();
         var road = road(5, 17, 29, 41, 53, 58);
         var house = new PositionRegion(new PositionTarget(new PositionAnchor(29.5, 5, 8.5, 0, 0), 3, .25), new UUID(5, 1));
         var target = new PositionRegion(TARGET.target(), new UUID(2, 1));
@@ -236,9 +216,7 @@ class NavigationPathComparisonTest {
             try (var database = H2SourceDatabase.create(Files.createDirectory(dir.resolve("source")), 1)) {
                 var repository = database.repository();
                 var head = repository.createMap(new UUID(2, 2));
-                var changes = new ArrayList<PathSourceRepository.Change>();
-                for (var point : road.points()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Point(point)));
-                for (var link : road.links()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Link(link)));
+                var changes = roadChanges(road);
                 changes.add(new PathSourceRepository.Put(new PathSourceRepository.Destination(target.objectId(),
                     PathSourceRepository.DestinationKind.SPAWN, new PositionRegion(target.target()))));
                 changes.add(new PathSourceRepository.Put(new PathSourceRepository.Destination(house.objectId(),
@@ -253,15 +231,12 @@ class NavigationPathComparisonTest {
                     changes.add(new PathSourceRepository.Put(
                         new PathSourceRepository.Approach(new UUID(3, 2), house.objectId(), road.points().get(2).id())));
                 }
-                var edited = (PathSourceRepository.Confirmed) repository.edit(
-                    new PathSourceRepository.Edit(head, new UUID(4, 1), new UUID(4, 2), changes), 128);
-                var revision = edited.outcome().committed().orElseThrow();
-                var source = new NavigationCompileSource(revision, () -> repository.pin(revision), false);
+                var source = compileSource(repository, head, changes);
                 try (var artifact = store.prepare(new CapturedMapGeometry(map, terrain), source, CHECKPOINT)) {
                     store.save("through", 1, artifact);
                 }
             }
-            try (var file = PagedNavigationFile.open(store.path("through", 1), CHECKPOINT); var cache = new Cache(file, true)) {
+            try (var file = PagedNavigationFile.open(store.path("through", 1), CHECKPOINT); var cache = new NavigationComparisonCache(file, true)) {
                 var measurement = route(cache, true, ORIGIN, target, SEED, NavigationBoundaryClearance.compile(AREA));
                 var waypoints = measurement.route().waypoints();
                 var end = waypoints.getLast();
@@ -271,32 +246,51 @@ class NavigationPathComparisonTest {
         }
     }
 
+    private static Map<Long, AcousticSectionSnapshot> flatTerrain() {
+        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) palette.set(x, 4, z, Blocks.STONE.defaultBlockState());
+        var section = new AcousticSectionSnapshot(palette);
+        var terrain = new HashMap<Long, AcousticSectionSnapshot>();
+        for (int x = 0; x < 4; x++) terrain.put(SectionPos.asLong(x, 0, 0), section);
+        return terrain;
+    }
+
     private static void publishAuthored(Path root, NavigationArtifactStore store, CapturedMapGeometry captured,
             String slug, PositionRegion region, PathNetworkDefinition road) throws Exception {
         try (var database = H2SourceDatabase.create(Files.createDirectory(root.resolve("source")), 1)) {
             var repository = database.repository();
             var head = repository.createMap(new UUID(2, 2));
             var destination = region.objectId();
-            var changes = new ArrayList<PathSourceRepository.Change>();
-            for (var point : road.points()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Point(point)));
-            for (var link : road.links()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Link(link)));
+            var changes = roadChanges(road);
             changes.add(new PathSourceRepository.Put(new PathSourceRepository.Destination(destination,
                 PathSourceRepository.DestinationKind.SPAWN, new PositionRegion(region.target()))));
             changes.add(new PathSourceRepository.Put(
                 new PathSourceRepository.Policy(destination, PathSourceRepository.Configuration.EXPLICIT)));
             changes.add(new PathSourceRepository.Put(
                 new PathSourceRepository.Approach(new UUID(3, 1), destination, road.points().getLast().id())));
-            var edited = (PathSourceRepository.Confirmed) repository.edit(
-                new PathSourceRepository.Edit(head, new UUID(4, 1), new UUID(4, 2), changes), 128);
-            var revision = edited.outcome().committed().orElseThrow();
-            var source = new NavigationCompileSource(revision, () -> repository.pin(revision), false);
+            var source = compileSource(repository, head, changes);
             try (var artifact = store.prepare(captured, source, CHECKPOINT)) {
                 store.save(slug, 1, artifact);
             }
         }
     }
 
-    private static WindingNavigationCourse.Sample measureWinding(Cache cache, WindingNavigationCourse course, PositionRegion region,
+    private static List<PathSourceRepository.Change> roadChanges(PathNetworkDefinition road) {
+        var changes = new ArrayList<PathSourceRepository.Change>();
+        for (var point : road.points()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Point(point)));
+        for (var link : road.links()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Link(link)));
+        return changes;
+    }
+
+    private static NavigationCompileSource compileSource(PathSourceRepository repository, PathSourceRepository.Revision head,
+            List<PathSourceRepository.Change> changes) {
+        var edited = (PathSourceRepository.Confirmed) repository.edit(
+            new PathSourceRepository.Edit(head, new UUID(4, 1), new UUID(4, 2), changes), 128);
+        var revision = edited.outcome().committed().orElseThrow();
+        return new NavigationCompileSource(revision, () -> repository.pin(revision), false);
+    }
+
+    private static WindingNavigationCourse.Sample measureWinding(NavigationComparisonCache cache, WindingNavigationCourse course, PositionRegion region,
             CompiledMovementPlan boundary, String mode) throws IOException {
         boolean authored = !mode.equals("physical");
         int budget = NavigationSettings.defaults().maxVisitedNodes();
@@ -401,8 +395,8 @@ class NavigationPathComparisonTest {
         System.out.printf("comparison=%s publicationMs=%.3f checkpoints=%d artifactBytes=%d%n",
             label, millis(System.nanoTime() - start), checkpoints.get(), Files.size(path));
 
-        try (var file = PagedNavigationFile.open(path, CHECKPOINT); var baseline = new Cache(file, false);
-                var cache = new Cache(file, true)) {
+        try (var file = PagedNavigationFile.open(path, CHECKPOINT); var baseline = new NavigationComparisonCache(file, false);
+                var cache = new NavigationComparisonCache(file, true)) {
             var reference = route(baseline, hasRoad);
             System.out.printf("comparison=%s cache=unbatched pages=%d transferBytes=%d%n", label, baseline.pageRequests, baseline.transferBytes);
             for (var temperature : List.of("cold", "warm")) {
@@ -427,7 +421,7 @@ class NavigationPathComparisonTest {
                     usage.pathUnits(), measurement.peakPlannerUnits(), measurement.fallback());
             }
             if (!hasRoad) {
-                try (var forwardCache = new Cache(file, true)) {
+                try (var forwardCache = new NavigationComparisonCache(file, true)) {
                     var boundary = NavigationBoundaryClearance.compile(AREA);
                     var forward = physical(forwardCache, boundary, System.nanoTime(), "none", 0, true);
                     var end = forward.route().waypoints().getLast();
@@ -442,12 +436,12 @@ class NavigationPathComparisonTest {
 
     private record Measurement(NavigationRoute route, String fallback, int slices, long peakPlannerUnits, double milliseconds) {}
 
-    private static Measurement route(Cache cache, boolean hasRoad) throws IOException {
+    private static Measurement route(NavigationComparisonCache cache, boolean hasRoad) throws IOException {
         var boundary = NavigationBoundaryClearance.compile(AREA);
         return route(cache, hasRoad, ORIGIN, TARGET, SEED, boundary);
     }
 
-    private static Measurement route(Cache cache, boolean hasRoad, Vec3 origin, PositionRegion target,
+    private static Measurement route(NavigationComparisonCache cache, boolean hasRoad, Vec3 origin, PositionRegion target,
             NavigationSeedGeometry seed, CompiledMovementPlan boundary) throws IOException {
         var journey = target.objectId() == null ? new PathJourneyPlanner(cache, cache, target, origin, false, seed, boundary, Set.of())
             : new PathJourneyPlanner(cache, cache, DestinationKey.authored(target), target.target(),
@@ -481,12 +475,12 @@ class NavigationPathComparisonTest {
         }
     }
 
-    private static Measurement physical(Cache cache, CompiledMovementPlan boundary,
+    private static Measurement physical(NavigationComparisonCache cache, CompiledMovementPlan boundary,
             long started, String fallback, int priorSlices, boolean forward) throws IOException {
         return physical(cache, boundary, started, fallback, priorSlices, forward, ORIGIN, TARGET, SEED);
     }
 
-    private static Measurement physical(Cache cache, CompiledMovementPlan boundary,
+    private static Measurement physical(NavigationComparisonCache cache, CompiledMovementPlan boundary,
             long started, String fallback, int priorSlices, boolean forward, Vec3 origin, PositionRegion target,
             NavigationSeedGeometry seed) throws IOException {
         long peakUnits = 0;
@@ -522,161 +516,4 @@ class NavigationPathComparisonTest {
     }
 
     private static double millis(long nanos) { return nanos / 1_000_000.0; }
-
-    private static final class Cache extends PagedRoadTestAssets implements NavigationGraphAccess.Sharded, AutoCloseable {
-        final NavigationAccounting accounting = new NavigationAccounting();
-        final NavigationPageCache pages = new NavigationPageCache();
-        final boolean batched;
-        final NavigationBatchHistory delivery;
-        final boolean grouped;
-        final LinkedHashMap<RoadAssetKey, CachedRoad> roads = new LinkedHashMap<>(64, .75f, true);
-        final LinkedHashMap<RoadAssetKey, CachedRoad> bundledRoads = new LinkedHashMap<>();
-        final PagedNavigationFile file;
-        final byte[] header;
-        final PhysicalRoutingHierarchy hierarchy;
-        final boolean present;
-        long pageRequests, pageLookups, catalogueRequests, chunkRequests, transferBytes, transferFragments, largestTransfer;
-        long serveNanos, decodeNanos;
-
-        Cache(PagedNavigationFile file, boolean batched) throws IOException {
-            this(file, batched, null, false);
-        }
-
-        Cache(PagedNavigationFile file, boolean batched, NavigationBatchHistory delivery, boolean grouped) throws IOException {
-            this.file = file;
-            this.batched = batched;
-            this.delivery = delivery;
-            this.grouped = grouped;
-            header = file.header();
-            hierarchy = PagedNavigationFile.routingHierarchy(header);
-            present = PagedNavigationFile.hasPaths(header);
-        }
-
-        @Override public NavigationArtifactIdentity identity() { return file.identity(); }
-        @Override public ToDoubleFunction<Vec3> remainingCost(PositionTarget target) { return hierarchy.to(target); }
-        @Override public boolean hasCatalogue() { return present; }
-        @Override public Asset<RoadIndex.Page> page(RoadAssetKey key) {
-            var road = roads.get(key);
-            if (road == null) {
-                road = bundledRoads.remove(key);
-                if (road != null) installRoad(key, road);
-            }
-            return asset(road == null ? null : road.page());
-        }
-
-        @Override public NavigationPageLookup acquire(ShardedNavigationPage.Key key) {
-            pageLookups++;
-            return pages.acquire(key);
-        }
-
-        void requestPages(Set<ShardedNavigationPage.Key> ids) throws IOException {
-            int budget = NavigationTransferData.FRAGMENT_BYTES * AssetSendScheduler.MAX_PEER_PER_TICK;
-            if (grouped) {
-                var missing = ids.stream().filter(key -> !pages.contains(key))
-                    .limit(NavigationTransferAddress.MAX_PHYSICAL_PAGES).toList();
-                if (missing.size() > 1) {
-                    pageRequests++;
-                    long serving = System.nanoTime();
-                    var batch = file.sharded().transferRequested(missing, budget,
-                        delivery.snapshot(net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile.localityAnchor(missing)),
-                        CHECKPOINT);
-                    delivery.sent(batch.included());
-                    long decoding = System.nanoTime();
-                    serveNanos += decoding - serving;
-                    var decoded = PagedNavigationFile.receiveBatch(header, missing, transfer(batch.bytes()), CHECKPOINT);
-                    installPhysical(missing, decoded);
-                    decodeNanos += System.nanoTime() - decoding;
-                    return;
-                }
-            }
-            for (var id : ids.stream().sorted().toList()) {
-                if (pages.contains(id)) continue;
-                pageRequests++;
-                long serving = System.nanoTime();
-                byte[] bytes = physicalTransfer(id, budget);
-                long decoding = System.nanoTime();
-                serveNanos += decoding - serving;
-                var received = PagedNavigationFile.receiveBatch(header, id, transfer(bytes), CHECKPOINT);
-                installPhysical(List.of(id), received);
-                decodeNanos += System.nanoTime() - decoding;
-            }
-        }
-
-        private void installPhysical(List<ShardedNavigationPage.Key> requested, List<ShardedNavigationFile.ReceivedPage> decoded) {
-            var extras = new LinkedHashMap<ShardedNavigationPage.Key, NavigationPageLookup>();
-            for (var page : decoded.reversed()) {
-                var key = page.page() == null ? requested.getFirst() : page.page().key();
-                var lookup = page.lookup(accounting);
-                if (requested.contains(key)) pages.put(key, lookup);
-                else extras.put(key, lookup);
-            }
-            extras.forEach(pages::putPrefetched);
-        }
-
-        private byte[] physicalTransfer(ShardedNavigationPage.Key key, int budget) throws IOException {
-            if (!batched) return file.transfer(key, CHECKPOINT);
-            if (delivery == null) return file.transferBatch(key, budget, CHECKPOINT);
-            var batch = file.sharded().transferBatch(key, budget, delivery.snapshot(key), CHECKPOINT);
-            delivery.sent(batch.included());
-            return batch.bytes();
-        }
-
-        void requestPaths(Set<PathAssetKey> keys) throws IOException {
-            for (var key : keys) {
-                var road = (RoadAssetKey) key;
-                if (roads.get(road) != null || bundledRoads.containsKey(road)) continue;
-                long serving = System.nanoTime();
-                byte[] bytes = file.transferPath(key, CHECKPOINT);
-                long decoding = System.nanoTime();
-                serveNanos += decoding - serving;
-                var response = PagedNavigationFile.receiveRoadTransfer(header, road, transfer(bytes), CHECKPOINT);
-                for (var entry : response.bundled().entrySet()) {
-                    var child = entry.getKey();
-                    if (roads.get(child) != null || bundledRoads.containsKey(child)) continue;
-                    bundledRoads.put(child, retainRoad(entry.getValue()));
-                    if (bundledRoads.size() > 64) bundledRoads.pollFirstEntry().getValue().charge().close();
-                }
-                installRoad(road, retainRoad(response.page()));
-                if (response.page() instanceof RoadIndex.Geometry) chunkRequests++;
-                else catalogueRequests++;
-                decodeNanos += System.nanoTime() - decoding;
-            }
-        }
-
-        private CachedRoad retainRoad(RoadIndex.Page page) {
-            long units = page instanceof RoadIndex.Geometry geometry
-                ? geometry.pieces().stream().mapToLong(piece -> 1L + piece.passage().size() + piece.portals().size()).sum() : 1;
-            return new CachedRoad(page, accounting.retain(NavigationAccounting.Kind.PATH_UNITS, units));
-        }
-
-        private void installRoad(RoadAssetKey key, CachedRoad page) {
-            var previous = roads.put(key, page);
-            if (previous != null) previous.charge().close();
-            if (roads.size() > 64) roads.pollFirstEntry().getValue().charge().close();
-        }
-
-        void resetCounters() {
-            pageRequests = pageLookups = catalogueRequests = chunkRequests = transferBytes = transferFragments = largestTransfer = 0;
-            serveNanos = decodeNanos = 0;
-        }
-
-        private byte[] transfer(byte[] bytes) {
-            transferBytes += bytes.length;
-            transferFragments += Math.ceilDiv(bytes.length, NavigationTransferData.FRAGMENT_BYTES);
-            largestTransfer = Math.max(largestTransfer, bytes.length);
-            return bytes;
-        }
-
-        private record CachedRoad(RoadIndex.Page page, NavigationAccounting.Charge charge) {}
-
-        private static <T> Asset<T> asset(T value) {
-            return value == null ? new Asset.Missing<>() : new Asset.Available<>(value);
-        }
-
-        @Override public void close() {
-            pages.close();
-            roads.values().forEach(road -> road.charge().close());
-            bundledRoads.values().forEach(road -> road.charge().close());
-        }
-    }
 }
