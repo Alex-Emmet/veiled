@@ -305,6 +305,7 @@ public final class MapEditorService {
             case MapEditorAction.RemoveTriggerVolume value -> mutate(admin, draft -> draft.removeTriggerVolume(value.id()));
             case MapEditorAction.CreatePathPoint value -> paths.create(admin, value);
             case MapEditorAction.ConnectPathPoints value -> paths.connect(admin, value);
+            case MapEditorAction.DepartPathDestination value -> paths.depart(admin, value);
             case MapEditorAction.DeletePathPoint value -> paths.deletePoint(admin, value);
             case MapEditorAction.DeletePathLink value -> paths.deleteLink(admin, value);
             case MapEditorAction.MovePathPoint value -> paths.move(admin, value);

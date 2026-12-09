@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.UUID;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.BackendChoice;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.BackendPreference;
+import net.methanium.veiled.client.navigation.ClientNavigationPlan.OriginMove;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.UnavailableReason;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -46,6 +47,18 @@ class ClientNavigationPlanTest {
         assertTrue(ClientNavigationPlan.initialOriginMoved(NavigationRoutingPolicy.AUTHORED_REQUIRED, origin, sidestep));
         assertFalse(ClientNavigationPlan.initialOriginMoved(NavigationRoutingPolicy.LEGACY_PREFERRED, origin, sidestep));
         assertTrue(ClientNavigationPlan.initialOriginMoved(NavigationRoutingPolicy.LEGACY_PREFERRED, origin, origin.add(0, 0, 5)));
+    }
+
+    @Test
+    void movingWhilePlanningRebuildsOnlyTheAttachmentInsteadOfFallingBack() {
+        var origin = new Vec3(1.5, 64, 2.5);
+        var far = origin.add(0, 0, 5);
+        var legacy = NavigationRoutingPolicy.LEGACY_PREFERRED;
+        assertEquals(OriginMove.RESTART_ATTACHMENT, ClientNavigationPlan.originMove(legacy, false, origin, far));
+        assertEquals(OriginMove.REBASE_PHYSICAL, ClientNavigationPlan.originMove(legacy, true, origin, far));
+        assertEquals(OriginMove.NONE, ClientNavigationPlan.originMove(legacy, false, origin, origin.add(0, 0, .125)));
+        assertEquals(OriginMove.RESTART_ATTACHMENT, ClientNavigationPlan.originMove(NavigationRoutingPolicy.AUTHORED_REQUIRED,
+            false, origin, origin.add(0, 0, .125)));
     }
 
     @Test

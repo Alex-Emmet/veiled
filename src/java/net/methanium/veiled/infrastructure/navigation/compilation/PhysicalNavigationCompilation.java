@@ -41,6 +41,7 @@ final class PhysicalNavigationCompilation {
     private final NavigationCompileSteps<String> scheduling;
     private final Resources resources;
     private Iterator<SectionPos> sections;
+    private int slots = 1;
     private boolean stopped;
 
     PhysicalNavigationCompilation(CapturedMapGeometry source, Path target, PinnedSamplingAnchors anchors,
@@ -72,7 +73,8 @@ final class PhysicalNavigationCompilation {
                 if (failure != null) scheduling.fail(failure);
                 else {
                     resources.reservation = reservation;
-                    if (metrics != null) metrics.admitted(reservation.slots(), System.nanoTime() - requested);
+                    slots = Math.clamp(source.sections().size(), 1, reservation.slots());
+                    if (metrics != null) metrics.admitted(slots, System.nanoTime() - requested);
                     scheduling.io(this::open);
                 }
             });
@@ -130,7 +132,6 @@ final class PhysicalNavigationCompilation {
         }
         if (metrics != null) metrics.readyWindows(resources.windows.size() - running);
 
-        int slots = resources.reservation == null ? 1 : resources.reservation.slots();
         int capacity = slots == 1 ? 1 : slots + BUFFERED_WINDOWS;
         var loaded = new HashMap<Long, AcousticSectionSnapshot>();
         running = fill(running, slots, capacity, loaded);

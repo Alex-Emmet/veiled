@@ -218,6 +218,59 @@ class NavigationPathComparisonTest {
         }
     }
 
+    @Test void routesThroughAnotherDestinationsMarkerAndRegion(@TempDir Path root) throws Exception {
+        var palette = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) palette.set(x, 4, z, Blocks.STONE.defaultBlockState());
+        var section = new AcousticSectionSnapshot(palette);
+        var terrain = new HashMap<Long, AcousticSectionSnapshot>();
+        for (int x = 0; x < 4; x++) terrain.put(SectionPos.asLong(x, 0, 0), section);
+        var road = road(5, 17, 29, 41, 53, 58);
+        var house = new PositionRegion(new PositionTarget(new PositionAnchor(29.5, 5, 8.5, 0, 0), 3, .25), new UUID(5, 1));
+        var target = new PositionRegion(TARGET.target(), new UUID(2, 1));
+        var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "through", "Through", "through", AREA,
+            new VerticalPlayBounds(0, 12), TARGET, List.of(), List.of(), GameConfigs.standard(), 1, null,
+            null, 1, MapKind.MATCH, SpatialMetadata.EMPTY, null, PathNetworkDefinition.EMPTY);
+        for (boolean explicit : List.of(true, false)) {
+            var dir = Files.createDirectory(root.resolve(Boolean.toString(explicit)));
+            var store = new NavigationArtifactStore(dir.resolve("artifact"));
+            try (var database = H2SourceDatabase.create(Files.createDirectory(dir.resolve("source")), 1)) {
+                var repository = database.repository();
+                var head = repository.createMap(new UUID(2, 2));
+                var changes = new ArrayList<PathSourceRepository.Change>();
+                for (var point : road.points()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Point(point)));
+                for (var link : road.links()) changes.add(new PathSourceRepository.Put(new PathSourceRepository.Link(link)));
+                changes.add(new PathSourceRepository.Put(new PathSourceRepository.Destination(target.objectId(),
+                    PathSourceRepository.DestinationKind.SPAWN, new PositionRegion(target.target()))));
+                changes.add(new PathSourceRepository.Put(new PathSourceRepository.Destination(house.objectId(),
+                    PathSourceRepository.DestinationKind.HOME, new PositionRegion(house.target()))));
+                if (explicit) {
+                    changes.add(new PathSourceRepository.Put(
+                        new PathSourceRepository.Policy(target.objectId(), PathSourceRepository.Configuration.EXPLICIT)));
+                    changes.add(new PathSourceRepository.Put(
+                        new PathSourceRepository.Approach(new UUID(3, 1), target.objectId(), road.points().getLast().id())));
+                    changes.add(new PathSourceRepository.Put(
+                        new PathSourceRepository.Policy(house.objectId(), PathSourceRepository.Configuration.EXPLICIT)));
+                    changes.add(new PathSourceRepository.Put(
+                        new PathSourceRepository.Approach(new UUID(3, 2), house.objectId(), road.points().get(2).id())));
+                }
+                var edited = (PathSourceRepository.Confirmed) repository.edit(
+                    new PathSourceRepository.Edit(head, new UUID(4, 1), new UUID(4, 2), changes), 128);
+                var revision = edited.outcome().committed().orElseThrow();
+                var source = new NavigationCompileSource(revision, () -> repository.pin(revision), false);
+                try (var artifact = store.prepare(new CapturedMapGeometry(map, terrain), source, CHECKPOINT)) {
+                    store.save("through", 1, artifact);
+                }
+            }
+            try (var file = PagedNavigationFile.open(store.path("through", 1), CHECKPOINT); var cache = new Cache(file, true)) {
+                var measurement = route(cache, true, ORIGIN, target, SEED, NavigationBoundaryClearance.compile(AREA));
+                var waypoints = measurement.route().waypoints();
+                var end = waypoints.getLast();
+                assertTrue(target.target().contains(end.x, end.y, end.z), waypoints::toString);
+                assertTrue(waypoints.stream().anyMatch(point -> house.target().contains(point.x, point.y, point.z)));
+            }
+        }
+    }
+
     private static void publishAuthored(Path root, NavigationArtifactStore store, CapturedMapGeometry captured,
             String slug, PositionRegion region, PathNetworkDefinition road) throws Exception {
         try (var database = H2SourceDatabase.create(Files.createDirectory(root.resolve("source")), 1)) {

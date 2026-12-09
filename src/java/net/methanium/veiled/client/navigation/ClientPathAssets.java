@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
@@ -30,7 +31,6 @@ import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestP
 
 final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     private static final PathAssetKey CATALOGUE = new PathAssetKey.Catalogue();
-    private static final int MAX_OUTSTANDING = 4;
     private static final int MAX_CHUNKS = 64;
     private static final class Decoded implements AutoCloseable {
         private final PathCatalogue catalogue;
@@ -79,13 +79,13 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     private boolean closed;
 
     ClientPathAssets(NavigationManifestPayload manifest, byte[] header, NavigationAccounting accounting,
-            WorldIoExecutor worker, ClientPagedPreload preload, Runnable decoded) throws IOException {
+            WorldIoExecutor worker, ClientPagedPreload preload, ClientNavigationTransferBudget budget, Runnable decoded) throws IOException {
         this.header = header;
         this.accounting = accounting;
         this.preload = preload;
         present = PagedNavigationFile.hasPaths(header);
         pagedRoads = PagedNavigationFile.shardedPaths(PagedNavigationFile.version(header));
-        downloads = new ClientNavigationDownloads<>(manifest, accounting, worker, MAX_OUTSTANDING,
+        downloads = new ClientNavigationDownloads<>(manifest, accounting, worker, budget, ClientPlayNetworking::send,
             PerformanceStage.NAVIGATION_ROAD_PAGE, PerformanceCounter.NAVIGATION_ROAD_PAGE_REQUESTS,
             NavigationTransferAddress::authored, this::decode, Decoded::close, decoded);
     }
@@ -177,15 +177,15 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
         return cached;
     }
 
-    synchronized void request(Set<PathAssetKey> keys, int tick) {
+    synchronized void request(Set<PathAssetKey> keys, boolean blocking, int tick) {
         if (!present || preload.preloaded()) return;
-        downloads.request(keys, tick, this::cached, this::fail);
+        downloads.request(keys, blocking, tick, this::cached, this::fail);
         var outgoing = new LinkedHashSet<PathAssetKey>();
         for (var key : keys) {
             if (key instanceof RoadAssetKey.Approach approach)
                 outgoing.add(new RoadAssetKey.Outgoing(approach.point(), 0));
         }
-        if (!outgoing.isEmpty()) downloads.request(outgoing, tick, this::cached, this::fail);
+        if (!outgoing.isEmpty()) downloads.request(outgoing, false, tick, this::cached, this::fail);
     }
 
     synchronized void tick(int tick) {
@@ -217,6 +217,10 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
     synchronized void readFailed(NavigationTransferAddress address, NavigationAssetException failure, int tick) {
         if (pagedRoads != (address.road() == null))
             downloads.readFailed(address.authored(), address.attempt(), failure, tick, this::fail);
+    }
+
+    synchronized void refused(NavigationTransferAddress address, int tick) {
+        if (pagedRoads != (address.road() == null)) downloads.refused(address.authored(), address.attempt(), tick);
     }
 
     private void fail(PathAssetKey key, Throwable failure) {

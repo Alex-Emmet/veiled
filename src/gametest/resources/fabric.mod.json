@@ -75,6 +75,7 @@
             "net.methanium.veiled.spatial.SpatialContextClientGameTest",
             "net.methanium.veiled.spatial.PagedNavigationClientGameTest",
             "net.methanium.veiled.spatial.StrictNavigationClientGameTest",
+            "net.methanium.veiled.spatial.observe.NavigationObserveClientGameTest",
             "net.methanium.veiled.server.BoundaryClientGameTest",
             "net.methanium.veiled.client.hosting.HostingMenuClientGameTest",
             "net.methanium.veiled.client.hosting.PagedCataloguePreviewClientGameTest",

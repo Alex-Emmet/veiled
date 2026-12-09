@@ -74,6 +74,9 @@ public final class ClientNavigationService {
         return route.waypoints().isEmpty() && searches.searching() ? Status.FINDING : Status.NONE;
     }
 
+    // The newest paged request's diagnostics, for test harnesses; null without paged navigation or before its first request.
+    public static NavigationRequestDiagnostics lastRequestDiagnostics() { return paged == null ? null : paged.requestDiagnostics(); }
+
     public static NavigationGraphReceiver.Failure assetFailure() { return NavigationGraphReceiver.failure(); }
     static long nextRouteGeneration() { return ++routeGeneration; }
     static void register() {

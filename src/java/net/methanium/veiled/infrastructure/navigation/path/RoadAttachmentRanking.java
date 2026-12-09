@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.world.phys.Vec3;
 
 final class RoadAttachmentRanking {
@@ -21,14 +22,14 @@ final class RoadAttachmentRanking {
 
     static RoadAttachmentRanking start(Vec3 origin, List<CompiledPathNetwork.Point> candidates,
             List<LocalConnectorSearch.Attachment> entries, Set<CompiledPathNetwork.Point> interiors,
-            RoadIndex.Destination destination, double incumbent) {
+            Map<UUID, Double> roadCosts, double incumbent) {
         var targets = new LinkedHashMap<CompiledPathNetwork.Point, Double>();
         double upperBound = 0;
         for (var point : candidates) {
             if (entries.stream().anyMatch(entry -> entry.point().equals(point))) continue;
-            var hint = destination.hint(point.id());
-            if (hint == null && !interiors.contains(point)) continue;
-            double roadBound = interiors.contains(point) ? 0 : hint.cost();
+            var roadCost = roadCosts.get(point.id());
+            if (roadCost == null && !interiors.contains(point)) continue;
+            double roadBound = interiors.contains(point) ? 0 : roadCost;
             double connectorBound = incumbent - roadBound + 1e-6;
             if (point.position().distanceTo(origin) > connectorBound) continue;
             targets.put(point, connectorBound);

@@ -97,6 +97,22 @@ public final class WalkabilityEvaluator {
         return true;
     }
 
+    // Climbing momentum carries an observed body briefly above the ladder top before it lands on the exit floor.
+    public boolean observedClimbSegment(Vec3 from, Vec3 to) {
+        if (!swept(from, to, from, to)) return false;
+        boolean nearLadder = false;
+        int steps = Math.max(1, (int) Math.ceil(from.distanceTo(to) / FOOT_SAMPLE_SPACING));
+        for (int i = 0; i <= steps; i++) {
+            Vec3 point = from.lerp(to, i / (double) steps);
+            if (world.climbable(point) || world.climbable(point.subtract(0, WALK_LANDING_WINDOW, 0))) {
+                nearLadder = true;
+            } else if (!standing(point) && landings(point.x, point.z, point.y - WALK_LANDING_WINDOW, point.y).isEmpty()) {
+                return false;
+            }
+        }
+        return nearLadder || to.y <= from.y || !standing(from);
+    }
+
     public List<Vec3> landings(double x, double z, double minY, double maxY) {
         AABB column = new AABB(x - halfWidth, minY - EPSILON, z - halfWidth,
             x + halfWidth, maxY + EPSILON, z + halfWidth);

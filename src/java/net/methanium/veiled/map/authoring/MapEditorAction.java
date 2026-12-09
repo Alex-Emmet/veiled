@@ -89,6 +89,9 @@ public sealed interface MapEditorAction {
     sealed interface PathEdit extends MapEditorAction {}
     record CreatePathPoint(UUID pointId, double x, double y, double z) implements PathEdit {}
     record ConnectPathPoints(UUID linkId, UUID fromId, UUID toId, PathLink.Direction direction) implements PathEdit {}
+    /** Links a destination's marker point, created at its anchor when absent, onward to a path point. */
+    record DepartPathDestination(UUID destinationId, UUID hubId, UUID linkId, UUID toId, PathLink.Direction direction)
+            implements PathEdit {}
     record DeletePathPoint(UUID pointId) implements PathEdit {}
     record DeletePathLink(UUID linkId) implements PathEdit {}
     record MovePathPoint(UUID pointId, double x, double y, double z) implements PathEdit {}

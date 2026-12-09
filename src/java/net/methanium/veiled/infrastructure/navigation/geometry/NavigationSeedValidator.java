@@ -57,15 +57,21 @@ public final class NavigationSeedValidator {
         } else {
             passage = (climbing ? evaluator.climb(origin, point) : evaluator.walk(origin, point)).orElse(null);
         }
-        return validate(passage, climbing ? TraversalType.CLIMB : TraversalType.WALK);
+        return validate(passage, climbing ? TraversalType.CLIMB : TraversalType.WALK, false);
+    }
+
+    public Seed walk(Vec3 point, double radius) {
+        if (climbing || point.distanceToSqr(origin) > radius * radius) return null;
+        if (origin.equals(point)) return observed(origin, point) ? to(point) : null;
+        return validate(evaluator.walk(origin, point).orElse(null), TraversalType.WALK, true);
     }
 
     public boolean canRejoinTraversal(Vec3 point) {
-        return point.distanceToSqr(origin) <= RADIUS * RADIUS && validate(List.of(point), TraversalType.JUMP) != null;
+        return point.distanceToSqr(origin) <= RADIUS * RADIUS && validate(List.of(point), TraversalType.JUMP, false) != null;
     }
 
     public boolean allowsPassage(Vec3 from, List<Vec3> passage) {
-        return allowedPortals(from, passage) != null;
+        return allowedPortals(from, passage, false) != null;
     }
 
     public boolean allowsObservedMovement(Vec3 from, Vec3 to) {
@@ -75,24 +81,40 @@ public final class NavigationSeedValidator {
             && collectPortals(from, to, new LinkedHashSet<>(), true);
     }
 
-    private Seed validate(List<Vec3> passage, TraversalType traversal) {
+    private Seed validate(List<Vec3> passage, TraversalType traversal, boolean continuous) {
         if (passage == null) return null;
-        var portals = allowedPortals(origin, passage);
+        var portals = allowedPortals(origin, passage, continuous);
         if (portals == null) return null;
         double cost = passage.isEmpty() ? 0 : traversal.passageCost(origin, passage);
         return new Seed(passage, List.copyOf(portals), traversal, cost);
     }
 
-    private Set<BlockPos> allowedPortals(Vec3 from, List<Vec3> passage) {
-        if (!geometry.obstacles().allows(from, passage) || !NavigationBoundaryClearance.allows(boundary, from, passage))
+    private Set<BlockPos> allowedPortals(Vec3 from, List<Vec3> passage, boolean continuous) {
+        if (!NavigationBoundaryClearance.allows(boundary, from, passage)
+                || !continuous && !geometry.obstacles().allows(from, passage))
             return null;
         var portals = new LinkedHashSet<BlockPos>();
-        if (passage.isEmpty() && !collectPortals(from, from, portals, false)) return null;
+        if (passage.isEmpty() && !collectPortals(from, from, portals, continuous)) return null;
         for (var next : passage) {
-            if (!collectPortals(from, next, portals, false)) return null;
+            if (continuous && (!observed(from, next) || !NavigationSweep.clearContinuous(from, next, geometry.obstacles().boxes(),
+                    NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT))
+                    || !collectPortals(from, next, portals, continuous)) return null;
             from = next;
         }
         return portals;
+    }
+
+    private boolean observed(Vec3 from, Vec3 to) {
+        var shapes = geometry.observedShapes();
+        if (shapes.isEmpty()) return true;
+        double radius = NavigationMovementProfile.BODY_WIDTH / 2;
+        var swept = new AABB(from, to).inflate(radius, 0, radius)
+            .expandTowards(0, -.05, 0).expandTowards(0, NavigationMovementProfile.BODY_HEIGHT, 0);
+        for (var cell : BlockPos.betweenClosed(BlockPos.containing(swept.minX, swept.minY, swept.minZ),
+                BlockPos.containing(swept.maxX, swept.maxY, swept.maxZ))) {
+            if (!shapes.containsKey(cell.asLong())) return false;
+        }
+        return true;
     }
 
     private boolean collectPortals(Vec3 from, Vec3 to, Set<BlockPos> portals, boolean continuous) {

@@ -25,6 +25,9 @@ import net.minecraft.world.phys.Vec3;
 final class ClientNavigationObstacleTracker {
     private static final double HALF_WIDTH = NavigationMovementProfile.BODY_WIDTH / 2;
     private static final double HEIGHT = NavigationMovementProfile.BODY_HEIGHT;
+    private static final int OBSTACLE_RADIUS = 3;
+    // Covers the six-block nearby-marker walk plus the body half-width from anywhere in the centre cell.
+    private static final int SEED_RADIUS = 7;
     record Update(Object source, long baseRevision, long revision, NavigationObstacles obstacles,
             Map<NavigationEdge, Boolean> edgeChanges, Set<NavigationEdge> blockedEdges) {}
     record SeedCapture(NavigationSeedGeometry seed, boolean cacheable) {}
@@ -52,7 +55,7 @@ final class ClientNavigationObstacleTracker {
         long sampledCells = 0;
         try {
             NavigationGraph graph = prepared.graph();
-            var snapshot = capture(level, center);
+            var snapshot = capture(level, center, OBSTACLE_RADIUS);
             var current = snapshot.states();
             sampledCells = current.size();
             var changed = new HashSet<Long>();
@@ -129,7 +132,7 @@ final class ClientNavigationObstacleTracker {
 
     static SeedCapture seedGeometry(ClientLevel level, BlockPos center) {
         long started = ClientDiagnostics.start();
-        var snapshot = capture(level, center);
+        var snapshot = capture(level, center, SEED_RADIUS);
         var climbable = new HashSet<BlockPos>();
         var portals = new HashSet<BlockPos>();
         var hazards = new HashSet<BlockPos>();
@@ -148,11 +151,11 @@ final class ClientNavigationObstacleTracker {
         return new SeedCapture(seed, snapshot.cacheable());
     }
 
-    private static Snapshot capture(ClientLevel level, BlockPos center) {
+    private static Snapshot capture(ClientLevel level, BlockPos center, int radius) {
         var current = new Long2ObjectOpenHashMap<BlockState>();
         var shapes = new TreeMap<Long, List<AABB>>();
         boolean cacheable = true;
-        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-3, -2, -3), center.offset(3, 4, 3))) {
+        for (BlockPos pos : BlockPos.betweenClosed(center.offset(-radius, -2, -radius), center.offset(radius, 4, radius))) {
             if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
             BlockState state = level.getBlockState(pos);
             current.put(pos.asLong(), state);
@@ -185,8 +188,8 @@ final class ClientNavigationObstacleTracker {
             minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
             minZ = Math.min(minZ, point.z); maxZ = Math.max(maxZ, point.z);
         }
-        if (!(minX - HALF_WIDTH >= center.getX() - 3 && maxX + HALF_WIDTH <= center.getX() + 4
-            && minZ - HALF_WIDTH >= center.getZ() - 3 && maxZ + HALF_WIDTH <= center.getZ() + 4
+        if (!(minX - HALF_WIDTH >= center.getX() - OBSTACLE_RADIUS && maxX + HALF_WIDTH <= center.getX() + OBSTACLE_RADIUS + 1
+            && minZ - HALF_WIDTH >= center.getZ() - OBSTACLE_RADIUS && maxZ + HALF_WIDTH <= center.getZ() + OBSTACLE_RADIUS + 1
             && minY >= center.getY() - 2 && maxY + HEIGHT <= center.getY() + 5)) return false;
         int minChunkX = ((int) Math.floor(minX - HALF_WIDTH)) >> 4, maxChunkX = ((int) Math.floor(maxX + HALF_WIDTH)) >> 4;
         int minChunkZ = ((int) Math.floor(minZ - HALF_WIDTH)) >> 4, maxChunkZ = ((int) Math.floor(maxZ + HALF_WIDTH)) >> 4;

@@ -6,8 +6,9 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.TreeMap;
+import java.util.PriorityQueue;
 import java.util.UUID;
 import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
@@ -20,44 +21,67 @@ final class RoadSearchStore implements AutoCloseable {
     record RoadLabel(AttachmentScore score, LocalConnectorSearch.Attachment entry, UUID previous, PathPassage connection,
             long generation, double lowerBound, boolean preferred) {}
     record RoadVisit(UUID point, RoadLabel label, long generation) {}
+    private record Queued(UUID point, double lowerBound, double connectorCost, UUID pointId, boolean preferred, long generation) {}
+
+    // Estimated heap bytes for a resident label with its score, entry and connection, and for a queued visit.
+    static final long LABEL_BYTES = 320, VISIT_BYTES = 96;
+    static final long MAX_RESIDENT_BYTES = 4L << 20;
+
+    // Matches the scratch key order so spilling does not change which visit is expanded next.
+    private static final Comparator<UUID> IDS = Comparator.comparing(UUID::getMostSignificantBits, Long::compare)
+        .thenComparing(UUID::getLeastSignificantBits, Long::compare);
+    private static final Comparator<Queued> ORDER = Comparator.comparingDouble(Queued::lowerBound)
+        .thenComparingDouble(Queued::connectorCost).thenComparing(Queued::pointId, IDS)
+        .thenComparing(visit -> !visit.preferred()).thenComparing(Queued::point, IDS)
+        .thenComparing(Queued::generation, Long::compareUnsigned);
+
+    private final HashMap<UUID, RoadLabel> residentLabels = new HashMap<>();
+    private final PriorityQueue<Queued> residentFrontier = new PriorityQueue<>(ORDER);
+    private final long allowance;
 
     private NavigationScratchIndex scratch;
     private MVMap<String, byte[]> labels, frontier;
     private boolean failed, closed;
     private final int cacheMegabytes;
-    private final HashMap<UUID, RoadLabel> residentLabels;
-    private final TreeMap<String, RoadVisit> residentFrontier;
 
     RoadSearchStore() { this(40_000, 80_000); }
 
     RoadSearchStore(int labels, int frontier) {
-        this(labels, frontier, false);
+        this(labels, frontier, Math.min(MAX_RESIDENT_BYTES, labels * LABEL_BYTES + frontier * VISIT_BYTES));
     }
 
-    RoadSearchStore(int labels, int frontier, boolean bounded) {
-        if (labels < 1 || frontier < 1) throw new IllegalArgumentException("Invalid road resident allowance");
+    RoadSearchStore(int labels, int frontier, long allowance) {
+        if (labels < 1 || frontier < 1 || allowance < 0) throw new IllegalArgumentException("Invalid road resident allowance");
         cacheMegabytes = (int) Math.max(1, Math.min(8, ((long) Math.min(labels, frontier) * 512 + 1_048_575) / 1_048_576));
-        residentLabels = bounded ? new HashMap<>() : null;
-        residentFrontier = bounded ? new TreeMap<>() : null;
+        this.allowance = allowance;
     }
 
-    private void ready() throws IOException {
-        if (closed || failed) throw new IOException("Road search storage is unavailable");
-        if (scratch != null) return;
+    private long residentBytes() { return residentLabels.size() * LABEL_BYTES + residentFrontier.size() * VISIT_BYTES; }
+
+    private void spill() throws IOException {
         try {
             scratch = new NavigationScratchIndex(Path.of(System.getProperty("java.io.tmpdir")), cacheMegabytes);
             labels = scratch.map("labels");
             frontier = scratch.map("frontier");
+            for (var entry : residentLabels.entrySet()) labels.put(NavigationScratchIndex.key(entry.getKey()), encode(entry.getValue()));
+            for (var visit : residentFrontier) frontier.put(priority(visit), encodeVisit(visit.point(), visit.generation()));
+            scratch.flush();
+        } catch (IOException failure) {
+            failed = true;
+            throw failure;
         } catch (RuntimeException failure) {
             failed = true;
             throw new IOException("Could not open road search storage", failure);
         }
+        residentLabels.clear();
+        residentFrontier.clear();
     }
 
+    boolean spilled() { return scratch != null; }
+
     RoadLabel label(UUID point) throws IOException {
-        if (closed) throw new IOException("Road search storage is unavailable");
-        if (residentLabels != null) return residentLabels.get(point);
-        ready();
+        if (closed || failed) throw new IOException("Road search storage is unavailable");
+        if (scratch == null) return residentLabels.get(point);
         try {
             var bytes = labels.get(NavigationScratchIndex.key(point));
             return bytes == null ? null : decode(bytes);
@@ -75,16 +99,18 @@ final class RoadSearchStore implements AutoCloseable {
         long generation = previous == null ? 1 : Math.incrementExact(previous.generation());
         var installed = new RoadLabel(next.score(), next.entry(), next.previous(), next.connection(), generation,
             next.lowerBound(), next.preferred());
-        if (residentLabels != null) {
-            if (previous != null) residentFrontier.remove(priority(point, previous));
-            residentFrontier.put(priority(point, installed), new RoadVisit(point, installed, generation));
+        var visit = new Queued(point, installed.lowerBound(), installed.score().connectorCost(), installed.score().pointId(),
+            installed.preferred(), generation);
+        if (scratch == null) {
             residentLabels.put(point, installed);
+            residentFrontier.add(visit);
+            if (residentBytes() > allowance) spill();
             return Admission.ACCEPTED;
         }
 
         var bytes = encode(installed);
         try {
-            frontier.put(priority(point, installed), encodeVisit(point, generation));
+            frontier.put(priority(visit), encodeVisit(point, generation));
             labels.put(NavigationScratchIndex.key(point), bytes);
             scratch.changed();
             return Admission.ACCEPTED;
@@ -94,12 +120,11 @@ final class RoadSearchStore implements AutoCloseable {
     }
 
     RoadVisit pollBest() throws IOException {
-        if (closed) throw new IOException("Road search storage is unavailable");
-        if (residentFrontier != null) {
-            var first = residentFrontier.pollFirstEntry();
-            return first == null ? null : first.getValue();
+        if (closed || failed) throw new IOException("Road search storage is unavailable");
+        if (scratch == null) {
+            var first = residentFrontier.poll();
+            return first == null ? null : new RoadVisit(first.point(), residentLabels.get(first.point()), first.generation());
         }
-        ready();
         try {
             if (!frontier.isEmpty()) {
                 var key = frontier.firstKey();
@@ -123,8 +148,7 @@ final class RoadSearchStore implements AutoCloseable {
     }
 
     long retainedUnits() {
-        if (residentLabels != null) return 1 + 20L * residentLabels.size() + 12L * residentFrontier.size();
-        return scratch == null ? 1 : scratch.retainedUnits();
+        return scratch == null ? 1 + (residentBytes() + 7) / 8 : scratch.retainedUnits();
     }
 
     private IOException fail(RuntimeException failure) {
@@ -132,12 +156,11 @@ final class RoadSearchStore implements AutoCloseable {
         return new IOException("Road search scratch operation failed", failure);
     }
 
-    private static String priority(UUID point, RoadLabel label) {
-        var score = label.score();
-        return NavigationScratchIndex.orderedDouble(label.lowerBound())
-            + NavigationScratchIndex.orderedDouble(score.connectorCost())
-            + NavigationScratchIndex.key(score.pointId()) + (label.preferred() ? "0" : "1") + NavigationScratchIndex.key(point)
-            + NavigationScratchIndex.number(label.generation());
+    private static String priority(Queued visit) {
+        return NavigationScratchIndex.orderedDouble(visit.lowerBound())
+            + NavigationScratchIndex.orderedDouble(visit.connectorCost())
+            + NavigationScratchIndex.key(visit.pointId()) + (visit.preferred() ? "0" : "1") + NavigationScratchIndex.key(visit.point())
+            + NavigationScratchIndex.number(visit.generation());
     }
 
     private static byte[] encodeVisit(UUID point, long generation) throws IOException {
@@ -246,10 +269,8 @@ final class RoadSearchStore implements AutoCloseable {
 
     @Override public void close() throws IOException {
         if (!closed && scratch != null) scratch.close();
-        if (residentLabels != null) {
-            residentLabels.clear();
-            residentFrontier.clear();
-        }
+        residentLabels.clear();
+        residentFrontier.clear();
         closed = true;
     }
 }

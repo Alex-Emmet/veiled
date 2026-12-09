@@ -9,6 +9,11 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record NavigationGraphRequestPayload(UUID matchId, long contextSequence, String hash, NavigationTransferAddress address)
         implements CustomPacketPayload {
+    // Navigation reads have their own per-peer admission so page bursts never spend gameplay read credits.
+    public static final int ADMISSION_BURST = 16, ADMISSION_REFILL = 4;
+    // The server queues this many page reads per peer, so the client keeps no more in flight.
+    public static final int MAX_IN_FLIGHT = 8;
+
     public NavigationGraphRequestPayload(UUID id, String hash) { this(id, 0, hash); }
     public NavigationGraphRequestPayload(UUID id, long sequence, String hash) { this(id, sequence, hash, -1); }
     public NavigationGraphRequestPayload(UUID id, long sequence, String hash, long page) {

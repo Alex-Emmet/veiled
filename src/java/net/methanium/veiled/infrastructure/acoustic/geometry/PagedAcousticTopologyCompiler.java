@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.acoustic.geometry;
 
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionPlan;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
+import net.methanium.veiled.infrastructure.acoustic.compilation.CapturedAcousticSections;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticClassifier;
 import net.methanium.veiled.hosting.catalogue.archive.PackageScratch;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
@@ -251,6 +252,7 @@ public final class PagedAcousticTopologyCompiler {
         private final StagedOutput<T> stagedOutput;
         private final CompletableFuture<T> completion = new CompletableFuture<>();
         private PartitionWindow.Reservation reservation;
+        private int slots;
         private Scratch scratch;
         private PackageScratch storage;
         private Path spool;
@@ -283,7 +285,10 @@ public final class PagedAcousticTopologyCompiler {
                 if (failure != null) completion.completeExceptionally(failure);
                 else {
                     reservation = admitted;
-                    work.admitted(trace.now() - requested, reservation.slots());
+                    long sectionsToClassify = sections instanceof CapturedAcousticSections captured
+                        ? captured.size() : cursor.totalSections();
+                    slots = sectionsToClassify < 0 ? admitted.slots() : Math.clamp(sectionsToClassify, 1, admitted.slots());
+                    work.admitted(trace.now() - requested, slots);
                     dispatchIo(() -> {
                         classificationSpan = trace.enterAwait(PreparationTrace.Stage.ACOUSTIC_COMPILE, requested,
                             PreparationTrace.Stage.CAPTURE, PreparationTrace.Stage.CAPTURE_ENCODING);
@@ -324,9 +329,9 @@ public final class PagedAcousticTopologyCompiler {
                 return;
             }
 
-            var inputs = new ArrayList<Input>(reservation.slots());
+            var inputs = new ArrayList<Input>(slots);
             try {
-                for (int slot = 0; slot < reservation.slots() && !cursor.complete(); slot++) {
+                for (int slot = 0; slot < slots && !cursor.complete(); slot++) {
                     var key = advancePage(cursor, checkpoint);
                     if (key == null) continue;
                     inputs.add(new Input(submitted++, key, requireSection(sections, key)));

@@ -58,7 +58,7 @@ public final class MinecraftWorldHost implements WorldHost {
     private final RuntimeRetirements.WorkSettlements runtimeWork;
     private final RuntimeCreator creator;
     private final WorldIoExecutor geometryTasks;
-    private final WorldIoExecutor artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", 64);
+    private final WorldIoExecutor artifactIo;
     private final MinecraftServer server;
     private final DynamicDimensionBackend backend;
     private final net.methanium.veiled.infrastructure.world.hosting.RuntimeWorldAcquisition acquisition;
@@ -154,11 +154,15 @@ public final class MinecraftWorldHost implements WorldHost {
         this.backend = backend;
         this.acquisition = new net.methanium.veiled.infrastructure.world.hosting.RuntimeWorldAcquisition(server, backend, leases);
         this.config = config;
+        var geometry = config.preparationLimits();
+        int geometrySlots = Math.min(geometry.geometryWorkers(), geometry.geometryQueueCapacity());
+        // Capture writes, navigation writes, and completed windows awaiting merge can overlap.
+        artifactIo = new WorldIoExecutor("Veiled-Artifact-IO", Math.max(64, 3 * geometrySlots + 32));
         this.artifactResidency = new RuntimeArtifactResidency(config.artifactRetentionBytes(), backend::hasMatchTemplate, artifacts,
             this::submitArtifact, artifactIo, server, matchSources::get);
         this.preparation = preparation;
         acousticWorkers = VeiledWorkerScheduler.boundedPool(VeiledWorkerScheduler.WorkerDomain.GEOMETRY_COMPILATION,
-            config.preparationLimits().geometryWorkers(), config.preparationLimits().geometryQueueCapacity());
+            geometry.geometryWorkers(), geometry.geometryQueueCapacity());
         geometryTasks = new WorldIoExecutor((java.util.concurrent.ThreadPoolExecutor) acousticWorkers);
         preparations = new RuntimePreparationCoordinator(server, preparation, artifactResidency, leases::require, config, geometryTasks, artifactIo, acousticRuntimeWorkers);
         acousticArtifacts = artifacts;
@@ -169,13 +173,12 @@ public final class MinecraftWorldHost implements WorldHost {
             });
             if (!submitted.admitted()) throw new java.util.concurrent.RejectedExecutionException("Preparation I/O unavailable");
         };
-        var geometry = config.preparationLimits();
         // Navigation can reuse the acoustic classification slots during acoustic reconciliation.
         var partitions = new VeiledWorkerScheduler.PartitionWindow(acousticWorkers, preparationIo,
-            Math.min(geometry.geometryWorkers(), geometry.geometryQueueCapacity()), geometry.geometryQueueCapacity());
+            geometrySlots, geometry.geometryQueueCapacity());
         runtimeWork = new RuntimeRetirements.WorkSettlements(server);
         acoustics = new AcousticCompilationCoordinator(config.acousticBudget(), acousticWorkers, config.navigationPublicationMode(),
-            artifacts.navigationArtifacts(), artifacts, preparationIo, geometry.geometryWorkers(), partitions, artifactResidency::retireCleanupTracked);
+            artifacts.navigationArtifacts(), artifacts, preparationIo, geometrySlots, partitions, artifactResidency::retireCleanupTracked);
         inspections = new EditorAcousticInspections(server, preparation, acoustics, config.geometryCacheSections(),
             runtime -> leases.require(runtime, WorldPurpose.EDIT), runtimeWork, artifactResidency::retireCleanupTracked);
         creator = new RuntimeCreator(server, acquisition, backend, artifactIo, artifactResidency, runtimeWork,

@@ -2992,6 +2992,8 @@
   "hud.veiled.map_editor.paths.select_destination": "%1$s · Select destination     %2$s · Inspect approaches",
   "hud.veiled.map_editor.paths.cancel_destination": "%1$s · Cancel selection     %2$s · Inspect approaches",
   "hud.veiled.map_editor.paths.connect_approach": "%1$s · Approve an approach into the destination",
+  "hud.veiled.map_editor.paths.connect_departure": "%1$s · Pass through the destination to this point     %2$s · Delete point and links",
+  "hud.veiled.map_editor.paths.connect_forward_departure": "%1$s · Pass through the destination toward this point     %2$s · Delete point and links",
   "hud.veiled.map_editor.paths.cannot_connect_destinations": "Connect a path point to this destination",
   "hud.veiled.map_editor.paths.edit_approach": "%1$s · Inspect approach     %2$s · Remove approach",
   "hud.veiled.map_editor.paths.inspect_approach": "%1$s · Inspect approach",

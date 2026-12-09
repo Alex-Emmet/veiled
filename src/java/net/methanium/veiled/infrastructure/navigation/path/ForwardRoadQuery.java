@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.navigation.path.RoadDestinationCosts.Lookup;
 import net.methanium.veiled.infrastructure.navigation.path.RoadSearchStore.RoadLabel;
 import net.methanium.veiled.infrastructure.navigation.path.RoadSearchStore.RoadVisit;
 import net.methanium.veiled.map.model.position.PositionTarget;
@@ -26,7 +27,7 @@ final class ForwardRoadQuery implements AutoCloseable {
     private final PathCatalogue catalogue;
     private final PathGraphAccess assets;
     private final DestinationKey destination;
-    private final RoadIndex.Destination destinationIndex;
+    private final RoadDestinationCosts costs;
     private final PositionTarget target;
     private final RoadDependencies dependencies;
     private final RoadDetour detour;
@@ -36,6 +37,7 @@ final class ForwardRoadQuery implements AutoCloseable {
     private final RoadSearchStore store;
     private JourneyPassages passages = new JourneyPassages();
     private RoadVisit expanding;
+    private Lookup expandingCost;
     private RoadAssetKey awaiting;
     private boolean approachChecked;
     private long outgoingPage;
@@ -71,24 +73,25 @@ final class ForwardRoadQuery implements AutoCloseable {
     ForwardRoadQuery(PathCatalogue catalogue, PathGraphAccess assets, DestinationKey destination,
             List<LocalConnectorSearch.Attachment> entries, List<InteriorEntry> interiors, Set<PathPassage.Id> rejected,
             Set<BlockPos> blocked, int labelLimit, int queueLimit, RoadIndex.Destination destinationIndex, PositionTarget target) {
-        this(catalogue, assets, destination, entries, interiors, rejected, blocked, labelLimit, queueLimit, destinationIndex, target, null);
+        this(catalogue, assets, destination, entries, interiors, rejected, blocked, labelLimit, queueLimit,
+            RoadDestinationCosts.of(assets, destination, destinationIndex), target, null);
     }
 
     ForwardRoadQuery(PathCatalogue catalogue, PathGraphAccess assets, DestinationKey destination,
             List<LocalConnectorSearch.Attachment> entries, List<InteriorEntry> interiors, Set<PathPassage.Id> rejected,
-            Set<BlockPos> blocked, int labelLimit, int queueLimit, RoadIndex.Destination destinationIndex, PositionTarget target,
+            Set<BlockPos> blocked, int labelLimit, int queueLimit, RoadDestinationCosts costs, PositionTarget target,
             RoadDetour detour) {
         this.catalogue = catalogue;
         this.assets = assets;
         dependencies = catalogue == null ? new RoadDependencies(assets, blocked) : null;
         this.destination = destination;
-        this.destinationIndex = destinationIndex == null || destinationIndex.hints().isEmpty() ? null : destinationIndex;
+        this.costs = costs;
         this.target = catalogue == null ? target : null;
         this.entries = entries;
         this.interiors = interiors;
         this.rejected = rejected;
         this.detour = detour;
-        store = new RoadSearchStore(labelLimit, queueLimit, this.destinationIndex != null);
+        store = new RoadSearchStore(labelLimit, queueLimit);
     }
 
     Step advance(PathWork work) throws IOException {
@@ -99,7 +102,9 @@ final class ForwardRoadQuery implements AutoCloseable {
                 var entry = entries.get(seedOffset);
                 UUID point = entry.point().id();
                 var score = new AttachmentScore(entry.cost(), entry.cost(), point);
-                double lowerBound = lowerBound(point, entry.point().position(), score);
+                var cost = cost(point, work.checkpoint());
+                if (cost instanceof Lookup.Pending(var page)) return await(page);
+                double lowerBound = lowerBound(cost, entry.point().position(), score);
                 if (Double.isFinite(lowerBound)) {
                     store.improve(point, new RoadLabel(score, entry, null, null, 0, lowerBound, false));
                 }
@@ -110,7 +115,9 @@ final class ForwardRoadQuery implements AutoCloseable {
                 var entry = interiors.get(interiorOffset);
                 double connector = entry.attachment() == null ? 0 : entry.attachment().cost();
                 var score = new AttachmentScore(entry.suffix().cost() + connector, connector, entry.exit());
-                double lowerBound = lowerBound(entry.exit(), entry.suffix().to(), score);
+                var cost = cost(entry.exit(), work.checkpoint());
+                if (cost instanceof Lookup.Pending(var page)) return await(page);
+                double lowerBound = lowerBound(cost, entry.suffix().to(), score);
                 if (Double.isFinite(lowerBound) && !rejected.contains(entry.suffix().id())) {
                     store.improve(entry.exit(), new RoadLabel(score, entry.attachment(), null, entry.suffix(), 0, lowerBound, false));
                 }
@@ -133,7 +140,8 @@ final class ForwardRoadQuery implements AutoCloseable {
                     break;
                 }
                 expanding = next;
-                approachChecked = destinationIndex != null && !destinationIndex.hint(next.point()).hasApproach();
+                expandingCost = null;
+                approachChecked = false;
                 outgoingPage = 0;
                 edgeOffset = 0;
                 if (catalogue != null) {
@@ -143,6 +151,11 @@ final class ForwardRoadQuery implements AutoCloseable {
                         if (improved != null) goal = improved;
                     }
                 }
+            } else if (costs.indexed() && expandingCost == null) {
+                var cost = costs.lookup(expanding.point(), work.checkpoint());
+                if (cost instanceof Lookup.Pending(var page)) return await(page);
+                expandingCost = cost;
+                approachChecked = cost instanceof Lookup.Known(var hint) && !hint.hasApproach();
             } else if (catalogue != null) {
                 work.spend(1);
                 var outgoing = catalogue.outgoing(expanding.point());
@@ -153,8 +166,9 @@ final class ForwardRoadQuery implements AutoCloseable {
                 int id = outgoing.get(edgeOffset);
                 var arc = catalogue.connections().get(id);
                 var passage = PathPassage.connection(catalogue, id);
-                var score = score(arc.toId(), passage);
-                if (score != null) relax(arc.toId(), passage, score);
+                var cost = cost(arc.toId(), work.checkpoint());
+                var score = score(arc.toId(), cost, passage);
+                if (score != null) relax(arc.toId(), passage, score, cost);
                 edgeOffset++;
             } else {
                 var result = advancePagedExpansion(work);
@@ -225,13 +239,15 @@ final class ForwardRoadQuery implements AutoCloseable {
                 var replacement = detour == null ? null : detour.replacement();
                 boolean bypassed = replacement != null && replacement.replaces(passage);
                 if (bypassed) passage = passage.withCost(replacement.cost());
-                var score = score(arc.toId(), passage);
+                var cost = cost(arc.toId(), work.checkpoint());
+                if (cost instanceof Lookup.Pending(var page)) return await(page);
+                var score = score(arc.toId(), cost, passage);
                 int before = work.remaining();
                 if (score != null) {
                     var status = bypassed ? PathPassage.Availability.ALLOWED : dependencies.check(arc, work);
                     var pending = pendingDependencies(status);
                     if (pending != null) return pending;
-                    if (status == PathPassage.Availability.ALLOWED) relax(arc.toId(), passage, score);
+                    if (status == PathPassage.Availability.ALLOWED) relax(arc.toId(), passage, score, cost);
                     else if (detour != null) detour.consider(passage);
                 }
                 if (work.remaining() == before) work.spend(1);
@@ -248,11 +264,11 @@ final class ForwardRoadQuery implements AutoCloseable {
         return null;
     }
 
-    private AttachmentScore score(UUID point, PathPassage passage) throws IOException {
+    private AttachmentScore score(UUID point, Lookup cost, PathPassage passage) throws IOException {
         if (rejected.contains(passage.id())
                 && (detour == null || detour.replacement() == null || !detour.replacement().replaces(passage))) return null;
         var score = extend(expanding.label().score(), passage.cost());
-        double lowerBound = lowerBound(point, passage.to(), score);
+        double lowerBound = lowerBound(cost, passage.to(), score);
         if (!Double.isFinite(lowerBound) || goal != null && lowerBound > goal.score().totalCost()) return null;
         var old = store.label(point);
         if (goal != null && score.compareTo(goal.score()) > 0 || old != null && score.compareTo(old.score()) >= 0)
@@ -260,31 +276,34 @@ final class ForwardRoadQuery implements AutoCloseable {
         return score;
     }
 
-    private void relax(UUID point, PathPassage passage, AttachmentScore score) throws IOException {
-        boolean preferred = destinationIndex != null && destinationIndex.hint(expanding.point()).nextPassage() == passage.index();
+    private void relax(UUID point, PathPassage passage, AttachmentScore score, Lookup cost) throws IOException {
+        boolean preferred = expandingCost instanceof Lookup.Known(var hint) && hint.nextPassage() == passage.index();
         store.improve(point, new RoadLabel(score, expanding.label().entry(), expanding.point(), passage, 0,
-            lowerBound(point, passage.to(), score), preferred));
+            lowerBound(cost, passage.to(), score), preferred));
     }
 
     private boolean pastGoal(RoadLabel label) {
-        return destinationIndex == null && target == null ? label.score().compareTo(goal.score()) > 0
+        return !costs.indexed() && target == null ? label.score().compareTo(goal.score()) > 0
             : label.lowerBound() > goal.score().totalCost();
     }
 
-    private double lowerBound(UUID point, Vec3 position, AttachmentScore score) {
+    private Lookup cost(UUID point, Runnable checkpoint) throws IOException {
+        return costs.indexed() ? costs.lookup(point, checkpoint) : null;
+    }
+
+    private double lowerBound(Lookup remaining, Vec3 position, AttachmentScore score) {
         double cost = score.totalCost();
-        if (destinationIndex == null) {
+        if (remaining == null) {
             if (target == null) return cost;
             double estimate = cost + target.distanceTo(position.x, position.y, position.z);
             // Road descriptors tolerate 1e-9 per edge, and forward cost sums can round down.
             return Math.max(cost, estimate - PathJourneyPlanner.MAX_JOURNEY_SEARCH_WORK * (1e-9 + Math.ulp(estimate)));
         }
-        var hint = destinationIndex.hint(point);
-        if (hint == null) return Double.POSITIVE_INFINITY;
+        if (!(remaining instanceof Lookup.Known(var hint))) return Double.POSITIVE_INFINITY;
 
         double estimate = cost + hint.cost();
         // Reverse and forward cost sums can round in opposite directions.
-        return Math.max(cost, estimate - Math.ulp(estimate) * (4 * RoadIndex.MAX_DESTINATION_HINTS));
+        return Math.max(cost, estimate - Math.ulp(estimate) * (4.0 * costs.records()));
     }
 
     private Goal improveGoal(PathPassage terminal) throws IOException {
@@ -312,30 +331,32 @@ final class ForwardRoadQuery implements AutoCloseable {
 
     RoadAssetKey awaiting() { return awaiting; }
 
-    Set<PathAssetKey> requestedPages() {
+    Set<PathAssetKey> requestedPages() throws IOException {
         return requestedPages(NavigationDeadline.countOnly().checkpoint());
     }
 
-    Set<PathAssetKey> requestedPages(Runnable checkpoint) {
+    Set<PathAssetKey> requestedPages(Runnable checkpoint) throws IOException {
         if (awaiting instanceof RoadAssetKey.Dependencies) return dependencies.requestedPages(checkpoint);
-        if (destinationIndex == null
-                || !(awaiting instanceof RoadAssetKey.Approach || awaiting instanceof RoadAssetKey.Outgoing))
+        if (!costs.indexed() || !(awaiting instanceof RoadAssetKey.Approach || awaiting instanceof RoadAssetKey.Outgoing
+                || awaiting instanceof RoadAssetKey.Policy))
             return Set.of(awaiting);
 
         var pages = new LinkedHashSet<PathAssetKey>();
         pages.add(awaiting);
-        var point = expanding.point();
-        for (int i = 0; i < RoadPages.REQUEST_BATCH_SIZE && pages.size() < RoadPages.REQUEST_BATCH_SIZE; i++) {
-            var hint = destinationIndex.hint(point);
-            if (hint == null) break;
-            boolean terminal = hint.nextPoint() == null;
-            RoadAssetKey key = terminal ? new RoadAssetKey.Approach(point, destination)
-                : new RoadAssetKey.Outgoing(point, hint.nextRoadPage());
-            RoadPages.requestIfMissing(assets, pages, key, checkpoint);
-            if (terminal) break;
-            point = hint.nextPoint();
+        if (expanding != null) {
+            costs.lookahead(expanding.point(), pages, RoadPages.REQUEST_BATCH_SIZE, checkpoint);
+        } else {
+            // Seeds wait on independent policy records, so request the next few together.
+            for (int i = seedOffset; i < entries.size() && pages.size() < RoadPages.REQUEST_BATCH_SIZE; i++)
+                requestCost(entries.get(i).point().id(), pages, checkpoint);
+            for (int i = interiorOffset; i < interiors.size() && pages.size() < RoadPages.REQUEST_BATCH_SIZE; i++)
+                requestCost(interiors.get(i).exit(), pages, checkpoint);
         }
         return Collections.unmodifiableSet(pages);
+    }
+
+    private void requestCost(UUID point, Set<PathAssetKey> pages, Runnable checkpoint) throws IOException {
+        if (costs.lookup(point, checkpoint) instanceof Lookup.Pending(var page)) pages.add(page);
     }
 
     private static AttachmentScore extend(AttachmentScore score, double cost) throws IOException {

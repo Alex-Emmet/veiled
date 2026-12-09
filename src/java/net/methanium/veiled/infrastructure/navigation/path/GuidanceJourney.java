@@ -49,6 +49,8 @@ public final class GuidanceJourney {
     private PassageOrigin terminal;
     private GuidedPhysicalArc physical;
     private RoadIndex.DirectedCorridor corridor;
+    private RouteGuarantee guarantee = RouteGuarantee.FULLY_VALIDATED;
+    private long boundary = -1;
 
     record Proof(NavigationArtifactIdentity artifact, long itineraryRevision, PathGraphAccess assets, NavigationGraphAccess.Sharded graph,
             PositionTarget target) {
@@ -85,6 +87,18 @@ public final class GuidanceJourney {
         this.entryJoin = entryJoin;
     }
 
+    // A prefix-validated journey grows as its itinerary is extended and never ends a window before the destination.
+    void guarantee(RouteGuarantee guarantee) { this.guarantee = guarantee; }
+
+    // Ends guidance at a validated boundary after its continuation failed; later windows stop there instead of waiting.
+    void stopAt(long validatedSegments) {
+        long end = Math.addExact(entry.segments().size(), validatedSegments);
+        long publishedEnd = preceding == null ? 0 : Math.addExact(preceding.startSegment(), preceding.route().segments().size());
+        if (validatedSegments < 0 || end < publishedEnd || boundary >= 0 && end != boundary)
+            throw new IllegalArgumentException("Invalid validated guidance boundary");
+        boundary = end;
+    }
+
     long retainedUnits() {
         return entry.waypoints().size() + entry.segments().size() + 1L
             + (precedingGuidance == null ? 0 : GuidedRouteWindow.retainedUnits(precedingGuidance.spans(), precedingGuidance.nodeGates()));
@@ -103,6 +117,9 @@ public final class GuidanceJourney {
         private PathPassage passage;
         private Set<PathAssetKey> awaiting;
         private ShardedNavigationPage.Key awaitingPhysical;
+        private boolean awaitingPassages;
+        private boolean stopped;
+        private final long previousEnd;
 
         WindowBuilder(RouteWindow previous) {
             this(previous, false);
@@ -112,6 +129,7 @@ public final class GuidanceJourney {
             if (previous != preceding || guided != (proof != null))
                 throw new IllegalArgumentException("Stale or mismatched journey window");
             display = new RouteWindowBuilder(entry.waypoints().getFirst(), previous);
+            previousEnd = display.nextSegment();
             spans = guided ? new ArrayList<>() : null;
             gates = guided ? new ArrayList<>() : null;
             if (guided && precedingGuidance != null) {
@@ -127,6 +145,10 @@ public final class GuidanceJourney {
 
         Set<PathAssetKey> awaiting() { return awaiting; }
         ShardedNavigationPage.Key awaitingPhysical() { return awaitingPhysical; }
+        // The window reached the end of a validated prefix before filling, so the itinerary must be extended first.
+        boolean awaitingPassages() { return awaitingPassages; }
+        // Earlier windows already reach the validated boundary, so guidance has nothing more to publish.
+        boolean stopped() { return stopped; }
         long retainedUnits() {
             return display.retainedUnits() + (spans == null ? 0 : GuidedRouteWindow.retainedUnits(spans, gates))
                 + (corridor == null ? 0 : corridor.retainedUnits());
@@ -146,12 +168,14 @@ public final class GuidanceJourney {
         private RouteWindow build(PathGraphAccess assets, PathWork work) throws IOException {
             awaiting = null;
             awaitingPhysical = null;
+            awaitingPassages = false;
+            boolean complete = guarantee == RouteGuarantee.FULLY_VALIDATED;
             while (entryEdge < entry.segments().size() && !display.full() && work.take()) {
                 if (entryJoin != null) spans.add(new GuidanceSpan(display.nextSegment(), -1, null, 0, entryEdge,
                     null, entryJoin.physical(), null, entryJoin));
                 display.append(entry.waypoints().get(entryEdge + 1), entry.segments().get(entryEdge++));
             }
-            while (entryEdge == entry.segments().size() && passageIndex < passages.size()) {
+            while (entryEdge == entry.segments().size() && passageIndex < passages.size() && display.nextSegment() != boundary) {
                 if (passage == null) {
                     if (!work.take()) break;
                     passage = passages.get(passageIndex);
@@ -159,7 +183,7 @@ public final class GuidanceJourney {
                             || passage.firstPiece() != 0 && (passageIndex != 0 || passage.terminal())
                             || passage.origin().passage() != passage.index()
                             || passage.terminal() != (passage.origin().destination() != null)
-                            || passage.terminal() != (passageIndex + 1 == passages.size())))
+                            || passage.terminal() != (complete && passageIndex + 1 == passages.size())))
                         throw invalid("Missing proof origin or uncertified passage attachment");
                     if (chunk == -1) {
                         chunk = passage.firstChunk();
@@ -227,6 +251,7 @@ public final class GuidanceJourney {
                             if (!work.take()) return null;
                             if (witness != null && !attest(part, witness, work.checkpoint())) return null;
                             display.append(part.passage().get(pointOffset++), part.traversal());
+                            if (display.nextSegment() == boundary) return finish(false);
                         }
                         pointOffset = 0;
                         physical = null;
@@ -237,8 +262,18 @@ public final class GuidanceJourney {
                 chunk++;
             }
 
-            boolean last = entryEdge == entry.segments().size() && passageIndex == passages.size();
-            return last || display.full() && entryEdge < entry.segments().size() ? finish(last) : null;
+            if (display.nextSegment() == boundary) {
+                if (boundary > previousEnd) return finish(false);
+                stopped = true;
+                return null;
+            }
+            boolean exhausted = entryEdge == entry.segments().size() && passageIndex == passages.size();
+            if (exhausted && !complete) {
+                if (display.full()) return finish(false);
+                awaitingPassages = true;
+                return null;
+            }
+            return exhausted || display.full() && entryEdge < entry.segments().size() ? finish(exhausted) : null;
         }
 
         private void readCorridor(RoadIndex.DirectedCorridor loaded) throws IOException {
@@ -286,7 +321,7 @@ public final class GuidanceJourney {
             if (proof != null) {
                 try {
                     precedingGuidance = new GuidedRouteWindow(geometry, proof.artifact(), proof.itineraryRevision(), spans, gates,
-                        terminal, terminal == null ? null : proof.target());
+                        terminal, terminal == null ? null : proof.target(), boundary < 0 ? guarantee : RouteGuarantee.PREFIX_VALIDATED);
                 } catch (IllegalArgumentException failure) {
                     throw new InvalidNavigationArtifactException("Invalid directed guidance provenance", failure);
                 }

@@ -34,6 +34,8 @@ class MapEditorActionCodecTest {
             new MapEditorAction.DeletePathPoint(from), new MapEditorAction.DeletePathLink(link),
             new MapEditorAction.MovePathPoint(from, -12.75, 88.5, -7.25),
             new MapEditorAction.SplitPathLink(link, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 6, 89, 3.25),
+            new MapEditorAction.DepartPathDestination(UUID.randomUUID(), UUID.randomUUID(), link, to,
+                net.methanium.veiled.map.navigation.PathLink.Direction.FORWARD),
             new MapEditorAction.EditPathBinding(to, MapEditorAction.EditPathBinding.Mode.ADD, from),
             new MapEditorAction.EditPathBinding(to, MapEditorAction.EditPathBinding.Mode.REMOVE, from),
             new MapEditorAction.EditPathBinding(to, MapEditorAction.EditPathBinding.Mode.AUTOMATIC, null),

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
+import net.methanium.veiled.map.navigation.PathPointPlacement;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
 
 final class PathCommands {
@@ -32,6 +33,14 @@ final class PathCommands {
                 uuid(bytes, link);
                 uuid(bytes, reverse ? to : from);
                 uuid(bytes, reverse ? from : to);
+                bytes.writeUTF(direction.name());
+            }
+            case DepartPathDestination(var destination, var hub, var link, var to, var direction) -> {
+                bytes.writeUTF("depart");
+                uuid(bytes, destination);
+                uuid(bytes, hub);
+                uuid(bytes, link);
+                uuid(bytes, to);
                 bytes.writeUTF(direction.name());
             }
             case DeletePathPoint(var id) -> {
@@ -72,15 +81,11 @@ final class PathCommands {
             }
             case ConnectPathPoints(var id, var from, var to, var direction) -> {
                 var link = new PathLink(id, from, to, direction);
-                var fields = SourceTable.fields(new Link(link));
-                var known = Jdbc.one(tx, "SELECT * FROM " + SourceTable.LINK.current
-                    + " WHERE map_id = ? AND first_id = ? AND second_id = ?",
-                    row -> ((Link) SourceTable.LINK.decode(row)).value(),
-                    map, fields[3], fields[4]);
-                if (known != null && known.direction() == direction && known.fromId().equals(link.fromId())) yield List.of();
+                if (known(tx, map, link)) yield List.of();
                 requireNew(tx, map, id);
                 yield List.of(new Put(new Link(link)));
             }
+            case DepartPathDestination depart -> depart(tx, map, depart);
             case MovePathPoint(var id, var x, var y, var z) -> {
                 if (current(tx, map, SourceTable.POINT, id) == null) throw new SourceEdits.InvalidEdit();
                 yield List.of(new Put(new Point(new PathPoint(id, x, y, z))));
@@ -101,6 +106,47 @@ final class PathCommands {
             }
             case EditPathBinding binding -> approaches(tx, map, binding, allowance);
         };
+    }
+
+    private static boolean known(Connection tx, UUID map, PathLink link) throws SQLException {
+        var fields = SourceTable.fields(new Link(link));
+        var known = Jdbc.one(tx, "SELECT * FROM " + SourceTable.LINK.current
+            + " WHERE map_id = ? AND first_id = ? AND second_id = ?",
+            row -> ((Link) SourceTable.LINK.decode(row)).value(),
+            map, fields[3], fields[4]);
+        return known != null && known.direction() == link.direction() && known.fromId().equals(link.fromId());
+    }
+
+    private static List<Change> depart(Connection tx, UUID map, DepartPathDestination edit)
+            throws SQLException, SourceEdits.InvalidEdit {
+        if (!(current(tx, map, SourceTable.DESTINATION, edit.destinationId()) instanceof Destination destination)
+                || current(tx, map, SourceTable.POINT, edit.toId()) == null) throw new SourceEdits.InvalidEdit();
+
+        var changes = new ArrayList<Change>();
+        var created = PathPointPlacement.hub(edit.hubId(), destination.target());
+        var cell = Cell.containing(created);
+        UUID hub = Jdbc.one(tx, "SELECT object_id FROM " + SourceTable.POINT.current + " USE INDEX (source_point_cell)"
+            + " WHERE map_id = ? AND cell_x = ? AND cell_y = ? AND cell_z = ? AND x = ? AND y = ? AND z = ?"
+            + " ORDER BY map_id, cell_x, cell_y, cell_z, identity_order FETCH FIRST 1 ROWS ONLY",
+            row -> row.getObject(1, UUID.class), map, cell.x(), cell.y(), cell.z(), created.x(), created.y(), created.z());
+        if (hub == null) {
+            requireNew(tx, map, created.id());
+            changes.add(new Put(new Point(created)));
+            hub = created.id();
+        }
+        if (hub.equals(edit.toId())) throw new SourceEdits.InvalidEdit();
+
+        var link = new PathLink(edit.linkId(), hub, edit.toId(), edit.direction());
+        if (!known(tx, map, link)) {
+            requireNew(tx, map, link.id());
+            changes.add(new Put(new Link(link)));
+        }
+        // Explicit destinations must approve the marker point so routes to them still end there.
+        if (current(tx, map, SourceTable.POLICY, destination.id()) instanceof Policy(var ignored, var configuration)
+                && configuration == Configuration.EXPLICIT && approach(tx, map, destination.id(), hub) == null) {
+            changes.add(new Put(new Approach(LegacySourceReader.approachId(destination.id(), hub), destination.id(), hub)));
+        }
+        return changes;
     }
 
     private static List<Change> approaches(Connection tx, UUID map, EditPathBinding edit, int allowance)

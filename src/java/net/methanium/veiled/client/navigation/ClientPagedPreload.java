@@ -51,7 +51,7 @@ final class ClientPagedPreload {
     private volatile ClientNavigationReader reader;
     private final AtomicReference<ClientNavigationReader> failedReader = new AtomicReference<>();
     private State state = State.PRELOADING;
-    private long page;
+    private long page, attempt;
     private int deadline, attempts;
     private boolean writing;
 
@@ -154,13 +154,14 @@ final class ClientPagedPreload {
         }
 
         attempts++;
+        attempt++;
         deadline = tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS;
         try {
             int length = download.pageLength(page);
             int fragments = Math.toIntExact(NavigationFragmentLayout.count(length, NavigationTransferData.FRAGMENT_BYTES));
             incoming = new NavigationFragmentAssembler(length, fragments, accounting);
             ClientPlayNetworking.send(new NavigationGraphRequestPayload(manifest.matchId(), manifest.contextSequence(),
-                manifest.hash(), NavigationTransferAddress.preload(page).withAttempt(attempts)));
+                manifest.hash(), NavigationTransferAddress.preload(page).withAttempt(attempt)));
         } catch (IOException | RuntimeException failure) {
             if (incoming != null) incoming.close();
             incoming = null;
@@ -170,7 +171,7 @@ final class ClientPagedPreload {
     }
 
     void fragment(NavigationGraphFragmentPayload payload, int tick) {
-        if (incoming == null || payload.address().preloadPage() != page || payload.address().attempt() != attempts
+        if (incoming == null || payload.address().preloadPage() != page || payload.address().attempt() != attempt
                 || payload.length() != download.pageLength(page)) return;
         deadline = tick + ClientNavigationDownloads.RETRY_COOLDOWN_TICKS;
         try {
@@ -196,8 +197,17 @@ final class ClientPagedPreload {
         opening.work().workerFinished().whenComplete((ignored, failure) -> complete.close());
     }
 
+    // The server refused before reading, so retry shortly without spending an attempt.
+    void refused(NavigationTransferAddress address, int tick) {
+        if (incoming == null || address.preloadPage() != page || address.attempt() != attempt) return;
+        incoming.close();
+        incoming = null;
+        attempts--;
+        deadline = tick + ClientNavigationDownloads.REFUSAL_RETRY_TICKS;
+    }
+
     void readFailed(NavigationTransferAddress address, boolean retryable, int tick) {
-        if (incoming == null || address.preloadPage() != page || address.attempt() != attempts) return;
+        if (incoming == null || address.preloadPage() != page || address.attempt() != attempt) return;
         incoming.close();
         incoming = null;
         if (retryable) {

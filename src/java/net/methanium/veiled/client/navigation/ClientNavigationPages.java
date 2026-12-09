@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.ToDoubleFunction;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
@@ -42,6 +43,7 @@ import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationReadFailurePayload;
+import net.methanium.veiled.network.view.spatial.NavigationReadFailureKind;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
@@ -78,10 +80,10 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
             PagedNavigationFile.movement(format).id());
         hierarchy = PagedNavigationFile.routingHierarchy(header);
         preload = new ClientPagedPreload(manifest, artifacts, accounting, worker, header);
-        paths = new ClientPathAssets(manifest, header, accounting, worker, preload, this::decoded);
+        var budget = new ClientNavigationTransferBudget();
+        paths = new ClientPathAssets(manifest, header, accounting, worker, preload, budget, this::decoded);
         sharded = PagedNavigationFile.shardedPaths(identity.formatVersion());
-        downloads = new ClientNavigationDownloads<>(manifest, accounting, worker,
-            paths.hasCatalogue() ? MAX_OUTSTANDING / 2 : MAX_OUTSTANDING,
+        downloads = new ClientNavigationDownloads<>(manifest, accounting, worker, budget, ClientPlayNetworking::send,
             PerformanceStage.NAVIGATION_PHYSICAL_PAGE, PerformanceCounter.NAVIGATION_PHYSICAL_PAGE_REQUESTS,
             keys -> !sharded ? new NavigationTransferAddress(keys.getFirst().coordinate().value())
                 : keys.size() == 1 && !individualReads.contains(keys.getFirst())
@@ -162,16 +164,25 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
         return new NavigationPageLookup.Failed(key.coordinate(), new CancellationException("Navigation pages retired"));
     }
 
-    synchronized void request(Set<ShardedNavigationPage.Key> pages, int tick) {
+    synchronized void request(Set<ShardedNavigationPage.Key> pages, int tick) { request(pages, tick, false); }
+
+    private synchronized void request(Set<ShardedNavigationPage.Key> pages, int tick, boolean blocking) {
         if (pages.isEmpty() || preloaded()) return;
         var keys = new LinkedHashSet<ShardedNavigationPage.Key>();
         for (var page : pages) keys.add(transferKey(page));
+        var required = blocking ? keys.getFirst() : null;
+        if (required != null && downloads.promote(batch -> batch.contains(required))) blocking = false;
         keys.removeIf(key -> cache.contains(key) || retryAt.containsKey(key) || downloads.pending(batch -> batch.contains(key)));
+        blocking &= keys.contains(required);
         var batches = new LinkedHashSet<List<ShardedNavigationPage.Key>>();
         var batch = new ArrayList<ShardedNavigationPage.Key>();
         int limit = sharded ? NavigationTransferAddress.MAX_PHYSICAL_PAGES : 1;
         for (var key : keys) {
             if (individualReads.contains(key)) {
+                if (!batch.isEmpty()) {
+                    batches.add(List.copyOf(batch));
+                    batch.clear();
+                }
                 batches.add(List.of(key));
                 continue;
             }
@@ -182,7 +193,7 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
             }
         }
         if (!batch.isEmpty()) batches.add(List.copyOf(batch));
-        downloads.request(batches, tick, ignored -> false, this::failBatch);
+        downloads.request(batches, blocking, tick, ignored -> false, this::failBatch);
     }
 
     synchronized boolean ready(Set<ShardedNavigationPage.Key> pages) {
@@ -231,13 +242,13 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
     void request(Dependencies needed) {
         switch (needed) {
             case Ready ignored -> {}
-            case PhysicalPages(var keys) -> request(keys, tick);
-            case PathPages(var keys) -> requestPaths(keys);
+            case PhysicalPages(var keys) -> request(keys, tick, true);
+            case PathPages(var keys) -> paths.request(keys, true, tick);
         }
     }
 
     PathGraphAccess pathAccess() { return paths; }
-    void requestPaths(Set<PathAssetKey> keys) { paths.request(keys, tick); }
+    void requestPaths(Set<PathAssetKey> keys) { paths.request(keys, false, tick); }
     boolean pathsReady(Set<PathAssetKey> keys) { return paths.ready(keys); }
 
     int currentTick() { return tick; }
@@ -296,12 +307,22 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
 
     synchronized void readFailed(NavigationReadFailurePayload payload, int tick) {
         var address = payload.address();
+        boolean refused = payload.kind() == NavigationReadFailureKind.BUSY;
         if (address.preloadPage() >= 0) {
-            preload.readFailed(address, payload.kind().retryable(), tick);
+            if (refused) preload.refused(address, tick);
+            else preload.readFailed(address, payload.kind().retryable(), tick);
+            return;
+        }
+        if (refused) {
+            if (address.value() < -1) paths.refused(address, tick);
+            else {
+                var keys = addressedPages(address);
+                if (!keys.isEmpty()) downloads.refused(keys, address.attempt(), tick);
+            }
             return;
         }
         var storageKind = switch (payload.kind()) {
-            case TRANSIENT_TRANSFER -> NavigationAssetException.Kind.TRANSIENT_TRANSFER;
+            case TRANSIENT_TRANSFER, BUSY -> NavigationAssetException.Kind.TRANSIENT_TRANSFER;
             case INCOMPATIBLE_ARTIFACT -> NavigationAssetException.Kind.INCOMPATIBLE_ARTIFACT;
             case INVALID_ARTIFACT -> NavigationAssetException.Kind.INVALID_ARTIFACT;
             case READ_UNAVAILABLE -> NavigationAssetException.Kind.READ_UNAVAILABLE;

@@ -73,7 +73,8 @@ final class PathEditorState {
             } else if (source instanceof PathEditorHit.Point point && endpoint instanceof PathEditorHit.Destination destination) {
                 return addApproach(destination, point);
             } else if (source instanceof PathEditorHit.Destination destination && endpoint instanceof PathEditorHit.Point point) {
-                return addApproach(destination, point);
+                return new MapEditorAction.DepartPathDestination(destination.id(), UUID.randomUUID(), UUID.randomUUID(),
+                    point.id(), direction);
             }
         } else if (hit instanceof PathEditorHit.Terrain terrain && terrain.supported()) {
             var feet = terrain.feet();
@@ -127,7 +128,7 @@ final class PathEditorState {
         if (submittedGeneration != generation) return;
         if (action instanceof MapEditorAction.MovePathPoint || action instanceof MapEditorAction.SplitPathLink)
             setMode(PathEditorTool.Mode.LINK);
-        else if (action instanceof MapEditorAction.ConnectPathPoints
+        else if (action instanceof MapEditorAction.ConnectPathPoints || action instanceof MapEditorAction.DepartPathDestination
                 || action instanceof MapEditorAction.EditPathBinding binding && binding.mode() == MapEditorAction.EditPathBinding.Mode.ADD
                 || action instanceof MapEditorAction.DeletePathPoint removed && new PathEditorHit.Point(removed.pointId()).equals(source)) clearGesture();
     }

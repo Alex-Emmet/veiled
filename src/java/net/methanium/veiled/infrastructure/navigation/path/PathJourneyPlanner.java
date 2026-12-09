@@ -5,12 +5,16 @@ import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
@@ -36,10 +40,12 @@ import net.minecraft.world.phys.Vec3;
 public final class PathJourneyPlanner implements NavigationPlanWork {
     public enum FallbackReason { EMPTY_NETWORK, UNMATCHED_DESTINATION, NO_ALLOWED_TAIL, NO_LOCAL_CONNECTOR }
     public enum Stage { ARTIFACT, ATTACHMENT, ROAD_QUERY, PASSAGE, WINDOW }
+    public enum Attachment { ORIGIN_MARKER, INTERIOR, LOCAL_CONNECTOR }
 
+    // Attachment is null until the journey is built; tail is null unless an earlier request offered one.
     public record Progress(Stage stage, NavigationPageId spatialPage, long spatialOrdinal, int spatialOffset,
             int examinedMarkers, int batchNumber, int queuedMarkers, int legalConnectors, int workUsed,
-            Double journeyCost, Long terminalPassage) {}
+            Double journeyCost, Long terminalPassage, Attachment attachment, RoadTail.Use tail) {}
 
     public sealed interface Result {
         record Ready(RouteWindow window) implements Result {}
@@ -68,6 +74,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
     private PathGraphAccess.Asset.Available<PathCatalogue> catalogueLease;
     private PathCatalogue catalogue;
     private RoadIndex.Destination destinationIndex;
+    private RoadDestinationCosts costs = RoadDestinationCosts.NONE;
     private boolean pagedAnchorChecked, anchorSeedChecked;
     private final PathExactAnchors exactAnchors;
     private List<LocalConnectorSearch.Attachment> pagedAnchors;
@@ -99,6 +106,10 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
     private Stage stage = Stage.ARTIFACT;
     private Double journeyCost;
     private Long terminalPassage;
+    private Attachment attachment;
+    private RoadTail offered;
+    private RoadTail.Use tailUse;
+    private volatile RoadTail selectedTail;
 
     private final NavigationWorkLeases worker = new NavigationWorkLeases(this::release);
 
@@ -134,6 +145,19 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
             .comparingDouble((CompiledPathNetwork.Point point) -> point.position().distanceToSqr(origin))
             .thenComparing(CompiledPathNetwork.Point::id));
     }
+
+    // Offers the road tail of an earlier request; the new pose still needs its own local attachment to reach it.
+    public boolean reuse(RoadTail tail) {
+        // This planner has no destination policy cursor to continue a partial tail.
+        if (totalWork != 0 || !tail.matches(destination, context.blocked()) || tail.guarantee() != RouteGuarantee.FULLY_VALIDATED)
+            return false;
+        offered = tail;
+        tailUse = RoadTail.Use.OFFERED;
+        return true;
+    }
+
+    // The selected road tail, readable while the worker plans; null until selection or after a blocked passage.
+    public RoadTail tail() { return selectedTail; }
 
     public Result advance(int budget, RouteWindow previous) throws IOException {
         return advance(budget, previous, NavigationDeadline.countOnly());
@@ -177,6 +201,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
                     if (lease.value() instanceof RoadIndex.Absent) return fallback(FallbackReason.UNMATCHED_DESTINATION);
                     if (!(lease.value() instanceof RoadIndex.Destination index)) throw new IOException("Invalid destination page");
                     destinationIndex = index;
+                    costs = RoadDestinationCosts.of(assets, destination, index);
                 }
             }
         } else if (catalogue == null) {
@@ -215,13 +240,20 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
                     interiorEntries = interiors.entries();
                 }
                 var markers = entries.stream().filter(entry -> !interiorTargets.contains(entry.point())).toList();
-                query = new ForwardRoadQuery(catalogue, assets, destination, markers, interiorEntries,
-                    rejected, context.blocked(), ROAD_LABEL_LIMIT, ROAD_QUEUE_LIMIT, destinationIndex, target, detour);
+                var reused = offered == null || detour.replacement() != null ? null : offered.select(markers, interiorEntries);
+                if (reused != null) {
+                    // The attachment reached the earlier tail, so only the local connector is new.
+                    offered = null;
+                    tailUse = RoadTail.Use.REUSED;
+                    comparedEntries = true;
+                    candidate = reused;
+                } else {
+                    if (offered != null) tailUse = RoadTail.Use.UNMATCHED;
+                    query = new ForwardRoadQuery(catalogue, assets, destination, markers, interiorEntries,
+                        rejected, context.blocked(), ROAD_LABEL_LIMIT, ROAD_QUEUE_LIMIT, costs, target, detour);
+                }
             }
-            ForwardRoadQuery.Step step;
-            try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_QUERY)) {
-                step = query.advance(work);
-            }
+            var step = candidate != null ? ForwardRoadQuery.Step.FOUND : queryStep(work);
             switch (step) {
                 case INCOMPLETE -> { return new Result.Incomplete(); }
                 case MISSING -> { return new Result.AwaitingPaths(query.requestedPages(work.checkpoint())); }
@@ -235,7 +267,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
                     return refineEntries(work);
                 }
                 case FOUND -> {
-                    candidate = query.takeCandidate();
+                    if (query != null) candidate = query.takeCandidate();
                     passages = candidate.itinerary();
                     journeyCost = candidate.cost();
                     terminalPassage = candidate.terminal();
@@ -251,9 +283,13 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         }
         var improvement = improveAttachment(work);
         if (improvement != null) return improvement;
-        var attachment = anchor == null ? local.extract(candidate.entry().point().binding(), work) : anchor;
-        return switch (attachment) {
+        if (selectedTail == null && detour.replacement() == null)
+            selectedTail = RoadTail.capture(destination, context.blocked(), passages, RouteGuarantee.FULLY_VALIDATED);
+        var connector = anchor == null ? local.extract(candidate.entry().point().binding(), work) : anchor;
+        return switch (connector) {
             case LocalConnectorSearch.Step.Found(var route, var ignored) -> {
+                attachment = passages.get(0).firstPiece() > 0 ? Attachment.INTERIOR
+                    : anchor != null ? Attachment.ORIGIN_MARKER : Attachment.LOCAL_CONNECTOR;
                 journey = new GuidanceJourney(route, passages, detour.replacement());
                 if (local != null) local.close();
                 local = null;
@@ -269,6 +305,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
                 rejected = null;
                 catalogue = null;
                 destinationIndex = null;
+                costs = RoadDestinationCosts.NONE;
                 if (catalogueLease != null) catalogueLease.close();
                 catalogueLease = null;
                 yield null;
@@ -277,6 +314,12 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
             case LocalConnectorSearch.Step.Incomplete ignored -> new Result.Incomplete();
             default -> throw new IllegalStateException("Unexpected local connector reconstruction state");
         };
+    }
+
+    private ForwardRoadQuery.Step queryStep(PathWork work) throws IOException {
+        try (var ignored = PerformanceTimer.start(PerformanceStage.NAVIGATION_ROAD_QUERY)) {
+            return query.advance(work);
+        }
     }
 
     private Result prepareEntries(PathWork work) throws IOException {
@@ -328,7 +371,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         int size = batch.size();
         var pending = spatial.collect(batch, nearest, first, work,
             point -> addNearby(point) ? null : new Result.ResourceUnavailable());
-        if (pending == null && first && destinationIndex != null && !destinationIndex.hints().isEmpty()) {
+        if (pending == null && first && costs.indexed()) {
             while (batch.size() < policy.batchSize() && !nearest.isEmpty()) batch.add(nearest.remove());
         }
         if (batch.size() != size) batchExhausted = false;
@@ -337,9 +380,19 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
     }
 
     private Result improveAttachment(PathWork work) throws IOException {
-        if (comparedEntries || anchor != null || destinationIndex == null || destinationIndex.hints().isEmpty()) return null;
+        if (comparedEntries || anchor != null || !costs.indexed()) return null;
         if (ranking == null) {
-            ranking = RoadAttachmentRanking.start(context.origin(), batch, entries, interiorTargets, destinationIndex, candidate.cost());
+            var roadCosts = new HashMap<UUID, Double>();
+            var pending = new LinkedHashSet<PathAssetKey>();
+            for (var point : batch) {
+                switch (costs.lookup(point.id(), work.checkpoint())) {
+                    case RoadDestinationCosts.Lookup.Known(var hint) -> roadCosts.put(point.id(), hint.cost());
+                    case RoadDestinationCosts.Lookup.Pending(var page) -> pending.add(page);
+                    case RoadDestinationCosts.Lookup.Unreachable ignored -> {}
+                }
+            }
+            if (!pending.isEmpty()) return new Result.AwaitingPaths(Collections.unmodifiableSet(pending));
+            ranking = RoadAttachmentRanking.start(context.origin(), batch, entries, interiorTargets, roadCosts, candidate.cost());
             if (ranking == null) {
                 comparedEntries = true;
                 return null;
@@ -533,6 +586,8 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
                     validationOffset++;
                 }
                 case BLOCKED -> {
+                    selectedTail = null;
+                    if (tailUse == RoadTail.Use.REUSED) tailUse = RoadTail.Use.INVALIDATED;
                     if (journey != null) return fallback(FallbackReason.NO_ALLOWED_TAIL);
                     rejected.add(passage.id());
                     detour.begin(passage);
@@ -545,6 +600,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
     }
 
     private void discardCandidate() throws IOException {
+        selectedTail = null;
         passages.close();
         passages = null;
         candidate = null;
@@ -579,7 +635,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         return new Progress(stage, spatial == null ? null : spatial.page(), spatial == null ? 0 : spatial.ordinal(),
             spatial == null ? 0 : spatial.offset(), examinedMarkers,
             batchNumber, nearest == null ? 0 : nearest.size(), (entries == null ? 0 : entries.size()) + (interiorEntries == null ? 0 : interiorEntries.size()), totalWork,
-            journeyCost, terminalPassage);
+            journeyCost, terminalPassage, attachment, tailUse);
     }
 
     public long retainedUnits() {
@@ -595,6 +651,7 @@ public final class PathJourneyPlanner implements NavigationPlanWork {
         if (pagedAnchors != null) units += pagedAnchors.size();
         units += exactAnchors.retainedUnits();
         if (destinationIndex != null) units += destinationIndex.retainedUnits();
+        units += costs.retainedUnits();
         if (query != null) units += query.retainedUnits();
         if (passages != null) units++;
         if (local != null) units += local.retainedUnits();

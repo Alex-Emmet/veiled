@@ -147,37 +147,10 @@ final class ForwardRoadQueryTest {
     @Test
     void lowerBoundsCutPageReadsInBranchingNetworkAndKeepTheLockedDoorDetour() throws IOException {
         var start = point(0);
-        var alternate = point(1);
         var end = point(3);
         var door = new BlockPos(2, 1, 0);
-        var shortcut = road(1, start, end.id(), end.position(), 3, List.of(door));
-        var detour = road(2, start, alternate.id(), alternate.position(), 1, List.of());
-        var onward = road(3, alternate, end.id(), end.position(), 3, List.of());
-        var finish = approach(4, end, end, 0);
         var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
-        pages.put(new RoadAssetKey.Approach(start.id(), DESTINATION), new RoadIndex.Absent());
-        pages.put(new RoadAssetKey.Approach(alternate.id(), DESTINATION), new RoadIndex.Absent());
-        pages.put(new RoadAssetKey.Outgoing(alternate.id(), 0), new RoadIndex.Outgoing(List.of(onward), false));
-        pages.put(new RoadAssetKey.Approach(end.id(), DESTINATION), new RoadIndex.Approach(finish));
-        pages.put(new RoadAssetKey.Outgoing(end.id(), 0), new RoadIndex.Absent());
-        pages.put(new RoadAssetKey.Dependencies(shortcut.id(), 0), new RoadIndex.Dependencies(List.of(door), false));
-        var roads = new ArrayList<>(List.of(shortcut, detour));
-        var hints = new ArrayList<>(List.of(new RoadIndex.DestinationHint(start.id(), 3, shortcut.id(), false, end.id(), 0),
-            new RoadIndex.DestinationHint(alternate.id(), 3, onward.id(), false, end.id(), 0),
-            new RoadIndex.DestinationHint(end.id(), 0, finish.id(), true, null, -1)));
-        for (int i = 10; i < 74; i++) {
-            var id = new UUID(0, i);
-            var position = start.position().add(-1, 0, 0);
-            var branch = new CompiledPathNetwork.Point(id, position, new NavigationNodeRef(NavigationPageId.containing(position), 0));
-            var terminal = approach(100 + i, branch, end, 20);
-            roads.add(road(i, start, id, branch.position(), 1, List.of()));
-            hints.add(new RoadIndex.DestinationHint(id, 20, terminal.id(), true, null, -1));
-            pages.put(new RoadAssetKey.Approach(id, DESTINATION), new RoadIndex.Approach(terminal));
-            pages.put(new RoadAssetKey.Outgoing(id, 0), new RoadIndex.Absent());
-        }
-        pages.put(new RoadAssetKey.Outgoing(start.id(), 0), new RoadIndex.Outgoing(roads, false));
-        hints.sort(Comparator.comparing(RoadIndex.DestinationHint::point));
-        var marker = new RoadIndex.Destination(REGION, hints);
+        var marker = new RoadIndex.Destination(REGION, branchingNetwork(pages, door));
         var entries = List.of(new LocalConnectorSearch.Attachment(start, 0));
 
         var cold = new PagedRoadTestAssets(Map.of());
@@ -208,6 +181,84 @@ final class ForwardRoadQueryTest {
                 assertTrue(4 * geometric.reads() < baseline.reads());
             }
         }
+    }
+
+    @Test
+    void pagedPolicyHintsDirectTheFallbackSearchLikeInlineHints() throws IOException {
+        var start = point(0);
+        var door = new BlockPos(2, 1, 0);
+        var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
+        var hints = branchingNetwork(pages, door);
+        long policyPages = 2;
+        var buckets = List.of(new ArrayList<RoadIndex.DestinationHint>(), new ArrayList<RoadIndex.DestinationHint>());
+        for (var hint : hints) buckets.get((int) RoadIndex.policyPage(hint.point(), policyPages)).add(hint);
+        for (int page = 0; page < policyPages; page++)
+            pages.put(new RoadAssetKey.Policy(DESTINATION, page), new RoadIndex.Policy(policyPages, buckets.get(page)));
+        var inline = new RoadIndex.Destination(REGION, hints);
+        var paged = new RoadIndex.Destination(REGION, List.of(), policyPages);
+        var entries = List.of(new LocalConnectorSearch.Attachment(start, 0));
+
+        // Empty inline hints must not read as a missing index when policy pages exist.
+        var cold = new PagedRoadTestAssets(new HashMap<>());
+        try (var query = new ForwardRoadQuery(null, cold, DESTINATION, entries, List.of(), Set.of(), Set.of(), 8, 8, paged)) {
+            assertEquals(ForwardRoadQuery.Step.MISSING, finish(query, 512));
+            var policy = new RoadAssetKey.Policy(DESTINATION, RoadIndex.policyPage(start.id(), policyPages));
+            assertEquals(policy, query.awaiting());
+            assertEquals(List.of(policy), List.copyOf(query.requestedPages()));
+        }
+
+        for (var locked : List.of(false, true)) {
+            var blocked = locked ? Set.of(door) : Set.<BlockPos>of();
+            var baseline = new PagedRoadTestAssets(pages);
+            var byInline = new PagedRoadTestAssets(pages);
+            var byPolicy = new PagedRoadTestAssets(pages);
+            try (var unhinted = new ForwardRoadQuery(null, baseline, DESTINATION, entries, Set.of(), blocked, 8, 8);
+                    var hinted = new ForwardRoadQuery(null, byInline, DESTINATION, entries, List.of(), Set.of(), blocked, 8, 8, inline);
+                    var policy = new ForwardRoadQuery(null, byPolicy, DESTINATION, entries, List.of(), Set.of(), blocked, 8, 8, paged)) {
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(unhinted, 512));
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(hinted, 512));
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(policy, 512));
+                assertEquals(unhinted.candidate().cost(), policy.candidate().cost());
+                assertEquals(ids(unhinted), ids(policy));
+                assertEquals(ids(hinted), ids(policy));
+                assertTrue(4 * byPolicy.reads() < baseline.reads());
+                assertTrue(byPolicy.reads() <= byInline.reads() + policyPages);
+                assertEquals(0, byPolicy.activeLeases());
+            }
+        }
+    }
+
+    private static List<RoadIndex.DestinationHint> branchingNetwork(Map<RoadAssetKey, RoadIndex.Page> pages, BlockPos door) {
+        var start = point(0);
+        var alternate = point(1);
+        var end = point(3);
+        var shortcut = road(1, start, end.id(), end.position(), 3, List.of(door));
+        var detour = road(2, start, alternate.id(), alternate.position(), 1, List.of());
+        var onward = road(3, alternate, end.id(), end.position(), 3, List.of());
+        var finish = approach(4, end, end, 0);
+        pages.put(new RoadAssetKey.Approach(start.id(), DESTINATION), new RoadIndex.Absent());
+        pages.put(new RoadAssetKey.Approach(alternate.id(), DESTINATION), new RoadIndex.Absent());
+        pages.put(new RoadAssetKey.Outgoing(alternate.id(), 0), new RoadIndex.Outgoing(List.of(onward), false));
+        pages.put(new RoadAssetKey.Approach(end.id(), DESTINATION), new RoadIndex.Approach(finish));
+        pages.put(new RoadAssetKey.Outgoing(end.id(), 0), new RoadIndex.Absent());
+        pages.put(new RoadAssetKey.Dependencies(shortcut.id(), 0), new RoadIndex.Dependencies(List.of(door), false));
+        var roads = new ArrayList<>(List.of(shortcut, detour));
+        var hints = new ArrayList<>(List.of(new RoadIndex.DestinationHint(start.id(), 3, shortcut.id(), false, end.id(), 0),
+            new RoadIndex.DestinationHint(alternate.id(), 3, onward.id(), false, end.id(), 0),
+            new RoadIndex.DestinationHint(end.id(), 0, finish.id(), true, null, -1)));
+        for (int i = 10; i < 74; i++) {
+            var id = new UUID(0, i);
+            var position = start.position().add(-1, 0, 0);
+            var branch = new CompiledPathNetwork.Point(id, position, new NavigationNodeRef(NavigationPageId.containing(position), 0));
+            var terminal = approach(100 + i, branch, end, 20);
+            roads.add(road(i, start, id, branch.position(), 1, List.of()));
+            hints.add(new RoadIndex.DestinationHint(id, 20, terminal.id(), true, null, -1));
+            pages.put(new RoadAssetKey.Approach(id, DESTINATION), new RoadIndex.Approach(terminal));
+            pages.put(new RoadAssetKey.Outgoing(id, 0), new RoadIndex.Absent());
+        }
+        pages.put(new RoadAssetKey.Outgoing(start.id(), 0), new RoadIndex.Outgoing(roads, false));
+        hints.sort(Comparator.comparing(RoadIndex.DestinationHint::point));
+        return hints;
     }
 
     @Test

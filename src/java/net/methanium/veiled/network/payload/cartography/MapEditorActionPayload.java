@@ -44,12 +44,12 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN,
         PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME, GOTO_ISSUE, RECOVER_SAVE,
         CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK, EDIT_PATH_BINDING,
-        MOVE_PATH_POINT, SPLIT_PATH_LINK, PUT_MAP_WORLD_REGION, REMOVE_MAP_WORLD_REGION;
+        MOVE_PATH_POINT, SPLIT_PATH_LINK, PUT_MAP_WORLD_REGION, REMOVE_MAP_WORLD_REGION, DEPART_PATH_DESTINATION;
 
         boolean pathEdit() {
             return switch (this) {
                 case CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK, EDIT_PATH_BINDING,
-                    MOVE_PATH_POINT, SPLIT_PATH_LINK -> true;
+                    MOVE_PATH_POINT, SPLIT_PATH_LINK, DEPART_PATH_DESTINATION -> true;
                 default -> false;
             };
         }
@@ -132,6 +132,14 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
                 buffer.writeEnum(Kind.CONNECT_PATH_POINTS);
                 buffer.writeUUID(value.linkId());
                 buffer.writeUUID(value.fromId());
+                buffer.writeUUID(value.toId());
+                PathNetworkViewCodec.writeDirection(buffer, value.direction());
+            }
+            case MapEditorAction.DepartPathDestination value -> {
+                buffer.writeEnum(Kind.DEPART_PATH_DESTINATION);
+                buffer.writeUUID(value.destinationId());
+                buffer.writeUUID(value.hubId());
+                buffer.writeUUID(value.linkId());
                 buffer.writeUUID(value.toId());
                 PathNetworkViewCodec.writeDirection(buffer, value.direction());
             }
@@ -300,6 +308,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             }
             case CONNECT_PATH_POINTS -> new MapEditorAction.ConnectPathPoints(
                 buffer.readUUID(), buffer.readUUID(), buffer.readUUID(), PathNetworkViewCodec.readDirection(buffer));
+            case DEPART_PATH_DESTINATION -> new MapEditorAction.DepartPathDestination(buffer.readUUID(), buffer.readUUID(),
+                buffer.readUUID(), buffer.readUUID(), PathNetworkViewCodec.readDirection(buffer));
             case DELETE_PATH_POINT -> new MapEditorAction.DeletePathPoint(buffer.readUUID());
             case DELETE_PATH_LINK -> new MapEditorAction.DeletePathLink(buffer.readUUID());
             case EDIT_PATH_BINDING -> {

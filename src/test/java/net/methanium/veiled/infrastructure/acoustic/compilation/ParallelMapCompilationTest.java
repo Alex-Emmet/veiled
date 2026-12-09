@@ -26,6 +26,8 @@ import net.methanium.veiled.infrastructure.navigation.path.PathCatalogue;
 import net.methanium.veiled.infrastructure.navigation.path.PathGraphAccess;
 import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
+import net.methanium.veiled.infrastructure.navigation.path.RoadTail;
+import net.methanium.veiled.infrastructure.navigation.path.RouteGuarantee;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
@@ -123,6 +125,7 @@ class ParallelMapCompilationTest {
                     assertNotEquals(finalRun.corridor().to(), approach.route().to());
                     verifyTerminalCursor(artifact, approach.route());
                     verifyStagedAttachments(artifact, outgoing.routes().getFirst(), geometry.pieces().getFirst().to());
+                    verifyTailReuse(artifact, join.origin(), outgoing.routes().getFirst(), geometry.pieces().getFirst().to());
                 }
             }
         }
@@ -142,7 +145,7 @@ class ParallelMapCompilationTest {
     }
 
     private static void verifyTerminalCursor(PagedNavigationFile artifact, RoadIndex.Descriptor approach) throws IOException {
-        var assets = new StagedRoadPages(artifact, new NavigationAccounting());
+        var assets = staged(artifact);
         var window = assertInstanceOf(AuthoredJourneyPlanner.Result.Ready.class, planFrom(assets, approach.from())).window();
         assertEquals(strictTarget().target(), window.terminalTarget());
         var cursor = new AuthoredJourneyCursor(window, 0, 0, new AuthoredJourneyCursor.Pose(approach.from(), true), 4);
@@ -169,8 +172,16 @@ class ParallelMapCompilationTest {
         assertThrows(net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException.class,
             () -> PagedNavigationFile.receiveRoad(artifact.header(), indexKey, transfer, () -> {}));
 
-        var assets = new StagedRoadPages(artifact, new NavigationAccounting());
-        var entry = assertInstanceOf(AuthoredJourneyPlanner.Result.Ready.class, planFrom(assets, origin)).window();
+        var assets = staged(artifact);
+        var progress = new java.util.concurrent.atomic.AtomicReference<AuthoredJourneyPlanner.Progress>();
+        var entry = assertInstanceOf(AuthoredJourneyPlanner.Result.Ready.class,
+            planFrom(assets, origin, null, plan -> progress.set(plan.progress()))).window();
+        assertEquals(AuthoredJourneyPlanner.Attachment.ENTRY_JOIN, progress.get().attachment());
+        assertTrue(progress.get().destinationPolicy());
+        assertNull(progress.get().fallback());
+        // The compiled route is shorter than one prefix, so the destination policy checks it completely.
+        assertEquals(RouteGuarantee.FULLY_VALIDATED, progress.get().guarantee());
+        assertEquals(RouteGuarantee.FULLY_VALIDATED, entry.guarantee());
         assertEquals(origin, entry.geometry().route().waypoints().getFirst());
         int connectorSegments = Math.toIntExact(entry.spans().stream().filter(span -> span.entry() != null).count());
         assertTrue(connectorSegments > 0);
@@ -186,7 +197,7 @@ class ParallelMapCompilationTest {
 
     private static void verifyStagedAttachments(PagedNavigationFile artifact, RoadIndex.Descriptor route, Vec3 interior)
             throws IOException {
-        var assets = new StagedRoadPages(artifact, new NavigationAccounting());
+        var assets = staged(artifact);
         var start = assertInstanceOf(AuthoredJourneyPlanner.Result.Ready.class, planFrom(assets, route.from())).window();
         assertEquals(0, start.spans().getFirst().piece());
         assertEquals(List.of(id(2)), start.nodeGates().stream().map(gate -> gate.pointId()).toList());
@@ -199,10 +210,41 @@ class ParallelMapCompilationTest {
         assertInstanceOf(AuthoredJourneyPlanner.Result.NoLegalJoin.class, planFrom(assets, interior.add(0, 0, 1)));
     }
 
+    private static void verifyTailReuse(PagedNavigationFile artifact, Vec3 origin, RoadIndex.Descriptor route, Vec3 interior)
+            throws IOException {
+        var tail = new java.util.concurrent.atomic.AtomicReference<RoadTail>();
+        assertInstanceOf(AuthoredJourneyPlanner.Result.Ready.class, planFrom(staged(artifact), origin, null, plan -> tail.set(plan.tail())));
+        assertNotNull(tail.get());
+        assertEquals(RouteGuarantee.FULLY_VALIDATED, tail.get().guarantee());
+
+        // Moving onto the bound marker validates a new attachment there and keeps the road part already selected.
+        var pages = staged(artifact);
+        var progress = new java.util.concurrent.atomic.AtomicReference<AuthoredJourneyPlanner.Progress>();
+        var moved = assertInstanceOf(AuthoredJourneyPlanner.Result.Ready.class,
+            planFrom(pages, route.from(), tail.get(), plan -> progress.set(plan.progress()))).window();
+        assertEquals(route.from(), moved.geometry().route().waypoints().getFirst());
+        assertEquals(RoadTail.Use.REUSED, progress.get().tail());
+        assertEquals(AuthoredJourneyPlanner.Attachment.ORIGIN_MARKER, progress.get().attachment());
+        assertEquals(List.of(id(2)), moved.nodeGates().stream().map(gate -> gate.pointId()).toList());
+        assertTrue(pages.reads().stream().noneMatch(key -> key instanceof RoadAssetKey.Approach || key instanceof RoadAssetKey.Policy),
+            pages.reads()::toString);
+
+        // Entry evidence proven for the old origin never carries over to a pose without its own attachment.
+        var stale = planFrom(staged(artifact), interior.add(0, 0, 1), tail.get(), plan -> progress.set(plan.progress()));
+        assertInstanceOf(AuthoredJourneyPlanner.Result.NoLegalJoin.class, stale);
+        assertEquals(RoadTail.Use.OFFERED, progress.get().tail());
+    }
+
     private static AuthoredJourneyPlanner.Result planFrom(StagedRoadPages pages, Vec3 origin) throws IOException {
+        return planFrom(pages, origin, null, plan -> {});
+    }
+
+    private static AuthoredJourneyPlanner.Result planFrom(StagedRoadPages pages, Vec3 origin, RoadTail tail,
+            java.util.function.Consumer<AuthoredJourneyPlanner> inspect) throws IOException {
         var seed = new NavigationSeedGeometry(new NavigationObstacles(List.of(new AABB(0, 0, 0, 32, 1, 16))),
             java.util.Set.of(), java.util.Set.of(), java.util.Set.of(), java.util.Set.of(ChunkPos.pack(0, 0), ChunkPos.pack(1, 0)));
         var plan = new AuthoredJourneyPlanner(pages, pages, strictTarget(), origin, false, seed, null, java.util.Set.of(), 1);
+        if (tail != null) assertTrue(plan.reuse(tail));
         try {
             for (int slice = 0; slice < 32; slice++) {
                 var result = plan.advance(64, null, NavigationDeadline.countOnly());
@@ -210,11 +252,16 @@ class ParallelMapCompilationTest {
             }
             throw new AssertionError("Authored route did not settle");
         } finally {
+            inspect.accept(plan);
             plan.retire(Runnable::run).join();
         }
     }
 
-    private record StagedRoadPages(PagedNavigationFile artifact, NavigationAccounting accounting)
+    private static StagedRoadPages staged(PagedNavigationFile artifact) {
+        return new StagedRoadPages(artifact, new NavigationAccounting(), new java.util.ArrayList<>());
+    }
+
+    private record StagedRoadPages(PagedNavigationFile artifact, NavigationAccounting accounting, List<RoadAssetKey> reads)
             implements PathGraphAccess, NavigationGraphAccess.Sharded {
         @Override public boolean pagedRoads() { return true; }
         @Override public boolean hasCatalogue() { return true; }
@@ -232,6 +279,7 @@ class ParallelMapCompilationTest {
         }
 
         @Override public Asset<RoadIndex.Page> page(RoadAssetKey key) {
+            reads.add(key);
             try {
                 return new Asset.Available<>(artifact.road(key, () -> {}));
             } catch (IOException failure) {

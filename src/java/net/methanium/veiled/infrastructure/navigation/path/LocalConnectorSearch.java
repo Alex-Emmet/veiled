@@ -25,9 +25,12 @@ import net.minecraft.world.phys.Vec3;
 
 final class LocalConnectorSearch implements AutoCloseable {
     private static final int PAGE_BATCH_SIZE = 8;
+    private static final double NEARBY_RADIUS = 6;
 
     record Attachment(CompiledPathNetwork.Point point, double cost) {}
-    private record Direct(Attachment attachment, NavigationSeedValidator.Seed seed) {}
+    record Connector(Attachment attachment, NavigationRoute route, Set<BlockPos> portals) {
+        long retainedUnits() { return 4L + route.waypoints().size() + portals.size(); }
+    }
     sealed interface Step {
         record Found(NavigationRoute route, Set<BlockPos> portals) implements Step {}
         record AwaitingPage(Set<Key> pages) implements Step {
@@ -38,11 +41,9 @@ final class LocalConnectorSearch implements AutoCloseable {
         record Complete(List<Attachment> attachments, boolean exhausted) implements Step {}
     }
 
-    record Frontier(NavigationNodeRef node, double cost) {}
+    record Frontier(NavigationNodeRef node, double cost, double priority) {}
     record Parent(NavigationNodeRef previous, List<Vec3> passage, List<BlockPos> portals, TraversalType traversal) {}
-    record Label(double cost, Vec3 position, Parent parent) {
-        long retainedUnits() { return 4L + parent.passage().size() + parent.portals().size(); }
-    }
+    record Label(double cost, Vec3 position, Parent parent) {}
 
     private final NavigationGraphAccess graph;
     private final PathSearchContext context;
@@ -55,8 +56,9 @@ final class LocalConnectorSearch implements AutoCloseable {
     private long seedShard, edgeOffset, edgeCount;
     private Frontier expanding;
     private Extracting extracting;
-    private Direct direct;
+    private Connector nearby;
     private CompiledPathNetwork.Point exactSeed;
+    private Set<Vec3> targets = Set.of();
 
     LocalConnectorSearch(NavigationGraphAccess graph, PathSearchContext context, PathAttachmentPolicy policy) {
         this.graph = graph;
@@ -131,34 +133,48 @@ final class LocalConnectorSearch implements AutoCloseable {
     private Step advanceAvailable(List<CompiledPathNetwork.Point> candidates, PathWork work, boolean first,
             double upperBound) throws IOException {
         if (first && seedPage < seedPages.size() && work.available() && !context.climbing()) {
+            NavigationSeedValidator.Seed walk = null;
+            CompiledPathNetwork.Point closest = null;
             for (var point : candidates) {
                 work.checkpoint().run();
-                if (point.position().equals(context.origin())) continue;
-                var connector = seeds.to(point.position());
-                if (connector == null) continue;
-
+                var connector = seeds.walk(point.position(), NEARBY_RADIUS);
+                if (connector == null || connector.cost() > Math.min(upperBound, policy.maxCost())
+                        || walk != null && walk.cost() <= connector.cost()
+                        || !connector.passage().stream().allMatch(this::inBounds)) continue;
+                walk = connector;
+                closest = point;
+            }
+            if (walk != null) {
                 try {
-                    var node = graph.requireNode(point.binding(), work.checkpoint()).geometry();
-                    if (node.kind() != NavigationNodeKind.GROUND || !node.position().equals(point.position()))
+                    var node = graph.requireNode(closest.binding(), work.checkpoint()).geometry();
+                    if (node.kind() != NavigationNodeKind.GROUND || !node.position().equals(closest.position()))
                         throw new IOException("Compiled path point binding mismatch");
                 } catch (NavigationPagePending pending) {
                     return new Step.AwaitingPage(Set.of(pending.key()));
                 }
                 work.spend(1);
-                direct = new Direct(new Attachment(point, connector.cost()), connector);
-                return new Step.Complete(List.of(direct.attachment()), false);
+
+                var points = new ArrayList<Vec3>(walk.passage().size() + 1);
+                points.add(context.origin());
+                points.addAll(walk.passage());
+                var route = new NavigationRoute(points, Collections.nCopies(walk.passage().size(), walk.traversal()));
+                nearby = new Connector(new Attachment(closest, walk.cost()), route, Set.copyOf(walk.portals()));
+                return new Step.Complete(List.of(nearby.attachment()), false);
             }
         }
+        target(candidates);
         var seed = seed(work);
         if (seed != null) return seed;
         var attachments = attachments(candidates);
         if (attachments.size() == candidates.size()) return new Step.Complete(attachments, true);
-        if (first && !attachments.isEmpty()) return new Step.Complete(attachments, false);
+        if (first) {
+            for (var attachment : attachments) upperBound = Math.min(upperBound, attachment.cost());
+        }
         while (work.available()) {
             if (expanding == null) {
                 var next = store.peek();
                 if (next == null) return new Step.Complete(attachments(candidates), true);
-                if (next.cost() > upperBound) return new Step.Complete(attachments(candidates), false);
+                if (next.priority() > upperBound) return new Step.Complete(attachments(candidates), false);
 
                 if (store.settled(next.node()) || next.cost() != store.get(next.node()).cost()) {
                     work.spend(1);
@@ -198,7 +214,7 @@ final class LocalConnectorSearch implements AutoCloseable {
                     throw new IOException("Connector references an incomplete continuation");
                 int offset = Math.toIntExact(edgeOffset - key.firstOrdinal());
                 while (offset < edges.size() && work.take()) {
-                    if (!relax(position, edges.get(offset++))) return new Step.LimitReached();
+                    relax(position, edges.get(offset++));
                     edgeOffset++;
                 }
             }
@@ -241,8 +257,7 @@ final class LocalConnectorSearch implements AutoCloseable {
                             var seed = seeds.to(point);
                             if (seed == null) continue;
                             var parent = new Parent(null, seed.passage(), seed.portals(), seed.traversal());
-                            if (!offer(new NavigationNodeRef(page, seedShard, geometry.id()), new Label(seed.cost(), point, parent)))
-                                return new Step.LimitReached();
+                            offer(new NavigationNodeRef(page, seedShard, geometry.id()), new Label(seed.cost(), point, parent));
                         }
                         if (seedOffset == lease.nodeCount()) {
                             seedOffset = 0;
@@ -259,49 +274,61 @@ final class LocalConnectorSearch implements AutoCloseable {
         return null;
     }
 
-    private boolean relax(Vec3 position, NavigationPage.Arc arc) throws IOException {
+    private void relax(Vec3 position, NavigationPage.Arc arc) throws IOException {
         double cost = expanding.cost() + arc.cost();
         var target = arc.target();
         var old = store.get(target);
         if (cost > policy.maxCost() || store.settled(target) || old != null && old.cost() <= cost
                 || !arc.passage().stream().allMatch(this::inBounds)
-                || !context.allows(position, arc.passage(), arc.portals())) return true;
+                || !context.allows(position, arc.passage(), arc.portals())) return;
         var parent = new Parent(expanding.node(), arc.passage(), arc.portals(), arc.traversal());
-        return offer(target, new Label(cost, arc.passage().getLast(), parent));
+        offer(target, new Label(cost, arc.passage().getLast(), parent));
     }
 
-    private boolean offer(NavigationNodeRef ref, Label label) throws IOException {
-        store.offer(ref, label);
-        return true;
+    private void offer(NavigationNodeRef ref, Label label) throws IOException {
+        store.offer(ref, label, label.cost() + bound(label.position()));
     }
+
+    private void target(List<CompiledPathNetwork.Point> candidates) throws IOException {
+        var next = new HashSet<Vec3>(candidates.size());
+        for (var point : candidates) next.add(point.position());
+        if (next.equals(targets)) return;
+        // A node waiting for its page is still queued and may no longer be first after re-keying.
+        if (expanding != null && !store.settled(expanding.node())) expanding = null;
+        targets = Set.copyOf(next);
+        store.reprioritize(this::bound);
+    }
+
+    // Pages admit arcs 1e-9 under their straight length; the scale absorbs that for any arc longer than 1e-3 blocks.
+    private double bound(Vec3 position) {
+        double nearest = Double.POSITIVE_INFINITY;
+        for (var target : targets) nearest = Math.min(nearest, position.distanceTo(target));
+        return targets.isEmpty() ? 0 : nearest * (1 - 1e-6);
+    }
+
+    Connector nearby() { return nearby; }
 
     List<Attachment> attachments(List<CompiledPathNetwork.Point> candidates) throws IOException {
         var attachments = new ArrayList<Attachment>(candidates.size());
         for (var point : candidates) {
-            boolean directPoint = direct != null && direct.attachment().point().equals(point);
+            boolean nearbyPoint = nearby != null && nearby.attachment().point().equals(point);
             if (!store.settled(point.binding())) {
-                if (directPoint) attachments.add(direct.attachment());
+                if (nearbyPoint) attachments.add(nearby.attachment());
                 continue;
             }
             var label = store.get(point.binding());
             if (!label.position().equals(point.position()))
                 throw new IOException("Compiled path point binding mismatch");
-            attachments.add(directPoint && direct.attachment().cost() < label.cost()
-                ? direct.attachment() : new Attachment(point, label.cost()));
+            attachments.add(nearbyPoint && nearby.attachment().cost() < label.cost()
+                ? nearby.attachment() : new Attachment(point, label.cost()));
         }
         return List.copyOf(attachments);
     }
 
     Step extract(NavigationNodeRef target, PathWork work) throws IOException {
-        if (direct != null && direct.attachment().point().binding().equals(target)
-                && (!store.settled(target) || direct.attachment().cost() <= store.get(target).cost())) {
-            var seed = direct.seed();
-            var points = new ArrayList<Vec3>(seed.passage().size() + 1);
-            points.add(context.origin());
-            points.addAll(seed.passage());
-            var route = new NavigationRoute(points, Collections.nCopies(seed.passage().size(), seed.traversal()));
-            return new Step.Found(route, Set.copyOf(seed.portals()));
-        }
+        if (nearby != null && nearby.attachment().point().binding().equals(target)
+                && (!store.settled(target) || nearby.attachment().cost() <= store.get(target).cost()))
+            return new Step.Found(nearby.route(), nearby.portals());
         if (extracting == null) extracting = new Extracting(target);
         while (extracting.current != null && work.take()) {
             var parent = store.get(extracting.current).parent();
@@ -328,7 +355,7 @@ final class LocalConnectorSearch implements AutoCloseable {
 
     long retainedUnits() {
         long units = store.retainedUnits() + seedPages.size();
-        if (direct != null) units += 4L + direct.seed().passage().size() + direct.seed().portals().size();
+        if (nearby != null) units += nearby.retainedUnits();
         if (extracting != null) units += extracting.points.size() + extracting.types.size() + extracting.portals.size();
         return units;
     }

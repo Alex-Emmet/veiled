@@ -32,6 +32,8 @@ public final class AuthoredJourneyCursor {
 
     private record Observation(Pose from, Pose to) {}
 
+    private static final double STEP_HEIGHT = .6;
+
     private final long motionEpoch;
     private final int queueLimit;
     private final ArrayDeque<Observation> pending = new ArrayDeque<>();
@@ -46,6 +48,7 @@ public final class AuthoredJourneyCursor {
     private boolean started;
     private boolean reattach;
     private boolean complete;
+    private boolean retreated;
     private RoadIndex.DirectedCorridor envelope;
     private LinearAuthoredCorridor corridor;
 
@@ -151,7 +154,7 @@ public final class AuthoredJourneyCursor {
 
     public void observe(long epoch, long nextSequence, Pose pose) {
         if (reattach || complete) return;
-        if (epoch != motionEpoch || nextSequence != sequence + 1 || pending.size() == queueLimit) {
+        if (epoch != motionEpoch || nextSequence != sequence + 1 || pending.size() >= queueLimit) {
             reattach = true;
             pending.clear();
             return;
@@ -184,7 +187,7 @@ public final class AuthoredJourneyCursor {
             var span = window.spans().get(index);
             var expected = window.nodeGates().stream().filter(gate -> gate.sourceExitSegment() == sourceSegment + 1).findFirst().orElse(null);
             var sample = pending.getFirst();
-            var state = span.entry() == null ? step(index, span, expected, sample, movement) : stepEntry(span, sample, movement);
+            var state = span.entry() == null ? step(index, span, expected, stepped(sample), movement) : stepEntry(span, sample, movement);
             if (state != State.TRACKING) return state;
         }
     }
@@ -216,7 +219,7 @@ public final class AuthoredJourneyCursor {
         Vec3 retreat = retreat(from, to, start, end);
         Vec3 crossing = retreat != null ? retreat : expected != null && finalMicrosegment
             ? arrival(from, to, expected.arrival(), sample.from().grounded() && supported, supported)
-            : endpoint(from, to, start, end);
+            : endpoint(from, to, start, end, !retreated);
         if (retreat == null && expected == null) {
             if (terminalEnd) {
                 var target = window.terminalTarget();
@@ -256,6 +259,7 @@ public final class AuthoredJourneyCursor {
         trace(sample, finish, supportedEnd);
         if (crossing == null) return State.TRACKING;
         if (retreat != null) {
+            retreated = true;
             if (microsegment > span.firstMicrosegment()) {
                 microsegment--;
             } else {
@@ -287,7 +291,7 @@ public final class AuthoredJourneyCursor {
         var to = sample.to().feet();
         boolean atJoin = microsegment + 1 == ends.size();
         var crossing = atJoin ? arrival(from, to, entry.marker(), sample.from().grounded() && sample.to().grounded(),
-            sample.to().grounded()) : endpoint(from, to, start, ends.get(microsegment));
+            sample.to().grounded()) : endpoint(from, to, start, ends.get(microsegment), false);
         var finish = crossing == null ? to : crossing;
         if (!entry.proof().contains(from) || !entry.proof().contains(finish)) return loseContinuity();
 
@@ -309,10 +313,23 @@ public final class AuthoredJourneyCursor {
         }
     }
 
+    // Minecraft resolves vertical motion before horizontal motion, so an auto-step leaves the direct chord.
+    private Observation stepped(Observation sample) {
+        var from = sample.from().feet();
+        var to = sample.to().feet();
+        if (from.y == to.y || to.y - from.y > STEP_HEIGHT || from.x == to.x && from.z == to.z) return sample;
+        var corner = new Pose(new Vec3(from.x, to.y, from.z), false);
+        pending.removeFirst();
+        pending.addFirst(new Observation(corner, sample.to()));
+        pending.addFirst(new Observation(sample.from(), corner));
+        return pending.getFirst();
+    }
+
     private void trace(Observation sample, Vec3 finish, boolean supported) {
         traced = new Pose(finish, supported);
         pending.removeFirst();
         if (!finish.equals(sample.to().feet())) pending.addFirst(new Observation(traced, sample.to()));
+        else retreated = false;
     }
 
     private State verified(Verification verification) {
@@ -329,12 +346,13 @@ public final class AuthoredJourneyCursor {
         return State.REATTACH;
     }
 
-    private static Vec3 endpoint(Vec3 from, Vec3 to, Vec3 start, Vec3 end) {
+    // A corner cut can enter a short microsegment beyond its end; a retreat must consume its sample before skipping again.
+    private static Vec3 endpoint(Vec3 from, Vec3 to, Vec3 start, Vec3 end, boolean passed) {
         var direction = end.subtract(start);
         double before = from.subtract(end).dot(direction);
         double after = to.subtract(end).dot(direction);
         if (direction.lengthSqr() == 0) return to.equals(end) ? to : null;
-        if (before == 0 && after >= 0) return from;
+        if (before >= 0 && after >= 0 && (before == 0 || passed)) return from;
         return before < 0 && after >= 0 ? from.lerp(to, -before / (after - before)) : null;
     }
 

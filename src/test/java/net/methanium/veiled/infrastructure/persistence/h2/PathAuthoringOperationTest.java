@@ -165,6 +165,45 @@ class PathAuthoringOperationTest {
         }
     }
 
+    @Test
+    void departingADestinationLinksOnwardFromOneMarkerPointThatItStillApproves() throws Exception {
+        var map = UUID.randomUUID();
+        var before = UUID.randomUUID();
+        var after = UUID.randomUUID();
+        var target = UUID.randomUUID();
+        var hub = UUID.randomUUID();
+        var region = new PositionRegion(4, 64, 0, 0, 0, 1);
+
+        try (var db = H2SourceDatabase.create(directory, 2)) {
+            var store = db.repository();
+            var empty = store.createMap(map);
+            var head = receipt(store.edit(new Edit(empty, UUID.randomUUID(), actor,
+                List.of(new Put(new Destination(target, DestinationKind.HOME, region)))), 16)).committed().orElseThrow();
+            head = apply(store, head, new CreatePathPoint(before, 0, 64, 0));
+            head = apply(store, head, new CreatePathPoint(after, 8, 64, 0));
+            head = apply(store, head, new EditPathBinding(target, EditPathBinding.Mode.ADD, before));
+            var departure = UUID.randomUUID();
+            head = apply(store, head, new DepartPathDestination(target, hub, departure, after, PathLink.Direction.FORWARD));
+            head = apply(store, head, new DepartPathDestination(target, UUID.randomUUID(), UUID.randomUUID(), before,
+                PathLink.Direction.BOTH));
+
+            try (var pinned = store.pin(head)) {
+                assertEquals(new PathPoint(hub, 4, 64, 0), pinned.point(hub).orElseThrow());
+                assertEquals(3, pinned.points(-1, PAGE).values().size());
+                var links = pinned.links(-1, PAGE).values();
+                assertEquals(2, links.size());
+                assertTrue(links.contains(new PathLink(departure, hub, after, PathLink.Direction.FORWARD)));
+                assertTrue(links.stream().anyMatch(link -> link.touches(hub) && link.touches(before)
+                    && link.direction() == PathLink.Direction.BOTH));
+                assertEquals(java.util.Set.of(before, hub), pinned.approaches(target, -1, PAGE).values().stream()
+                    .map(Approach::pointId).collect(java.util.stream.Collectors.toSet()));
+            }
+            var self = receipt(store.edit(command(head, new DepartPathDestination(target, UUID.randomUUID(),
+                UUID.randomUUID(), hub, PathLink.Direction.BOTH)), 16));
+            assertEquals(OutcomeKind.INVALID_EDIT, self.kind());
+        }
+    }
+
     private Revision apply(H2PathSourceRepository store, Revision expected, PathEdit action) {
         return receipt(store.edit(command(expected, action), 16)).committed().orElseThrow();
     }

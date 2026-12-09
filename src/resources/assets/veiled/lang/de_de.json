@@ -2994,6 +2994,8 @@
   "hud.veiled.map_editor.paths.select_destination": "%1$s · Ziel auswählen     %2$s · Zugänge prüfen",
   "hud.veiled.map_editor.paths.cancel_destination": "%1$s · Auswahl abbrechen     %2$s · Zugänge prüfen",
   "hud.veiled.map_editor.paths.connect_approach": "%1$s · Zugang zum Ziel festlegen",
+  "hud.veiled.map_editor.paths.connect_departure": "%1$s · Durch das Ziel mit diesem Wegpunkt verbinden     %2$s · Wegpunkt und Verbindungen löschen",
+  "hud.veiled.map_editor.paths.connect_forward_departure": "%1$s · Durch das Ziel zu diesem Wegpunkt verbinden     %2$s · Wegpunkt und Verbindungen löschen",
   "hud.veiled.map_editor.paths.cannot_connect_destinations": "Verbinde einen Wegpunkt mit diesem Ziel",
   "hud.veiled.map_editor.paths.edit_approach": "%1$s · Zugang prüfen     %2$s · Zugang entfernen",
   "hud.veiled.map_editor.paths.inspect_approach": "%1$s · Zugang prüfen",

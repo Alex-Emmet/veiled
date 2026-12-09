@@ -17,6 +17,8 @@ import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyPlanne
 import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
+import net.methanium.veiled.infrastructure.navigation.path.RoadTail;
+import net.methanium.veiled.infrastructure.navigation.path.RouteGuarantee;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationPlanWork;
@@ -94,9 +96,9 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
             ClientNavigationPages pages, PositionRegion region, DestinationKey authored, boolean climbing,
             CompiledMovementPlan movement, NavigationAccessSnapshot access, long itineraryRevision,
             ClientNavigationRetirement.Ticket retirement, ClientNavigationRetirement.Receipts retirements,
-            NavigationAccounting accounting) {
+            NavigationAccounting accounting, RoadTail tail) {
         var backend = createBackend(binding, pages, region, authored, position, climbing, observation.seed(),
-            movement, access, itineraryRevision, retirement);
+            movement, access, itineraryRevision, retirement, tail);
         try {
             return new ClientNavigationPlan(id, binding, position, observation, new Owner(backend, retirement, accounting));
         } catch (RuntimeException | Error failure) {
@@ -107,15 +109,21 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
 
     private static Backend createBackend(Binding binding, ClientNavigationPages pages, PositionRegion region, DestinationKey authored,
             Vec3 position, boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan movement,
-            NavigationAccessSnapshot access, long itineraryRevision, ClientNavigationRetirement.Ticket retirement) {
+            NavigationAccessSnapshot access, long itineraryRevision, ClientNavigationRetirement.Ticket retirement, RoadTail tail) {
         try {
             if (!binding.routingPolicy().permitsPhysicalFallback()) {
                 if (authored == null) throw new IllegalStateException("Authored-required guidance attempted to create a physical plan");
-                return new Certified(new AuthoredJourneyPlanner(pages.pathAccess(), pages, region, position, climbing, seed,
-                    movement, access.blockedPositions(), itineraryRevision));
+                var planner = new AuthoredJourneyPlanner(pages.pathAccess(), pages, region, position, climbing, seed,
+                    movement, access.blockedPositions(), itineraryRevision);
+                if (tail != null) planner.reuse(tail);
+                return new Certified(planner);
             }
-            if (authored != null) return new Authored(new PathJourneyPlanner(pages.pathAccess(), pages, authored, region.target(),
-                position, climbing, seed, movement, access.blockedPositions()));
+            if (authored != null) {
+                var planner = new PathJourneyPlanner(pages.pathAccess(), pages, authored, region.target(), position, climbing,
+                    seed, movement, access.blockedPositions());
+                if (tail != null) planner.reuse(tail);
+                return new Authored(planner);
+            }
             return new Physical(new PagedNavigationPlanner(pages, region, position, climbing, seed, movement, access.blockedPositions()));
         } catch (RuntimeException | Error failure) {
             retirement.releaseUnused();
@@ -146,6 +154,45 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
         var active = pending != null ? pending.plan : accepted == null ? null : accepted.producer;
         return active != null && active.physical() ? active : null;
     }
+
+    // The road tail selected so far; it outlives this plan's pose, unlike its attachment.
+    RoadTail tail() {
+        return switch (owner.backend) {
+            case Certified certified -> certified.planner.tail();
+            case Authored(var roads) -> roads.tail();
+            case Physical ignored -> null;
+        };
+    }
+
+    NavigationRequestDiagnostics diagnostics(NavigationRequestDiagnostics.RestartReason restart,
+            NavigationRequestDiagnostics.PhysicalFallback fallback) {
+        var backend = switch (owner.backend) {
+            case Certified ignored -> NavigationRequestDiagnostics.Backend.CERTIFIED;
+            case Authored ignored -> NavigationRequestDiagnostics.Backend.AUTHORED;
+            case Physical ignored -> NavigationRequestDiagnostics.Backend.PHYSICAL;
+        };
+        return diagnose(new NavigationRequestDiagnostics(id, binding.routingPolicy(), backend, restart, fallback, null, null,
+            false, null, null, null, "selected"));
+    }
+
+    // Reads planner progress between slices, so the worker is not mutating it.
+    NavigationRequestDiagnostics diagnose(NavigationRequestDiagnostics current) {
+        return switch (owner.backend) {
+            case Certified certified -> {
+                var progress = certified.planner.progress();
+                yield current.planned(progress.stage().name(), name(progress.attachment()), progress.destinationPolicy(),
+                    name(progress.fallback()), progress.tail(), progress.guarantee());
+            }
+            case Authored(var roads) -> {
+                var progress = roads.progress();
+                var guarantee = progress.attachment() == null ? null : RouteGuarantee.FULLY_VALIDATED;
+                yield current.planned(progress.stage().name(), name(progress.attachment()), false, null, progress.tail(), guarantee);
+            }
+            case Physical ignored -> current;
+        };
+    }
+
+    private static String name(Enum<?> value) { return value == null ? null : value.name(); }
 
     Runnable retainWork() { return owner.backend.planner().retainWork(); }
     void resize(long units) { owner.charge.resize(units); }
@@ -222,6 +269,14 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
 
     static boolean initialOriginMoved(NavigationRoutingPolicy policy, Vec3 origin, Vec3 current) {
         return policy.permitsPhysicalFallback() ? origin.distanceToSqr(current) > 16 : !origin.equals(current);
+    }
+
+    enum OriginMove { NONE, REBASE_PHYSICAL, RESTART_ATTACHMENT }
+
+    // Movement while planning rebuilds only the local attachment; physical fallback stays reserved for authored failure.
+    static OriginMove originMove(NavigationRoutingPolicy policy, boolean physical, Vec3 origin, Vec3 current) {
+        if (!initialOriginMoved(policy, origin, current)) return OriginMove.NONE;
+        return physical ? OriginMove.REBASE_PHYSICAL : OriginMove.RESTART_ATTACHMENT;
     }
 
     sealed interface Terminal permits Negative, Failed, Unavailable {

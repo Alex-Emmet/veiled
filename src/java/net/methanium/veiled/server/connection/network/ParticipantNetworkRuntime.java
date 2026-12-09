@@ -10,6 +10,7 @@ import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureExcepti
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
 import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload;
 import net.methanium.veiled.network.payload.inventory.InventoryOutcomePayload;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestHeader;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestProtocol;
@@ -28,7 +29,8 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
 public final class ParticipantNetworkRuntime {
     public enum Traffic {
-        PRIVATE(8, 4), BROADCAST(3, 1), READ(4, 2), READY(2, 1), MUTATION_WIRE(12, 6), CONTROL(8, 2);
+        PRIVATE(8, 4), BROADCAST(3, 1), READ(4, 2), READY(2, 1), MUTATION_WIRE(12, 6), CONTROL(8, 2),
+        NAVIGATION(NavigationGraphRequestPayload.ADMISSION_BURST, NavigationGraphRequestPayload.ADMISSION_REFILL);
 
         final int capacity;
         final int refill;
@@ -42,6 +44,7 @@ public final class ParticipantNetworkRuntime {
     private static final int RECOVERY_PER_TICK = 4;
     private static final int FEEDBACK_INTERVAL = 20;
     private static final int RECOVERY_INTERVAL = 10;
+    private static final int REFUSAL_CAPACITY = 16, REFUSAL_REFILL = 1;
 
     private record Window(GameSession session, int round, net.methanium.veiled.game.session.state.MatchPhase phase,
             boolean paused, int roleGeneration, long lifeRevision,
@@ -61,6 +64,7 @@ public final class ParticipantNetworkRuntime {
         final InventoryReceiptLedger inventory = new InventoryReceiptLedger();
         final Connection connection;
         final java.util.EnumMap<Traffic, ParticipantIngressBudget> credits = new java.util.EnumMap<>(Traffic.class);
+        final ParticipantIngressBudget refusals;
         long feedbackAt;
         long recoveryAt;
         GameSession pendingMatch;
@@ -77,6 +81,7 @@ public final class ParticipantNetworkRuntime {
             for (Traffic traffic : Traffic.values()) {
                 credits.put(traffic, new ParticipantIngressBudget(traffic.capacity, traffic.refill, tick));
             }
+            refusals = new ParticipantIngressBudget(REFUSAL_CAPACITY, REFUSAL_REFILL, tick);
         }
 
         boolean spend(Traffic kind, long tick) {
@@ -145,6 +150,13 @@ public final class ParticipantNetworkRuntime {
         if (!current(server, player, scope) || tick < scope.feedbackAt) return false;
         scope.feedbackAt = tick + FEEDBACK_INTERVAL;
         return true;
+    }
+
+    // Correlated refusals let a client retry promptly; their own budget keeps a request flood from becoming a reply flood.
+    public boolean admitRefusal(MinecraftServer server, ServerPlayer player) {
+        if (!server.isSameThread()) throw new IllegalStateException("Participant refusal requires the server thread");
+        Scope scope = scopes.get(player.getUUID());
+        return current(server, player, scope) && scope.refusals.spend(tick);
     }
 
     public <P extends CustomPacketPayload> void submit(MinecraftServer server, ServerPlayer player, GameSession session,

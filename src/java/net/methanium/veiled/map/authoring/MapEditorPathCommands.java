@@ -61,6 +61,11 @@ final class MapEditorPathCommands {
                 requirePlacement(editor, draft, new PathPoint(id, x, y, z));
             case MapEditorAction.SplitPathLink(var link, var id, var first, var second, var x, var y, var z) ->
                 requirePlacement(editor, draft, new PathPoint(id, x, y, z));
+            case MapEditorAction.DepartPathDestination depart -> {
+                var hub = PathPointPlacement.hub(depart.hubId(), destination(draft, depart.destinationId()).target());
+                if (draft.paths().points().stream().noneMatch(point -> PathPointPlacement.samePosition(point, hub)))
+                    requirePlacement(editor, draft, hub);
+            }
             default -> { }
         }
     }
@@ -87,6 +92,49 @@ final class MapEditorPathCommands {
             }
             draft.setPaths(paths.addLink(link));
         });
+    }
+
+    void depart(ServerPlayer editor, MapEditorAction.DepartPathDestination action) {
+        owner.editorWorlds.requireCurrent(editor);
+        owner.mutate(editor, draft -> {
+            var target = destination(draft, action.destinationId());
+            var paths = draft.paths();
+            paths.requirePoint(action.toId());
+            var created = PathPointPlacement.hub(action.hubId(), target.target());
+            var hub = paths.points().stream().filter(point -> PathPointPlacement.samePosition(point, created)).findFirst().orElse(null);
+            if (hub == null) {
+                requirePlacement(editor, draft, created);
+                hub = created;
+                paths = paths.addPoint(hub);
+            }
+            if (hub.id().equals(action.toId())) throw VeiledOperationException.translated("error.veiled.map.path_link_direction");
+
+            var link = new PathLink(action.linkId(), hub.id(), action.toId(), action.direction());
+            boolean linked = false;
+            for (var existing : paths.links()) {
+                if (existing.touches(link.fromId()) && existing.touches(link.toId())) {
+                    if (existing.direction() != link.direction() || !existing.fromId().equals(link.fromId()))
+                        throw VeiledOperationException.translated("error.veiled.map.path_link_direction");
+                    linked = true;
+                }
+            }
+            if (!linked) paths = paths.addLink(link);
+
+            // Explicit destinations must approve the marker point so routes to them still end there.
+            var binding = paths.destinationBindings().stream()
+                .filter(value -> target.id().equals(value.objectId())).findFirst().orElse(null);
+            if (binding != null && !binding.pointIds().contains(hub.id())) {
+                var approvals = new ArrayList<>(binding.pointIds());
+                approvals.add(hub.id());
+                paths = paths.editBinding(binding, new PathDestinationBinding(binding.destination(), approvals, target.id()));
+            }
+            if (!paths.equals(draft.paths())) draft.setPaths(paths);
+        });
+    }
+
+    private static net.methanium.veiled.map.persistence.PathSourceRepository.Destination destination(MapDraft draft, UUID id) {
+        return LegacySourceReader.destinations(draft.build(0)).stream().filter(value -> value.id().equals(id)).findFirst()
+            .orElseThrow(() -> VeiledOperationException.translated("error.veiled.map.path_binding_destination"));
     }
 
     void deletePoint(ServerPlayer editor, MapEditorAction.DeletePathPoint action) {

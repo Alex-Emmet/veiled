@@ -54,13 +54,18 @@ public final class WorldConfigStore {
                 timeout(values, "preparationSession", defaults.sessionMillis()),
                 PreparationTimeouts.ActivePhaseClientStallPolicy.valueOf(values.getProperty(
                     "activePhaseClientStallPolicy", defaults.activePhaseClientStallPolicy().name())));
+            String workerSetting = values.getProperty("geometryWorkers", "auto");
+            int workers = workerSetting.equalsIgnoreCase("auto") ? PreparationLimits.defaultGeometryWorkers()
+                : Integer.parseInt(workerSetting);
+            String queueSetting = values.getProperty("geometryQueueCapacity", "auto");
+            int queueCapacity = queueSetting.equalsIgnoreCase("auto") ? PreparationLimits.defaultGeometryQueueCapacity(workers)
+                : Integer.parseInt(queueSetting);
             var limits = new PreparationLimits(Integer.parseInt(values.getProperty("preparationOutstandingChunks", "8")),
                 Integer.parseInt(values.getProperty("preparationParticipantsPerTick", "2")),
                 Long.parseLong(values.getProperty("preparationParticipantNanosPerTick", "2000000")),
                 Integer.parseInt(values.getProperty("preparationBorderBlocksPerTick", "128")),
                 Long.parseLong(values.getProperty("preparationBorderNanosPerTick", "2000000")),
-                Integer.parseInt(values.getProperty("geometryWorkers", Integer.toString(PreparationLimits.DEFAULT.geometryWorkers()))),
-                Integer.parseInt(values.getProperty("geometryQueueCapacity", "16")),
+                workers, queueCapacity,
                 Integer.parseInt(values.getProperty("preparationChunkPageSize", "128")),
                 Integer.parseInt(values.getProperty("preparationChunkCandidateBudget", "1024")),
                 Integer.parseInt(values.getProperty("preparationChunkAdmittedPages", "1")),
@@ -112,8 +117,8 @@ public final class WorldConfigStore {
                 values.setProperty("acousticSearchMode", "ASYNCHRONOUS_INDEXED");
                 values.setProperty("geometryCacheSections", "1024");
                 values.setProperty("artifactRetentionBytes", "0");
-                values.setProperty("geometryWorkers", Integer.toString(limits.geometryWorkers()));
-                values.setProperty("geometryQueueCapacity", Integer.toString(limits.geometryQueueCapacity()));
+                values.setProperty("geometryWorkers", workerSetting);
+                values.setProperty("geometryQueueCapacity", queueSetting);
                 values.setProperty("maxEditorWorkspaces", Integer.toString(limits.maxEditorWorkspaces()));
             }
             if (writeRecovery) {

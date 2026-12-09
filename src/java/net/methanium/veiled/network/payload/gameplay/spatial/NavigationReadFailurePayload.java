@@ -12,9 +12,14 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 public record NavigationReadFailurePayload(UUID matchId, long contextSequence, String hash, NavigationTransferAddress address,
         NavigationReadFailureKind kind) implements CustomPacketPayload {
     public NavigationReadFailurePayload {
-        if (contextSequence < 0 || !hash.matches("[0-9a-f]{64}") || address.value() == -1 && address.preloadPage() < 0)
+        if (contextSequence < 0 || !hash.matches("[0-9a-f]{64}") || !addressable(address))
             throw new IllegalArgumentException("Invalid navigation read failure");
         Objects.requireNonNull(kind);
+    }
+
+    // Whole-artifact requests have no page address to correlate a failure with.
+    public static boolean addressable(NavigationTransferAddress address) {
+        return address.value() != -1 || address.preloadPage() >= 0;
     }
 
     public static final Type<NavigationReadFailurePayload> TYPE = new Type<>(Veiled.id("spatial_navigation_read_failure"));

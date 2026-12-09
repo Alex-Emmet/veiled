@@ -118,23 +118,41 @@ class PathEditorStateTest {
     }
 
     @Test
-    void eitherEndpointOrderApprovesTheSameInboundApproach() {
+    void aPointThenADestinationApprovesAnInboundApproach() {
+        var tool = new PathEditorState();
+        tool.setEnabled(true);
+        var point = new PathEditorHit.Point(UUID.randomUUID());
+        var destination = new PathEditorHit.Destination(UUID.randomUUID());
+        var expected = new MapEditorAction.EditPathBinding(destination.id(), MapEditorAction.EditPathBinding.Mode.ADD, point.id());
+
+        assertNull(click(tool, point, true, false));
+        assertEquals(expected, click(tool, destination, true, false));
+        tool.accepted(expected, tool.generation());
+        assertNull(tool.source());
+    }
+
+    @Test
+    void aDestinationThenAPointDepartsThroughTheDestinationInTheChosenDirection() {
         var tool = new PathEditorState();
         tool.setEnabled(true);
         var point = new PathEditorHit.Point(UUID.randomUUID());
         var destination = new PathEditorHit.Destination(UUID.randomUUID());
         var other = new PathEditorHit.Destination(UUID.randomUUID());
-        var expected = new MapEditorAction.EditPathBinding(destination.id(), MapEditorAction.EditPathBinding.Mode.ADD, point.id());
 
         assertNull(click(tool, destination, true, false));
         assertNull(click(tool, other, true, false));
         assertEquals(destination, tool.source());
-        assertEquals(expected, click(tool, point, true, false));
-        tool.accepted(expected, tool.generation());
+        var departure = assertInstanceOf(MapEditorAction.DepartPathDestination.class, click(tool, point, true, false));
+        assertEquals(destination.id(), departure.destinationId());
+        assertEquals(point.id(), departure.toId());
+        assertEquals(PathLink.Direction.BOTH, departure.direction());
+        tool.accepted(departure, tool.generation());
         assertNull(tool.source());
 
-        assertNull(click(tool, point, true, false));
-        assertEquals(expected, click(tool, destination, true, false));
+        tool.setDirection(PathLink.Direction.FORWARD);
+        click(tool, destination, true, false);
+        var oneWay = assertInstanceOf(MapEditorAction.DepartPathDestination.class, click(tool, point, true, false));
+        assertEquals(PathLink.Direction.FORWARD, oneWay.direction());
     }
 
     @Test

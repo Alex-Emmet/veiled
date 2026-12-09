@@ -24,6 +24,15 @@ public final class PathPointPlacement {
 
     private PathPointPlacement() {}
 
+    /** The path point that lets routes pass through a destination marker. */
+    public static PathPoint hub(java.util.UUID id, net.methanium.veiled.map.model.position.PositionRegion destination) {
+        return new PathPoint(id, destination.x(), destination.y(), destination.z());
+    }
+
+    public static boolean samePosition(PathPoint a, PathPoint b) {
+        return a.x() == b.x() && a.y() == b.y() && a.z() == b.z();
+    }
+
     public static CompiledBoundaryVolume boundary(PlayArea area) {
         return boundary(area, BoundaryGeometryContract.V1);
     }

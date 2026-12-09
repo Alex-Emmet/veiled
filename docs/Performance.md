@@ -48,14 +48,16 @@ The following settings live in `config/veiled/world.properties`:
 | `preparationBorderNanosPerTick` | `2000000` | Room-border cleanup execution budget |
 | `preparationPortalUnitsPerTick` | `32` | Maximum entrance captures, portal repairs or wedge inspections per tick |
 | `preparationPortalNanosPerTick` | `2000000` | Stop starting further portal work after this execution budget |
-| `geometryWorkers` | Half the JVM's available processors, rounded down and constrained to 1 to 8 workers | Detached compilation workers |
-| `geometryQueueCapacity` | `16` | Queued detached compilation limit |
+| `geometryWorkers` | `auto` | Uses half the processors visible to the JVM at server startup, rounded down with a minimum of one worker |
+| `geometryQueueCapacity` | `auto` | Uses twice the worker count, with a minimum of 16 and maximum of 4,096 queued tasks |
 | `preparationCreateWorldMillis` | `120000` | Match startup runtime creation stall allowance |
 | `preparationChunkLoadMillis` | `120000` | Required-chunk loading stall allowance |
 | `preparationAcousticMillis` | `600000` | Editor section capture stall allowance |
 | `preparationSessionMillis` | `60000` | Match startup stall allowance for participant initialization, client readiness, border cleanup, portal validation, and voice handoff |
 
 Legacy `preparation*Ticks` properties are read as milliseconds at 50 ms per configured tick if the corresponding `Millis` property is absent. Preparation stalls use monotonic elapsed time. Gameplay phase deadlines remain tick-based.
+
+Existing numeric geometry settings remain explicit overrides. Set both properties to `auto` or remove both to use automatic sizing. Compilation uses up to one worker per section, subject to the worker and queue limits. The shared artifact I/O queue grows with the partition limit to accommodate the workers' write continuations.
 
 The acoustic capture allowance is shared across all publications owned by the world host. `acousticScanCellsPerTick` rounds up to whole 4096-cell sections. The first job rotates each tick, and worker completion polling runs independently of the capture allowance. Recent server tick headroom caps the time allowance. The artifact I/O worker encodes detached capture batches. Shared batch credits apply backpressure before the next palette copy. `FAST_BLOCKING` is an explicit development benchmark mode.
 

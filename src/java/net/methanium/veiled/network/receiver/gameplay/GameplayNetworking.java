@@ -19,10 +19,12 @@ import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequ
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationReadFailurePayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.PortalProjectionPayload;
 import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
+import net.methanium.veiled.network.view.spatial.NavigationReadFailureKind;
 import net.methanium.veiled.network.payload.match.SessionEndedPayload;
 import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.methanium.veiled.server.GameManager;
 import net.methanium.veiled.server.ServerRuntime;
+import net.methanium.veiled.server.connection.network.AdmissionDecision;
 
 public final class GameplayNetworking {
     private GameplayNetworking() {}
@@ -140,8 +142,19 @@ public final class GameplayNetworking {
         });
         ServerPlayNetworking.registerGlobalReceiver(NavigationGraphRequestPayload.TYPE, (payload, context) -> {
             var manager = ServerRuntime.get(context.server());
-            if (manager.participantNetwork().admit(context.server(), context.player(), READ))
-                manager.spatialAssets().requestNavigationGraph(context.player(), payload.matchId(), payload.contextSequence(), payload.hash(), payload.address());
+            var network = manager.participantNetwork();
+            var address = payload.address();
+            // Background page reads never raise the gameplay busy screen; a refusal names the request so the client retries it.
+            switch (network.tryAdmit(context.server(), context.player(), NAVIGATION)) {
+                case AdmissionDecision.Admitted _ -> manager.spatialAssets().requestNavigationGraph(context.player(), payload.matchId(),
+                    payload.contextSequence(), payload.hash(), address);
+                case AdmissionDecision.Deferred _ -> {
+                    if (NavigationReadFailurePayload.addressable(address) && network.admitRefusal(context.server(), context.player()))
+                        ServerPlayNetworking.send(context.player(), new NavigationReadFailurePayload(payload.matchId(),
+                            payload.contextSequence(), payload.hash(), address, NavigationReadFailureKind.BUSY));
+                }
+                case AdmissionDecision.ObsoleteConnection _ -> {}
+            }
         });
         ServerPlayNetworking.registerGlobalReceiver(net.methanium.veiled.network.payload.match.MatchClientReadyPayload.TYPE, (payload, context) -> {
             var manager = ServerRuntime.get(context.server());

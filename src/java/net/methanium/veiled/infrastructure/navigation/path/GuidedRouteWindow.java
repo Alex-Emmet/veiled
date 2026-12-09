@@ -8,18 +8,21 @@ import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.Journ
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.map.model.position.PositionTarget;
 
+// The guarantee says whether the itinerary behind this window was checked to the destination or only to a prefix boundary.
 public record GuidedRouteWindow(RouteWindow geometry, NavigationArtifactIdentity artifact, long itineraryRevision,
-        List<GuidanceSpan> spans, List<NodeGateOccurrence> nodeGates, PassageOrigin terminal, PositionTarget terminalTarget) implements JourneyWindow {
+        List<GuidanceSpan> spans, List<NodeGateOccurrence> nodeGates, PassageOrigin terminal, PositionTarget terminalTarget,
+        RouteGuarantee guarantee) implements JourneyWindow {
     public GuidedRouteWindow {
         Objects.requireNonNull(geometry);
         Objects.requireNonNull(artifact);
+        Objects.requireNonNull(guarantee);
         spans = List.copyOf(spans);
         nodeGates = List.copyOf(nodeGates);
         if (!PagedNavigationFile.nodeGateProofs(artifact.formatVersion()) || itineraryRevision < 0
                 || spans.size() != geometry.route().segments().size()
                 || geometry.last() != (terminal != null) || (terminal != null) != (terminalTarget != null)
                 || terminal != null && terminal.destination() == null
-                || spans.isEmpty() && terminal == null)
+                || spans.isEmpty() && terminal == null || terminal != null && guarantee != RouteGuarantee.FULLY_VALIDATED)
             throw new IllegalArgumentException("Invalid proven guidance window");
         long from = geometry.startSegment(), end = Math.addExact(from, spans.size());
         if (terminalTarget != null) {

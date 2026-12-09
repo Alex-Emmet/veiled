@@ -77,7 +77,7 @@ final class SpatialWireCompatibilityTest {
     @Test
     void keepsFailureOrdinalsAndFragmentLayout() {
         var kinds = List.of(NavigationReadFailureKind.TRANSIENT_TRANSFER, NavigationReadFailureKind.INCOMPATIBLE_ARTIFACT,
-            NavigationReadFailureKind.INVALID_ARTIFACT, NavigationReadFailureKind.READ_UNAVAILABLE);
+            NavigationReadFailureKind.INVALID_ARTIFACT, NavigationReadFailureKind.READ_UNAVAILABLE, NavigationReadFailureKind.BUSY);
         var address = NavigationTransferAddress.preload(3).withAttempt(130);
         String prefix = NAV_PREFIX + "ffffffffffffffffff0103038201";
         for (int ordinal = 0; ordinal < kinds.size(); ordinal++) {

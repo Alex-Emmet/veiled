@@ -292,7 +292,7 @@ public final class PathEditorTool {
             case null -> idle;
             case PathEditorHit.Point point -> state.source() == null ? "select_point"
                 : state.source().equals(point) ? "cancel_selected"
-                : state.source() instanceof PathEditorHit.Destination ? "connect_approach"
+                : state.source() instanceof PathEditorHit.Destination ? state.oneWay() ? "connect_forward_departure" : "connect_departure"
                 : state.oneWay() ? "connect_forward_point" : "connect_point";
             case PathEditorHit.Destination destination -> state.source() == null ? switch (destinationStatus(destination.id())) {
                 case BROKEN -> "inspect_broken_destination";

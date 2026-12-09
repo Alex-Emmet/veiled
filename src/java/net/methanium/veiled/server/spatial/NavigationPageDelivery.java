@@ -14,14 +14,16 @@ import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransfer
 import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAssetException;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationReadFailurePayload;
 import net.methanium.veiled.server.runtime.AssetSendScheduler;
 import net.methanium.veiled.spatial.SpatialContextView;
 
 final class NavigationPageDelivery {
     enum Admission { EMPTY, ADMITTED, BUSY }
-    static final int REQUESTS_PER_PEER = 8;
+    static final int REQUESTS_PER_PEER = NavigationGraphRequestPayload.MAX_IN_FLIGHT;
     private static final int FRAGMENT_BYTES = NavigationTransferData.FRAGMENT_BYTES;
 
     private static final class Send {
@@ -63,7 +65,12 @@ final class NavigationPageDelivery {
         }
         boolean preload = address.preloadPage() >= 0;
         long pending = sends.keySet().stream().filter(queued -> (queued.preloadPage() >= 0) == preload).count();
-        if (pending >= (preload ? 1 : REQUESTS_PER_PEER)) return;
+        if (pending >= (preload ? 1 : REQUESTS_PER_PEER)) {
+            // Requests the client has abandoned can still occupy the queue, so refuse visibly rather than strand this one.
+            ServerPlayNetworking.send(recipient.player, new NavigationReadFailurePayload(context.id().value(), recipient.sequence,
+                data.hash(), address, NavigationReadFailureKind.BUSY));
+            return;
+        }
         sends.put(key, new Send(key, address));
     }
 

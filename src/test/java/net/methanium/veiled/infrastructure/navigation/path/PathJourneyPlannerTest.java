@@ -231,6 +231,62 @@ final class PathJourneyPlannerTest {
     }
 
     @Test
+    void aMoveWhilePlanningKeepsTheRoadTailAndRebuildsOnlyTheAttachment() throws IOException {
+        var physical = new Assets();
+        var prefix = Assets.piece(START, MIDDLE, List.of());
+        var suffix = Assets.piece(MIDDLE, END, List.of());
+        var road = new RoadIndex.Descriptor(0, new UUID(1, 0), START_POINT.id(), END_POINT.id(), null, null, START, END,
+            prefix.cost() + suffix.cost(), 2, 1, 0, PathPortalDigest.EMPTY);
+        var roadPages = forwardRoadPages(road);
+        roadPages.put(new RoadAssetKey.Interior(PAGE, 0), new RoadIndex.Interior(
+            List.of(new RoadIndex.Entry(MIDDLE_POINT.binding(), MIDDLE, START_POINT.id(), 0, 0, 1)), false));
+        roadPages.put(new RoadAssetKey.Approach(START_POINT.id(), DESTINATION), new RoadIndex.Absent());
+        var assets = new PagedRoadTestAssets(roadPages);
+        RoadTail tail;
+        var original = new PathJourneyPlanner(assets, physical, TARGET, START, false, SEED, null, Set.of());
+        try {
+            deliverRoadGeometry(original, assets, roadPages, road, List.of(prefix, suffix));
+            tail = original.tail();
+            assertEquals(2, tail.passages());
+        } finally {
+            original.retire().join();
+        }
+
+        var locked = new PathJourneyPlanner(assets, physical, TARGET, MIDDLE, false, SEED, null, Set.of(DOOR));
+        try {
+            assertFalse(locked.reuse(tail));
+        } finally {
+            locked.retire().join();
+        }
+
+        // Without the tail the same pose queries the road onward from the attachment exit.
+        var terminal = new RoadAssetKey.Approach(END_POINT.id(), DESTINATION);
+        var fresh = new PathJourneyPlanner(assets, physical, TARGET, MIDDLE, false, SEED, null, Set.of());
+        try {
+            assets.requests().clear();
+            assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(fresh));
+            assertTrue(assets.requests().contains(terminal));
+        } finally {
+            fresh.retire().join();
+        }
+
+        // With it, only the attachment inside the road is rebuilt before continuing along the cached tail.
+        var moved = new PathJourneyPlanner(assets, physical, TARGET, MIDDLE, false, SEED, null, Set.of());
+        try {
+            assertTrue(moved.reuse(tail));
+            assets.requests().clear();
+            var ready = assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(moved));
+            assertEquals(List.of(MIDDLE, END), ready.window().route().waypoints());
+            assertEquals(RoadTail.Use.REUSED, moved.progress().tail());
+            assertEquals(PathJourneyPlanner.Attachment.INTERIOR, moved.progress().attachment());
+            assertFalse(assets.requests().contains(terminal), assets.requests()::toString);
+        } finally {
+            moved.retire().join();
+        }
+        assertEquals(0, assets.activeLeases());
+    }
+
+    @Test
     void rendersAPagedJourneyAndUsesAPhysicalDetourWhenTheRoadIsBlocked() throws IOException {
         var piece = Assets.piece(START, END, List.of());
         var road = new RoadIndex.Descriptor(0, new UUID(1, 0), START_POINT.id(), END_POINT.id(), null, null, START, END,

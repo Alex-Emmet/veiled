@@ -105,10 +105,12 @@ class GuidedRouteWindowTest {
             assertThrows(IllegalArgumentException.class, () -> new GuidedRouteWindow(
                 new RouteWindow(new NavigationRoute(shifted, geometry.route().segments()),
                     geometry.startSegment(), geometry.startDistance(), geometry.last()), second.artifact(),
-                second.itineraryRevision(), second.spans(), second.nodeGates(), second.terminal(), second.terminalTarget()));
+                second.itineraryRevision(), second.spans(), second.nodeGates(), second.terminal(), second.terminalTarget(),
+                second.guarantee()));
             var wrongDistance = new GuidedRouteWindow(new RouteWindow(geometry.route(), geometry.startSegment(),
                 geometry.startDistance() + 1, geometry.last()), second.artifact(),
-                second.itineraryRevision(), second.spans(), second.nodeGates(), second.terminal(), second.terminalTarget());
+                second.itineraryRevision(), second.spans(), second.nodeGates(), second.terminal(), second.terminalTarget(),
+                second.guarantee());
             assertFalse(wrongDistance.continues(first));
             assertFalse(frontier.install(wrongDistance));
             assertEquals(1, frontier.nextGateOrdinal());
@@ -122,6 +124,102 @@ class GuidedRouteWindowTest {
             assertTrue(frontier.install(third));
             trace(frontier, 512);
             assertEquals(3, frontier.nextGateOrdinal());
+        }
+    }
+
+    @Test
+    void aValidatedPrefixPublishesProvisionalWindowsUntilItsItineraryIsComplete() throws IOException {
+        var fixture = forwardRoad();
+        var reverse = road(fixture.pages(), fixture.graph(), 1, Direction.REVERSE);
+        try (var passages = new JourneyPassages(false)) {
+            passages.append(fixture.passage());
+            passages.append(reverse);
+            var journey = journey(passages, fixture);
+            journey.guarantee(RouteGuarantee.PREFIX_VALIDATED);
+
+            var first = journey.guidedWindow(null).advanceGuided(new PathWork(1024));
+            assertEquals(RouteGuarantee.PREFIX_VALIDATED, first.guarantee());
+            assertFalse(first.geometry().last());
+            assertNull(first.terminal());
+
+            // The continuation stops at the prefix boundary instead of ending the route or reaching past it.
+            var builder = journey.guidedWindow(first);
+            assertNull(builder.advanceGuided(new PathWork(1024)));
+            assertTrue(builder.awaitingPassages());
+
+            passages.append(fixture.passage());
+            passages.append(terminal());
+            journey.guarantee(RouteGuarantee.FULLY_VALIDATED);
+            var second = builder.advanceGuided(new PathWork(1024));
+            assertEquals(RouteGuarantee.FULLY_VALIDATED, second.guarantee());
+            assertTrue(second.continues(first));
+            var third = journey.guidedWindow(second).advanceGuided(new PathWork(1024));
+            assertTrue(third.geometry().last());
+            assertEquals(RouteGuarantee.FULLY_VALIDATED, third.guarantee());
+            assertThrows(IllegalArgumentException.class, () -> new GuidedRouteWindow(third.geometry(), third.artifact(),
+                third.itineraryRevision(), third.spans(), third.nodeGates(), third.terminal(), third.terminalTarget(),
+                RouteGuarantee.PREFIX_VALIDATED));
+            assertEquals(0, fixture.assets().activeLeases());
+        }
+    }
+
+    @Test
+    void aStoppedPrefixPublishesItsFinalValidatedSegmentsBehindTheWindowOverlap() throws IOException {
+        var fixture = forwardRoad();
+        var reverse = road(fixture.pages(), fixture.graph(), 1, Direction.REVERSE);
+        try (var passages = new JourneyPassages(false)) {
+            passages.append(fixture.passage());
+            passages.append(reverse);
+            passages.append(fixture.passage());
+            var journey = journey(passages, fixture);
+            journey.guarantee(RouteGuarantee.PREFIX_VALIDATED);
+            var first = journey.guidedWindow(null).advanceGuided(new PathWork(1024));
+            var second = journey.guidedWindow(first).advanceGuided(new PathWork(1024));
+            assertEquals(508, second.geometry().startSegment() + second.spans().size());
+
+            // No legal continuation exists, so the final window ends exactly where the checked passages end.
+            journey.stopAt(514);
+            var last = journey.guidedWindow(second).advanceGuided(new PathWork(1024));
+            assertTrue(last.continues(second));
+            assertFalse(last.geometry().last());
+            assertNull(last.terminal());
+            assertEquals(RouteGuarantee.PREFIX_VALIDATED, last.guarantee());
+            assertEquals(514, last.geometry().startSegment() + last.spans().size());
+            assertEquals(position(PIECES), last.geometry().route().waypoints().getLast());
+            assertEquals(2, last.spans().getLast().occurrence());
+
+            var after = journey.guidedWindow(last);
+            assertNull(after.advanceGuided(new PathWork(1024)));
+            assertTrue(after.stopped());
+            assertFalse(after.awaitingPassages());
+            assertEquals(0, fixture.assets().activeLeases());
+        }
+    }
+
+    @Test
+    void aStoppedPrefixKeepsTheValidatedPartOfAnUnfinishedPassage() throws IOException {
+        var fixture = forwardRoad();
+        var reverse = road(fixture.pages(), fixture.graph(), 1, Direction.REVERSE);
+        try (var passages = new JourneyPassages(false)) {
+            passages.append(fixture.passage());
+            passages.append(reverse);
+            passages.append(fixture.passage());
+            var journey = journey(passages, fixture);
+            journey.guarantee(RouteGuarantee.PREFIX_VALIDATED);
+            var first = journey.guidedWindow(null).advanceGuided(new PathWork(1024));
+
+            // The last reverse step is blocked, leaving two validated segments after the first window.
+            journey.stopAt(258);
+            var last = journey.guidedWindow(first).advanceGuided(new PathWork(1024));
+            assertTrue(last.continues(first));
+            assertEquals(258, last.geometry().startSegment() + last.spans().size());
+            assertEquals(position(reverseNode(3)), last.geometry().route().waypoints().getLast());
+            assertEquals(1, last.nodeGates().size());
+            var after = journey.guidedWindow(last);
+            assertNull(after.advanceGuided(new PathWork(1024)));
+            assertTrue(after.stopped());
+            assertThrows(IllegalArgumentException.class, () -> journey.stopAt(259));
+            assertThrows(IllegalArgumentException.class, () -> journey.stopAt(257));
         }
     }
 

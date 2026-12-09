@@ -26,6 +26,8 @@ import net.methanium.veiled.client.navigation.ClientNavigationPlan.Rebase;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.RouteAttempt;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Submission;
 import net.methanium.veiled.client.navigation.ClientRoutePresentation.AcceptedRoute;
+import net.methanium.veiled.client.navigation.NavigationRequestDiagnostics.PhysicalFallback;
+import net.methanium.veiled.client.navigation.NavigationRequestDiagnostics.RestartReason;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.client.session.SpatialWorkOwner;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
@@ -36,6 +38,7 @@ import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
+import net.methanium.veiled.infrastructure.navigation.path.RoadTail;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
@@ -77,6 +80,13 @@ final class ClientPagedNavigation {
     private BackendPreference preference = BackendPreference.AUTHORED;
     private boolean replanning;
 
+    // A road tail outlives the attachment it was planned from, but only for the binding it was checked against.
+    private record CachedTail(Binding binding, RoadTail tail) {}
+    private CachedTail tail;
+    private RestartReason restart = RestartReason.INITIAL;
+    private PhysicalFallback fallback;
+    private NavigationRequestDiagnostics diagnostics;
+
     ClientPagedNavigation(NavigationManifestPayload manifest, ClientNavigationPages pages,
             Executor worker, NavigationAccounting accounting) {
         this.manifest = manifest;
@@ -87,6 +97,8 @@ final class ClientPagedNavigation {
         searches = new NavigationSearchController(worker, task -> Minecraft.getInstance().execute(task));
         repair = new ClientRouteRepair(worker, task -> Minecraft.getInstance().execute(task), accounting);
     }
+
+    NavigationRequestDiagnostics requestDiagnostics() { return diagnostics; }
 
     ClientNavigationService.Status status() {
         if (accessSuspended || !access.permitted()) return ClientNavigationService.Status.NONE;
@@ -161,24 +173,22 @@ final class ClientPagedNavigation {
             } else {
                 boolean ordinary = terminal instanceof Negative && routingPolicy.permitsPhysicalFallback();
                 clearSearch();
-                if (ordinary) preference = BackendPreference.PHYSICAL_COMPATIBILITY;
+                restart = RestartReason.TERMINAL_RETRY;
+                if (ordinary) {
+                    preference = BackendPreference.PHYSICAL_COMPATIBILITY;
+                    fallback = PhysicalFallback.NO_START_RETRY;
+                }
             }
         }
         if (accepted != null && followRoute(client, binding, position, airborne)) return;
         boolean strict = !routingPolicy.permitsPhysicalFallback();
-        if (!airborne && pending != null && accepted == null
-                && (strict || pending.landing == null && terminal == null)
-                && ClientNavigationPlan.initialOriginMoved(routingPolicy, pending.plan.position(), position)) {
-            if (strict) {
-                pending.plan.trace(manifest, presentation.generation(), "search origin moved", "restart authored attachment");
-                clearSearch();
-            } else if (canRebase(binding)) {
-                if (searches.searching() || !rebase(client, binding, position, climbing)) return;
-            } else {
-                if (!pending.plan.physical()) PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PHYSICAL_FALLBACKS, 1);
-                pending.plan.trace(manifest, presentation.generation(), "search origin moved", "try physical route");
-                clearSearch();
-                preference = BackendPreference.PHYSICAL_COMPATIBILITY;
+        if (!airborne && pending != null && accepted == null && (strict || pending.landing == null && terminal == null)) {
+            switch (ClientNavigationPlan.originMove(routingPolicy, pending.plan.physical(), pending.plan.position(), position)) {
+                case NONE -> {}
+                case REBASE_PHYSICAL -> {
+                    if (searches.searching() || !rebase(client, binding, position, climbing)) return;
+                }
+                case RESTART_ATTACHMENT -> restartAttachment();
             }
         }
         if (pending != null && pending.landing != null) {
@@ -205,7 +215,10 @@ final class ClientPagedNavigation {
                 admission = new InitialAdmission(binding);
                 return;
             }
-            if (retryRoads) roadRetryAt = 0;
+            if (retryRoads) {
+                roadRetryAt = 0;
+                restart = RestartReason.ROAD_RETRY;
+            }
             clearSearch();
             DestinationKey authored = choice instanceof BackendChoice.Road(var key) ? key : null;
             createPlan(binding, region, authored, position, climbing, observation(client), retirement);
@@ -224,7 +237,11 @@ final class ClientPagedNavigation {
                 return true;
             }
             case HOLDING -> { return true; }
-            case ARRIVED -> { invalidate(); return true; }
+            case ARRIVED -> {
+                if (diagnostics != null) diagnostics = diagnostics.outcome("arrived");
+                invalidate();
+                return true;
+            }
             case REPLAN -> {
                 if (canRebase(binding)) return searches.searching() || !rebase(client, binding, position, ClientRouteConnectors.climbing(client));
                 clearRoute(presentation.obstructed);
@@ -272,10 +289,14 @@ final class ClientPagedNavigation {
             pending = new PendingNavigationRequest(new ClientNavigationPlan(++requestSequence, binding, position, observed, source.owner()));
             resetPending();
             pending.rebase = new Rebase(observed.seed(), climbing);
+            diagnostics = pending.plan.diagnostics(RestartReason.PHYSICAL_REBASE, physicalReason());
         } else {
+            var reason = physicalReason();
             clearSearch();
             clearRoute(retainPrefix);
             var target = binding.target();
+            restart = RestartReason.PHYSICAL_REBASE;
+            fallback = reason;
             createPlan(binding, new PositionRegion(target.destination(), target.objectId()), null, position, climbing, observed, ticket);
         }
         replanning = true;
@@ -342,6 +363,7 @@ final class ClientPagedNavigation {
             if (initial != null) initial.dependencies = Ready.INSTANCE;
             else accepted.dependencies = Ready.INSTANCE;
             request.resize(outcome.units());
+            observe(request, outcome);
             switch (outcome) {
                 case Outcome.Warm(var finished, var ignored) -> accepted.reversePrepared = finished;
                 case Outcome.Ordinary(var result, var ignored) -> {
@@ -358,6 +380,7 @@ final class ClientPagedNavigation {
                 case Outcome.Proven(var window, var ignored) -> installWindow(window, client, request, previous);
                 case Outcome.Problem(var problem, var ignored) -> {
                     request.trace(manifest, presentation.generation(), "certified route unavailable", problem);
+                    if (!(problem instanceof Negative negative && negative.kind() == NegativeKind.NO_START)) tail = null;
                     if (previous != null) clearAcceptedProducer();
                     discardAttempt();
                     clearSearch();
@@ -392,6 +415,8 @@ final class ClientPagedNavigation {
                 return;
             }
             request.trace(manifest, presentation.generation(), "search failed", assetKind == null ? failure.getClass().getSimpleName() : assetKind);
+            note(request, "failed");
+            tail = null;
             if (previous != null && routingPolicy.permitsPhysicalFallback()) clearRoute(false);
             else if (previous != null) clearAcceptedProducer();
             clearSearch();
@@ -418,7 +443,7 @@ final class ClientPagedNavigation {
                 request.trace(manifest, presentation.generation(), "authored route unavailable", result);
                 roadRetryAt = 0;
                 if (previous != null) clearAcceptedProducer();
-                startOrdinary(client, request);
+                startOrdinary(client, request, PhysicalFallback.AUTHORED_UNAVAILABLE);
             }
             case PathJourneyPlanner.Result.Incomplete ignored -> {}
         }
@@ -457,10 +482,12 @@ final class ClientPagedNavigation {
         }
     }
 
-    private void startOrdinary(Minecraft client, ClientNavigationPlan request) {
+    private void startOrdinary(Minecraft client, ClientNavigationPlan request, PhysicalFallback reason) {
         if (!request.binding().routingPolicy().permitsPhysicalFallback())
             throw new IllegalStateException("Authored-required guidance attempted to fall back");
         PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_PHYSICAL_FALLBACKS, 1);
+        note(request, "physical fallback " + reason);
+        fallback = reason;
         clearSearch();
         if (accepted != null && presentation.playback.current == null) return;
         var player = client.player;
@@ -487,10 +514,50 @@ final class ClientPagedNavigation {
             ClientNavigationObservation observed, ClientNavigationRetirement.Ticket retirement) {
         var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension());
         long itinerary = routingPolicy.permitsPhysicalFallback() ? 0 : presentation.guided.reserveItinerary();
+        var reusable = authored != null && tail != null && tail.binding().equals(binding) ? tail.tail() : null;
         pending = new PendingNavigationRequest(ClientNavigationPlan.create(++requestSequence, binding, position, observed,
-            pages, region, authored, climbing, movement, access, itinerary, retirement, retirements, accounting));
+            pages, region, authored, climbing, movement, access, itinerary, retirement, retirements, accounting, reusable));
+        var reason = authored != null ? null : fallback != null ? fallback : PhysicalFallback.NO_AUTHORED_BACKEND;
+        diagnostics = pending.plan.diagnostics(restart, reason);
+        restart = RestartReason.INITIAL;
+        fallback = null;
         if (authored != null) pages.prefetchJourney(authored, position);
     }
+
+    // Movement while planning discards only the attachment; the selected road tail stays cached for the next pose.
+    private void restartAttachment() {
+        var plan = pending.plan;
+        var selected = plan.tail();
+        boolean invalidated = diagnostics != null && diagnostics.request() == plan.id() && diagnostics.tail() == RoadTail.Use.INVALIDATED;
+        if (selected != null) tail = new CachedTail(plan.binding(), selected);
+        else if (invalidated) tail = null;
+        restart = tail != null && tail.binding().equals(plan.binding()) ? RestartReason.ORIGIN_MOVED_ATTACHMENT_ONLY
+            : invalidated ? RestartReason.TAIL_INVALIDATED : RestartReason.ORIGIN_MOVED;
+        plan.trace(manifest, presentation.generation(), "search origin moved", restart);
+        note(plan, "restarted " + restart);
+        clearSearch();
+    }
+
+    private void observe(ClientNavigationPlan request, Outcome outcome) {
+        if (diagnostics == null || diagnostics.request() != request.id()) return;
+        var stage = switch (outcome) {
+            case Outcome.Road(var result, var ignored, var unused) -> result.getClass().getSimpleName();
+            case Outcome.Ordinary(var result, var ignored) -> result.getClass().getSimpleName();
+            case Outcome.Proven ignored -> "Ready";
+            case Outcome.Problem(var problem, var ignored) -> problem.getClass().getSimpleName();
+            case Outcome.Warm ignored -> diagnostics.outcome();
+        };
+        var next = request.diagnose(diagnostics).outcome(stage);
+        if (next.tail() == RoadTail.Use.INVALIDATED) tail = null;
+        if (!next.equals(diagnostics)) request.trace(manifest, presentation.generation(), "diagnostics", next);
+        diagnostics = next;
+    }
+
+    private void note(ClientNavigationPlan request, String outcome) {
+        if (diagnostics != null && diagnostics.request() == request.id()) diagnostics = diagnostics.outcome(outcome);
+    }
+
+    private PhysicalFallback physicalReason() { return diagnostics == null ? null : diagnostics.physicalFallback(); }
 
     private void install(NavigationSearchResult result, Minecraft client, ClientNavigationPlan request, JourneyWindow previous) {
         switch (result) {
@@ -528,8 +595,9 @@ final class ClientPagedNavigation {
         NavigationRouteProgress projection;
         boolean adoptable;
         if (strict) {
+            // Entry evidence is proven for the exact planned origin; any other pose needs its own attachment.
             if (!plan.position().equals(position) || !player.onGround() || plan.observation().revision() != observation(client).revision()) {
-                clearSearch();
+                restartAttachment();
                 discardAttempt();
                 return false;
             }
@@ -548,8 +616,10 @@ final class ClientPagedNavigation {
                 clearSearch();
                 discardAttempt();
                 terminal = new Negative(binding, position, plan.observation().revision(), NegativeKind.NO_START);
-            } else if (!plan.physical()) startOrdinary(client, plan);
-            else if (plan.position().distanceToSqr(position) > 2.25)
+            } else if (!plan.physical()) {
+                if (plan.position().distanceToSqr(position) > 2.25) restartAttachment();
+                else startOrdinary(client, plan, PhysicalFallback.ADOPTION_REJECTED);
+            } else if (plan.position().distanceToSqr(position) > 2.25)
                 rebase(client, binding, position, ClientRouteConnectors.climbing(client));
             else clearSearch();
             return false;
@@ -559,6 +629,7 @@ final class ClientPagedNavigation {
         presentation.adopt(candidate, projection, attempt);
         attempt = null;
         plan.trace(manifest, presentation.generation(), "accepted", candidate.segments().size());
+        note(plan, "accepted");
         return true;
     }
 
@@ -574,6 +645,9 @@ final class ClientPagedNavigation {
     }
 
     void invalidate() {
+        tail = null;
+        restart = RestartReason.INITIAL;
+        fallback = null;
         clearRoute(false);
         presentation.guided.releaseItinerary();
         clearSearch();

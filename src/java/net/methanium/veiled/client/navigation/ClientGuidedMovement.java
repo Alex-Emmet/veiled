@@ -47,7 +47,7 @@ final class ClientGuidedMovement implements AuthoredJourneyCursor.Movement {
         }
 
         if (!validator.allowsObservedMovement(from, to)
-                || traversal == TraversalType.CLIMB && !walkability.climbSegment(from, to)
+                || traversal == TraversalType.CLIMB && !walkability.observedClimbSegment(from, to)
                 || supportedEnd && (landing == null ? !walkability.standing(to) : !walkability.standingOn(to, landing.y)))
             return Verification.BLOCKED;
         return Verification.PERMITTED;
