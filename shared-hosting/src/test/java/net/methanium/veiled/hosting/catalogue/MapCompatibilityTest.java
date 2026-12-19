@@ -80,6 +80,23 @@ class MapCompatibilityTest {
         assertTrue(historical.canLoadOn(envelope));
     }
 
+    @Test void indexedNavigationRequiresRuntimeAdoptionAndKeepsEarlierMapsReadable() {
+        var historical = new MapCompatibility("26.3", 12, 12, 12, MapCompatibility.LEGACY_MOVEMENT_PROFILE,
+            "build", "content", List.of("minecraft:overworld"));
+        var sparseJump = historical.withNavigationFormat(MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT);
+        var envelope = historical.withNavigationFormat(MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT);
+        var automatic = historical.withNavigationFormat(MapCompatibility.ALL_APPROACHES_NAVIGATION_FORMAT);
+        var indexed = historical.withNavigationFormat(MapCompatibility.INDEXED_CORRIDOR_ENVELOPE_NAVIGATION_FORMAT);
+
+        assertTrue(historical.canLoadOn(indexed));
+        assertTrue(sparseJump.canLoadOn(automatic));
+        assertTrue(envelope.canLoadOn(indexed));
+        assertTrue(automatic.canLoadOn(indexed));
+        assertTrue(indexed.canLoadOn(indexed));
+        assertFalse(automatic.canLoadOn(envelope));
+        assertFalse(indexed.canLoadOn(envelope));
+    }
+
     @Test void routedHostReadsPublishedNavigationFormats() {
         var routed = new MapCompatibility("26.3", 10, 6, 7, "movement-v1", "build", "content",
             List.of("minecraft:overworld"));

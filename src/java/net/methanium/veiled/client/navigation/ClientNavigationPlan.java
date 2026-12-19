@@ -18,7 +18,6 @@ import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.path.RoadTail;
-import net.methanium.veiled.infrastructure.navigation.path.RouteGuarantee;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationDeadline;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationPlanWork;
@@ -46,7 +45,7 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
     }
 
     record Physical(PagedNavigationPlanner planner) implements Backend {}
-    record Authored(PathJourneyPlanner planner) implements Backend {}
+    record Authored(PathJourneyPlanner planner, boolean climbing, boolean replayed) implements Backend {}
 
     static final class Certified implements Backend {
         private final AuthoredJourneyPlanner planner;
@@ -80,7 +79,7 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
     static BackendChoice chooseBackend(NavigationRoutingPolicy policy, BackendPreference preference, boolean catalogue,
             int format, PositionRegion region) {
         if (!policy.permitsPhysicalFallback()) {
-            if (format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+            if (!PagedNavigationFile.corridorEnvelopes(format))
                 return new BackendChoice.Unavailable(UnavailableReason.INCOMPATIBLE_ARTIFACT);
             if (!catalogue) return new BackendChoice.Unavailable(UnavailableReason.MISSING_NETWORK);
             if (region.objectId() == null)
@@ -96,9 +95,9 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
             ClientNavigationPages pages, PositionRegion region, DestinationKey authored, boolean climbing,
             CompiledMovementPlan movement, NavigationAccessSnapshot access, long itineraryRevision,
             ClientNavigationRetirement.Ticket retirement, ClientNavigationRetirement.Receipts retirements,
-            NavigationAccounting accounting, RoadTail tail) {
+            NavigationAccounting accounting, DestinationWork.Reusable reusable) {
         var backend = createBackend(binding, pages, region, authored, position, climbing, observation.seed(),
-            movement, access, itineraryRevision, retirement, tail);
+            movement, access, itineraryRevision, retirement, reusable);
         try {
             return new ClientNavigationPlan(id, binding, position, observation, new Owner(backend, retirement, accounting));
         } catch (RuntimeException | Error failure) {
@@ -109,8 +108,9 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
 
     private static Backend createBackend(Binding binding, ClientNavigationPages pages, PositionRegion region, DestinationKey authored,
             Vec3 position, boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan movement,
-            NavigationAccessSnapshot access, long itineraryRevision, ClientNavigationRetirement.Ticket retirement, RoadTail tail) {
+            NavigationAccessSnapshot access, long itineraryRevision, ClientNavigationRetirement.Ticket retirement, DestinationWork.Reusable reusable) {
         try {
+            var tail = reusable == null ? null : reusable.tail();
             if (!binding.routingPolicy().permitsPhysicalFallback()) {
                 if (authored == null) throw new IllegalStateException("Authored-required guidance attempted to create a physical plan");
                 var planner = new AuthoredJourneyPlanner(pages.pathAccess(), pages, region, position, climbing, seed,
@@ -121,8 +121,11 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
             if (authored != null) {
                 var planner = new PathJourneyPlanner(pages.pathAccess(), pages, authored, region.target(), position, climbing,
                     seed, movement, access.blockedPositions());
-                if (tail != null) planner.reuse(tail);
-                return new Authored(planner);
+                planner.allowProvisionalRoute();
+                boolean replayed = reusable != null && reusable.route() != null;
+                if (replayed) planner.reuse(reusable.route());
+                else if (tail != null) planner.reuse(tail);
+                return new Authored(planner, climbing, replayed);
             }
             return new Physical(new PagedNavigationPlanner(pages, region, position, climbing, seed, movement, access.blockedPositions()));
         } catch (RuntimeException | Error failure) {
@@ -131,10 +134,73 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
         }
     }
 
+    static final class DestinationWork {
+        private final NavigationAccounting accounting;
+        private NavigationAccounting.Charge charge;
+        private Binding owner;
+        private DestinationKey destination;
+        private Reusable saved;
+
+        record Reusable(RoadTail tail, PathJourneyPlanner.ReusableRoute route, Vec3 origin, long observation, boolean climbing) {}
+
+        DestinationWork(NavigationAccounting accounting) {
+            this.accounting = accounting;
+        }
+
+        Reusable find(Binding binding, DestinationKey key, Vec3 origin, ClientNavigationObservation observation, boolean climbing) {
+            if (saved == null || !destination.equals(key) || !matches(binding)) return null;
+            var route = saved.origin().equals(origin) && saved.observation() == observation.revision() && saved.climbing() == climbing
+                ? saved.route() : null;
+            return new Reusable(saved.tail(), route, origin, observation.revision(), climbing);
+        }
+
+        boolean remember(ClientNavigationPlan plan) {
+            var selected = plan.tail();
+            var roads = plan.owner.backend instanceof Authored authored ? authored : null;
+            var route = roads == null ? null : roads.planner().reusableRoute();
+            if (selected == null && route == null)
+                return saved != null && matches(plan.binding) && saved.tail() != null
+                    && owner.target().destination().equals(plan.binding.target().destination())
+                    && Objects.equals(owner.target().objectId(), plan.binding.target().objectId());
+            if (saved != null && saved.tail() == selected && saved.route() == route && matches(plan.binding)) return true;
+
+            clear();
+            long units = selected == null ? 0 : selected.passages();
+            if (route != null) units += route.window().route().waypoints().size() + route.window().route().segments().size();
+            charge = accounting.retain(NavigationAccounting.Kind.TEMPORARY_UNITS, units);
+            owner = plan.binding();
+            destination = selected == null ? route.destination() : selected.destination();
+            saved = new Reusable(selected, route, plan.position(), plan.observation().revision(), roads != null && roads.climbing());
+            return true;
+        }
+
+        private boolean matches(Binding binding) {
+            return owner.level() == binding.level() && owner.accessRevision() == binding.accessRevision()
+                && owner.boundaryGeneration() == binding.boundaryGeneration() && owner.motionEpoch() == binding.motionEpoch()
+                && owner.routingPolicy() == binding.routingPolicy();
+        }
+
+        void observe(NavigationRequestDiagnostics prior, NavigationRequestDiagnostics current) {
+            if (current == null) return;
+            if (current.tail() == RoadTail.Use.INVALIDATED) clear();
+            if (current.tail() == RoadTail.Use.REUSED && (prior == null || prior.tail() != RoadTail.Use.REUSED))
+                PerformanceRegistry.shared.add(PerformanceCounter.NAVIGATION_DESTINATION_WORK_REUSES, 1);
+        }
+
+        void clear() {
+            owner = null;
+            saved = null;
+            destination = null;
+            if (charge != null) charge.close();
+            charge = null;
+        }
+    }
+
     static final class Owner {
         private final Backend backend;
         private final ClientNavigationRetirement.Ticket ticket;
         private final NavigationAccounting.Charge charge;
+        private final ClientNavigationSearch.Metrics metrics = new ClientNavigationSearch.Metrics();
         private CompletableFuture<Void> settled;
 
         Owner(Backend backend, ClientNavigationRetirement.Ticket ticket, NavigationAccounting accounting) {
@@ -149,17 +215,26 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
         }
     }
 
+    boolean replaysRoute() { return owner.backend instanceof Authored authored && authored.replayed(); }
+
     boolean physical() { return owner.backend instanceof Physical; }
+    ClientNavigationSearch.Metrics metrics() { return owner.metrics; }
+
     static ClientNavigationPlan activePhysical(PendingNavigationRequest pending, ClientRoutePresentation.AcceptedRoute accepted) {
         var active = pending != null ? pending.plan : accepted == null ? null : accepted.producer;
         return active != null && active.physical() ? active : null;
+    }
+
+    static boolean canRebase(PendingNavigationRequest pending, ClientRoutePresentation.AcceptedRoute accepted, Binding next) {
+        var source = activePhysical(pending, accepted);
+        return source != null && source.binding().sameDestination(next);
     }
 
     // The road tail selected so far; it outlives this plan's pose, unlike its attachment.
     RoadTail tail() {
         return switch (owner.backend) {
             case Certified certified -> certified.planner.tail();
-            case Authored(var roads) -> roads.tail();
+            case Authored(var roads, var ignored, var replay) -> roads.tail();
             case Physical ignored -> null;
         };
     }
@@ -172,21 +247,22 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
             case Physical ignored -> NavigationRequestDiagnostics.Backend.PHYSICAL;
         };
         return diagnose(new NavigationRequestDiagnostics(id, binding.routingPolicy(), backend, restart, fallback, null, null,
-            false, null, null, null, "selected"));
+            false, null, null, null, null, "selected", null));
     }
 
     // Reads planner progress between slices, so the worker is not mutating it.
     NavigationRequestDiagnostics diagnose(NavigationRequestDiagnostics current) {
+        current = current.timed(metrics().snapshot());
         return switch (owner.backend) {
             case Certified certified -> {
                 var progress = certified.planner.progress();
                 yield current.planned(progress.stage().name(), name(progress.attachment()), progress.destinationPolicy(),
-                    name(progress.fallback()), progress.tail(), progress.guarantee());
+                    name(progress.fallback()), progress.tail(), progress.guarantee(), progress.selection());
             }
-            case Authored(var roads) -> {
+            case Authored(var roads, var ignored, var replay) -> {
                 var progress = roads.progress();
-                var guarantee = progress.attachment() == null ? null : RouteGuarantee.FULLY_VALIDATED;
-                yield current.planned(progress.stage().name(), name(progress.attachment()), false, null, progress.tail(), guarantee);
+                yield current.planned(progress.stage().name(), name(progress.attachment()), false, null,
+                    progress.tail(), progress.guarantee(), progress.selection());
             }
             case Physical ignored -> current;
         };
@@ -199,13 +275,12 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
     CompletableFuture<Void> retire() { return owner.retire(id); }
 
     Outcome advance(int budget, RouteWindow previous, boolean warm, Rebase nextStart, NavigationAccessSnapshot access,
-            PerformanceStage stage, long submitted, Runnable checkpoint) throws IOException {
-        PerformanceRegistry.shared.recordQueueWait(stage, System.nanoTime() - submitted);
+            PerformanceStage stage, Runnable checkpoint) throws IOException {
         var deadline = new NavigationDeadline(System::nanoTime, CONTINUATION_NANOS, checkpoint);
         try (var ignored = PerformanceTimer.start(stage)) {
             if (owner.backend instanceof Certified certified)
                 return certified(certified.advance(budget, previous, deadline), certified.planner.retainedUnits());
-            if (owner.backend instanceof Authored(var roads)) {
+            if (owner.backend instanceof Authored(var roads, var ignoredBackend, var replay)) {
                 var result = roads.advance(budget, previous, deadline);
                 for (int slice = 1; result instanceof PathJourneyPlanner.Result.Incomplete && slice < MAX_SLICES_PER_SUBMISSION && deadline.canStartStep(); slice++) {
                     result = roads.advance(budget, previous, deadline);
@@ -335,6 +410,10 @@ record ClientNavigationPlan(long id, Binding binding, Vec3 position, ClientNavig
 
     record Submission(ClientNavigationPlan plan, SpatialWorkOwner owner, NavigationAccessSnapshot access,
             JourneyWindow previous, PendingNavigationRequest pending) {
+        boolean ownedBy(PendingNavigationRequest active, ClientRoutePresentation.AcceptedRoute accepted, JourneyWindow current) {
+            return previous == null ? pending == active : accepted != null && plan == accepted.producer && previous == current;
+        }
+
         boolean initialPoseAvailable(Minecraft client) {
             return pending.landing == null && client.player != null
                 && !initialOriginMoved(plan.binding().routingPolicy(), plan.position(), client.player.position());

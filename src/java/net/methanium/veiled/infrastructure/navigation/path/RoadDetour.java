@@ -94,7 +94,7 @@ final class RoadDetour implements AutoCloseable {
                     default -> { return finish(null); }
                 }
             }
-            return switch (search.extract(end.binding(), slice)) {
+            return switch (search.extract(new LocalConnectorSearch.Attachment(end, cost), slice)) {
                 case LocalConnectorSearch.Step.Found(var route, var portals) -> {
                     // Keep the published road-tail lower bounds valid when a detour is shorter.
                     yield finish(new Replacement(blocked.id(), route, Math.max(blocked.cost(), cost)));

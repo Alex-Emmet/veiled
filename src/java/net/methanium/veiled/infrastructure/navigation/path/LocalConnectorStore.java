@@ -5,11 +5,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.function.ToDoubleFunction;
@@ -33,16 +33,22 @@ final class LocalConnectorStore implements AutoCloseable {
         .thenComparing(entry -> entry.node().shard(), Long::compareUnsigned)
         .thenComparing(entry -> (long) entry.node().localId(), Long::compareUnsigned);
 
-    private final HashMap<NavigationNodeRef, LocalConnectorSearch.Label> residentLabels = new HashMap<>();
-    private final HashSet<NavigationNodeRef> residentSettled = new HashSet<>();
-    private final TreeSet<LocalConnectorSearch.Frontier> residentFrontier = new TreeSet<>(ORDER);
+    private HashMap<NavigationNodeRef, LocalConnectorSearch.Label> residentLabels = new HashMap<>();
+    private HashSet<NavigationNodeRef> residentSettled = new HashSet<>();
+    private TreeSet<LocalConnectorSearch.Frontier> residentFrontier = new TreeSet<>(ORDER);
     private final long allowance;
     private long residentBytes;
 
     private NavigationScratchIndex scratch;
     private MVMap<String, byte[]> labels, frontier, settled;
+    private NavigationScratchIndex.StagedWrite spill;
+    private Rekey rekey;
     private boolean failed, closed;
     private final int cacheMegabytes;
+
+    private record Rekey(ToDoubleFunction<Vec3> bound, Iterator<LocalConnectorSearch.Frontier> residentSource,
+            TreeSet<LocalConnectorSearch.Frontier> residentTarget, Iterator<String> scratchSource,
+            MVMap<String, byte[]> scratchTarget) {}
 
     LocalConnectorStore(int labels, int frontier) {
         this(labels, frontier, Math.min(MAX_RESIDENT_BYTES, labels * (LABEL_BYTES + SETTLED_BYTES) + frontier * VISIT_BYTES));
@@ -58,33 +64,43 @@ final class LocalConnectorStore implements AutoCloseable {
         if (failed || closed) throw new IOException("Connector search storage is unavailable");
     }
 
-    private void admit(long bytes) throws IOException {
+    private void admit(long bytes) {
         residentBytes += bytes;
-        if (scratch != null || residentBytes <= allowance) return;
-        try {
-            scratch = new NavigationScratchIndex(Path.of(System.getProperty("java.io.tmpdir")), cacheMegabytes);
-            labels = scratch.map("labels");
-            frontier = scratch.map("frontier");
-            settled = scratch.map("settled");
-            for (var entry : residentLabels.entrySet()) labels.put(key(entry.getKey()), encode(entry.getValue()));
-            for (var node : residentSettled) settled.put(key(node), new byte[0]);
-            for (var entry : residentFrontier) frontier.put(priority(entry), encode(entry));
-            scratch.flush();
-        } catch (IOException failure) {
-            failed = true;
-            throw failure;
-        } catch (RuntimeException failure) { throw fail(failure); }
-        residentLabels.clear();
-        residentSettled.clear();
-        residentFrontier.clear();
-        residentBytes = 0;
+        if (residentBytes > allowance) {
+            spill = new NavigationScratchIndex.StagedWrite(cacheMegabytes);
+            spill.add("labels", residentLabels.entrySet().iterator(), entry -> key(entry.getKey()), entry -> encode(entry.getValue()));
+            spill.add("settled", residentSettled.iterator(), LocalConnectorStore::key, node -> new byte[0]);
+            spill.add("frontier", residentFrontier.iterator(), LocalConnectorStore::priority, LocalConnectorStore::encode);
+        }
     }
 
+    boolean maintenancePending() { return spill != null || rekey != null; }
     boolean spilled() { return scratch != null; }
+
+    boolean advanceMaintenance(PathWork work) throws IOException {
+        available();
+        try {
+            if (spill != null) return advanceSpill(work);
+            if (rekey != null) return advanceRekey(work);
+            return true;
+        } catch (IOException | RuntimeException failure) { throw fail(failure); }
+    }
+
+    private boolean advanceSpill(PathWork work) throws IOException {
+        var completed = spill.advance(work::take);
+        if (completed == null) return false;
+        scratch = completed;
+        spill = null;
+        labels = completed.map("labels");
+        frontier = completed.map("frontier");
+        settled = completed.map("settled");
+        releaseResident();
+        return true;
+    }
 
     LocalConnectorSearch.Label get(NavigationNodeRef node) throws IOException {
         available();
-        if (scratch == null) return residentLabels.get(node);
+        if (!spilled()) return residentLabels.get(node);
         try {
             var bytes = labels.get(key(node));
             if (bytes == null) return null;
@@ -111,13 +127,13 @@ final class LocalConnectorStore implements AutoCloseable {
 
     boolean settled(NavigationNodeRef node) throws IOException {
         available();
-        if (scratch == null) return residentSettled.contains(node);
+        if (!spilled()) return residentSettled.contains(node);
         try { return settled.containsKey(key(node)); }
         catch (RuntimeException failure) { throw fail(failure); }
     }
 
     void settle(NavigationNodeRef node) throws IOException {
-        available();
+        writable();
         if (scratch == null) {
             if (residentSettled.add(node)) admit(SETTLED_BYTES);
             return;
@@ -129,7 +145,7 @@ final class LocalConnectorStore implements AutoCloseable {
     }
 
     void offer(NavigationNodeRef node, LocalConnectorSearch.Label label, double priority) throws IOException {
-        available();
+        writable();
         var visit = new LocalConnectorSearch.Frontier(node, label.cost(), priority);
         if (scratch == null) {
             var previous = residentLabels.put(node, label);
@@ -152,42 +168,51 @@ final class LocalConnectorStore implements AutoCloseable {
     }
 
     // Re-keys live visits after the candidate set changes and drops superseded or settled visits.
-    void reprioritize(ToDoubleFunction<Vec3> bound) throws IOException {
-        available();
+    void beginReprioritize(ToDoubleFunction<Vec3> bound) throws IOException {
+        writable();
         if (scratch == null) {
-            var live = new ArrayList<LocalConnectorSearch.Frontier>(residentFrontier.size());
-            for (var entry : residentFrontier) {
-                var label = residentLabels.get(entry.node());
-                if (residentSettled.contains(entry.node()) || label.cost() != entry.cost()) continue;
-                live.add(new LocalConnectorSearch.Frontier(entry.node(), entry.cost(), entry.cost() + bound.applyAsDouble(label.position())));
-            }
-            residentBytes -= (long) (residentFrontier.size() - live.size()) * VISIT_BYTES;
-            residentFrontier.clear();
-            residentFrontier.addAll(live);
+            if (!residentFrontier.isEmpty()) rekey = new Rekey(bound, residentFrontier.iterator(), new TreeSet<>(ORDER), null, null);
             return;
         }
         try {
-            var next = scratch.map(frontier.getName().equals("frontier") ? "frontier-rekey" : "frontier");
-            for (var key : frontier.keySet()) {
-                var entry = frontierEntry(frontier.get(key));
-                if (settled(entry.node())) continue;
-                var label = get(entry.node());
-                if (label.cost() != entry.cost()) continue;
-                var visit = new LocalConnectorSearch.Frontier(entry.node(), entry.cost(), entry.cost() + bound.applyAsDouble(label.position()));
-                next.put(priority(visit), encode(visit));
+            if (!frontier.isEmpty()) {
+                var next = scratch.map(frontier.getName().equals("frontier") ? "frontier-rekey" : "frontier");
+                rekey = new Rekey(bound, null, null, frontier.keyIterator(null), next);
+            }
+        } catch (RuntimeException failure) { throw fail(failure); }
+    }
+
+    private boolean advanceRekey(PathWork work) throws IOException {
+        boolean resident = scratch == null;
+        var source = resident ? rekey.residentSource() : rekey.scratchSource();
+        while (source.hasNext()) {
+            if (!work.take()) return false;
+            var entry = resident ? rekey.residentSource().next() : frontierEntry(frontier.get(rekey.scratchSource().next()));
+            if (settled(entry.node())) continue;
+            var label = get(entry.node());
+            if (label.cost() != entry.cost()) continue;
+            var next = new LocalConnectorSearch.Frontier(entry.node(), entry.cost(), entry.cost() + rekey.bound().applyAsDouble(label.position()));
+            if (resident) rekey.residentTarget().add(next);
+            else {
+                rekey.scratchTarget().put(priority(next), encode(next));
                 scratch.changed();
             }
+        }
+        if (resident) {
+            residentBytes -= (long) (residentFrontier.size() - rekey.residentTarget().size()) * VISIT_BYTES;
+            residentFrontier = rekey.residentTarget();
+        } else {
+            if (!work.take()) return false;
             scratch.clear(frontier);
-            frontier = next;
-        } catch (IOException failure) {
-            failed = true;
-            throw failure;
-        } catch (RuntimeException failure) { throw fail(failure); }
+            frontier = rekey.scratchTarget();
+        }
+        rekey = null;
+        return true;
     }
 
     LocalConnectorSearch.Frontier peek() throws IOException {
         available();
-        if (scratch == null) return residentFrontier.isEmpty() ? null : residentFrontier.first();
+        if (!spilled()) return residentFrontier.isEmpty() ? null : residentFrontier.first();
         try {
             return frontier.isEmpty() ? null : frontierEntry(frontier.get(frontier.firstKey()));
         } catch (RuntimeException failure) { throw fail(failure); }
@@ -195,7 +220,7 @@ final class LocalConnectorStore implements AutoCloseable {
 
     List<LocalConnectorSearch.Frontier> leadingEntries(int limit) throws IOException {
         available();
-        if (scratch == null) return residentFrontier.stream().limit(limit).toList();
+        if (!spilled()) return residentFrontier.stream().limit(limit).toList();
         try {
             var result = new ArrayList<LocalConnectorSearch.Frontier>(limit);
             var keys = frontier.keyIterator(null);
@@ -205,7 +230,7 @@ final class LocalConnectorStore implements AutoCloseable {
     }
 
     void remove() throws IOException {
-        available();
+        writable();
         if (scratch == null) {
             if (residentFrontier.pollFirst() != null) residentBytes -= VISIT_BYTES;
             return;
@@ -216,11 +241,20 @@ final class LocalConnectorStore implements AutoCloseable {
         } catch (RuntimeException failure) { throw fail(failure); }
     }
 
-    long retainedUnits() { return scratch == null ? 1 + (residentBytes + 7) / 8 : scratch.retainedUnits(); }
+    private void writable() throws IOException {
+        available();
+        if (maintenancePending()) throw new IllegalStateException("Connector maintenance must finish before writing");
+    }
 
-    private IOException fail(RuntimeException failure) {
+    long retainedUnits() {
+        long staged = rekey != null && scratch == null ? rekey.residentTarget().size() * VISIT_BYTES : 0;
+        return 1 + (residentBytes + staged + 7) / 8 + (scratch == null ? 0 : scratch.retainedUnits())
+            + (spill == null ? 0 : spill.retainedUnits());
+    }
+
+    private IOException fail(Exception failure) {
         failed = true;
-        return new IOException("Connector scratch operation failed", failure);
+        return failure instanceof IOException io ? io : new IOException("Connector scratch operation failed", failure);
     }
 
     private static long bytes(LocalConnectorSearch.Label label) {
@@ -283,11 +317,23 @@ final class LocalConnectorStore implements AutoCloseable {
     private static Vec3 position(DataInputStream input) throws IOException {
         return new Vec3(input.readDouble(), input.readDouble(), input.readDouble());
     }
+
+    private void releaseResident() {
+        residentLabels = null;
+        residentSettled = null;
+        residentFrontier = null;
+        residentBytes = 0;
+    }
+
     @Override public void close() throws IOException {
-        if (!closed && scratch != null) scratch.close();
-        residentLabels.clear();
-        residentSettled.clear();
-        residentFrontier.clear();
+        if (closed) return;
+        if (spill != null) spill.close();
+        else if (scratch != null) scratch.close();
+        releaseResident();
+        spill = null;
+        rekey = null;
+        scratch = null;
+        labels = frontier = settled = null;
         closed = true;
     }
 }

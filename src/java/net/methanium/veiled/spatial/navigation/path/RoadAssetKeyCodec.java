@@ -28,6 +28,7 @@ public final class RoadAssetKeyCodec {
             case RoadAssetKey.EntryJoin(var binding) -> putId(out.put((byte) 10), binding);
             case RoadAssetKey.EntryOrigin(var origin, var ordinal) ->
                 out.put((byte) 11).putDouble(origin.x).putDouble(origin.y).putDouble(origin.z).putLong(ordinal);
+            case RoadAssetKey.InteriorOrigin(var origin) -> out.put((byte) 12).putDouble(origin.x).putDouble(origin.y).putDouble(origin.z);
         }
         return out.array();
     }
@@ -48,6 +49,7 @@ public final class RoadAssetKeyCodec {
             case 9 -> new RoadAssetKey.Suffix(in.getLong(), in.getLong());
             case 10 -> new RoadAssetKey.EntryJoin(id(in));
             case 11 -> new RoadAssetKey.EntryOrigin(new Vec3(in.getDouble(), in.getDouble(), in.getDouble()), in.getLong());
+            case 12 -> new RoadAssetKey.InteriorOrigin(new Vec3(in.getDouble(), in.getDouble(), in.getDouble()));
             default -> throw new IllegalArgumentException("Unknown road index type");
         };
         while (in.hasRemaining()) {

@@ -277,7 +277,7 @@ public final class GuidanceJourney {
         }
 
         private void readCorridor(RoadIndex.DirectedCorridor loaded) throws IOException {
-            boolean required = proof.artifact().formatVersion() == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT;
+            boolean required = PagedNavigationFile.corridorEnvelopes(proof.artifact().formatVersion());
             if (required != (loaded != null) || loaded != null && (passage.firstPiece() == 0 && !loaded.from().equals(passage.from())
                     || !passage.terminal() && !loaded.to().equals(passage.to()) || corridor != null && !loaded.equals(corridor)))
                 throw invalid("Guidance passage differs from its authenticated corridor envelope");

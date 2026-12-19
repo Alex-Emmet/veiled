@@ -48,7 +48,7 @@ final class PagedNavigationRequests {
         missing.add(required);
         // The server can bundle first adjacency pages from the same shard in one transfer.
         var adjacencyShards = new HashSet<Key>();
-        if (required.kind() != ShardedNavigationPage.Kind.NODES && required.firstOrdinal() == 0)
+        if (required.kind().adjacency() && required.firstOrdinal() == 0)
             adjacencyShards.add(Key.nodes(required.coordinate(), required.shard()));
 
         for (var ref : frontier.leadingDirty(PAGE_LOOKAHEAD)) {

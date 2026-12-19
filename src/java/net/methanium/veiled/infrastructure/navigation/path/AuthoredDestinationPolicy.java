@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.navigation.path.RoadDestinationCosts.Lookup;
@@ -15,7 +16,7 @@ import net.minecraft.core.BlockPos;
 
 final class AuthoredDestinationPolicy implements AutoCloseable {
     // PREFIX yields a validated prefix that extend() continues; FOUND means every road to the destination was checked.
-    enum Step { FOUND, PREFIX, UNREACHABLE, MISSING, INCOMPLETE, SEARCH }
+    enum Step { FOUND, PREFIX, UNREACHABLE, MISSING, INCOMPLETE, SEARCH, TIED }
     // The followed continuation and, when it starts from a compiled entry connector, that validated connector.
     record Selection(JourneyPassages passages, GuidedEntryJoin join) {}
 
@@ -40,7 +41,10 @@ final class AuthoredDestinationPolicy implements AutoCloseable {
     private RoadIndex.Descriptor road;
     private double previousCost = Double.POSITIVE_INFINITY;
     private long followedPieces, yieldAt;
-    private boolean followed, taken, complete;
+    private boolean followed, taken, complete, tied;
+    private RoadTail tail;
+    private int tailOffset = -1;
+    private boolean reused;
 
     AuthoredDestinationPolicy(PathGraphAccess assets, DestinationKey destination, RoadDestinationCosts costs,
             Set<BlockPos> blocked, long prefixPieces) {
@@ -54,7 +58,7 @@ final class AuthoredDestinationPolicy implements AutoCloseable {
     }
 
     Step advance(List<LocalConnectorSearch.Attachment> entries, List<ForwardRoadQuery.InteriorEntry> interiors,
-            List<RoadEntrySearch.Candidate> joins, PathWork work) throws IOException {
+            List<RoadEntrySearch.Candidate> joins, RoadTail offered, PathWork work) throws IOException {
         if (followed) return extend(work);
         var checkpoint = work.checkpoint();
         while (marker < entries.size() && work.available()) {
@@ -81,35 +85,47 @@ final class AuthoredDestinationPolicy implements AutoCloseable {
         }
         if (marker < entries.size() || interior < interiors.size() || entryJoin < joins.size()) return Step.INCOMPLETE;
         if (best == null) return Step.UNREACHABLE;
+        if (tied) return Step.TIED;
         point = best.pointId();
         if (suffix != null) {
             passages.append(suffix);
             followedPieces = suffix.pieces() - suffix.firstPiece();
+        }
+        if (offered != null) {
+            tailOffset = offered.compiledOffset(point);
+            if (tailOffset >= 0) tail = offered;
         }
         followed = true;
         yieldAt = prefixPieces;
         return extend(work);
     }
 
-    // Continues a reused partial road tail from its last marker; the caller keeps owning the itinerary.
-    void resume(JourneyPassages itinerary, UUID from) throws IOException {
-        if (followed) throw new IllegalStateException("Destination policy already selected its continuation");
-        passages.close();
-        passages = itinerary;
-        taken = true;
-        point = from;
-        followed = true;
-        yieldAt = prefixPieces;
-    }
+    boolean reusedTail() { return reused; }
+    boolean complete() { return complete; }
 
     // Follows the selected sequence until the next prefix boundary, the destination, or a blocked road.
     Step extend(PathWork work) throws IOException {
         if (!followed || complete) throw new IllegalStateException("No destination policy continuation to extend");
         var checkpoint = work.checkpoint();
         while (work.available()) {
+            if (tail != null) {
+                var passage = tail.passage(tailOffset++);
+                work.spend(1);
+                passages.append(passage);
+                reused = true;
+                if (passage.terminal()) {
+                    complete = true;
+                    return Step.FOUND;
+                }
+                point = passage.origin().to();
+                if (tailOffset == tail.passages()) tail = null;
+                if (prefixReady(passage.pieces())) return Step.PREFIX;
+                continue;
+            }
             if (next == null) {
                 switch (costs.lookup(point, checkpoint)) {
                     case Lookup.Pending(var page) -> { return followingMissing(page, checkpoint); }
+                    case Lookup.Unknown ignored -> { return Step.SEARCH; }
                     case Lookup.Unreachable ignored -> throw new IOException("Destination policy does not advance toward its terminal");
                     case Lookup.Known(var hint) -> {
                         if (hint.cost() >= previousCost) throw new IOException("Destination policy does not advance toward its terminal");
@@ -132,23 +148,27 @@ final class AuthoredDestinationPolicy implements AutoCloseable {
                 case ALLOWED -> {
                     if (work.remaining() == before) work.spend(1);
                     passages.append(PathPassage.paged(road));
-                    followedPieces = Math.addExact(followedPieces, road.pieces());
                     if (road.destination() != null) {
                         complete = true;
                         return Step.FOUND;
                     }
                     point = road.toId();
+                    boolean prefix = prefixReady(road.pieces());
                     previousCost = next.cost();
                     next = null;
                     road = null;
-                    if (followedPieces >= yieldAt) {
-                        yieldAt = Math.addExact(followedPieces, prefixPieces);
-                        return Step.PREFIX;
-                    }
+                    if (prefix) return Step.PREFIX;
                 }
             }
         }
         return Step.INCOMPLETE;
+    }
+
+    private boolean prefixReady(long pieces) {
+        followedPieces = Math.addExact(followedPieces, pieces);
+        if (followedPieces < yieldAt) return false;
+        yieldAt = Math.addExact(followedPieces, prefixPieces);
+        return true;
     }
 
     private boolean rank(UUID point, double cost, double connector, PathPassage passage, GuidedEntryJoin entry, PathWork work)
@@ -159,13 +179,18 @@ final class AuthoredDestinationPolicy implements AutoCloseable {
                 return false;
             }
             case Lookup.Unreachable ignored -> work.spend(1);
+            case Lookup.Unknown ignored -> throw new IllegalStateException("Destination policy is unavailable during ranking");
             case Lookup.Known(var hint) -> {
                 work.spend(1);
                 var candidate = new AttachmentScore(cost + hint.cost(), connector, point);
-                if (best == null || candidate.compareTo(best) < 0) {
+                int order = best == null ? -1 : candidate.compareTo(best);
+                if (order < 0) {
                     best = candidate;
                     suffix = passage;
                     join = entry;
+                    tied = false;
+                } else if (order == 0 && (!Objects.equals(suffix, passage) || !Objects.equals(join, entry))) {
+                    tied = true;
                 }
             }
         }

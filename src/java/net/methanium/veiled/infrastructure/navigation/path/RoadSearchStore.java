@@ -5,7 +5,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.PriorityQueue;
@@ -35,14 +34,16 @@ final class RoadSearchStore implements AutoCloseable {
         .thenComparing(visit -> !visit.preferred()).thenComparing(Queued::point, IDS)
         .thenComparing(Queued::generation, Long::compareUnsigned);
 
-    private final HashMap<UUID, RoadLabel> residentLabels = new HashMap<>();
-    private final PriorityQueue<Queued> residentFrontier = new PriorityQueue<>(ORDER);
+    private HashMap<UUID, RoadLabel> residentLabels = new HashMap<>();
+    private PriorityQueue<Queued> residentFrontier = new PriorityQueue<>(ORDER);
     private final long allowance;
 
     private NavigationScratchIndex scratch;
     private MVMap<String, byte[]> labels, frontier;
+    private NavigationScratchIndex.StagedWrite spill;
     private boolean failed, closed;
     private final int cacheMegabytes;
+
 
     RoadSearchStore() { this(40_000, 80_000); }
 
@@ -56,32 +57,36 @@ final class RoadSearchStore implements AutoCloseable {
         this.allowance = allowance;
     }
 
-    private long residentBytes() { return residentLabels.size() * LABEL_BYTES + residentFrontier.size() * VISIT_BYTES; }
+    private long residentBytes() {
+        return residentLabels == null ? 0 : residentLabels.size() * LABEL_BYTES + residentFrontier.size() * VISIT_BYTES;
+    }
 
-    private void spill() throws IOException {
+    boolean advanceMaintenance(PathWork work) throws IOException {
+        available();
+        if (spill == null) return true;
         try {
-            scratch = new NavigationScratchIndex(Path.of(System.getProperty("java.io.tmpdir")), cacheMegabytes);
-            labels = scratch.map("labels");
-            frontier = scratch.map("frontier");
-            for (var entry : residentLabels.entrySet()) labels.put(NavigationScratchIndex.key(entry.getKey()), encode(entry.getValue()));
-            for (var visit : residentFrontier) frontier.put(priority(visit), encodeVisit(visit.point(), visit.generation()));
-            scratch.flush();
-        } catch (IOException failure) {
-            failed = true;
-            throw failure;
-        } catch (RuntimeException failure) {
-            failed = true;
-            throw new IOException("Could not open road search storage", failure);
-        }
-        residentLabels.clear();
-        residentFrontier.clear();
+            scratch = spill.advance(work::take);
+            if (scratch == null) return false;
+            spill = null;
+            labels = scratch.map("road-labels");
+            frontier = scratch.map("road-visits");
+            releaseResident();
+            return true;
+        } catch (IOException | RuntimeException failure) { throw fail(failure); }
     }
 
     boolean spilled() { return scratch != null; }
+    boolean maintenancePending() { return spill != null; }
+
+    UUID nextResidentPoint() {
+        if (residentFrontier == null) return null;
+        var next = residentFrontier.peek();
+        return next != null && residentLabels.get(next.point()).generation() == next.generation() ? next.point() : null;
+    }
 
     RoadLabel label(UUID point) throws IOException {
-        if (closed || failed) throw new IOException("Road search storage is unavailable");
-        if (scratch == null) return residentLabels.get(point);
+        available();
+        if (!spilled()) return residentLabels.get(point);
         try {
             var bytes = labels.get(NavigationScratchIndex.key(point));
             return bytes == null ? null : decode(bytes);
@@ -94,6 +99,7 @@ final class RoadSearchStore implements AutoCloseable {
     }
 
     Admission improve(UUID point, RoadLabel next) throws IOException {
+        writable();
         var previous = label(point);
         if (previous != null && next.score().compareTo(previous.score()) >= 0) return Admission.UNCHANGED;
         long generation = previous == null ? 1 : Math.incrementExact(previous.generation());
@@ -104,7 +110,7 @@ final class RoadSearchStore implements AutoCloseable {
         if (scratch == null) {
             residentLabels.put(point, installed);
             residentFrontier.add(visit);
-            if (residentBytes() > allowance) spill();
+            if (residentBytes() > allowance) beginSpill();
             return Admission.ACCEPTED;
         }
 
@@ -119,8 +125,15 @@ final class RoadSearchStore implements AutoCloseable {
         }
     }
 
+    private void beginSpill() {
+        spill = new NavigationScratchIndex.StagedWrite(cacheMegabytes);
+        spill.add("road-labels", residentLabels.entrySet().iterator(), entry -> NavigationScratchIndex.key(entry.getKey()),
+            entry -> encode(entry.getValue()));
+        spill.add("road-visits", residentFrontier.iterator(), RoadSearchStore::priority, visit -> encodeVisit(visit.point(), visit.generation()));
+    }
+
     RoadVisit pollBest() throws IOException {
-        if (closed || failed) throw new IOException("Road search storage is unavailable");
+        writable();
         if (scratch == null) {
             var first = residentFrontier.poll();
             return first == null ? null : new RoadVisit(first.point(), residentLabels.get(first.point()), first.generation());
@@ -148,12 +161,27 @@ final class RoadSearchStore implements AutoCloseable {
     }
 
     long retainedUnits() {
-        return scratch == null ? 1 + (residentBytes() + 7) / 8 : scratch.retainedUnits();
+        return 1 + (residentBytes() + 7) / 8 + (scratch == null ? 0 : scratch.retainedUnits())
+            + (spill == null ? 0 : spill.retainedUnits());
     }
 
-    private IOException fail(RuntimeException failure) {
+    private void available() throws IOException {
+        if (closed || failed) throw new IOException("Road search storage is unavailable");
+    }
+
+    private void writable() throws IOException {
+        available();
+        if (maintenancePending()) throw new IllegalStateException("Road maintenance must finish before writing");
+    }
+
+    private void releaseResident() {
+        residentLabels = null;
+        residentFrontier = null;
+    }
+
+    private IOException fail(Exception failure) {
         failed = true;
-        return new IOException("Road search scratch operation failed", failure);
+        return failure instanceof IOException io ? io : new IOException("Road search scratch operation failed", failure);
     }
 
     private static String priority(Queued visit) {
@@ -268,9 +296,13 @@ final class RoadSearchStore implements AutoCloseable {
     private static Vec3 position(DataInputStream input) throws IOException { return new Vec3(input.readDouble(), input.readDouble(), input.readDouble()); }
 
     @Override public void close() throws IOException {
-        if (!closed && scratch != null) scratch.close();
-        residentLabels.clear();
-        residentFrontier.clear();
+        if (closed) return;
+        if (scratch != null) scratch.close();
+        else if (spill != null) spill.close();
+        releaseResident();
+        spill = null;
+        scratch = null;
+        labels = frontier = null;
         closed = true;
     }
 }

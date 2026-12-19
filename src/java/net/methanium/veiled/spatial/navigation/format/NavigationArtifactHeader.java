@@ -32,6 +32,8 @@ public final class NavigationArtifactHeader {
     public static final int CORRIDOR_PROOF_FORMAT = MapCompatibility.CORRIDOR_PROOF_NAVIGATION_FORMAT;
     public static final int NODE_GATE_PROOF_FORMAT = MapCompatibility.NODE_GATE_PROOF_NAVIGATION_FORMAT;
     public static final int CORRIDOR_ENVELOPE_FORMAT = MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT;
+    public static final int ALL_APPROACHES_FORMAT = MapCompatibility.ALL_APPROACHES_NAVIGATION_FORMAT;
+    public static final int INDEXED_CORRIDOR_ENVELOPE_FORMAT = MapCompatibility.INDEXED_CORRIDOR_ENVELOPE_NAVIGATION_FORMAT;
     public static final int MAGIC = 0x564e5047;
     public static final int HEADER_BYTES = 4 * 2 + 8 * 7 + 4 + 32 * 2;
     public static final int PATH_ROOT_BYTES = 2 * Long.BYTES + Integer.BYTES + 3 * HASH_BYTES;
@@ -94,7 +96,7 @@ public final class NavigationArtifactHeader {
 
     public static boolean routingHierarchyFormat(int format) {
         return format == ROUTING_HIERARCHY_FORMAT || format == CROSSING_HIERARCHY_FORMAT || format == FORMAT_VERSION
-            || MapCompatibility.authoredProofFormat(format);
+            || format == ALL_APPROACHES_FORMAT || MapCompatibility.authoredProofFormat(format);
     }
 
     public static int version(byte[] header) throws IOException { return validateVersion(ByteBuffer.wrap(header)); }

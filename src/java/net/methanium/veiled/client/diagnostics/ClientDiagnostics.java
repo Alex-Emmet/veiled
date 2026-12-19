@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.debug.client.*;
 import net.minecraft.client.Minecraft;
+import net.methanium.veiled.telemetry.SanitizedFailure;
 import net.methanium.veiled.telemetry.TelemetryHub;
 
 /**
@@ -176,9 +177,8 @@ public final class ClientDiagnostics {
 
     public static void error(DiagnosticFailurePoint point, Throwable failure, WorkToken work) {
         var current = instance;
-        if (current == null || point == null || failure == null
-                || work==null
-                || failure instanceof VirtualMachineError || failure instanceof ThreadDeath) return;
+        if (current == null || point == null || failure == null || work == null
+                || SanitizedFailure.isJvmFatal(failure)) return;
         var observed = work.delegate.observation;
         if (!current.collecting()) return;
         try {
@@ -194,7 +194,7 @@ public final class ClientDiagnostics {
 
     public static void crash(Throwable failure) {
         var current = instance;
-        if (current == null || failure == null || failure instanceof VirtualMachineError || failure instanceof ThreadDeath) return;
+        if (current == null || failure == null || SanitizedFailure.isJvmFatal(failure)) return;
         var crashDeadline = net.methanium.veiled.telemetry.ShutdownDeadline.afterMillis(1000, System::nanoTime);
         var closing = TelemetryHub.activeCloseDeadline();
         var deadline = closing != null && closing.remainingNanos() < crashDeadline.remainingNanos() ? closing : crashDeadline;

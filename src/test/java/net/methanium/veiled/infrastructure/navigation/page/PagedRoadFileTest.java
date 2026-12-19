@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -125,6 +126,30 @@ final class PagedRoadFileTest {
     @Test void wideRoadIndexesSurviveTheTypedKeyCodec() {
         var key = new RoadAssetKey.Geometry(Long.MAX_VALUE, (long) Integer.MAX_VALUE + 1);
         assertEquals(key, RoadAssetKeyCodec.decode(RoadAssetKeyCodec.encode(key)));
+    }
+
+    @Test void anExactOriginRangeSpansOnlyItsMatchingInteriorPages(@TempDir Path scratch) throws IOException {
+        var first = position(0);
+        var middle = position(2);
+        var last = position(4);
+        var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
+        try (var entries = new RoadEntryPages(scratch, true, CHECKPOINT)) {
+            for (int i = RoadIndex.RECORDS_PER_PAGE; i > 0; i--) {
+                entries.add(new RoadIndex.Entry(ref(i), middle, new UUID(0, i), 0, 0, 1));
+            }
+            entries.add(new RoadIndex.Entry(ref(1), last, new UUID(0, 0), 0, 0, 1));
+            entries.add(new RoadIndex.Entry(ref(3), first, new UUID(0, 0), 0, 0, 1));
+            entries.visit(pages::put);
+        }
+        var key = new RoadAssetKey.InteriorOrigin(middle);
+        assertEquals(key, RoadAssetKeyCodec.decode(RoadAssetKeyCodec.encode(key)));
+        var range = new RoadIndex.InteriorRange(0, 1);
+        assertEquals(range, pages.get(key));
+        assertEquals(new RoadIndex.InteriorRange(0, 0), pages.get(new RoadAssetKey.InteriorOrigin(first)));
+        assertEquals(new RoadIndex.InteriorRange(1, 1), pages.get(new RoadAssetKey.InteriorOrigin(last)));
+        assertEquals(range, RoadPageCodec.decode(key, RoadPageCodec.encode(range), PagedNavigationFile.ALL_APPROACHES_FORMAT, CHECKPOINT));
+        assertThrows(InvalidNavigationArtifactException.class, () -> RoadPageCodec.decode(
+            key, RoadPageCodec.encode(range), PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT, CHECKPOINT));
     }
 
     private static RoadIndex.Page receive(PagedNavigationFile file, RoadAssetKey key) throws IOException {

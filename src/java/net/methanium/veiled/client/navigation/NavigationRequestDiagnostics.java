@@ -1,7 +1,9 @@
 package net.methanium.veiled.client.navigation;
 
-import net.methanium.veiled.client.navigation.ClientNavigationPlan.Binding;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Outcome;
+import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner.SelectionProgress;
+import net.methanium.veiled.debug.performance.PerformanceRegistry;
+import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.path.RoadTail;
 import net.methanium.veiled.infrastructure.navigation.path.RouteGuarantee;
 import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
@@ -14,8 +16,13 @@ import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestP
  */
 public record NavigationRequestDiagnostics(long request, NavigationRoutingPolicy routingPolicy, Backend backend,
         RestartReason restart, PhysicalFallback physicalFallback, String stage, String attachment,
-        boolean destinationPolicy, String roadFallback, RoadTail.Use tail, RouteGuarantee guarantee, String outcome) {
+        boolean destinationPolicy, String roadFallback, RoadTail.Use tail, RouteGuarantee guarantee, SelectionProgress selection,
+        String outcome, Timing timing) {
     public enum Backend { PHYSICAL, AUTHORED, CERTIFIED }
+
+    public record Timing(int slices, long queueNanos, long searchNanos, long resultWaitNanos,
+            int roadWaits, long roadWaitNanos, int physicalWaits, long physicalWaitNanos,
+            int resubmits, long resubmitNanos) {}
 
     public enum RestartReason {
         INITIAL,
@@ -33,20 +40,22 @@ public record NavigationRequestDiagnostics(long request, NavigationRoutingPolicy
     public enum PhysicalFallback { NO_AUTHORED_BACKEND, AUTHORED_UNAVAILABLE, ADOPTION_REJECTED, NO_START_RETRY }
 
     NavigationRequestDiagnostics planned(String stage, String attachment, boolean destinationPolicy, String roadFallback,
-            RoadTail.Use tail, RouteGuarantee guarantee) {
+            RoadTail.Use tail, RouteGuarantee guarantee, SelectionProgress selection) {
         return new NavigationRequestDiagnostics(request, routingPolicy, backend, restart, physicalFallback, stage, attachment,
-            destinationPolicy, roadFallback, tail, guarantee, outcome);
+            destinationPolicy, roadFallback, tail, guarantee, selection, outcome, timing);
     }
 
     NavigationRequestDiagnostics outcome(String outcome) {
         return new NavigationRequestDiagnostics(request, routingPolicy, backend, restart, physicalFallback, stage, attachment,
-            destinationPolicy, roadFallback, tail, guarantee, outcome);
+            destinationPolicy, roadFallback, tail, guarantee, selection, outcome, timing);
+    }
+
+    NavigationRequestDiagnostics timed(Timing timing) {
+        return new NavigationRequestDiagnostics(request, routingPolicy, backend, restart, physicalFallback, stage, attachment,
+            destinationPolicy, roadFallback, tail, guarantee, selection, outcome, timing);
     }
 
     static final class Tracker {
-        private record CachedTail(Binding binding, RoadTail tail) {}
-
-        private CachedTail tail;
         private RestartReason restart = RestartReason.INITIAL;
         private PhysicalFallback fallback;
         private NavigationRequestDiagnostics diagnostics;
@@ -54,20 +63,14 @@ public record NavigationRequestDiagnostics(long request, NavigationRoutingPolicy
         NavigationRequestDiagnostics current() { return diagnostics; }
         void restart(RestartReason reason) { restart = reason; }
         void fallback(PhysicalFallback reason) { fallback = reason; }
-        void clearTail() { tail = null; }
 
         void arrived() {
             if (diagnostics != null) diagnostics = diagnostics.outcome("arrived");
         }
 
         void reset() {
-            clearTail();
             restart = RestartReason.INITIAL;
             fallback = null;
-        }
-
-        RoadTail reusableTail(Binding binding) {
-            return tail != null && tail.binding().equals(binding) ? tail.tail() : null;
         }
 
         void start(ClientNavigationPlan plan, boolean authored) {
@@ -81,13 +84,9 @@ public record NavigationRequestDiagnostics(long request, NavigationRoutingPolicy
             diagnostics = plan.diagnostics(RestartReason.PHYSICAL_REBASE, physicalReason());
         }
 
-        // Movement while planning discards only the attachment; the selected road tail stays cached for the next pose.
-        void restartAttachment(ClientNavigationPlan plan, NavigationManifestPayload manifest, long generation) {
-            var selected = plan.tail();
+        void restartAttachment(ClientNavigationPlan plan, boolean reusable, NavigationManifestPayload manifest, long generation) {
             boolean invalidated = diagnostics != null && diagnostics.request() == plan.id() && diagnostics.tail() == RoadTail.Use.INVALIDATED;
-            if (selected != null) tail = new CachedTail(plan.binding(), selected);
-            else if (invalidated) tail = null;
-            restart = tail != null && tail.binding().equals(plan.binding()) ? RestartReason.ORIGIN_MOVED_ATTACHMENT_ONLY
+            restart = reusable ? RestartReason.ORIGIN_MOVED_ATTACHMENT_ONLY
                 : invalidated ? RestartReason.TAIL_INVALIDATED : RestartReason.ORIGIN_MOVED;
             plan.trace(manifest, generation, "search origin moved", restart);
             note(plan, "restarted " + restart);
@@ -103,7 +102,9 @@ public record NavigationRequestDiagnostics(long request, NavigationRoutingPolicy
                 case Outcome.Warm ignored -> diagnostics.outcome();
             };
             var next = request.diagnose(diagnostics).outcome(stage);
-            if (next.tail() == RoadTail.Use.INVALIDATED) tail = null;
+            if (next.selection() != null && next.selection().minimumNanos() != null
+                    && (diagnostics.selection() == null || diagnostics.selection().minimumNanos() == null))
+                PerformanceRegistry.shared.recordWall(PerformanceStage.NAVIGATION_FIRST_MINIMUM, next.selection().minimumNanos());
             if (!next.equals(diagnostics)) request.trace(manifest, generation, "diagnostics", next);
             diagnostics = next;
         }

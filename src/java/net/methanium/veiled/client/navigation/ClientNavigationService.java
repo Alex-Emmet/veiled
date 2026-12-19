@@ -25,6 +25,8 @@ import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
 /** Client-thread state, one bounded route worker, and interruption-aware detached searches. */
@@ -80,12 +82,12 @@ public final class ClientNavigationService {
     public static NavigationGraphReceiver.Failure assetFailure() { return NavigationGraphReceiver.failure(); }
     static long nextRouteGeneration() { return ++routeGeneration; }
     static void register() {
-        ClientNavigationObservation.register();
+        ClientNavigationObservation.Region.register();
         ClientTickEvents.END_CLIENT_TICK.register(ClientNavigationService::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
     }
 
-    public static void invalidateGeometry() { ClientNavigationObservation.invalidateGeometry(); }
+    public static void geometryChanged(ClientLevel level, BlockPos pos) { ClientNavigationObservation.Region.blockChanged(level, pos); }
     static int portalCount() { return graph == null ? 0 : graph.graph().portals().size(); }
     static void installPaged(NavigationManifestPayload manifest, ClientNavigationPages pages, NavigationAccounting accounting) {
         if (stopping) return;

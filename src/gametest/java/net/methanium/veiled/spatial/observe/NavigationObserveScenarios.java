@@ -117,7 +117,7 @@ public final class NavigationObserveScenarios {
             .expect("route reaches the nearby node", value -> value.uses("near"))
             .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
             .expect("walker arrives", NavigationObservation::arrived)
-            .advise("local attachment within 2 seconds", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 40)
+            .expect("local attachment within 2 seconds", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 40)
             .advise("no physical fallback", value -> value.counter("NAVIGATION_PHYSICAL_FALLBACKS") == 0)
             .build();
     }
@@ -307,7 +307,7 @@ public final class NavigationObserveScenarios {
             .expect("route takes the short arm", value -> value.uses("short") && !value.uses("long-a") && !value.uses("long-b"))
             .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
             .expect("walker arrives", NavigationObservation::arrived)
-            .advise("first route within 3 seconds", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 60);
+            .expect("first route within 3 seconds", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 60);
         if (moving) builder.expect("no physical fallback", NavigationObservation::noPhysicalFallback)
             .expect("same continuation reuses the offered tail", NavigationObserveScenarios::reusesOfferedTail);
         return builder.build();

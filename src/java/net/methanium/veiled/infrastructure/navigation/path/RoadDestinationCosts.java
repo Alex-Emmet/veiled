@@ -14,34 +14,40 @@ final class RoadDestinationCosts {
     sealed interface Lookup {
         record Known(RoadIndex.DestinationHint hint) implements Lookup {}
         record Unreachable() implements Lookup {}
+        record Unknown() implements Lookup {}
         record Pending(RoadAssetKey.Policy page) implements Lookup {}
     }
 
-    static final RoadDestinationCosts NONE = new RoadDestinationCosts(null, null, null, 0);
+    static final RoadDestinationCosts NONE = new RoadDestinationCosts(null, null, null, 0, false);
     private static final Lookup UNREACHABLE = new Lookup.Unreachable();
+    private static final Lookup UNKNOWN = new Lookup.Unknown();
     private static final int RESIDENT_PAGES = 16;
 
     private final PathGraphAccess assets;
     private final DestinationKey destination;
     private final RoadIndex.Destination inline;
     private final long pages;
+    private final boolean ranged;
     private final Map<Long, RoadIndex.Policy> resident = new LinkedHashMap<>(RESIDENT_PAGES, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Long, RoadIndex.Policy> eldest) {
             return size() > RESIDENT_PAGES;
         }
     };
 
-    private RoadDestinationCosts(PathGraphAccess assets, DestinationKey destination, RoadIndex.Destination inline, long pages) {
+    private RoadDestinationCosts(PathGraphAccess assets, DestinationKey destination, RoadIndex.Destination inline, long pages,
+            boolean ranged) {
         this.assets = assets;
         this.destination = destination;
         this.inline = inline;
         this.pages = pages;
+        this.ranged = ranged;
     }
 
     static RoadDestinationCosts of(PathGraphAccess assets, DestinationKey destination, RoadIndex.Destination index) {
         if (index == null) return NONE;
-        if (index.policyPages() > 0) return new RoadDestinationCosts(assets, destination, null, index.policyPages());
-        return index.hints().isEmpty() ? NONE : new RoadDestinationCosts(assets, destination, index, 0);
+        if (index.policyPages() > 0)
+            return new RoadDestinationCosts(assets, destination, null, index.policyPages(), index.rangedPolicy());
+        return index.hints().isEmpty() ? NONE : new RoadDestinationCosts(assets, destination, index, 0, false);
     }
 
     // Both representations certify completeness, so a point without a record cannot reach the destination.
@@ -53,22 +59,29 @@ final class RoadDestinationCosts {
     }
 
     Lookup lookup(UUID point, Runnable checkpoint) throws IOException {
-        if (!indexed()) throw new IllegalStateException("No compiled destination costs");
+        if (!indexed()) return UNKNOWN;
         if (inline != null) return known(inline.hint(point));
 
-        long ordinal = RoadIndex.policyPage(point, pages);
-        var page = resident.get(ordinal);
-        if (page == null) {
-            var key = new RoadAssetKey.Policy(destination, ordinal);
-            try (var lease = RoadPages.acquire(assets, key, checkpoint)) {
-                if (lease == null) return new Lookup.Pending(key);
-                if (!(lease.value() instanceof RoadIndex.Policy policy) || policy.pages() != pages)
-                    throw new IOException("Missing or invalid destination policy page: " + key);
-                page = policy;
+        long ordinal = ranged ? pages - 1 : RoadIndex.policyPage(point, pages);
+        for (int level = 0; ordinal >= 0; level++) {
+            if (level == Long.SIZE) throw new IOException("Destination policy range tree is too deep");
+            checkpoint.run();
+            var page = resident.get(ordinal);
+            if (page == null) {
+                var key = new RoadAssetKey.Policy(destination, ordinal);
+                try (var lease = RoadPages.acquire(assets, key, checkpoint)) {
+                    if (lease == null) return new Lookup.Pending(key);
+                    if (!(lease.value() instanceof RoadIndex.Policy policy) || policy.pages() != (ranged ? 0 : pages)
+                            || !policy.ranges().isEmpty() && policy.ranges().getLast().page() >= ordinal)
+                        throw new IOException("Missing or invalid destination policy page: " + key);
+                    page = policy;
+                }
+                resident.put(ordinal, page);
             }
-            resident.put(ordinal, page);
+            if (page.ranges().isEmpty()) return known(page.hint(point));
+            ordinal = page.range(point);
         }
-        return known(page.hint(point));
+        return UNREACHABLE;
     }
 
     // Requests the policy records and directed road pages along the preferred continuation from a point.
@@ -79,7 +92,7 @@ final class RoadDestinationCosts {
                     requests.add(page);
                     return;
                 }
-                case Lookup.Unreachable ignored -> { return; }
+                case Lookup.Unreachable _, Lookup.Unknown _ -> { return; }
                 case Lookup.Known(var hint) -> {
                     RoadPages.requestIfMissing(assets, requests, road(point, hint), checkpoint);
                     point = hint.nextPoint();

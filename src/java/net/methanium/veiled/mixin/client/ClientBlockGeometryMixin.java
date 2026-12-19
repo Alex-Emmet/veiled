@@ -18,7 +18,7 @@ public abstract class ClientBlockGeometryMixin {
                                             CallbackInfoReturnable<BlockState> ci) {
         if (ci.getReturnValue() != null && !ci.getReturnValue().equals(state)
                 && ((LevelChunk) (Object) this).getLevel() instanceof ClientLevel level) {
-            ClientNavigationService.invalidateGeometry();
+            ClientNavigationService.geometryChanged(level, pos);
             VeiledSpatialVoice.geometryChanged(level, pos);
         }
     }

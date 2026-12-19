@@ -269,6 +269,7 @@ final class ClientPathAssets implements PathGraphAccess, AutoCloseable {
                 geometryUnits(pieces) + (corridor == null ? 0 : corridor.retainedUnits());
             case RoadIndex.Spatial(var points, var more) -> 1L + points.size() * 3;
             case RoadIndex.Interior(var entries, var more) -> 1L + entries.size() * 4;
+            case RoadIndex.InteriorRange ignored -> 2L;
             case RoadIndex.Outgoing(var routes, var more) -> 1L + routes.size() * 3;
             case RoadIndex.Dependencies(var positions, var more, var lastPieces) -> 1L + positions.size() + lastPieces.size();
             case RoadIndex.Destination destination -> destination.retainedUnits();

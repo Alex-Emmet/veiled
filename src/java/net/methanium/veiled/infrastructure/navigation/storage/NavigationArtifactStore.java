@@ -190,7 +190,7 @@ public final class NavigationArtifactStore {
             }
             var paged = PagedNavigationFile.open(file, checkpoint);
             int format = paged.identity().formatVersion();
-            if (MapCompatibility.authoredProofFormat(format) && format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+            if (MapCompatibility.authoredProofFormat(format) && !PagedNavigationFile.corridorEnvelopes(format))
                 throw new InvalidNavigationArtifactException("Obsolete corridor proof navigation requires republication");
             if (paged.revision() != revision || !PagedNavigationFile.shardedPaths(format)
                     || format != expected.receipt().compatibility().formatVersion()) {
@@ -199,7 +199,7 @@ public final class NavigationArtifactStore {
 
             var scratch = Path.of(System.getProperty("java.io.tmpdir"));
             var identity = expected.identity();
-            if (format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT
+            if ((PagedNavigationFile.corridorEnvelopes(format) || PagedNavigationFile.indexedDestinationPolicies(format))
                     && (identity.formatVersion() != format
                         || !expected.receipt().compatibility().equals(NavigationValidationReceipt.publicationCompatibility(
                             format, paged.identity().movementProfile(), identity)))) {
@@ -323,7 +323,7 @@ public final class NavigationArtifactStore {
 
     public RoadWitnessSpool compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
             Runnable checkpoint) throws IOException {
-        return physical.compileWitnesses(indexed.pinned, indexed.identity != null, checkpoint);
+        return physical.compileWitnesses(indexed.pinned, checkpoint);
     }
 
     public CompletableFuture<RoadWitnessSpool> compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
@@ -333,7 +333,7 @@ public final class NavigationArtifactStore {
 
     public CompletableFuture<RoadWitnessSpool> compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
             Executor cpu, Executor io, Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
-        return physical.compileWitnesses(indexed.pinned, indexed.identity != null, cpu, io, checkpoint, cleanupAdmission);
+        return physical.compileWitnesses(indexed.pinned, cpu, io, checkpoint, cleanupAdmission);
     }
 
     public StagedNavigationArtifact sealIndexed(IndexedSource indexed, StagedShardedPhysicalNavigation physical,

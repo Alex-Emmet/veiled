@@ -461,7 +461,7 @@ clone	794b3e87e25fd6252d15355e21bf73cdebe55a3521e35354a4bd2a7400da1f95	2	Indepen
 clone	7a6015f326d798eb50ed98ae75b212b193ab5e7750b3ad4d3b0029e3808ec556	2	The request and its preparation key each name the observer, subject and observation type they bind.
 clone	915d00166331c44dcd183412cde53496ab3aa66ef68cbe736d4e1257b3be8d21	2	Both diagnostic report compatibility constructors introduce the same fields while adapting separate producer inputs.
 clone	94e877507971cefab78db7b8ae17d6d510b02b67ae3c2aada7cbdc588ceacba4	2	Client telemetry and hosted worker shutdown complete different futures using the original operation failure.
-clone	b545c12a7b4ae6c77b27f9e58beb09684ef5e2bac3488717ba9921a6420731c5	2	The adjacent sanitized cause and failure records each take immutable copies before diagnostic export.
+clone	71cf018ad23350d2bf8613990f42aaaacf91f0a39ee76242f5e61fc41296fbb0	2	The adjacent sanitized cause and failure records each take immutable copies before diagnostic export.
 clone	c07a0536f12b0b9c2eb8309e27927a1d46c18c7e64067429bb0cc3e400e451c0	2	Canonical and compatibility public view constructors keep the same explicit snapshot fields before their history arguments.
 clone	c305b4238ba1fca5522a4f045000f07384d78c268d3730818f66ad9648dcfc54	2	UDP send and receive isolate the same typed advisory while preserving their distinct socket operations.
 clone	64d4b726cbad648730f988dbec816944b4b5c2b1a441dc5b249024c950d5e2c4	2	The tutorial and reference GameTests each project their own synthetic participant room before exercising distinct client screens.
@@ -569,33 +569,24 @@ clone	0889660575b6040c325a7a50d9d849eab2eaa74ff733a5dad69238d3cb17c647	2	Destina
 clone	10e2046b95b937b1afa4b6659b58091b301c83c8bec726f4e54d63f2dfa274e0	2	The certified and compatibility planners publish the same tail lifecycle state after their different reuse checks.
 clone	174d772ab8ad87f2e5278a1626ca3669d502017a355c215a5e149867a1afff89	3	Each prefix-window test begins with the same guided window and then drives a different itinerary completion or stop condition.
 clone	1951e64dbbc2352c15171a3eae3cd5ab0208982d37846684c6d6d7020e68b82d	2	The authoring tests open independent repositories and exercise historical topology edits and outbound destination links.
-clone	2038f5ec533e4c5ee18c8d5578ab2f54cab55631d117d7f77dc9fa41a5c01796	2	Local connector spill clears resident state after persistence. Close clears the same maps when releasing the store.
-clone	30d9448e7ef06e29212cf47e87e126057f5451f706041f340b9699dfc4c1d052	2	The planner checks destination policy before initial selection and again when extending a prefix. Both phases return the same missing-page request.
-clone	3a80c2df9863530f5bfed2bb5a2d2e94bb3a1909c80b886990da424f47f9da51	5	The two scratch stores mark themselves failed at I/O boundaries where their separate indexes can be partially updated.
 clone	3fe9a4d5b8da1601dd4f7c0ad149b78c1b361f28a747849084e9095de8d036c6	2	The short-arm and locked-short-arm scenes each require a collision-free route and arrival, with different door and route expectations.
 clone	48a77ddbf02b1851d5b80a7683b85210e68c96d2a57c13c33b075b1f2bf97bc3	2	The strict client test and observation fixture each install the bytes of their own checked publication at the artifact path used for loading.
 clone	492dad1daa19e1e9471778e86750841e0566618696423caef24105bb90c26fe2	2	Nearby open and wall scenes share a start, destination and expectations while defining different obstacles and connector geometry.
 clone	4aa40911d4cf5e63ac6322c99ff689472615294594321ca1a71d8a511989269f	2	The cursor and route-window tests each construct an artifact identity for corridor proofs in their own fixture.
 clone	4cf819dfad96c61f58fd9f31ece43c5a816543fdaece503d86323c252573820a	2	Observation probes read a field or invoke a method. Missing or inaccessible members return null through either probe.
-clone	4ed468f3fee29b7b104bc7401a0d5586469507376a0b80c8ab6f874ecefd4e1a	2	Local and road search both close their scratch index before clearing resident state, including maps specific to each search.
 clone	576895f7908e02da77d6db1c44799435705f34a345a2977b4bce90edeca1e77b	2	Initial planning and prefix extension both wait on road query pages. Each owns a different itinerary selection step after the query completes.
 clone	57be1fd9a5c705e35d42fd462efed254991ab23cfc095ddb508f5a126bd6accd	2	One test reads passage IDs from a destination-policy selection and the other through a forward-query result. Each inspects its own result API.
 clone	5fc95a23fc86411652214303108b4e79613893c9010cfb4765100d0f5a84d867	2	Paged tests and scenario observations independently admit preview players, retain their registrations and tick their runtimes before publishing context.
 clone	78b0838f882163a820de36144d1b40269f95054adee7c09020127da308f07e68	2	A refusal or failed read closes the matching in-flight preload before applying its own retry or retirement decision.
 clone	7cd64a6535f6f8014038a1748014a9d8019ff744e0c28e947b60190c9fae7923	2	Each preview fixture tears down the context and acoustic runtime it mounted, including when its player has disconnected.
-clone	7f5e929f20af16837bebfb035b5110857dbba6073e6cccbefd28b3e1ba868c5f	2	Local connector admission and road search spill flush distinct scratch maps before discarding their separate resident data.
 clone	7ffdd8c7bab7cb8297d2fe83ea647aec0501fde66319977a6cb59151eb7dfb5f	2	Compiled and observed climb checks sample the same points. They apply different climbability checks to those samples.
-clone	8084d731f6d2e5adc782e052bf45a3cd7d767c4a159e3ea983ea899364e2dfe7	2	The stores open scratch indexes with the same map names. Each defines its own keys and codecs for local nodes or authored roads.
 clone	855e6394f3ec2d8d3a6f3ab4a7d2aea6ca64d36b625f2731f2816e7b47a6daef	2	The paged test and scenario fixture wrap their own navigation transfer in a lobby release using the transfer metadata.
 clone	98123e273283b4c0765f0cbbe46ff99fdea9c04db169db89a8a648f497acc320	2	The witnessed-suffix and moving-origin tests add the same interior road marker to exercise door checks and attachment replanning respectively.
 clone	9af1fd49189f7c2400bdaf8e94d1c45bd798b76b6803321051457d5153986049	3	Guided window tests use the same reversible road and exercise provisional, cleanly stopped and partial-passage prefixes.
 clone	b1b53f41e17bfbe4d6d3bc2f29cd51ffd321333ce42f3fee0f8d3f370fbbf000	2	The editor gesture tests use the same point and destination types to check opposite click orders and resulting link directions.
-clone	b765ab424b02cfd7a49af41dc3d5cc6e36479562af030564444a64a4866b126c	2	Local connector spill and reprioritization each mark the store failed if an I/O operation partially changes its indexes.
 clone	bdcb96a3019ce161751bbee0b65e8d9b688ce750d54f1ece654e7b8e250c4fa0	2	Both preview mounts publish context and unwind their own runtime on failure. The paged test selects a location between admission and publication.
 clone	c112956601da016ae1cff9fee1ca548daad86d2d4a287ee751808c28ee3f7926	2	Both road query tests repeat their comparison with the door open and locked. One compares bounds and the other compares sources of cost hints.
-clone	d31ef97e81c053bee1e4bebe64ac9eb9b9e10b4b878fc55b9019ba8f56ff1e3e	2	Both planners close rejected itineraries and clear the selected tail. Each then resets state specific to its search.
 clone	d914ecd150e533596529fb18def4002c8af1ee2b377e2037f4769c45989b4fdc	2	Completed-passage and partial-passage stop tests each verify that the final validated window has no continuation.
-clone	e32510b19383c105bdb62a852fd18ff041b5d6a55dc3c65338aa9122eb6eae7f	3	Road search spill, label updates and frontier updates each mark the store failed at their own scratch I/O boundary.
 clone	ed4be367a1575f29cf3ca35667c3ddef2d3214d9cdaa69e138649c4af4b52668	2	The cursor and window tests each own a sharded physical fixture shaped around their distinct proof and playback cases.
 clone	efff27b1c92d112bce0bbe6a4a420091247ed71e8c4f3d60df9b7bab4a5af3c2	2	Both planners keep an offered tail and its outcome beside a published selected tail. Eligibility and validation differ by planner.
 clone	f010677f803a17f4538f2e6f05578801e4bd32667ee720eeb96780d5b2e38ace	2	Walking projects a pose to its distance along the route. Report checks compute distance away from the route over the same polyline edges.

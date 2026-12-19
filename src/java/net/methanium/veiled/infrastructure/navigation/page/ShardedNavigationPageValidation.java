@@ -1,13 +1,18 @@
 package net.methanium.veiled.infrastructure.navigation.page;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.minecraft.world.phys.Vec3;
 
 final class ShardedNavigationPageValidation {
     private final long expectedCount;
     private final PositionRegion originTarget;
+    private final SeedCoverage seeds;
     private ShardedNavigationPage.Key previous;
     private ShardedNavigationPage.Nodes shard;
     private NavigationNodeRef priorIncoming;
@@ -16,20 +21,28 @@ final class ShardedNavigationPageValidation {
     private long totalOutgoing, totalIncoming;
     private NavigationNodeRef origin;
 
-    ShardedNavigationPageValidation(long expectedCount, PositionRegion originTarget) {
+    ShardedNavigationPageValidation(long expectedCount, PositionRegion originTarget, boolean seedIndex) {
         this.expectedCount = expectedCount;
         this.originTarget = originTarget;
+        seeds = seedIndex ? new SeedCoverage() : null;
     }
 
     void accept(ShardedNavigationPage page, long offset, int length) throws IOException {
         var key = page.key();
         if (++count > expectedCount || offset < payloadEnd || previous != null && previous.compareTo(key) >= 0)
             throw ShardedNavigationFile.invalid("Physical directory entries overlap or are out of order");
+        if (seeds != null && previous != null && !previous.coordinate().equals(key.coordinate())) seeds.finish();
         payloadEnd = offset + length;
         previous = key;
 
         if (page instanceof ShardedNavigationPage.Nodes nodes) {
             beginShard(nodes);
+            if (seeds != null) seeds.expect(nodes);
+            return;
+        }
+        if (page instanceof ShardedNavigationPage.Seeds indexed) {
+            if (seeds == null) throw ShardedNavigationFile.invalid("Physical seed index is outside its supported format");
+            seeds.accept(indexed);
             return;
         }
         if (shard == null || !key.coordinate().equals(shard.key().coordinate()) || key.shard() != shard.key().shard()
@@ -52,6 +65,7 @@ final class ShardedNavigationPageValidation {
                 totalIncoming += refs.size();
             }
             case ShardedNavigationPage.Nodes ignored -> throw new IllegalStateException();
+            case ShardedNavigationPage.Seeds ignored -> throw new IllegalStateException();
         }
     }
 
@@ -96,9 +110,57 @@ final class ShardedNavigationPageValidation {
 
     void finish() throws IOException {
         finishShard();
+        if (seeds != null) seeds.finish();
         if (count != expectedCount) throw ShardedNavigationFile.invalid("Physical directory count does not match");
         if (totalOutgoing != totalIncoming) throw ShardedNavigationFile.invalid("Physical adjacency totals differ");
     }
 
     NavigationNodeRef origin() { return origin; }
+
+    private static final class SeedCoverage {
+        private final MessageDigest[] expected = new MessageDigest[ShardedNavigationPage.SEED_BUCKETS];
+        private final MessageDigest[] indexed = new MessageDigest[ShardedNavigationPage.SEED_BUCKETS];
+        private final long[] expectedCounts = new long[ShardedNavigationPage.SEED_BUCKETS];
+        private final long[] indexedCounts = new long[ShardedNavigationPage.SEED_BUCKETS];
+        private final ByteBuffer row = ByteBuffer.allocate(Long.BYTES + Integer.BYTES + 3 * Double.BYTES);
+
+        void expect(ShardedNavigationPage.Nodes nodes) {
+            for (var entry : nodes.entries()) {
+                var geometry = entry.geometry();
+                int bucket = ShardedNavigationPage.seedBucket(geometry);
+                expectedCounts[bucket]++;
+                add(expected, bucket, nodes.key().shard(), geometry.id(), geometry.position());
+            }
+        }
+
+        void accept(ShardedNavigationPage.Seeds page) throws IOException {
+            int bucket = page.key().localNode();
+            long first = indexedCounts[bucket];
+            long count = expectedCounts[bucket];
+            if (page.key().firstOrdinal() != first || first >= count || page.size() != ShardedNavigationFile.continuationSize(count, first))
+                throw ShardedNavigationFile.invalid("Physical seed continuation is missing or incomplete");
+            for (var seed : page.entries()) add(indexed, bucket, seed.ref().shard(), seed.ref().localId(), seed.position());
+            indexedCounts[bucket] += page.size();
+        }
+
+        void finish() throws IOException {
+            for (int bucket = 0; bucket < expectedCounts.length; bucket++) {
+                if (expectedCounts[bucket] != indexedCounts[bucket] || expectedCounts[bucket] > 0
+                        && !MessageDigest.isEqual(expected[bucket].digest(), indexed[bucket].digest()))
+                    throw ShardedNavigationFile.invalid("Physical seed coverage differs from its node shards");
+                expectedCounts[bucket] = indexedCounts[bucket] = 0;
+            }
+        }
+
+        private void add(MessageDigest[] digests, int bucket, long shard, int local, Vec3 point) {
+            var digest = digests[bucket];
+            if (digest == null) {
+                try { digests[bucket] = digest = MessageDigest.getInstance("SHA-256"); }
+                catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+            }
+            row.clear();
+            row.putLong(shard).putInt(local).putDouble(point.x).putDouble(point.y).putDouble(point.z);
+            digest.update(row.array());
+        }
+    }
 }

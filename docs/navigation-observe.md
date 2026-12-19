@@ -54,11 +54,12 @@ Report positions are scene-local. Add `origin` to get world coordinates. The rep
 - `compile`: artifact format, size, combined compile and publish time, validation issues, and any compile failure.
 - `manifestPolicy`: the routing policy the client derived from the artifact.
 - `firstRouteTicks` and `firstRouteMs`: client ticks and wall time from submitting guidance to the first route observed in the renderer. The `NAVIGATION_FIRST_DRAW` stage records the renderer's first draw separately.
+- `firstMinimumTicks` and `firstMinimumMs`: time until the request proves a minimum-cost journey within the published routing policy and captured access and geometry. An early checked window can be drawn while candidate comparison continues. Both fields stay empty if proof does not finish during the observation.
 - `firstRoute`, `route`, and `routes`: the first route, the route that stayed stable after planning, and the distinct route snapshots. Each route has its waypoints, segment traversals, length, the authored points it passes within 0.75 blocks, its attachment, and samples of solid intersections or door crossings along its waypoints. Attachment is `authored`, `physical`, or `unknown`, followed by `connector` when a local connector is present, `exact` when the route starts at the player, or `offset` with the distance.
 - `timeline`: a sample when the status, route generation, or a probe value changes, or when a screen covers the view. The observer records the screen in `screen` and closes it. For the Veiled error screen, the report includes the selected error's summary.
 - `traces`: captured `Navigation ...` debug lines, which include planner stages such as `search origin moved` and `try physical route`.
 - `diagnostics`: distinct request diagnostics observed on client ticks, including attachment, destination-policy use, restart, tail reuse, route guarantee, and physical fallback.
-- `counters` and `stages`: changes in `NAVIGATION_*` performance counters and wall-time stages during the observation.
+- `counters` and `stages`: changes in `NAVIGATION_*` performance counters and wall-time stages during the observation. Connector ranking work, reused direct-walk checks, reused destination work, and seed-index lookups have separate counters. The first draw and first minimum have separate timing stages.
 - `walk`: whether the walker arrived, how many client ticks elapsed, how often the route changed while walking, and why it stopped.
 - `expectations`: each expectation's result. Required expectations fail the run. Advisory ones are recorded only.
 

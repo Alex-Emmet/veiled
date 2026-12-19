@@ -75,12 +75,14 @@ public final class NavigationObservation {
     public Compile compile = new Compile();
     public Integer firstRouteTicks;
     public Double firstRouteMs;
+    public Integer firstMinimumTicks;
+    public Double firstMinimumMs;
     public Route firstRoute;
     public Route route;
     public List<Route> routes = new ArrayList<>();
     public List<Sample> timeline = new ArrayList<>();
     public List<String> traces = new ArrayList<>();
-    public Set<NavigationRequestDiagnostics> diagnostics = new LinkedHashSet<>();
+    public LinkedHashSet<NavigationRequestDiagnostics> diagnostics = new LinkedHashSet<>();
     public Map<String, Long> counters = new LinkedHashMap<>();
     public Map<String, double[]> stages = new LinkedHashMap<>();
     public Walk walk = new Walk();

@@ -69,6 +69,14 @@ final class ShardedNavigationPageCodec {
                         writeRef(out, ref);
                     }
                 }
+                case ShardedNavigationPage.Seeds seeds -> {
+                    for (var seed : seeds.entries()) {
+                        checkpoint.run();
+                        out.writeLong(seed.ref().shard());
+                        out.writeInt(seed.ref().localId());
+                        NavigationPageCodec.writePoint(out, seed.position());
+                    }
+                }
             }
         }
         return buffer.toByteArray();
@@ -89,6 +97,7 @@ final class ShardedNavigationPageCodec {
                 case NODES -> readNodes(key, count, in, checkpoint);
                 case OUTGOING -> readOutgoing(key, count, in, checkpoint);
                 case INCOMING -> readIncoming(key, count, in, checkpoint);
+                case SEEDS -> readSeeds(key, count, in, checkpoint);
             };
             if (in.read() != -1) throw invalid("Unexpected bytes after a physical page");
             return page;
@@ -127,6 +136,17 @@ final class ShardedNavigationPageCodec {
             refs.add(readRef(in));
         }
         return new ShardedNavigationPage.Incoming(key, refs);
+    }
+
+    private static ShardedNavigationPage.Seeds readSeeds(ShardedNavigationPage.Key key, int count, DataInputStream in,
+            Runnable checkpoint) throws IOException {
+        var seeds = new ArrayList<ShardedNavigationPage.Seed>(count);
+        for (int offset = 0; offset < count; offset++) {
+            checkpoint.run();
+            var ref = new NavigationNodeRef(key.coordinate(), in.readLong(), in.readInt());
+            seeds.add(new ShardedNavigationPage.Seed(ref, NavigationPageCodec.readPoint(in)));
+        }
+        return new ShardedNavigationPage.Seeds(key, seeds);
     }
 
     static void writeRef(DataOutput out, NavigationNodeRef ref) throws IOException {

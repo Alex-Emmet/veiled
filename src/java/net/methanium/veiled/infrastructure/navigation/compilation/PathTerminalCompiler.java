@@ -24,20 +24,23 @@ import static net.methanium.veiled.infrastructure.navigation.storage.NavigationV
 final class PathTerminalCompiler {
 
     private final RouteInput routes;
+    private final boolean allAutomaticApproaches;
 
-    PathTerminalCompiler(RouteInput routes) {
+    PathTerminalCompiler(RouteInput routes, boolean allAutomaticApproaches) {
         this.routes = routes;
+        this.allAutomaticApproaches = allAutomaticApproaches;
     }
 
     List<Point> compile(DestinationKey key, PositionRegion target, Iterable<Point> points, boolean explicit,
             PathNetworkCompiler.Output output) throws IOException {
         var candidates = new LinkedHashMap<NavigationNodeRef, List<Point>>();
         var arrived = new ArrayList<Point>();
+        boolean retainAll = explicit || allAutomaticApproaches;
         Point winner = null;
         for (var point : points) {
             routes.checkpoint().run();
             if (contains(target, point.position())) {
-                if (explicit) arrived.add(point);
+                if (retainAll) arrived.add(point);
                 else winner = first(winner, point);
             } else if (couldReach(target, point.position())) {
                 candidates.computeIfAbsent(point.binding(), ignored -> new ArrayList<>()).add(point);
@@ -59,7 +62,7 @@ final class PathTerminalCompiler {
                 var reached = candidates.get(current.ref());
                 if (reached != null) {
                     remaining.remove(current.ref());
-                    if (explicit) {
+                    if (retainAll) {
                         if (remaining.isEmpty()) break;
                     } else {
                         for (var point : reached) {
@@ -114,6 +117,7 @@ final class PathTerminalCompiler {
         private final PositionRegion target;
         private final Points points;
         private final boolean explicit;
+        private final boolean retainAll;
         private final PathNetworkCompiler.Output output;
         private final NavigationCompileSteps.Result<Point> reached, unreachable;
         private final NavigationCompileSteps<?> work;
@@ -137,6 +141,7 @@ final class PathTerminalCompiler {
             this.target = target;
             this.points = points;
             this.explicit = explicit;
+            retainAll = explicit || allAutomaticApproaches;
             this.output = output;
             this.reached = reached;
             this.unreachable = unreachable;
@@ -147,7 +152,7 @@ final class PathTerminalCompiler {
         void start() throws IOException {
             points.visit((point, next) -> {
                 if (contains(target, point.position())) {
-                    if (explicit) {
+                    if (retainAll) {
                         output.routedTerminal(point, key, target, sink -> {});
                         reached.accept(point);
                     } else {
@@ -257,7 +262,7 @@ final class PathTerminalCompiler {
                     var label = couldReach(target, point.position()) ? state.label(point.binding()) : null;
                     if (label == null) {
                         if (explicit) unreachable.accept(point);
-                    } else if (explicit) {
+                    } else if (retainAll) {
                         emit(point, next);
                         return;
                     } else {

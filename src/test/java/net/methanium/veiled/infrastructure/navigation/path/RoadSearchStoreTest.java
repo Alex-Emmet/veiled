@@ -20,6 +20,7 @@ class RoadSearchStoreTest {
             for (int i = 0; i < 512; i++) {
                 var point = new UUID(0, i);
                 assertEquals(RoadSearchStore.Admission.ACCEPTED, store.improve(point, label(i, 0, point)));
+                finishMaintenance(store);
             }
             for (int i = 0; i < 512; i++) assertEquals(new UUID(0, i), store.pollBest().point());
             assertNull(store.pollBest());
@@ -48,7 +49,11 @@ class RoadSearchStoreTest {
                     var point = new UUID(i % 3 - 1, i);
                     store.improve(point, new RoadSearchStore.RoadLabel(new AttachmentScore(i % 7 + 1, i % 2, new UUID(0, i % 5)),
                         null, null, null, 0, i % 7 + 1 + i % 4, i % 3 == 0));
-                    if (i % 4 == 0) store.improve(point, label(0, 0, point));
+                    finishMaintenance(store);
+                    if (i % 4 == 0) {
+                        store.improve(point, label(0, 0, point));
+                        finishMaintenance(store);
+                    }
                 }
             }
             assertFalse(resident.spilled());
@@ -71,6 +76,12 @@ class RoadSearchStoreTest {
         var second = new UUID(0, 2);
         try (var store = spilled ? new RoadSearchStore(40_000, 80_000, 0) : new RoadSearchStore()) {
             assertEquals(RoadSearchStore.Admission.ACCEPTED, store.improve(first, label(8, 2, first)));
+            if (spilled) {
+                assertFalse(store.advanceMaintenance(new PathWork(1)));
+                assertFalse(store.spilled());
+                assertEquals(1, store.label(first).generation());
+                finishMaintenance(store);
+            }
             assertEquals(RoadSearchStore.Admission.ACCEPTED, store.improve(first, label(4, 1, first)));
             assertEquals(RoadSearchStore.Admission.UNCHANGED, store.improve(first, label(5, 1, first)));
             assertEquals(2, store.label(first).generation());
@@ -95,8 +106,13 @@ class RoadSearchStoreTest {
         try (var store = new RoadSearchStore(40_000, 80_000, 0)) {
             var label = new RoadSearchStore.RoadLabel(new AttachmentScore(1, 0, to), null, from, passage, 0, 1, false);
             assertEquals(RoadSearchStore.Admission.ACCEPTED, store.improve(to, label));
+            finishMaintenance(store);
             assertEquals(passage, store.label(to).connection());
         }
+    }
+
+    private static void finishMaintenance(RoadSearchStore store) throws IOException {
+        while (!store.advanceMaintenance(new PathWork(1))) {}
     }
 
     private static RoadSearchStore.RoadLabel label(double total, double connector, UUID point) {

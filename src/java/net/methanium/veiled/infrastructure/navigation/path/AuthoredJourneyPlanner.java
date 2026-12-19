@@ -30,12 +30,12 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
     public enum Stage { ARTIFACT, ATTACHMENT, DESTINATION_POLICY, ROAD_QUERY, PASSAGE, WINDOW }
     public enum Attachment { ORIGIN_MARKER, INTERIOR, ENTRY_JOIN }
     // CONTINUATION_BLOCKED: the policy beyond a published prefix is blocked, so the road query continues from its boundary.
-    public enum FallbackReason { NO_DESTINATION_POLICY, POLICY_BLOCKED, CONTINUATION_BLOCKED, PASSAGE_BLOCKED }
+    public enum FallbackReason { NO_DESTINATION_POLICY, POLICY_BLOCKED, POLICY_TIED, CONTINUATION_BLOCKED, PASSAGE_BLOCKED }
 
     // Per-request stage visibility; attachment and guarantee are null until an itinerary is selected, fallback and tail without one.
     public record Progress(Stage stage, Attachment attachment, boolean destinationPolicy, FallbackReason fallback,
             RoadTail.Use tail, RouteGuarantee guarantee, int originMarkers, int interiorEntries, int entryJoins, int rejectedPassages, int pathWaits,
-            int physicalWaits, int workUsed) {}
+            int physicalWaits, int workUsed, PathJourneyPlanner.SelectionProgress selection) {}
 
     public sealed interface Result {
         record Ready(GuidedRouteWindow window) implements Result {}
@@ -78,6 +78,8 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
     private GuidanceJourney journey;
     private long checkedPassages, checkedSegments;
     private int searchWork;
+    private final long started = System.nanoTime();
+    private Long firstUsableNanos, minimumNanos;
     private Result terminal;
     private boolean stopping;
     private Stage stage = Stage.ARTIFACT;
@@ -92,7 +94,7 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
     public AuthoredJourneyPlanner(PathGraphAccess assets, NavigationGraphAccess.Sharded graph, PositionRegion target,
             Vec3 origin, boolean climbing, NavigationSeedGeometry seed, CompiledMovementPlan boundary,
             Set<BlockPos> blocked, long itineraryRevision) {
-        if (graph.identity().formatVersion() != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT || !assets.pagedRoads()
+        if (!PagedNavigationFile.corridorEnvelopes(graph.identity().formatVersion()) || !assets.pagedRoads()
                 || target.objectId() == null) throw new IllegalArgumentException("Expected an authenticated authored route");
 
         this.assets = assets;
@@ -156,31 +158,9 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
             var pending = attach(work);
             if (pending != null) return pending;
         }
-        if (offered != null) {
-            var reused = offered.select(entries, continuations());
-            // A partial tail is continued by the destination policy from its boundary, so it needs one.
-            boolean partial = offered.guarantee() == RouteGuarantee.PREFIX_VALIDATED;
-            if (reused != null && partial && policy == null) {
-                reused.itinerary().close();
-                reused = null;
-            }
-            tailUse = reused == null ? RoadTail.Use.UNMATCHED : RoadTail.Use.REUSED;
-            if (reused != null) {
-                select(reused, offered.guarantee());
-                if (partial) {
-                    policy.resume(passages, offered.boundary());
-                    destinationPolicy = true;
-                } else if (policy != null) {
-                    policy.close();
-                    policy = null;
-                }
-            }
-            offered = null;
-        }
         if (policy != null && passages == null) {
             stage = Stage.DESTINATION_POLICY;
-            var step = policy.advance(entries, interiorEntries, joins, work);
-            switch (step) {
+            switch (policyProgress(policy.advance(entries, interiorEntries, joins, offered, work))) {
                 case INCOMPLETE -> { return new Result.Incomplete(); }
                 case MISSING -> { return new Result.AwaitingPaths(policy.awaiting()); }
                 case UNREACHABLE -> { return terminal = new Result.NoAllowedRoute(); }
@@ -190,17 +170,22 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
                     passages = selection.passages();
                     selectedJoin = selection.join();
                     destinationPolicy = true;
-                    validated(step == AuthoredDestinationPolicy.Step.FOUND
+                    validated(policy.complete()
                         ? RouteGuarantee.FULLY_VALIDATED : RouteGuarantee.PREFIX_VALIDATED);
                 }
                 case SEARCH -> fallback = FallbackReason.POLICY_BLOCKED;
+                case TIED -> fallback = FallbackReason.POLICY_TIED;
             }
+            if (offered != null && tailUse == RoadTail.Use.OFFERED) tailUse = RoadTail.Use.UNMATCHED;
+            offered = null;
             if (guarantee != RouteGuarantee.PREFIX_VALIDATED) {
                 policy.close();
                 policy = null;
             }
         }
         if (passages == null) {
+            if (offered != null && tailUse == RoadTail.Use.OFFERED) tailUse = RoadTail.Use.UNMATCHED;
+            offered = null;
             stage = Stage.ROAD_QUERY;
             destinationPolicy = false;
             if (fallback == null) fallback = FallbackReason.NO_DESTINATION_POLICY;
@@ -218,6 +203,11 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
         }
         stage = Stage.PASSAGE;
         return validate(RouteWindowBuilder.WINDOW_SEGMENTS, work);
+    }
+
+    private AuthoredDestinationPolicy.Step policyProgress(AuthoredDestinationPolicy.Step result) {
+        if (policy.reusedTail()) tailUse = RoadTail.Use.REUSED;
+        return result;
     }
 
     private List<ForwardRoadQuery.InteriorEntry> continuations() {
@@ -241,7 +231,7 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
     private void validated(RouteGuarantee checked) throws IOException {
         guarantee = checked;
         if (journey != null) journey.guarantee(checked);
-        selectedTail = RoadTail.capture(destination, context.blocked(), passages, checked);
+        selectedTail = RoadTail.capture(destination, context.blocked(), passages, checked, destinationPolicy && fallback == null);
     }
 
     // Extends a validated prefix along the destination policy. Once that is blocked, an unpublished itinerary is planned
@@ -249,12 +239,11 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
     private Result extend(PathWork work) throws IOException {
         if (policy != null) {
             stage = Stage.DESTINATION_POLICY;
-            var step = policy.extend(work);
-            switch (step) {
+            switch (policyProgress(policy.extend(work))) {
                 case INCOMPLETE -> { return new Result.Incomplete(); }
                 case MISSING -> { return new Result.AwaitingPaths(policy.awaiting()); }
                 case PREFIX, FOUND -> {
-                    validated(step == AuthoredDestinationPolicy.Step.FOUND
+                    validated(policy.complete()
                         ? RouteGuarantee.FULLY_VALIDATED : RouteGuarantee.PREFIX_VALIDATED);
                     if (guarantee == RouteGuarantee.FULLY_VALIDATED) {
                         policy.close();
@@ -262,7 +251,7 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
                     }
                     return null;
                 }
-                case SEARCH, UNREACHABLE -> {}
+                case SEARCH, TIED, UNREACHABLE -> {}
             }
             if (journey == null) return discard(FallbackReason.POLICY_BLOCKED);
             policy.close();
@@ -342,8 +331,8 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
             if (result != null) return awaiting(result);
             scannedMarkers = true;
         }
-        var result = interiors.scan(work, true);
-        if (result == null && interiors.hasExact()) result = interiors.resolve(List.of(), true, Double.POSITIVE_INFINITY, work);
+        var result = interiors.scanExact(work, true);
+        if (result == null && interiors.hasExact()) result = interiors.resolve(List.of(), true, work);
         if (result != null) return awaiting(result);
 
         if (!context.climbing()) {
@@ -432,6 +421,10 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
         var ready = window.advanceGuided(work);
         if (ready != null) {
             window = null;
+            long elapsed = System.nanoTime() - started;
+            if (firstUsableNanos == null) firstUsableNanos = elapsed;
+            if (ready.geometry().last() && !stopping && fallback != FallbackReason.CONTINUATION_BLOCKED && minimumNanos == null)
+                minimumNanos = elapsed;
             return new Result.Ready(ready);
         }
         if (window.stopped()) {
@@ -448,7 +441,10 @@ public final class AuthoredJourneyPlanner implements NavigationPlanWork {
     public Progress progress() {
         return new Progress(stage, attachment, destinationPolicy, fallback, tailUse, guarantee, entries.size(),
             interiorEntries == null ? 0 : interiorEntries.size(), joins.size(), rejected.size(), pathWaits, physicalWaits,
-            searchWork);
+            searchWork, new PathJourneyPlanner.SelectionProgress(0, 0, 0, 0, interiorEntries != null,
+                terminal instanceof Result.ResourceUnavailable ? PathJourneyPlanner.Optimality.RESOURCE_LIMITED
+                    : minimumNanos != null ? PathJourneyPlanner.Optimality.MINIMUM_WITHIN_POLICY : PathJourneyPlanner.Optimality.UNPROVEN,
+                firstUsableNanos, minimumNanos));
     }
 
     @Override public Runnable retainWork() { return worker.retain(); }

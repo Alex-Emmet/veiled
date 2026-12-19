@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.spatial.navigation.page.LinearMotion;
 import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import net.methanium.veiled.spatial.navigation.page.NavigationNode;
@@ -18,6 +19,7 @@ import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.spatial.navigation.page.NavigationPage;
 import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedArcSpool;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
 import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
@@ -41,16 +43,22 @@ public final class ShardedPhysicalCompiler {
 
     public static String compile(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
             NavigationMovementProfile profile, Runnable checkpoint) throws IOException {
-        return compile(geometry, target, pinned, profile, checkpoint, false);
+        return compile(geometry, target, pinned, profile, checkpoint, false, false);
     }
 
     public static String compileCertified(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
             NavigationMovementProfile profile, Runnable checkpoint) throws IOException {
-        return compile(geometry, target, pinned, profile, checkpoint, true);
+        return compile(geometry, target, pinned, profile, checkpoint, true, false);
+    }
+
+    public static String compile(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
+            int format, Runnable checkpoint) throws IOException {
+        return compile(geometry, target, pinned, PagedNavigationFile.movement(format), checkpoint,
+            MapCompatibility.authoredProofFormat(format), PagedNavigationFile.seedIndex(format));
     }
 
     private static String compile(CapturedMapGeometry geometry, Path target, PinnedSamplingAnchors pinned,
-            NavigationMovementProfile profile, Runnable checkpoint, boolean certifyLinearMotion) throws IOException {
+            NavigationMovementProfile profile, Runnable checkpoint, boolean certifyLinearMotion, boolean seedIndex) throws IOException {
         try (var scope = PerformanceTimer.start(PerformanceStage.NAVIGATION_COMPILE)) {
             var legacy = pinned == null ? new NavigationSamplingAnchors(geometry.definition()) : null;
             return ShardedNavigationFile.write(target, sink -> {
@@ -59,7 +67,7 @@ public final class ShardedPhysicalCompiler {
                     checkpoint.run();
                     var window = new NavigationCompileWindow(sections.next());
                     try (var arcs = new ShardedArcSpool(target.getParent())) {
-                        var output = new WindowOutput(window, arcs, checkpoint, certifyLinearMotion);
+                        var output = new WindowOutput(window, arcs, checkpoint, certifyLinearMotion, seedIndex);
                         var anchors = pinned == null ? legacy : pinned.window(window);
                         var traversal = NavigationGraphCompiler.startWindow(geometry, window, anchors, profile, checkpoint, output);
                         boolean complete;
@@ -104,15 +112,16 @@ public final class ShardedPhysicalCompiler {
     public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
             PinnedSamplingAnchors anchors, NavigationMovementProfile profile, Executor cpu, Executor io, Runnable checkpoint,
             java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace) {
-        return compileAsync(geometry, target, anchors, profile, cpu, io, checkpoint, cleanupAdmission, partitions, trace, false);
+        return new PhysicalNavigationCompilation(geometry, target, anchors, profile, cpu, io, checkpoint,
+            cleanupAdmission, partitions, trace, false, false).start();
     }
 
     public static CompletableFuture<String> compileAsync(CapturedMapGeometry geometry, Path target,
-            PinnedSamplingAnchors anchors, NavigationMovementProfile profile, Executor cpu, Executor io, Runnable checkpoint,
-            java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace,
-            boolean certifyLinearMotion) {
-        return new PhysicalNavigationCompilation(geometry, target, anchors, profile, cpu, io, checkpoint,
-            cleanupAdmission, partitions, trace, certifyLinearMotion).start();
+            PinnedSamplingAnchors anchors, int format, Executor cpu, Executor io, Runnable checkpoint,
+            java.util.function.Consumer<AutoCloseable> cleanupAdmission, PartitionWindow partitions, PreparationTrace trace) {
+        return new PhysicalNavigationCompilation(geometry, target, anchors, PagedNavigationFile.movement(format), cpu, io,
+            checkpoint, cleanupAdmission, partitions, trace, MapCompatibility.authoredProofFormat(format),
+            PagedNavigationFile.seedIndex(format)).start();
     }
 
     private static final class OwnedNode {
@@ -135,17 +144,19 @@ public final class ShardedPhysicalCompiler {
         private final ShardedArcSpool arcs;
         private final Runnable checkpoint;
         private final boolean certifyLinearMotion;
+        private final boolean seedIndex;
         private final TreeMap<NavigationPageId, List<NavigationNode>> coordinates = new TreeMap<>();
         private final List<Arc> pending = new ArrayList<>(TRAVERSAL_BATCH);
         private NavigationNodeRef[] refs;
         private OwnedNode[] owned;
 
         WindowOutput(NavigationCompileWindow window, ShardedArcSpool arcs, Runnable checkpoint,
-                boolean certifyLinearMotion) {
+                boolean certifyLinearMotion, boolean seedIndex) {
             this.window = window;
             this.arcs = arcs;
             this.checkpoint = checkpoint;
             this.certifyLinearMotion = certifyLinearMotion;
+            this.seedIndex = seedIndex;
         }
 
         @Override public void nodes(List<NavigationNode> nodes) {
@@ -221,6 +232,26 @@ public final class ShardedPhysicalCompiler {
                     sink.append(new ShardedNavigationPage.Nodes(ShardedNavigationPage.Key.nodes(entry.getKey(), first / limit), nodes));
                     for (int index = first; index < end; index++) writeAdjacency(owned[bucket.get(index).id()], sink);
                     first = end;
+                }
+                if (seedIndex) writeSeeds(entry.getKey(), bucket, sink);
+            }
+        }
+
+        private void writeSeeds(NavigationPageId coordinate, List<NavigationNode> nodes, ShardedNavigationFile.PageSink sink)
+                throws IOException {
+            var groups = new TreeMap<Integer, List<ShardedNavigationPage.Seed>>();
+            for (var entry : nodes) {
+                checkpoint.run();
+                var node = owned[entry.id()];
+                groups.computeIfAbsent(ShardedNavigationPage.seedBucket(node.geometry), ignored -> new ArrayList<>())
+                    .add(new ShardedNavigationPage.Seed(node.ref, node.geometry.position()));
+            }
+            int limit = ShardedNavigationPage.ADJACENCY_PER_PAGE;
+            for (var group : groups.entrySet()) {
+                var rows = group.getValue();
+                for (int first = 0; first < rows.size(); first += limit) {
+                    var key = ShardedNavigationPage.Key.seeds(coordinate, group.getKey(), first);
+                    sink.append(new ShardedNavigationPage.Seeds(key, rows.subList(first, Math.min(first + limit, rows.size()))));
                 }
             }
         }

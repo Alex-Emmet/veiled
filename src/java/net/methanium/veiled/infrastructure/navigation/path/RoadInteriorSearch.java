@@ -3,23 +3,22 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.TreeSet;
 import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationPagePending;
 import net.minecraft.world.phys.Vec3;
 
 final class RoadInteriorSearch {
-    private static final int MAX_NEARBY_PAGES = 5;
-    private static final int MAX_NEARBY_ENTRIES = 5;
-    private static final int MAX_EXACT_ENTRIES = 40_000;
+    private static final int ENTRY_LIMIT = 40_000;
 
     private final PathGraphAccess assets;
     private final NavigationGraphAccess graph;
@@ -28,13 +27,17 @@ final class RoadInteriorSearch {
     private final boolean exactOnly;
     private final PathPassage.Gate gate;
     private final RoadDependencies dependencies;
-    private final List<NavigationPageId> pages;
+    private final ArrayList<NavigationPageId> pages = new ArrayList<>();
     private final List<RoadIndex.Entry> exact = new ArrayList<>();
-    private final TreeSet<RoadIndex.Entry> nearby;
+    private final List<RoadIndex.Entry> nearby = new ArrayList<>();
+    private Map<CompiledPathNetwork.Point, LocalConnectorSearch.Attachment> byPoint;
     private final List<ForwardRoadQuery.InteriorEntry> resolved = new ArrayList<>();
     private int page, offset, resolving;
     private long ordinal;
-    private boolean scanned, eligibleExact;
+    private boolean scanned, exactScanned, eligibleExact;
+    private RoadIndex.InteriorRange exactRange;
+    private long exactOrdinal;
+    private int exactOffset;
     private ForwardRoadQuery.InteriorEntry checking;
     private RoadIndex.Descriptor summaryRoad;
 
@@ -54,37 +57,84 @@ final class RoadInteriorSearch {
         dependencies = new RoadDependencies(assets, context.blocked());
         var origin = context.origin();
         var center = NavigationPageId.containing(origin);
-        var buckets = new ArrayList<NavigationPageId>();
-        if (exactAllowed || !destination.hints().isEmpty()) buckets.add(center);
-        if (!exactOnly && !destination.hints().isEmpty()) {
-            var neighbors = new ArrayList<NavigationPageId>();
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    for (int dz = -1; dz <= 1; dz++) {
-                        if (dx != 0 || dy != 0 || dz != 0)
-                            neighbors.add(NavigationPageId.at(center.x() + dx, center.y() + dy, center.z() + dz));
-                    }
-                }
+        pages.add(center);
+        if (!exactOnly) {
+            var cursor = PathAttachmentPolicy.DEFAULT.pages(origin);
+            while (cursor.page() != null) {
+                if (!cursor.page().equals(center)) pages.add(cursor.page());
+                cursor.advance();
             }
-            neighbors.sort(Comparator.comparingDouble(bucket -> centerOf(bucket).distanceToSqr(origin)));
-            buckets.addAll(neighbors.subList(0, MAX_NEARBY_PAGES - 1));
         }
-        pages = List.copyOf(buckets);
-        nearby = new TreeSet<>(Comparator.comparingDouble((RoadIndex.Entry entry) -> entry.position().distanceToSqr(origin))
-            .thenComparing(RoadIndex.Entry::witness).thenComparing(RoadIndex.Entry::fromId)
-            .thenComparingLong(RoadIndex.Entry::outgoingPage).thenComparingInt(RoadIndex.Entry::outgoingOffset)
-            .thenComparingLong(RoadIndex.Entry::firstPiece));
+    }
+
+    PathJourneyPlanner.Result scanExact(PathWork work, boolean exactAllowed) throws IOException {
+        if (!exactAllowed || exactScanned) return null;
+        if (!(graph instanceof NavigationGraphAccess.Sharded sharded)
+                || !PagedNavigationFile.indexedDestinationPolicies(sharded.identity().formatVersion())) {
+            var pending = scan(work, true, 1);
+            exactScanned = pending == null;
+            return pending;
+        }
+        var origin = context.origin();
+        if (exactRange == null) {
+            if (!work.available()) return new PathJourneyPlanner.Result.Incomplete();
+            var key = new RoadAssetKey.InteriorOrigin(origin);
+            try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
+                if (lease == null) return new PathJourneyPlanner.Result.AwaitingPaths(Set.of(key));
+                work.spend(1);
+                if (lease.value() instanceof RoadIndex.Absent) {
+                    exactScanned = true;
+                    return null;
+                }
+                if (!(lease.value() instanceof RoadIndex.InteriorRange range))
+                    throw new IOException("Invalid exact interior range: " + key);
+                exactRange = range;
+                exactOrdinal = range.firstOrdinal();
+            }
+        }
+        while (exactOrdinal <= exactRange.lastOrdinal() && work.available()) {
+            var key = new RoadAssetKey.Interior(pages.getFirst(), exactOrdinal);
+            try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
+                if (lease == null) return new PathJourneyPlanner.Result.AwaitingPaths(Set.of(key));
+                if (!(lease.value() instanceof RoadIndex.Interior(var values, var more))
+                        || !more && exactOrdinal < exactRange.lastOrdinal() || values.isEmpty())
+                    throw new IOException("Missing indexed interior road page: " + key);
+                while (exactOffset < values.size() && work.take()) {
+                    var value = values.get(exactOffset++);
+                    if (!value.position().equals(origin)) continue;
+                    if (exact.size() == ENTRY_LIMIT) return new PathJourneyPlanner.Result.ResourceUnavailable();
+                    exact.add(value);
+                }
+                if (exactOffset < values.size()) return new PathJourneyPlanner.Result.Incomplete();
+                exactOffset = 0;
+                if (exactOrdinal == exactRange.lastOrdinal()) {
+                    if (exact.isEmpty()) throw new IOException("Exact interior range contains no matching origin: " + key);
+                    exactScanned = true;
+                    return null;
+                }
+                exactOrdinal++;
+            }
+        }
+        return new PathJourneyPlanner.Result.Incomplete();
     }
 
     PathJourneyPlanner.Result scan(PathWork work, boolean exactAllowed) throws IOException {
+        return scan(work, exactAllowed, pages.size());
+    }
+
+    private PathJourneyPlanner.Result scan(PathWork work, boolean exactAllowed, int pageLimit) throws IOException {
         if (scanned) return null;
-        while (page < pages.size()) {
+        while (page < Math.min(pageLimit, pages.size())) {
             if (!work.available()) return new PathJourneyPlanner.Result.Incomplete();
             var key = new RoadAssetKey.Interior(pages.get(page), ordinal);
             try (var lease = RoadPages.acquire(assets, key, work.checkpoint())) {
                 if (lease == null) return request(key, work.checkpoint());
-                if (lease.value() instanceof RoadIndex.Absent && ordinal == 0) {
+                if (lease.value() instanceof RoadIndex.Absent absent && ordinal == 0) {
                     work.spend(1);
+                    var coordinate = key.coordinate();
+                    if (absent.spatialSuccessor() != null && absent.spatialSuccessor().compareTo(coordinate) <= 0)
+                        throw new IOException("Invalid interior spatial successor: " + key);
+                    pages.subList(page + 1, pages.size()).removeIf(next -> absent.coversAfter(coordinate, next));
                     page++;
                     continue;
                 }
@@ -94,25 +144,24 @@ final class RoadInteriorSearch {
                 while (offset < values.size() && work.take()) {
                     var entry = values.get(offset++);
                     if (exactAllowed && entry.position().equals(context.origin())) {
-                        if (exact.size() == MAX_EXACT_ENTRIES) return new PathJourneyPlanner.Result.ResourceUnavailable();
+                        if (exact.size() == ENTRY_LIMIT) return new PathJourneyPlanner.Result.ResourceUnavailable();
                         exact.add(entry);
-                    } else if (!exactOnly) {
+                    } else if (!exactOnly && PathAttachmentPolicy.DEFAULT.contains(context.origin(), entry.position())) {
+                        if (nearby.size() == ENTRY_LIMIT) return new PathJourneyPlanner.Result.ResourceUnavailable();
                         nearby.add(entry);
-                        if (nearby.size() > MAX_NEARBY_ENTRIES) nearby.pollLast();
                     }
                 }
                 if (offset < values.size()) return new PathJourneyPlanner.Result.Incomplete();
                 offset = 0;
-                if (more && page == 0) {
+                if (more) {
                     ordinal++;
                 } else {
                     ordinal = 0;
                     page++;
-                    if (!exact.isEmpty()) break;
                 }
             }
         }
-        scanned = true;
+        scanned = page == pages.size();
         return null;
     }
 
@@ -129,26 +178,28 @@ final class RoadInteriorSearch {
     boolean hasExact() { return !exact.isEmpty(); }
     boolean eligibleExact() { return eligibleExact; }
     List<CompiledPathNetwork.Point> targets() { return nearby.stream().map(RoadInteriorSearch::point).distinct().toList(); }
-    Set<CompiledPathNetwork.Point> targetSet() { return Set.copyOf(targets()); }
     List<ForwardRoadQuery.InteriorEntry> entries() { return List.copyOf(resolved); }
 
     void resetResolution() {
         resolving = 0;
+        byPoint = null;
         resolved.clear();
         checking = null;
         summaryRoad = null;
     }
 
-    PathJourneyPlanner.Result resolve(List<LocalConnectorSearch.Attachment> attachments, boolean atOrigin, double incumbent,
-            PathWork work) throws IOException {
-        var options = atOrigin ? exact : List.copyOf(nearby);
+    PathJourneyPlanner.Result resolve(List<LocalConnectorSearch.Attachment> attachments, boolean atOrigin, PathWork work) throws IOException {
+        var options = atOrigin ? exact : nearby;
+        if (!atOrigin && byPoint == null) {
+            byPoint = new HashMap<>();
+            for (var attachment : attachments) byPoint.put(attachment.point(), attachment);
+        }
         while (resolving < options.size() && work.available()) {
             var entry = options.get(resolving);
-            var attachment = atOrigin ? null : attachments.stream().filter(candidate -> candidate.point().equals(point(entry)))
-                .findFirst().orElse(null);
+            var attachment = atOrigin ? null : byPoint.get(point(entry));
             int before = work.remaining();
             if (atOrigin || attachment != null) {
-                var pending = check(entry, attachment, atOrigin, incumbent, work);
+                var pending = check(entry, attachment, atOrigin, work);
                 if (pending != null) return pending;
             }
             if (work.remaining() == before) work.spend(1);
@@ -158,7 +209,7 @@ final class RoadInteriorSearch {
     }
 
     private PathJourneyPlanner.Result check(RoadIndex.Entry entry, LocalConnectorSearch.Attachment attachment,
-            boolean atOrigin, double incumbent, PathWork work) throws IOException {
+            boolean atOrigin, PathWork work) throws IOException {
         if (checking == null) {
             try {
                 var node = graph.requireNode(entry.witness(), work.checkpoint()).geometry();
@@ -175,11 +226,6 @@ final class RoadInteriorSearch {
                 var road = outgoing.routes().get(entry.outgoingOffset());
                 if (!entry.fromId().equals(road.fromId()) || road.destination() != null || entry.firstPiece() >= road.pieces())
                     throw new IOException("Invalid interior road direction: " + key);
-                var hint = exactOnly ? null : destination.hint(road.toId());
-                if (!exactOnly && !destination.hints().isEmpty() && hint == null) return null;
-                double connector = attachment == null ? 0 : attachment.cost();
-                if (hint != null && connector + entry.position().distanceTo(road.to()) + hint.cost() > incumbent + 1e-6)
-                    return null;
                 var suffix = PathPassage.suffix(road, entry);
                 if (exactOnly) {
                     var suffixKey = new RoadAssetKey.Suffix(road.id(), suffix.firstChunk());
@@ -219,14 +265,10 @@ final class RoadInteriorSearch {
         };
     }
 
-    long retainedUnits() { return pages.size() + exact.size() + nearby.size() + resolved.size(); }
+    long retainedUnits() { return pages.size() + exact.size() + nearby.size() + resolved.size() + (byPoint == null ? 0 : byPoint.size()); }
 
     private static CompiledPathNetwork.Point point(RoadIndex.Entry entry) {
         return new CompiledPathNetwork.Point(entry.fromId(), entry.position(), entry.witness());
     }
 
-    private static Vec3 centerOf(NavigationPageId page) {
-        int side = NavigationPageId.BLOCKS_PER_SIDE;
-        return new Vec3((page.x() + .5) * side, (page.y() + .5) * side, (page.z() + .5) * side);
-    }
 }

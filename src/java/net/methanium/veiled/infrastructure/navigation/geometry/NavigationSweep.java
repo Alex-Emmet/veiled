@@ -1,19 +1,25 @@
 package net.methanium.veiled.infrastructure.navigation.geometry;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
 import java.util.List;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class NavigationSweep {
     private NavigationSweep() {}
+
+    static boolean clearContinuous(Vec3 from, Vec3 to, NavigationObstacles obstacles, double width, double height) {
+        return clearContinuous(from, to, sweepCandidates(from, to, obstacles, width, height), width, height);
+    }
+
+    static boolean clear(Vec3 from, Vec3 to, NavigationObstacles obstacles, double width, double height) {
+        return clear(from, to, sweepCandidates(from, to, obstacles, width, height), width, height);
+    }
+
+    private static List<AABB> sweepCandidates(Vec3 from, Vec3 to, NavigationObstacles obstacles, double width, double height) {
+        if (obstacles.boxes().isEmpty()) return List.of();
+        return obstacles.collisions(new AABB(from, to).inflate(width / 2, 0, width / 2)
+            .expandTowards(0, height, 0).inflate(1e-7));
+    }
 
     static boolean clearContinuous(Vec3 from, Vec3 to, List<AABB> obstacles, double width, double height) {
         double radius = width / 2;

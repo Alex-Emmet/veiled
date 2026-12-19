@@ -40,7 +40,7 @@ public record NavigationManifestPayload(UUID matchId, long contextSequence, Stri
             try {
                 var header = java.util.HexFormat.of().parseHex(pageHeader);
                 int format = NavigationArtifactHeader.version(header);
-                if (MapCompatibility.authoredProofFormat(format) && format != NavigationArtifactHeader.CORRIDOR_ENVELOPE_FORMAT)
+                if (MapCompatibility.authoredProofFormat(format) && !MapCompatibility.corridorEnvelopeFormat(format))
                     throw new IllegalArgumentException("Obsolete corridor proof navigation requires republication");
                 if (NavigationArtifactHeader.revision(header) != revision)
                     throw new IllegalArgumentException("Invalid paged navigation revision");

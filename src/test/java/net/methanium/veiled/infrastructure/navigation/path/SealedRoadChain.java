@@ -62,7 +62,8 @@ final class SealedRoadChain implements PathGraphAccess, NavigationGraphAccess.Sh
             var repository = database.repository();
             var head = writeSource(repository, edges, spawn, authoredTarget);
             try (var source = repository.pin(head)) {
-                var identity = PinnedNavigationIdentity.capture(source, MapFixtures.map("chain", 1), CHECKPOINT);
+                var identity = PinnedNavigationIdentity.capture(source, MapFixtures.map("chain", 1),
+                    PagedNavigationFile.STABLE_DESTINATION_FORMAT, CHECKPOINT);
                 var physical = ShardedNavigationFile.write(path, sink -> writePhysical(sink, edges), CHECKPOINT);
                 PagedNavigationFile.sealShardedPaths(path, physical, 1, identity.pathDigest(), identity.compilationFingerprint(),
                     PagedNavigationFile.STABLE_DESTINATION_FORMAT, writer -> {

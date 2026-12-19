@@ -37,7 +37,7 @@ public record PinnedNavigationIdentity(String pathDigest, String destinationDige
 
     static int compilationFormat(View source) {
         return source.routingPolicy().permitsPhysicalFallback()
-            ? PagedNavigationFile.FORMAT_VERSION : PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT;
+            ? PagedNavigationFile.ALL_APPROACHES_FORMAT : PagedNavigationFile.INDEXED_CORRIDOR_ENVELOPE_FORMAT;
     }
 
     public static PinnedNavigationIdentity capture(View source, MapDefinition definition, int format, Runnable checkpoint)

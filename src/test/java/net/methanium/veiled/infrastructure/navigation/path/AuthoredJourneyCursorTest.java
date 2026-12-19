@@ -291,7 +291,7 @@ class AuthoredJourneyCursorTest {
                     new ShardedNavigationPage.Node(new NavigationNode(local, NODES.get(members.get(local))),
                         outgoing.getOrDefault(members.get(local), List.of()).size(), 0)).toList());
                 case OUTGOING -> new ShardedNavigationPage.Outgoing(key, outgoing.get(members.get(key.localNode())));
-                case INCOMING -> throw new AssertionError("Unexpected incoming adjacency");
+                case INCOMING, SEEDS -> throw new AssertionError("Unexpected incoming adjacency");
             };
             return new NavigationPageLookup.Available(new NavigationPageLease(page, accounting));
         }

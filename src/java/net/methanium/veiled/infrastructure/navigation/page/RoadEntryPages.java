@@ -12,19 +12,32 @@ import java.util.List;
 import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
+import net.minecraft.world.phys.Vec3;
 
 final class RoadEntryPages implements AutoCloseable {
     private static final int ENTRY_BYTES = 80;
+    private static final int POSITION_START = 2 * Long.BYTES + Integer.BYTES;
+    private static final int POSITION_END = POSITION_START + 3 * Double.BYTES;
 
     @FunctionalInterface
     interface Visitor {
-        void accept(RoadAssetKey.Interior key, RoadIndex.Interior page) throws IOException;
+        void accept(RoadAssetKey key, RoadIndex.Page page) throws IOException;
     }
 
     private final SortedRoadRecords records;
+    private final boolean exactOrigins;
 
-    RoadEntryPages(Path scratch, Runnable checkpoint) throws IOException {
-        records = new SortedRoadRecords(scratch, ENTRY_BYTES, Arrays::compareUnsigned, checkpoint);
+    RoadEntryPages(Path scratch, boolean exactOrigins, Runnable checkpoint) throws IOException {
+        this.exactOrigins = exactOrigins;
+        records = new SortedRoadRecords(scratch, ENTRY_BYTES,
+            exactOrigins ? RoadEntryPages::compareByPosition : Arrays::compareUnsigned, checkpoint);
+    }
+
+    private static int compareByPosition(byte[] left, byte[] right) {
+        int page = Arrays.compareUnsigned(left, 0, Long.BYTES, right, 0, Long.BYTES);
+        if (page != 0) return page;
+        int position = Arrays.compareUnsigned(left, POSITION_START, POSITION_END, right, POSITION_START, POSITION_END);
+        return position == 0 ? Arrays.compareUnsigned(left, right) : position;
     }
 
     void add(RoadIndex.Entry entry) throws IOException {
@@ -36,11 +49,36 @@ final class RoadEntryPages implements AutoCloseable {
     void visit(Visitor visitor) throws IOException {
         var bucket = new Bucket<NavigationPageId, RoadIndex.Entry>((coordinate, ordinal, entries, more) ->
             visitor.accept(new RoadAssetKey.Interior(coordinate, ordinal), new RoadIndex.Interior(entries, more)));
+        var origins = exactOrigins ? new OriginRanges(visitor) : null;
         records.visit(bytes -> {
             var entry = RoadPageCodec.readEntry(new DataInputStream(new ByteArrayInputStream(bytes)));
             bucket.accept(entry.witness().page(), entry);
+            if (origins != null) origins.accept(entry.position(), bucket.ordinal);
         });
         bucket.flush(false);
+        if (origins != null) origins.flush();
+    }
+
+    private static final class OriginRanges {
+        private final Visitor visitor;
+        private Vec3 origin;
+        private long first, last;
+
+        OriginRanges(Visitor visitor) { this.visitor = visitor; }
+
+        void accept(Vec3 position, long ordinal) throws IOException {
+            if (!position.equals(origin)) {
+                flush();
+                origin = position;
+                first = ordinal;
+            }
+            last = ordinal;
+        }
+
+        void flush() throws IOException {
+            if (origin != null)
+                visitor.accept(new RoadAssetKey.InteriorOrigin(origin), new RoadIndex.InteriorRange(first, last));
+        }
     }
 
     @FunctionalInterface

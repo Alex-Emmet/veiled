@@ -7,7 +7,6 @@ import java.util.concurrent.RejectedExecutionException;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.boundary.ClientBoundaryState;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
-import net.methanium.veiled.client.navigation.ClientNavigationPages.Dependencies;
 import net.methanium.veiled.client.navigation.ClientNavigationPages.PathPages;
 import net.methanium.veiled.client.navigation.ClientNavigationPages.PhysicalPages;
 import net.methanium.veiled.client.navigation.ClientNavigationPages.Ready;
@@ -33,13 +32,10 @@ import net.methanium.veiled.client.session.SpatialWorkOwner;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
-import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor.Pose;
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
-import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
-import net.methanium.veiled.infrastructure.navigation.search.NavigationRouteProgress;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.infrastructure.navigation.search.PagedRouteResult;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
@@ -57,6 +53,7 @@ final class ClientPagedNavigation {
     private final ClientNavigationPages pages;
     private final ClientNavigationSearch searches;
     private final ClientRouteRepair repair;
+    private final ClientNavigationPlan.DestinationWork destinationWork;
     private final NavigationAccounting accounting;
     private final ClientNavigationRetirement.Receipts retirements = new ClientNavigationRetirement.Receipts();
     private CompletableFuture<Void> shutdown;
@@ -84,6 +81,7 @@ final class ClientPagedNavigation {
         routingPolicy = manifest.routingPolicy();
         this.pages = pages;
         this.accounting = accounting;
+        destinationWork = new ClientNavigationPlan.DestinationWork(accounting);
         presentation = new ClientRoutePresentation(manifest, accounting);
         searches = new ClientNavigationSearch(worker, pages);
         repair = new ClientRouteRepair(worker, task -> Minecraft.getInstance().execute(task), accounting);
@@ -100,6 +98,7 @@ final class ClientPagedNavigation {
 
     void access(NavigationAccessSnapshot snapshot) {
         if (snapshot.revision() <= access.revision()) return;
+        destinationWork.clear();
         access = snapshot;
         accessSuspended = false;
         if (snapshot.permitted() && ClientNavigationPlan.activePhysical(pending, accepted) != null) NavigationPathRenderer.clear();
@@ -122,7 +121,10 @@ final class ClientPagedNavigation {
         var player = client.player;
         var level = client.level;
         long contextSequence = ClientSpatialState.sequence();
-        if (motion.observe(player, level, contextSequence)) invalidate();
+        if (motion.observe(player, level, contextSequence)) {
+            destinationWork.clear();
+            invalidate();
+        }
         if (player != null && context != null && contextSequence == manifest.contextSequence()
                 && context.id().value().equals(manifest.matchId()) && (!access.permitted() || target == null))
             pages.prefetchOrigin(player.position());
@@ -151,7 +153,7 @@ final class ClientPagedNavigation {
             else if (searches.searching() || airborne || !rebase(client, binding, position, climbing)) return;
         }
         if (pending != null && !binding.equals(pending.plan.binding()) || accepted != null && !binding.equals(accepted.binding)) {
-            if (canRebase(binding)) {
+            if (ClientNavigationPlan.canRebase(pending, accepted, binding)) {
                 if (searches.searching() || airborne || !rebase(client, binding, position, climbing)) return;
             } else invalidate();
         }
@@ -159,7 +161,7 @@ final class ClientPagedNavigation {
                 || terminal.positionChanged(position)
                 || terminal instanceof Negative negative && tick % 20 == 0
                     && negative.observation() != observation(client).revision())) {
-            if (pending != null && canRebase(binding)) {
+            if (pending != null && ClientNavigationPlan.canRebase(pending, accepted, binding)) {
                 if (searches.searching() || !rebase(client, binding, position, climbing)) return;
             } else {
                 boolean ordinary = terminal instanceof Negative && routingPolicy.permitsPhysicalFallback();
@@ -171,9 +173,9 @@ final class ClientPagedNavigation {
                 }
             }
         }
-        if (accepted != null && followRoute(client, binding, position, airborne)) return;
         boolean strict = !routingPolicy.permitsPhysicalFallback();
-        if (!airborne && pending != null && accepted == null && (strict || pending.landing == null && terminal == null)) {
+        if (!airborne && pending != null && (pending.provisional
+                || accepted == null && (strict || pending.landing == null && terminal == null))) {
             switch (ClientNavigationPlan.originMove(routingPolicy, pending.plan.physical(), pending.plan.position(), position)) {
                 case NONE -> {}
                 case REBASE_PHYSICAL -> {
@@ -182,8 +184,9 @@ final class ClientPagedNavigation {
                 case RESTART_ATTACHMENT -> restartAttachment();
             }
         }
+        if (accepted != null && followRoute(client, binding, position, airborne)) return;
         if (pending != null && pending.landing != null) {
-            if (!airborne) installWindow(pending.landing, client, pending.plan, null);
+            if (!airborne && !rejectStaleReplay(client, pending.plan)) installWindow(pending.landing, client, pending.plan, null);
             return;
         }
         boolean retryRoads = roadsRetryDue();
@@ -215,7 +218,7 @@ final class ClientPagedNavigation {
             createPlan(binding, region, authored, position, climbing, observation(client), retirement);
             pending.plan.trace(manifest, presentation.generation(), "selected", authored != null ? "authored" : "physical");
         }
-        schedule(client, owner, pending.plan, null, false);
+        schedule(client, new Submission(pending.plan, owner, access, null, pending), false);
     }
 
     private boolean followRoute(Minecraft client, Binding binding, Vec3 position, boolean airborne) {
@@ -227,14 +230,15 @@ final class ClientPagedNavigation {
                 motionDiscontinuity();
                 return true;
             }
-            case HOLDING -> { return true; }
+            case HOLDING -> { return pending == null || !pending.provisional; }
             case ARRIVED -> {
                 diagnostics.arrived();
                 invalidate();
                 return true;
             }
             case REPLAN -> {
-                if (canRebase(binding)) return searches.searching() || !rebase(client, binding, position, ClientRouteConnectors.climbing(client));
+                if (ClientNavigationPlan.canRebase(pending, accepted, binding)) return searches.searching() || !rebase(client, binding, position, ClientRouteConnectors.climbing(client));
+                if (pending != null && pending.provisional) clearSearch();
                 clearRoute(presentation.obstructed);
                 replanning = true;
                 return false;
@@ -246,17 +250,12 @@ final class ClientPagedNavigation {
         var producer = accepted.producer;
         if (producer != null && (continueRoute || producer.physical() && pages.preloaded() && !accepted.reversePrepared)) {
             var owner = SpatialWorkOwner.capture(client);
-            if (owner != null) schedule(client, owner, producer, presentation.playback.current, !continueRoute);
+            if (owner != null) schedule(client, new Submission(producer, owner, access, presentation.playback.current, null), !continueRoute);
         }
         return pending == null && !roadsRetryDue() && preference != BackendPreference.PHYSICAL_COMPATIBILITY;
     }
 
     private boolean roadsRetryDue() { return roadRetryAt != 0 && tick - roadRetryAt >= 0; }
-
-    private boolean canRebase(Binding next) {
-        var source = ClientNavigationPlan.activePhysical(pending, accepted);
-        return source != null && source.binding().sameDestination(next);
-    }
 
     private ClientNavigationObservation observation(Minecraft client) {
         return observations.at(client.level, pages.currentTick(), client.player.blockPosition());
@@ -296,48 +295,29 @@ final class ClientPagedNavigation {
     }
 
     private boolean acceptsCompletion(Minecraft client, Submission submission) {
-        boolean owned = submission.previous() == null ? submission.pending() == pending
-            : accepted != null && submission.plan() == accepted.producer && submission.previous() == presentation.playback.current;
-        return owned && !accessSuspended && submission.current(client, access, motion, routingPolicy);
-    }
-
-    private void waitFor(JourneyWindow previous, Dependencies needed) {
-        if (previous == null) pending.dependencies = needed;
-        else accepted.dependencies = needed;
-        pages.request(needed);
+        return !accessSuspended && submission.ownedBy(pending, accepted, presentation.playback.current)
+            && submission.current(client, access, motion, routingPolicy);
     }
 
     void assetsReady(Minecraft client, ClientNavigationPages source) {
         if (source != pages || searches.searching() || accessSuspended || certifiedHeld || !access.permitted()) return;
-        var owner = SpatialWorkOwner.capture(client);
-        if (owner == null) return;
-        if (pending != null && pending.dependencies != Ready.INSTANCE)
-            resumeInitial(client, new Submission(pending.plan, owner, access, null, pending));
-        if (accepted != null && accepted.producer != null && accepted.dependencies != Ready.INSTANCE
-                && pages.ready(accepted.dependencies) && presentation.playback.current != null) {
-            var submission = new Submission(accepted.producer, owner, access, presentation.playback.current, null);
-            if (acceptsCompletion(client, submission)) schedule(client, owner, accepted.producer, presentation.playback.current, false);
-        }
+        searches.assetsReady(client, access, terminal == null ? pending : null, accepted, presentation.playback.current,
+            submission -> acceptsCompletion(client, submission), submission -> schedule(client, submission, false));
     }
 
-    private void resumeInitial(Minecraft client, Submission submission) {
-        if (terminal == null && submission.initialPoseAvailable(client) && acceptsCompletion(client, submission)
-                && pages.ready(submission.pending().dependencies)) {
-            schedule(client, submission.owner(), submission.plan(), null, false);
-        }
-    }
-
-    private void schedule(Minecraft client, SpatialWorkOwner owner, ClientNavigationPlan request, JourneyWindow previous, boolean warm) {
-        if (searches.searching() || admission != null || !routingPolicy.permitsPhysicalFallback() && tick < retryAt) return;
-        if (previous == null && terminal != null) return;
-        var initial = previous == null ? pending : null;
-        var needed = previous == null ? initial.dependencies : accepted.dependencies;
-        var submission = new Submission(request, owner, access, previous, initial);
+    private void schedule(Minecraft client, Submission submission, boolean warm) {
+        var request = submission.plan();
+        var previous = submission.previous();
+        var initial = submission.pending();
+        var needed = initial == null ? accepted.dependencies : initial.dependencies;
         searches.submit(submission, needed, warm, () -> acceptsCompletion(client, submission), outcome -> {
+            if (initial != null && rejectStaleReplay(client, request)) return;
             if (initial != null) initial.dependencies = Ready.INSTANCE;
             else accepted.dependencies = Ready.INSTANCE;
             request.resize(outcome.units());
+            var prior = diagnostics.current();
             diagnostics.observe(request, outcome, manifest, presentation.generation());
+            destinationWork.observe(prior, diagnostics.current());
             switch (outcome) {
                 case Outcome.Warm(var finished, var ignored) -> accepted.reversePrepared = finished;
                 case Outcome.Ordinary(var result, var ignored) -> {
@@ -354,7 +334,7 @@ final class ClientPagedNavigation {
                 case Outcome.Proven(var window, var ignored) -> installWindow(window, client, request, previous);
                 case Outcome.Problem(var problem, var ignored) -> {
                     request.trace(manifest, presentation.generation(), "certified route unavailable", problem);
-                    if (!(problem instanceof Negative negative && negative.kind() == NegativeKind.NO_START)) diagnostics.clearTail();
+                    if (!(problem instanceof Negative negative && negative.kind() == NegativeKind.NO_START)) destinationWork.clear();
                     if (previous != null) clearAcceptedProducer();
                     discardAttempt();
                     clearSearch();
@@ -362,7 +342,8 @@ final class ClientPagedNavigation {
                 }
             }
             if (initial != null && initial == pending && initial.landing == null && terminal == null) {
-                if (searches.pause(initial)) resumeInitial(client, submission);
+                if (searches.pause(initial)) searches.resumeInitial(client, submission,
+                    next -> acceptsCompletion(client, next), next -> schedule(client, next, false));
             }
         }, failure -> {
             if (failure instanceof RejectedExecutionException) return;
@@ -385,7 +366,7 @@ final class ClientPagedNavigation {
             }
             request.trace(manifest, presentation.generation(), "search failed", assetKind == null ? failure.getClass().getSimpleName() : assetKind);
             diagnostics.note(request, "failed");
-            diagnostics.clearTail();
+            destinationWork.clear();
             if (previous != null && routingPolicy.permitsPhysicalFallback()) clearRoute(false);
             else if (previous != null) clearAcceptedProducer();
             clearSearch();
@@ -401,14 +382,25 @@ final class ClientPagedNavigation {
         switch (result) {
             case PathJourneyPlanner.Result.AwaitingPhysical(var pages) -> {
                 request.trace(manifest, presentation.generation(), "waiting for physical pages", pages);
-                waitFor(previous, new PhysicalPages(pages));
+                searches.waitFor(previous, pending, accepted, new PhysicalPages(pages));
             }
             case PathJourneyPlanner.Result.AwaitingPaths(var missing) -> {
                 request.trace(manifest, presentation.generation(), "waiting for road pages", missing);
-                waitFor(previous, new PathPages(missing));
+                searches.waitFor(previous, pending, accepted, new PathPages(missing));
             }
-            case PathJourneyPlanner.Result.Ready(var candidate) -> installWindow(new JourneyWindow.Unproven(candidate), client, request, previous);
+            case PathJourneyPlanner.Result.Provisional(var window) -> {
+                installWindow(new JourneyWindow.Unproven(window), client, request, null, true);
+                destinationWork.remember(request);
+            }
+            case PathJourneyPlanner.Result.Ready(var window) -> installWindow(new JourneyWindow.Unproven(window), client, request, previous);
             case PathJourneyPlanner.Result.NotApplicable _, PathJourneyPlanner.Result.ResourceUnavailable _ -> {
+                if (pending != null && pending.provisional) {
+                    if (result instanceof PathJourneyPlanner.Result.ResourceUnavailable) {
+                        clearSearch();
+                        break;
+                    }
+                    clearRoute(false);
+                }
                 request.trace(manifest, presentation.generation(), "authored route unavailable", result);
                 roadRetryAt = 0;
                 if (previous != null) clearAcceptedProducer();
@@ -419,6 +411,11 @@ final class ClientPagedNavigation {
     }
 
     private void installWindow(JourneyWindow candidate, Minecraft client, ClientNavigationPlan request, JourneyWindow previous) {
+        installWindow(candidate, client, request, previous, false);
+        destinationWork.remember(request);
+    }
+
+    private void installWindow(JourneyWindow candidate, Minecraft client, ClientNavigationPlan request, JourneyWindow previous, boolean provisional) {
         if (!candidate.admits(!request.binding().routingPolicy().permitsPhysicalFallback(), pages.identity(), previous)) {
             var failure = new IllegalArgumentException("Invalid route window for the current routing policy or itinerary");
             request.trace(manifest, presentation.generation(), "window rejected", failure);
@@ -432,13 +429,17 @@ final class ClientPagedNavigation {
         if (previous == null) {
             var player = client.player;
             if (player != null && !request.binding().supportsAttachment(player.onGround(), ClientRouteConnectors.climbing(client))) {
-                pending.landing = candidate;
+                if (!provisional) pending.landing = candidate;
                 return;
             }
             pending.landing = null;
-            if (!installRoute(candidate.geometry().route(), client, request.binding(), candidate)) return;
+            if (pending.provisional && presentation.playback.current.geometry().equals(candidate.geometry())) {
+                presentation.playback.current = candidate;
+                diagnostics.note(request, "accepted");
+            } else if (!installRoute(candidate.geometry().route(), client, request.binding(), candidate, provisional)) return;
             roadRetryAt = 0;
-            if (candidate.geometry().last() && !request.physical()) clearSearch();
+            if (provisional) pending.provisional = true;
+            else if (candidate.geometry().last() && !request.physical()) clearSearch();
             else {
                 accepted.producer = request;
                 pending = null;
@@ -483,23 +484,33 @@ final class ClientPagedNavigation {
             ClientNavigationObservation observed, ClientNavigationRetirement.Ticket retirement) {
         var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension());
         long itinerary = routingPolicy.permitsPhysicalFallback() ? 0 : presentation.guided.reserveItinerary();
-        var reusable = authored != null ? diagnostics.reusableTail(binding) : null;
+        var reusable = authored != null ? destinationWork.find(binding, authored, position, observed, climbing) : null;
         pending = new PendingNavigationRequest(ClientNavigationPlan.create(++requestSequence, binding, position, observed,
             pages, region, authored, climbing, movement, access, itinerary, retirement, retirements, accounting, reusable));
         diagnostics.start(pending.plan, authored != null);
-        if (authored != null) pages.prefetchJourney(authored, position);
+        if (authored != null && (reusable == null || reusable.route() == null || !reusable.route().minimum())) pages.prefetchJourney(authored, position);
+    }
+
+    private boolean rejectStaleReplay(Minecraft client, ClientNavigationPlan request) {
+        if (!request.replaysRoute() || request.observation().revision() == observation(client).revision()) return false;
+        destinationWork.clear();
+        if (pending.provisional) clearRoute(false);
+        clearSearch();
+        return true;
     }
 
     private void restartAttachment() {
-        diagnostics.restartAttachment(pending.plan, manifest, presentation.generation());
+        boolean reusable = destinationWork.remember(pending.plan);
+        diagnostics.restartAttachment(pending.plan, reusable, manifest, presentation.generation());
+        if (pending.provisional) clearRoute(false);
         clearSearch();
     }
 
     private void install(NavigationSearchResult result, Minecraft client, ClientNavigationPlan request, JourneyWindow previous) {
         switch (result) {
-            case NavigationSearchResult.AwaitingPages(var missing) -> waitFor(previous, new PhysicalPages(missing));
+            case NavigationSearchResult.AwaitingPages(var missing) -> searches.waitFor(previous, pending, accepted, new PhysicalPages(missing));
             case NavigationSearchResult.Found found -> {
-                if (installRoute(found.route(), client, request.binding(), null)) {
+                if (installRoute(found.route(), client, request.binding(), null, false)) {
                     clearSearch();
                     presentation.render(request.binding().target());
                 }
@@ -518,59 +529,48 @@ final class ClientPagedNavigation {
         }
     }
 
-    private boolean installRoute(NavigationRoute candidate, Minecraft client, Binding binding, JourneyWindow window) {
+    private boolean installRoute(NavigationRoute candidate, Minecraft client, Binding binding, JourneyWindow window,
+            boolean provisional) {
         var plan = pending.plan;
         var player = client.player;
         if (player == null) return false;
         var position = player.position();
-        boolean strict = !routingPolicy.permitsPhysicalFallback();
-        if (binding.target().destination().contains(position.x, position.y, position.z)) {
-            invalidate();
-            return false;
-        }
-        NavigationRouteProgress projection;
-        boolean adoptable;
-        if (strict) {
-            // Entry evidence is proven for the exact planned origin; any other pose needs its own attachment.
-            if (!plan.position().equals(position) || !player.onGround() || plan.observation().revision() != observation(client).revision()) {
-                restartAttachment();
-                discardAttempt();
-                return false;
-            }
-            clearRoute(false);
-            projection = new NavigationRouteProgress();
-            adoptable = window instanceof GuidedRouteWindow guided && presentation.guided.start(guided,
-                new Pose(position, player.onGround()), binding.motionEpoch());
-        } else {
-            projection = presentation.legacyProjection(client, candidate, position, access.blockedPositions(), observation(client).seed());
-            adoptable = projection != null;
-            if (adoptable) clearRoute(false);
-        }
-        if (!adoptable) {
-            plan.trace(manifest, presentation.generation(), "adoption rejected", "current corridor invalid");
-            if (strict) {
-                clearSearch();
-                discardAttempt();
-                terminal = new Negative(binding, position, plan.observation().revision(), NegativeKind.NO_START);
-            } else if (!plan.physical()) {
-                if (plan.position().distanceToSqr(position) > 2.25) restartAttachment();
-                else startOrdinary(client, plan, PhysicalFallback.ADOPTION_REJECTED);
-            } else if (plan.position().distanceToSqr(position) > 2.25)
-                rebase(client, binding, position, ClientRouteConnectors.climbing(client));
-            else clearSearch();
-            return false;
+        var observed = observation(client);
+        var adoption = presentation.adopt(client, plan, candidate, window, observed.seed(), observed.revision(),
+            access.blockedPositions(), attempt, () -> clearRoute(false));
+        switch (adoption) {
+            case ARRIVED -> { invalidate(); return false; }
+            case STALE_ORIGIN -> { restartAttachment(); discardAttempt(); return false; }
+            case READY -> {}
+            case BLOCKED -> { return rejectAdoption(client, plan, position, provisional); }
         }
         accepted = new AcceptedRoute(binding, access);
-        presentation.playback.current = window;
-        presentation.adopt(candidate, projection, attempt);
         attempt = null;
         plan.trace(manifest, presentation.generation(), "accepted", candidate.segments().size());
         diagnostics.note(plan, "accepted");
         return true;
     }
 
+    private boolean rejectAdoption(Minecraft client, ClientNavigationPlan plan, Vec3 position, boolean provisional) {
+        if (provisional) return false;
+        var binding = plan.binding();
+        plan.trace(manifest, presentation.generation(), "adoption rejected", "current corridor invalid");
+        if (!routingPolicy.permitsPhysicalFallback()) {
+            clearSearch();
+            discardAttempt();
+            terminal = new Negative(binding, position, plan.observation().revision(), NegativeKind.NO_START);
+        } else if (!plan.physical()) {
+            if (plan.position().distanceToSqr(position) > 2.25) restartAttachment();
+            else startOrdinary(client, plan, PhysicalFallback.ADOPTION_REJECTED);
+        } else if (plan.position().distanceToSqr(position) > 2.25)
+            rebase(client, binding, position, ClientRouteConnectors.climbing(client));
+        else clearSearch();
+        return false;
+    }
+
     void motionDiscontinuity() {
         motion.discontinuity();
+        destinationWork.clear();
         invalidate();
     }
 

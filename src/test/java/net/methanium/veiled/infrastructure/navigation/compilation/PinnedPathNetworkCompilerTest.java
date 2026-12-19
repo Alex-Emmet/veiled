@@ -70,6 +70,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 final class PinnedPathNetworkCompilerTest {
+    private static final Runnable CHECKPOINT = () -> {};
+
     @TempDir Path root;
 
     @BeforeAll static void bootstrap() {
@@ -165,7 +167,7 @@ final class PinnedPathNetworkCompilerTest {
                 var endpoint = java.util.Objects.requireNonNull(lastTerminal).vertices().getLast();
                 assertTrue(target.target().contains(endpoint.x, endpoint.y, endpoint.z));
                 assertEquals(first.receipt(), second.receipt());
-                assertEquals(PagedNavigationFile.FORMAT_VERSION, first.metadata().formatVersion());
+                assertEquals(PagedNavigationFile.ALL_APPROACHES_FORMAT, first.metadata().formatVersion());
                 store.save("paths", captured.definition().artifactRevision(), first);
                 try (var file = PagedNavigationFile.open(store.path("paths", captured.definition().artifactRevision()), checkpoint);
                         var lease = repository.pin(pinned)) {
@@ -218,6 +220,37 @@ final class PinnedPathNetworkCompilerTest {
                 store.save("paths", revision, pinned);
                 var reloaded = store.validate("paths", revision, NavigationValidationInput.from(captured.definition()), checkpoint);
                 assertEquals(pinned.metadata(), reloaded);
+            }
+        }
+    }
+
+    @Test void publishesEveryReachableAutomaticApproachEvenWithAnInsidePoint() throws Exception {
+        var outside = point(1, 7.125, 5, 8.125);
+        var inside = point(2, 9.125, 5, 8.125);
+        var target = region(inside.x(), inside.y(), inside.z(), .1, .1);
+        var captured = geometry(PathNetworkDefinition.EMPTY, target);
+        var store = new NavigationArtifactStore(root.resolve("artifacts"));
+        try (var database = H2SourceDatabase.create(Files.createDirectory(root.resolve("source")), 1)) {
+            var repository = database.repository();
+            var empty = repository.createMap(UUID.randomUUID());
+            var destination = LegacySourceReader.destinations(captured.definition()).getFirst();
+            var link = new PathLink(new UUID(8, 2), outside.id(), inside.id(), PathLink.Direction.FORWARD);
+            var revision = apply(repository, empty, List.of(new Put(new Point(outside)), new Put(new Point(inside)),
+                new Put(new Link(link)), new Put(destination)));
+            var source = new NavigationCompileSource(revision, () -> repository.pin(revision), false);
+            try (var staged = store.prepare(captured, source, CHECKPOINT)) {
+                assertEquals(List.of(), staged.issues());
+                store.save("paths", captured.definition().artifactRevision(), staged);
+            }
+            var key = DestinationKey.authored(new PositionRegion(target.target(), destination.id()));
+            try (var artifact = PagedNavigationFile.open(store.path("paths", captured.definition().artifactRevision()), CHECKPOINT)) {
+                var route = assertInstanceOf(RoadIndex.Approach.class,
+                    artifact.road(new RoadAssetKey.Approach(outside.id(), key), CHECKPOINT)).route();
+                assertTrue(route.pieces() > 0);
+                assertEquals(new Vec3(outside.x(), outside.y(), outside.z()), route.from());
+                assertTrue(target.target().contains(route.to().x, route.to().y, route.to().z));
+                assertEquals(0, assertInstanceOf(RoadIndex.Approach.class,
+                    artifact.road(new RoadAssetKey.Approach(inside.id(), key), CHECKPOINT)).route().cost());
             }
         }
     }
@@ -285,8 +318,8 @@ final class PinnedPathNetworkCompilerTest {
                 store.save("paths", artifactRevision, staged);
                 try (var loaded = store.loadPublishedSource("paths", artifactRevision, expected, checkpoint, null)) {
                     assertEquals(staged.receipt(), loaded.validationReceipt());
-                    assertEquals(PagedNavigationFile.FORMAT_VERSION, loaded.metadata().formatVersion());
-                    assertEquals(6, loaded.validationReceipt().validatorVersion());
+                    assertEquals(PagedNavigationFile.ALL_APPROACHES_FORMAT, loaded.metadata().formatVersion());
+                    assertEquals(10, loaded.validationReceipt().validatorVersion());
                     var file = loaded.pagedFile();
                     assertApproach(file, first, firstKey, start.id(), end.id(), checkpoint);
                     assertApproach(file, second, secondKey, end.id(), start.id(), checkpoint);
@@ -299,10 +332,13 @@ final class PinnedPathNetworkCompilerTest {
                         file.road(new RoadAssetKey.Outgoing(start.id(), 0), checkpoint)).routes().getFirst();
                     var approach = assertInstanceOf(RoadIndex.Approach.class,
                         file.road(new RoadAssetKey.Approach(end.id(), secondKey), checkpoint)).route();
+                    assertTrue(marker.rangedPolicy());
+                    var policy = assertInstanceOf(RoadIndex.Policy.class,
+                        file.road(new RoadAssetKey.Policy(secondKey, marker.policyPages() - 1), checkpoint));
                     assertEquals(new RoadIndex.DestinationHint(start.id(), road.cost() + approach.cost(), road.id(), false, end.id(), 0),
-                        marker.hint(start.id()));
+                        policy.hint(start.id()));
                     assertEquals(new RoadIndex.DestinationHint(end.id(), approach.cost(), approach.id(), true, null, -1),
-                        marker.hint(end.id()));
+                        policy.hint(end.id()));
                     assertInstanceOf(RoadIndex.Absent.class,
                         file.road(new RoadAssetKey.Destination(DestinationKey.of(target)), checkpoint));
                 }

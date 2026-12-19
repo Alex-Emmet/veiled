@@ -64,7 +64,7 @@ public final class TelemetryRuntime implements AutoCloseable {
     public boolean submit(TelemetryRecord record) { return admit(new TelemetryMailbox.Entry(Objects.requireNonNull(record), null)); }
 
     public void reportFailure(String category, CaptureOrigin origin, Map<String, String> context, Throwable problem, TraceLink trace) {
-        if (problem instanceof VirtualMachineError || problem instanceof ThreadDeath || SanitizedFailure.expected(problem)) return;
+        if (SanitizedFailure.isJvmFatal(problem) || SanitizedFailure.expected(problem)) return;
         try {
             var sanitized = SanitizedFailure.capture(problem);
             submit(new TelemetryIncident(UUID.randomUUID(), System.currentTimeMillis(), category, TelemetryIncident.Level.ERROR,

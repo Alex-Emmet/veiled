@@ -275,7 +275,7 @@ final class ShardedNavigationDirectory {
             var key = ShardedNavigationPageCodec.readKey(ByteBuffer.wrap(input.readNBytes(ShardedNavigationPageCodec.KEY_BYTES)));
             key.requirePhysical();
             boolean nearby = anchor != null && key.coordinate().equals(anchor.coordinate()) && key.shard() == anchor.shard()
-                && key.kind() != ShardedNavigationPage.Kind.NODES && key.firstOrdinal() == 0;
+                && key.kind().adjacency() && key.firstOrdinal() == 0;
             boolean allowed = requested != null ? requested.contains(key) || nearby : nearby;
             if (!allowed || !keys.add(key) || i == 0 && !required.equals(key))
                 throw invalid("Physical batch keys do not match their request");

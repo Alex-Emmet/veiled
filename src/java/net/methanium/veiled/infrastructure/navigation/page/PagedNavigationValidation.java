@@ -40,7 +40,7 @@ final class PagedNavigationValidation {
         var required = destinations.stream().filter(Objects::nonNull).toList();
         PhysicalRoutingHeader.verify(artifact, checkpoint);
         var origin = ShardedNavigationRelationships.validate(artifact.sharded(), required.isEmpty() ? null : required.getFirst(),
-            scratchDirectory, checkpoint);
+            scratchDirectory, PagedNavigationFile.seedIndex(artifact.identity().formatVersion()), checkpoint);
         if (required.isEmpty()) return;
         if (origin == null) throw NavigationGraphValidator
             .destinationFailure("origin_invalid", required.getFirst());
@@ -66,7 +66,8 @@ final class PagedNavigationValidation {
         }
         var originTarget = spawn == null ? first : spawn;
         PhysicalRoutingHeader.verify(artifact, checkpoint);
-        var origin = ShardedNavigationRelationships.validate(physical, originTarget, scratch, checkpoint);
+        var origin = ShardedNavigationRelationships.validate(physical, originTarget, scratch,
+            PagedNavigationFile.seedIndex(artifact.identity().formatVersion()), checkpoint);
         if (originTarget == null) return;
         if (origin == null) throw NavigationGraphValidator
             .destinationFailure("origin_invalid", originTarget);

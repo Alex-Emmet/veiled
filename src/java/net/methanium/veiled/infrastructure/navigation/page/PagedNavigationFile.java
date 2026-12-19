@@ -54,6 +54,8 @@ public final class PagedNavigationFile implements AutoCloseable {
     public static final int CORRIDOR_PROOF_FORMAT = NavigationArtifactHeader.CORRIDOR_PROOF_FORMAT;
     public static final int NODE_GATE_PROOF_FORMAT = NavigationArtifactHeader.NODE_GATE_PROOF_FORMAT;
     public static final int CORRIDOR_ENVELOPE_FORMAT = NavigationArtifactHeader.CORRIDOR_ENVELOPE_FORMAT;
+    public static final int ALL_APPROACHES_FORMAT = NavigationArtifactHeader.ALL_APPROACHES_FORMAT;
+    public static final int INDEXED_CORRIDOR_ENVELOPE_FORMAT = NavigationArtifactHeader.INDEXED_CORRIDOR_ENVELOPE_FORMAT;
     static final int MAGIC = NavigationArtifactHeader.MAGIC;
     public static final int HEADER_BYTES = NavigationArtifactHeader.HEADER_BYTES;
     // Both overlay formats retain the original physical section offsets and add a root footer.
@@ -251,14 +253,25 @@ public final class PagedNavigationFile implements AutoCloseable {
     public static boolean stableDestinations(int format) { return NavigationArtifactHeader.stableDestinations(format); }
 
     public static boolean nodeGateProofs(int format) {
-        return format == NODE_GATE_PROOF_FORMAT || format == CORRIDOR_ENVELOPE_FORMAT;
+        return format == NODE_GATE_PROOF_FORMAT || corridorEnvelopes(format);
+    }
+
+    public static boolean corridorEnvelopes(int format) { return MapCompatibility.corridorEnvelopeFormat(format); }
+
+    public static boolean indexedDestinationPolicies(int format) {
+        return format == ALL_APPROACHES_FORMAT || format == INDEXED_CORRIDOR_ENVELOPE_FORMAT;
+    }
+
+    public static boolean allAutomaticApproaches(int format) { return format == ALL_APPROACHES_FORMAT; }
+
+    public static boolean seedIndex(int format) {
+        return format == ALL_APPROACHES_FORMAT || format == INDEXED_CORRIDOR_ENVELOPE_FORMAT;
     }
 
     static boolean routingHierarchyFormat(int format) { return NavigationArtifactHeader.routingHierarchyFormat(format); }
 
     public static NavigationMovementProfile movement(int format) {
-        return format == FORMAT_VERSION || MapCompatibility.authoredProofFormat(format)
-            ? NavigationMovementProfile.V6 : NavigationMovementProfile.V5;
+        return MapCompatibility.sparseJumpMovement(format) ? NavigationMovementProfile.V6 : NavigationMovementProfile.V5;
     }
 
     public static int detectFormat(InputStream input) throws IOException {
@@ -304,8 +317,9 @@ public final class PagedNavigationFile implements AutoCloseable {
     }
 
     public static List<ValidationIssue> sealCorridorProofs(Path artifact, String physicalIdentity,
-            MapDefinition definition, View source, PathProducer producer, Runnable checkpoint) throws IOException {
-        return RoadArtifactWriter.sealCorridorProofs(artifact, physicalIdentity, definition, source, CORRIDOR_ENVELOPE_FORMAT,
+            MapDefinition definition, View source, int format, PathProducer producer, Runnable checkpoint) throws IOException {
+        if (!corridorEnvelopes(format)) throw new IllegalArgumentException("Expected a corridor envelope format");
+        return RoadArtifactWriter.sealCorridorProofs(artifact, physicalIdentity, definition, source, format,
             producer, checkpoint);
     }
 
@@ -356,6 +370,7 @@ public final class PagedNavigationFile implements AutoCloseable {
     public byte[] transferPath(PathAssetKey key, Runnable checkpoint) throws IOException {
         if (key instanceof RoadAssetKey road) {
             if (roads == null) throw new InvalidNavigationArtifactException("No paged authored navigation section");
+            RoadPageCodec.requireKeyFormat(road, identity.formatVersion());
             return RoadAssetDirectory.transfer(file, roads, root.length(), road, checkpoint);
         }
         if (paths == null) throw new InvalidNavigationArtifactException("No historical authored navigation section");
@@ -467,13 +482,13 @@ public final class PagedNavigationFile implements AutoCloseable {
 
     public byte[] transfer(ShardedNavigationPage.Key key, Runnable checkpoint) throws IOException {
         if (sharded == null) throw new InvalidNavigationArtifactException("Historical navigation has no sharded physical pages");
-        key.requirePhysical();
+        requirePhysicalKey(key, identity.formatVersion());
         return sharded.transfer(key, checkpoint);
     }
 
     public byte[] transferBatch(ShardedNavigationPage.Key key, int budget, Runnable checkpoint) throws IOException {
         if (sharded == null) throw new InvalidNavigationArtifactException("Historical navigation has no sharded physical pages");
-        key.requirePhysical();
+        requirePhysicalKey(key, identity.formatVersion());
         return sharded.transferBatch(key, budget, checkpoint);
     }
 
@@ -490,14 +505,22 @@ public final class PagedNavigationFile implements AutoCloseable {
     public static List<ShardedNavigationFile.ReceivedPage> receiveBatch(byte[] header,
             List<ShardedNavigationPage.Key> requested, byte[] transfer, Runnable checkpoint) throws IOException {
         var key = requested.getFirst();
+        int format = version(header);
+        for (var entry : requested) requirePhysicalKey(entry, format);
         return remotePhysical(header, key).receiveBatch(key, requested, transfer, checkpoint);
     }
 
     private static ShardedNavigationFile remotePhysical(byte[] header, ShardedNavigationPage.Key key) throws IOException {
-        key.requirePhysical();
+        requirePhysicalKey(key, version(header));
         PhysicalRoutingHeader.roads(header);
         return ShardedNavigationFile.decodeRoot(null, header,
             PhysicalRoutingHeader.pathStart(header, version(header)) - contextBytes(version(header)));
+    }
+
+    public static void requirePhysicalKey(ShardedNavigationPage.Key key, int format) throws InvalidNavigationArtifactException {
+        key.requirePhysical();
+        if (key.kind() == ShardedNavigationPage.Kind.SEEDS && !seedIndex(format))
+            throw new InvalidNavigationArtifactException("Physical seed pages are outside the advertised format");
     }
 
     public static long revision(byte[] header) throws IOException {

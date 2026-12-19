@@ -134,48 +134,46 @@ public final class PathNetworkCompiler {
 
     public static List<ValidationIssue> compileTo(CapturedMapGeometry geometry, PagedNavigationFile physical,
             Path scratch, Runnable checkpoint, Output output) throws IOException {
-        return compileTo(geometry.definition(), new CompilationNavigationPages(physical, checkpoint), scratch, checkpoint, output);
+        return compileTo(geometry, physical, scratch, PagedNavigationFile.FORMAT_VERSION, checkpoint, output);
+    }
+
+    public static List<ValidationIssue> compileTo(CapturedMapGeometry geometry, PagedNavigationFile physical,
+            Path scratch, int format, Runnable checkpoint, Output output) throws IOException {
+        return compileTo(geometry.definition(), new CompilationNavigationPages(physical, checkpoint), scratch, format, checkpoint, output);
     }
 
     public static List<ValidationIssue> compileTo(MapDefinition map, ShardedNavigationFile physical,
             Path scratch, Runnable checkpoint, Output output) throws IOException {
-        return compileTo(map, new CompilationNavigationPages(physical, checkpoint), scratch, checkpoint, output);
+        return compileTo(map, physical, scratch, PagedNavigationFile.SHARDED_ROUTED_FORMAT, checkpoint, output);
     }
 
-    public static List<ValidationIssue> compileTo(MapDefinition map, View pinned, ShardedNavigationFile physical,
-            Path scratch, boolean stableDestinations, Runnable checkpoint, Output output) throws IOException {
-        return compileStaged(map, pinned, physical, scratch, stableDestinations, false, checkpoint, output);
+    public static List<ValidationIssue> compileTo(MapDefinition map, ShardedNavigationFile physical,
+            Path scratch, int format, Runnable checkpoint, Output output) throws IOException {
+        return compileTo(map, new CompilationNavigationPages(physical, checkpoint), scratch, format, checkpoint, output);
     }
 
     public static List<ValidationIssue> compileStaged(MapDefinition map, View pinned, ShardedNavigationFile physical,
-            Path scratch, boolean stableDestinations, boolean corridorProofs, Runnable checkpoint, Output output) throws IOException {
+            Path scratch, int format, Runnable checkpoint, Output output) throws IOException {
         var work = new NavigationCompileSteps<List<ValidationIssue>>(Runnable::run, Runnable::run, checkpoint);
-        work.io(() -> compilePinned(map, pinned, physical, scratch, stableDestinations, corridorProofs,
-            checkpoint, output, work, work::complete));
+        work.io(() -> compilePinned(map, pinned, physical, scratch, format, checkpoint, output, work, work::complete));
         return work.synchronousResult();
     }
 
     public static CompletableFuture<RoadWitnessSpool> compileWitnesses(MapDefinition map, View pinned, Path artifact,
             String physicalIdentity, boolean stableDestinations, Executor cpu, Executor io, Runnable checkpoint) {
-        return compileWitnesses(map, pinned, artifact, physicalIdentity, stableDestinations, cpu, io, checkpoint, null);
+        int format = stableDestinations ? PagedNavigationFile.FORMAT_VERSION : PagedNavigationFile.SHARDED_ROUTED_FORMAT;
+        return compileWitnesses(map, pinned, artifact, physicalIdentity, format, cpu, io, checkpoint, null);
     }
 
     public static CompletableFuture<RoadWitnessSpool> compileWitnesses(MapDefinition map, View pinned, Path artifact,
-            String physicalIdentity, boolean stableDestinations, Executor cpu, Executor io, Runnable checkpoint,
-            java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
-        return compileWitnesses(map, pinned, artifact, physicalIdentity, stableDestinations, false, cpu, io, checkpoint,
-            cleanupAdmission);
-    }
-
-    public static CompletableFuture<RoadWitnessSpool> compileWitnesses(MapDefinition map, View pinned, Path artifact,
-            String physicalIdentity, boolean stableDestinations, boolean corridorProofs, Executor cpu, Executor io,
+            String physicalIdentity, int format, Executor cpu, Executor io,
             Runnable checkpoint, Consumer<AutoCloseable> cleanupAdmission) {
         var work = new NavigationCompileSteps<RoadWitnessSpool>(cpu, io, checkpoint, cleanupAdmission);
         work.io(() -> {
             var physical = work.own(ShardedNavigationFile.open(artifact, physicalIdentity, checkpoint));
             var scratch = artifact.getParent();
-            var writer = work.own(RoadWitnessSpool.open(scratch, stableDestinations, checkpoint));
-            compilePinned(map, pinned, physical, scratch, stableDestinations, corridorProofs, checkpoint, writer, work, issues -> {
+            var writer = work.own(RoadWitnessSpool.open(scratch, PagedNavigationFile.stableDestinations(format), checkpoint));
+            compilePinned(map, pinned, physical, scratch, format, checkpoint, writer, work, issues -> {
                 work.close(physical);
                 var spool = writer.finish(issues);
                 work.transfer(writer);
@@ -186,14 +184,17 @@ public final class PathNetworkCompiler {
     }
 
     private static void compilePinned(MapDefinition map, View pinned, ShardedNavigationFile physical, Path scratch,
-            boolean stableDestinations, boolean corridorProofs, Runnable checkpoint, Output output, NavigationCompileSteps<?> work,
+            int format, Runnable checkpoint, Output output, NavigationCompileSteps<?> work,
             NavigationCompileSteps.Result<List<ValidationIssue>> done) throws IOException {
         boolean authoredRequired = !pinned.routingPolicy().permitsPhysicalFallback();
+        boolean corridorProofs = PagedNavigationFile.corridorEnvelopes(format);
+        boolean stableDestinations = PagedNavigationFile.stableDestinations(format);
         if (corridorProofs != authoredRequired
                 || corridorProofs && (!stableDestinations || !(output instanceof ProvenWitnessOutput)))
             throw new IOException("Pinned routing policy requires its matching staged witness format");
         var routes = new RouteInput(new CompilationNavigationPages(physical, checkpoint), scratch, checkpoint);
-        var compiler = work.own(new PinnedPathNetworkCompiler(map, pinned, routes, stableDestinations, output, corridorProofs, work));
+        var compiler = work.own(new PinnedPathNetworkCompiler(map, pinned, routes, stableDestinations, output, corridorProofs,
+            PagedNavigationFile.allAutomaticApproaches(format), work));
         compiler.compile(issues -> {
             work.close(compiler);
             done.accept(issues);
@@ -201,7 +202,7 @@ public final class PathNetworkCompiler {
     }
 
     private static List<ValidationIssue> compileTo(MapDefinition map, CompilationNavigationPages pages,
-            Path scratch, Runnable checkpoint, Output output) throws IOException {
+            Path scratch, int format, Runnable checkpoint, Output output) throws IOException {
         var bindingIssues = PathBindingValidation.issues(map);
         if (!bindingIssues.isEmpty()) throw new MapCompilationException(bindingIssues);
         if (!map.paths().hasAuthoredIntent()) return List.of();
@@ -242,7 +243,7 @@ public final class PathNetworkCompiler {
         var destinations = new LinkedHashMap<DestinationKey, PositionRegion>();
         for (var target : input.destinations()) destinations.putIfAbsent(DestinationKey.of(target), target);
         var explicit = input.approvedApproaches();
-        var compiler = new PathTerminalCompiler(routes);
+        var compiler = new PathTerminalCompiler(routes, PagedNavigationFile.allAutomaticApproaches(format));
         for (var entry : destinations.entrySet()) {
             var key = entry.getKey();
             var target = entry.getValue();

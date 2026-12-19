@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -22,6 +23,11 @@ import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticClassifierTest;
 import net.methanium.veiled.infrastructure.navigation.page.ShardedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
@@ -31,6 +37,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,7 +50,8 @@ class ShardedPhysicalCompilerTest {
     @Test void detachedWindowsOverlapOnWorkersAndMatchSerialBytes() throws Exception {
         var geometry = geometry();
         var expectedPath = root.resolve("serial.bin");
-        String expected = ShardedPhysicalCompiler.compile(geometry, expectedPath, () -> {});
+        int format = PagedNavigationFile.ALL_APPROACHES_FORMAT;
+        String expected = ShardedPhysicalCompiler.compile(geometry, expectedPath, null, format, () -> {});
         var entered = new CountDownLatch(2);
         var proceed = new CountDownLatch(1);
         var firstCheckpoint = ThreadLocal.withInitial(() -> true);
@@ -58,8 +66,8 @@ class ShardedPhysicalCompilerTest {
                 var io = Executors.newSingleThreadExecutor()) {
             var partitions = new PartitionWindow(cpu, io, 2, 1);
             var target = root.resolve("parallel.bin");
-            var compilation = ShardedPhysicalCompiler.compileAsync(geometry, target, null,
-                cpu, io, checkpoint, null, partitions);
+            var compilation = ShardedPhysicalCompiler.compileAsync(geometry, target, null, format,
+                cpu, io, checkpoint, null, partitions, null);
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS), "Both detached traversals must enter before either is released");
                 assertFalse(compilation.isDone());
@@ -71,10 +79,40 @@ class ShardedPhysicalCompilerTest {
                 try (var ignored = next.get(5, TimeUnit.SECONDS)) { assertEquals(0, arcSpools()); }
                 assertArrayEquals(Files.readAllBytes(expectedPath), Files.readAllBytes(target));
                 try (var file = ShardedNavigationFile.open(target, expected, () -> {})) {
-                    file.validatePageStructure(() -> {});
+                    file.validatePageStructure(true, () -> {});
+                    compareIndexedSeedsWithFullScan(file, new Vec3(16, 1, .2));
                 }
             } finally { proceed.countDown(); }
         }
+    }
+
+    private static void compareIndexedSeedsWithFullScan(ShardedNavigationFile file, Vec3 origin) throws IOException {
+        var expected = new HashSet<ShardedNavigationPage.Seed>();
+        for (var coordinate : NavigationSeedValidator.candidatePages(origin)) {
+            for (long shard = 0; file.read(ShardedNavigationPage.Key.nodes(coordinate, shard), () -> {})
+                    instanceof ShardedNavigationPage.Nodes nodes; shard++) {
+                for (var node : nodes.entries()) {
+                    var point = node.geometry();
+                    if (point.kind() == NavigationNodeKind.GROUND && withinSeedBounds(origin, point.position())) {
+                        expected.add(new ShardedNavigationPage.Seed(new NavigationNodeRef(coordinate, shard, point.id()), point.position()));
+                    }
+                }
+            }
+        }
+        var actual = new HashSet<ShardedNavigationPage.Seed>();
+        for (var key : NavigationSeedValidator.candidateSeedPages(origin, false)) {
+            for (long first = 0; file.read(ShardedNavigationPage.Key.seeds(key.coordinate(), key.localNode(), first), () -> {})
+                    instanceof ShardedNavigationPage.Seeds seeds; first += ShardedNavigationPage.ADJACENCY_PER_PAGE) {
+                for (var seed : seeds.entries()) if (withinSeedBounds(origin, seed.position())) assertTrue(actual.add(seed));
+            }
+        }
+        assertFalse(expected.isEmpty());
+        assertEquals(expected, actual);
+    }
+
+    private static boolean withinSeedBounds(Vec3 origin, Vec3 candidate) {
+        return origin.distanceToSqr(candidate) <= NavigationSeedValidator.RADIUS * NavigationSeedValidator.RADIUS
+            && Math.abs(origin.y - candidate.y) <= NavigationSeedValidator.VERTICAL;
     }
 
     @Test void reversedCpuCompletionStillUsesCanonicalPageOrder() throws Exception {

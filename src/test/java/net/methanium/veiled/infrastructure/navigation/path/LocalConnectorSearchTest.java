@@ -49,7 +49,7 @@ final class LocalConnectorSearchTest {
             var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, candidates));
             assertEquals(List.of(new LocalConnectorSearch.Attachment(start, 0),
                 new LocalConnectorSearch.Attachment(other, 1)), complete.attachments());
-            var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(other.binding(), new PathWork(4)));
+            var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(complete.attachments().getLast(), new PathWork(4)));
             assertEquals(List.of(ORIGIN, other.position()), found.route().waypoints());
             assertEquals(0, graph.accounting.usage().graphUnits());
         }
@@ -81,14 +81,14 @@ final class LocalConnectorSearchTest {
                 search.advance(List.of(first), new PathWork(40), false, Double.POSITIVE_INFINITY));
             assertEquals(List.of(new LocalConnectorSearch.Attachment(first, 0)), available.attachments());
 
-            var work = new PathWork(2);
-            var bounded = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, search.advance(candidates, work, false, 1));
+            assertInstanceOf(LocalConnectorSearch.Step.Incomplete.class, search.advance(candidates, new PathWork(2), false, 1));
+            var bounded = assertInstanceOf(LocalConnectorSearch.Step.Complete.class,
+                search.advance(candidates, new PathWork(12), false, 1));
             assertEquals(available.attachments(), bounded.attachments());
             assertFalse(bounded.exhausted());
-            assertEquals(1, work.remaining());
 
             var widened = assertInstanceOf(LocalConnectorSearch.Step.Complete.class,
-                search.advance(candidates, new PathWork(2), false, 2));
+                search.advance(candidates, new PathWork(12), false, 2));
             assertEquals(List.of(new LocalConnectorSearch.Attachment(first, 0),
                 new LocalConnectorSearch.Attachment(distant, 2)), widened.attachments());
             assertTrue(widened.exhausted());
@@ -108,11 +108,8 @@ final class LocalConnectorSearchTest {
                 assertEquals(List.of(new LocalConnectorSearch.Attachment(marker, distance)), complete.attachments());
                 assertEquals(1, graph.acquisitions);
 
-                var connector = search.nearby();
-                var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(marker.binding(), new PathWork(4)));
+                var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(complete.attachments().getFirst(), new PathWork(4)));
                 assertEquals(List.of(ORIGIN, marker.position()), found.route().waypoints());
-                assertEquals(connector.route(), found.route());
-                assertEquals(complete.attachments().getFirst(), connector.attachment());
             }
         }
     }
@@ -133,7 +130,6 @@ final class LocalConnectorSearchTest {
                 var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class,
                     untilSettled(search, List.of(marker), true));
                 assertEquals(List.of(), complete.attachments());
-                assertNull(search.nearby());
             }
         }
     }
@@ -152,7 +148,7 @@ final class LocalConnectorSearchTest {
                 var complete = assertInstanceOf(LocalConnectorSearch.Step.Complete.class, untilSettled(search, candidates));
                 if (expected == null) expected = complete.attachments();
                 assertEquals(expected, complete.attachments());
-                var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(other.binding(), new PathWork(4)));
+                var found = assertInstanceOf(LocalConnectorSearch.Step.Found.class, search.extract(complete.attachments().getLast(), new PathWork(4)));
                 assertEquals(List.of(ORIGIN, other.position()), found.route().waypoints());
             }
         }
@@ -171,6 +167,12 @@ final class LocalConnectorSearchTest {
                     var label = new LocalConnectorSearch.Label(i % 5, ORIGIN.add(i, 0, 0),
                         new LocalConnectorSearch.Parent(null, List.of(ORIGIN.add(i, 0, 0)), List.of(), TraversalType.WALK));
                     store.offer(new NavigationNodeRef(PAGE, i), label, i % 5 + (15 - i) * .1);
+                    if (store.maintenancePending()) {
+                        assertFalse(store.advanceMaintenance(new PathWork(1)));
+                        assertFalse(store.spilled());
+                        assertEquals(label, store.get(new NavigationNodeRef(PAGE, i)));
+                        while (!store.advanceMaintenance(new PathWork(1))) {}
+                    }
                 }
                 store.settle(new NavigationNodeRef(PAGE, 3));
             }
@@ -179,8 +181,13 @@ final class LocalConnectorSearchTest {
             assertTrue(spilling.settled(new NavigationNodeRef(PAGE, 3)));
             assertEquals(resident.leadingEntries(16), spilling.leadingEntries(16));
 
-            resident.reprioritize(position -> position.x);
-            spilling.reprioritize(position -> position.x);
+            for (var store : List.of(resident, spilling)) {
+                var previous = store.leadingEntries(16);
+                store.beginReprioritize(position -> position.x);
+                assertFalse(store.advanceMaintenance(new PathWork(1)));
+                assertEquals(previous, store.leadingEntries(16));
+                while (!store.advanceMaintenance(new PathWork(1))) {}
+            }
             while (resident.peek() != null) {
                 assertEquals(resident.peek(), spilling.peek());
                 assertEquals(resident.get(resident.peek().node()), spilling.get(spilling.peek().node()));

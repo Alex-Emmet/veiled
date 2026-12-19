@@ -12,6 +12,7 @@ import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
+import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
 import net.methanium.veiled.infrastructure.navigation.path.GuidanceJourney.JourneyWindow;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
@@ -125,6 +126,33 @@ final class ClientRoutePresentation {
         else if (tracking == AuthoredJourneyCursor.State.TRACKING && client.player.onGround())
             ClientRouteConnectors.updateGuided(guided, playback, position, verifier);
         return Follow.ADVANCED;
+    }
+
+    enum Adoption { READY, STALE_ORIGIN, BLOCKED, ARRIVED }
+
+    Adoption adopt(Minecraft client, ClientNavigationPlan plan, NavigationRoute route, JourneyWindow window,
+            NavigationSeedGeometry seed, long observationRevision, Set<BlockPos> blocked, RouteAttempt attempt, Runnable clear) {
+        var player = client.player;
+        var position = player.position();
+        var binding = plan.binding();
+        if (binding.target().destination().contains(position.x, position.y, position.z)) return Adoption.ARRIVED;
+        NavigationRouteProgress projection;
+        if (!binding.routingPolicy().permitsPhysicalFallback()) {
+            if (!plan.position().equals(position) || !player.onGround() || plan.observation().revision() != observationRevision)
+                return Adoption.STALE_ORIGIN;
+            clear.run();
+            if (!(window instanceof GuidedRouteWindow evidence)
+                    || !guided.start(evidence, new AuthoredJourneyCursor.Pose(position, true), binding.motionEpoch()))
+                return Adoption.BLOCKED;
+            projection = new NavigationRouteProgress();
+        } else {
+            projection = legacyProjection(client, route, position, blocked, seed);
+            if (projection == null) return Adoption.BLOCKED;
+            clear.run();
+        }
+        playback.current = window;
+        adopt(route, projection, attempt);
+        return Adoption.READY;
     }
 
     NavigationRouteProgress legacyProjection(Minecraft client, NavigationRoute candidate, Vec3 position,

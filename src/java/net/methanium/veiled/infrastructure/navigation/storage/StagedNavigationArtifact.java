@@ -68,7 +68,7 @@ public final class StagedNavigationArtifact implements AutoCloseable {
     public void installPublication(PublicationRepository repository, PublicationRepository.Intent intent,
             long expectedArtifactRevision) throws IOException, SQLException {
         int format = metadata.formatVersion();
-        if (MapCompatibility.authoredProofFormat(format) && format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+        if (MapCompatibility.authoredProofFormat(format) && !PagedNavigationFile.corridorEnvelopes(format))
             throw new IOException("Obsolete corridor proof navigation requires republication");
         var compatibility = receipt.publicationCompatibility(metadata.formatVersion());
         if (revision != expectedArtifactRevision || !compatibility.equals(intent.compatibility(ArtifactKind.NAVIGATION))) {

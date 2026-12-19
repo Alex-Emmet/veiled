@@ -55,6 +55,7 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
     private final Output output;
     private final NavigationCompileSteps<?> work;
     private final boolean stableDestinations;
+    private final boolean allAutomaticApproaches;
     private final PathNetworkCompiler.ProvenWitnessOutput proofs;
     private final NavigationScratchIndex index;
     private final MVMap<String, byte[]> points;
@@ -70,13 +71,15 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
     private long queueRead, queueWrite;
 
     PinnedPathNetworkCompiler(MapDefinition map, View source, RouteInput routes,
-            boolean stableDestinations, Output output, boolean corridorProofs, NavigationCompileSteps<?> work) throws IOException {
+            boolean stableDestinations, Output output, boolean corridorProofs, boolean allAutomaticApproaches,
+            NavigationCompileSteps<?> work) throws IOException {
         this.map = map;
         this.source = source;
         this.routes = routes;
         this.output = output;
         this.work = work;
         this.stableDestinations = stableDestinations;
+        this.allAutomaticApproaches = allAutomaticApproaches;
         proofs = corridorProofs ? (PathNetworkCompiler.ProvenWitnessOutput) output : null;
         index = new NavigationScratchIndex(routes.scratch());
         try {
@@ -204,7 +207,7 @@ final class PinnedPathNetworkCompiler implements AutoCloseable {
             return;
         }
         if (proofs == null) {
-            var terminals = new PathTerminalCompiler(routes);
+            var terminals = new PathTerminalCompiler(routes, allAutomaticApproaches);
             visit(source::destinations, (destination, next) -> compileDestination(destination, terminals, next), finish);
         } else {
             var connections = new PathConnectionCompiler(routes);

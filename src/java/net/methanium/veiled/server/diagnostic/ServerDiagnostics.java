@@ -103,7 +103,8 @@ public final class ServerDiagnostics implements AutoCloseable {
 
     private void failure(PerformanceStage stage, Throwable failure, UUID match, MatchContext snapshot, EditorPreparation editor) {
         try {
-            if (failure instanceof VirtualMachineError || failure instanceof ThreadDeath || SanitizedFailure.expected(failure) || !admission.acquire(new FailureKey(stage, SanitizedFailure.site(failure)), System.nanoTime())) return;
+            if (SanitizedFailure.isJvmFatal(failure) || SanitizedFailure.expected(failure)
+                || !admission.acquire(new FailureKey(stage, SanitizedFailure.site(failure)), System.nanoTime())) return;
             var sanitized = SanitizedFailure.capture(failure);
             var context = new HashMap<>(Map.of("stage", stage.name(), "server_instance_id", instance));
             if (match != null) context.put("match_id", match.toString());
@@ -128,7 +129,7 @@ public final class ServerDiagnostics implements AutoCloseable {
 
     public void resolutionFailure(UUID match, net.methanium.veiled.game.mechanics.resolution.ResolutionObserver.Failure failure) {
         Throwable cause = failure.cause();
-        if (cause instanceof VirtualMachineError || cause instanceof ThreadDeath) return;
+        if (SanitizedFailure.isJvmFatal(cause)) return;
         var identity = new FailureKey(PerformanceStage.RULE_RESOLUTION, cause == null
             ? new SanitizedFailure.Site(failure.kind().name(), List.of()) : SanitizedFailure.site(cause));
         if (!admission.acquire(identity, System.nanoTime())) return;

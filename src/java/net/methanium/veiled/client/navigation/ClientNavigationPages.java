@@ -221,7 +221,11 @@ final class ClientNavigationPages implements NavigationGraphAccess.Sharded {
 
     synchronized void prefetchJourney(DestinationKey destination, Vec3 position) {
         if (!paths.pagedRoads() || preloaded()) return;
-        requestPaths(Set.of(new RoadAssetKey.Destination(destination)));
+        var keys = new LinkedHashSet<PathAssetKey>();
+        keys.add(new RoadAssetKey.Destination(destination));
+        if (PagedNavigationFile.indexedDestinationPolicies(identity().formatVersion())) keys.add(new RoadAssetKey.InteriorOrigin(position));
+        if (PagedNavigationFile.corridorEnvelopes(identity().formatVersion())) keys.add(new RoadAssetKey.EntryOrigin(position, 0));
+        requestPaths(keys);
         prefetchOrigin(position);
     }
 

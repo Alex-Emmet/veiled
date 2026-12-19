@@ -11,6 +11,7 @@ final class PendingNavigationRequest {
     Dependencies dependencies = Ready.INSTANCE;
     Rebase rebase;
     JourneyWindow landing;
+    boolean provisional;
 
     PendingNavigationRequest(ClientNavigationPlan plan) {
         this.plan = plan;

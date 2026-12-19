@@ -22,6 +22,7 @@ public record NavigationValidationReceipt(String contentHash, String movementPro
     private static final int CORRIDOR_PROOF_VALIDATOR = 7;
     private static final int NODE_GATE_PROOF_VALIDATOR = 8;
     private static final int CORRIDOR_ENVELOPE_VALIDATOR = 9;
+    private static final int INDEXED_NAVIGATION_VALIDATOR = 10;
     private static final int DESTINATION_DIGEST_VERSION = 3;
 
     static NavigationValidationReceipt forSource(NavigationMetadata metadata, NavigationValidationInput input) {
@@ -54,6 +55,8 @@ public record NavigationValidationReceipt(String contentHash, String movementPro
             case PagedNavigationFile.CORRIDOR_PROOF_FORMAT -> CORRIDOR_PROOF_VALIDATOR;
             case PagedNavigationFile.NODE_GATE_PROOF_FORMAT -> NODE_GATE_PROOF_VALIDATOR;
             case PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT -> CORRIDOR_ENVELOPE_VALIDATOR;
+            case PagedNavigationFile.ALL_APPROACHES_FORMAT, PagedNavigationFile.INDEXED_CORRIDOR_ENVELOPE_FORMAT ->
+                INDEXED_NAVIGATION_VALIDATOR;
             case PagedNavigationFile.DESTINATION_HINTS_FORMAT, PagedNavigationFile.ROUTING_HIERARCHY_FORMAT,
                 PagedNavigationFile.CROSSING_HIERARCHY_FORMAT, PagedNavigationFile.FORMAT_VERSION -> DESTINATION_HINTS_VALIDATOR;
             case PagedNavigationFile.STABLE_DESTINATION_FORMAT -> STABLE_DESTINATION_VALIDATOR;

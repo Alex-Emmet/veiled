@@ -474,7 +474,7 @@ class GuidedRouteWindowTest {
                     new ShardedNavigationPage.Node(new NavigationNode(index, position(index)),
                         outgoing.getOrDefault(index, List.of()).size(), 0)).toList());
                 case OUTGOING -> new ShardedNavigationPage.Outgoing(key, outgoing.get(key.localNode()));
-                case INCOMING -> throw new AssertionError("Unexpected incoming adjacency");
+                case INCOMING, SEEDS -> throw new AssertionError("Unexpected incoming adjacency");
             };
             return new NavigationPageLookup.Available(new NavigationPageLease(page, accounting));
         }

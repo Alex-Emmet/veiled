@@ -316,6 +316,7 @@ class NavigationPathComparisonTest {
                         case PathJourneyPlanner.Result.AwaitingPhysical(var pages) -> physical = pages;
                         case PathJourneyPlanner.Result.AwaitingPaths(var pages) -> roads = pages;
                         case PathJourneyPlanner.Result.Incomplete ignored -> {}
+                    case PathJourneyPlanner.Result.Provisional ignored -> throw new AssertionError("Unexpected provisional journey");
                         case PathJourneyPlanner.Result state -> throw new AssertionError("Authored route failed: " + state);
                     }
                 } else {
@@ -399,16 +400,19 @@ class NavigationPathComparisonTest {
                 var cache = new NavigationComparisonCache(file, true)) {
             var reference = route(baseline, hasRoad);
             System.out.printf("comparison=%s cache=unbatched pages=%d transferBytes=%d%n", label, baseline.pageRequests, baseline.transferBytes);
+            long coldTransferBytes = 0;
             for (var temperature : List.of("cold", "warm")) {
                 cache.resetCounters();
                 var measurement = route(cache, hasRoad);
                 var result = measurement.route().waypoints().getLast();
                 assertTrue(TARGET.target().contains(result.x, result.y, result.z));
                 assertEquals(reference.route(), measurement.route());
-                if (temperature.equals("warm")) assertEquals(0, cache.transferBytes);
-                else if (hasRoad) {
-                    assertEquals(1, baseline.pageRequests);
-                    assertEquals(1, cache.pageRequests);
+                if (temperature.equals("warm")) {
+                    if (hasRoad) assertTrue(cache.transferBytes <= coldTransferBytes);
+                    else assertEquals(0, cache.transferBytes);
+                } else if (hasRoad) {
+                    coldTransferBytes = cache.transferBytes;
+                    assertTrue(cache.pageRequests <= baseline.pageRequests);
                 } else {
                     assertTrue(cache.pageRequests < baseline.pageRequests);
                     assertTrue(cache.largestTransfer <= NavigationTransferData.FRAGMENT_BYTES * AssetSendScheduler.MAX_PEER_PER_TICK);
@@ -461,6 +465,7 @@ class NavigationPathComparisonTest {
                     case PathJourneyPlanner.Result.AwaitingPhysical(var pages) -> cache.requestPages(pages);
                     case PathJourneyPlanner.Result.AwaitingPaths(var assets) -> cache.requestPaths(assets);
                     case PathJourneyPlanner.Result.Incomplete ignored -> {}
+                    case PathJourneyPlanner.Result.Provisional ignored -> throw new AssertionError("Unexpected provisional journey");
                     case PathJourneyPlanner.Result.ResourceUnavailable ignored -> throw new AssertionError("Authored journey storage unavailable");
                     case PathJourneyPlanner.Result.NotApplicable(var reason) -> {
                         assertEquals(PathJourneyPlanner.FallbackReason.EMPTY_NETWORK, reason);

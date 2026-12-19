@@ -83,6 +83,12 @@ public sealed interface RoadAssetKey extends PathAssetKey {
         }
     }
 
+    record InteriorOrigin(Vec3 origin) implements RoadAssetKey {
+        public InteriorOrigin {
+            if (!NavigationPage.validPoint(origin)) throw new IllegalArgumentException("Invalid road interior origin");
+        }
+    }
+
     private static void nonnegative(long value) {
         if (value < 0) throw new IllegalArgumentException("Negative road asset index");
     }

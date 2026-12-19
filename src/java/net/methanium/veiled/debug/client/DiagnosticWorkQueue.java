@@ -130,6 +130,7 @@ public final class DiagnosticWorkQueue {
         dropped();
     }
 
+    @SuppressWarnings("removal")
     private void dropped() {
         try {
             onDropped.run();

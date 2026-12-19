@@ -45,6 +45,8 @@ public final class NavigationObserveClientGameTest implements FabricClientGameTe
             row.put("advisories", advisories);
             row.put("firstRouteTicks", observation.firstRouteTicks);
             row.put("firstRouteMs", observation.firstRouteMs);
+            row.put("firstMinimumTicks", observation.firstMinimumTicks);
+            row.put("firstMinimumMs", observation.firstMinimumMs);
             row.put("length", observation.routeFound() ? observation.route.length : null);
             row.put("points", observation.routeFound() ? observation.route.points : null);
             row.put("attachment", observation.attachment());

@@ -134,7 +134,7 @@ final class PagedNavigationReachability {
                 case ShardedNavigationPage.Incoming refs -> {
                     for (var predecessor : refs.entries()) enqueue(predecessor, queue, visited, workspace);
                 }
-                case ShardedNavigationPage.Nodes ignored -> throw new IllegalStateException();
+                default -> throw ShardedNavigationFile.invalid("Unexpected page during physical destination validation");
             }
             ordinal += page.size();
         }

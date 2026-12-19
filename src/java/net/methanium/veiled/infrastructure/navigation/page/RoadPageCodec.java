@@ -61,8 +61,15 @@ final class RoadPageCodec {
 
     static BundledPage decodeBundle(RoadAssetKey key, RoadAssetDirectory.Proof proof, int format, Runnable checkpoint)
             throws IOException {
-        if (proof.payload() == null && key instanceof RoadAssetKey.Spatial && proof.successor() instanceof RoadAssetKey.Spatial successor)
-            return new BundledPage(new RoadIndex.Absent(successor.coordinate()), Map.of());
+        if (proof.payload() == null && (key instanceof RoadAssetKey.Spatial spatial && spatial.ordinal() == 0
+                || key instanceof RoadAssetKey.Interior interior && interior.ordinal() == 0)) {
+            var next = switch (proof.successor()) {
+                case RoadAssetKey.Spatial successor when key instanceof RoadAssetKey.Spatial -> successor.coordinate();
+                case RoadAssetKey.Interior successor when key instanceof RoadAssetKey.Interior -> successor.coordinate();
+                case null, default -> null;
+            };
+            return new BundledPage(new RoadIndex.Absent(next), Map.of());
+        }
         return decodeBundle(key, proof.payload(), format, checkpoint);
     }
 
@@ -110,16 +117,17 @@ final class RoadPageCodec {
                     out.writeInt(entries.size());
                     for (var entry : entries) writeEntry(out, entry);
                 }
-                case RoadIndex.Destination(var target, var hints, var policyPages) -> {
+                case RoadIndex.InteriorRange(var first, var last) -> {
+                    out.writeLong(first);
+                    out.writeLong(last);
+                }
+                case RoadIndex.Destination(var target, var hints, var policyPages, var ignored) -> {
                     if (target == null) out.writeByte(0);
                     else writeAuthoredTarget(out, target);
                     if (policyPages > 0) out.writeLong(policyPages);
                     else if (!hints.isEmpty()) writeHints(out, hints);
                 }
-                case RoadIndex.Policy(var pages, var hints) -> {
-                    out.writeLong(pages);
-                    writeHints(out, hints);
-                }
+                case RoadIndex.Policy policy -> writePolicy(out, policy);
                 case RoadIndex.Approach(var route) -> writeDescriptor(out, route);
                 case RoadIndex.Dependencies(var positions, var more, var lastPieces) -> {
                     out.writeBoolean(more);
@@ -172,10 +180,11 @@ final class RoadPageCodec {
     }
 
     static BundledPage decodeBundle(RoadAssetKey key, byte[] bytes, int format, Runnable checkpoint) throws IOException {
+        requireKeyFormat(key, format);
         if (bytes == null) return new BundledPage(new RoadIndex.Absent(), Map.of());
         if (bytes.length == 0 || bytes.length > MAX_BYTES) throw invalid("Invalid road index payload length");
         if (key instanceof RoadAssetKey.Geometry geometryKey) {
-            boolean envelopePage = format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT && geometryKey.ordinal() == 0;
+            boolean envelopePage = PagedNavigationFile.corridorEnvelopes(format) && geometryKey.ordinal() == 0;
             var geometry = MapCompatibility.authoredProofFormat(format) ? RoadCorridorProofCodec.decode(bytes, envelopePage, checkpoint)
                 : new RoadIndex.Geometry(PathAssetCodec.decodeChunk(bytes, true, true, checkpoint).pieces());
             return new BundledPage(geometry, Map.of());
@@ -192,13 +201,13 @@ final class RoadPageCodec {
                 }
                 case RoadAssetKey.Spatial spatial -> readSpatial(in, spatial, checkpoint);
                 case RoadAssetKey.EntryJoin ignored -> {
-                    if (format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT) throw invalid("Unexpected road entry join");
+                    if (!PagedNavigationFile.corridorEnvelopes(format)) throw invalid("Unexpected road entry join");
                     yield new RoadIndex.EntryJoin(readId(in), readId(in), in.readLong(), in.readLong(),
                         new PhysicalArcRef(ShardedNavigationPageCodec.readRef(in), in.readLong()),
                         readPosition(in), readPosition(in), readPosition(in));
                 }
                 case RoadAssetKey.EntryOrigin ignored -> {
-                    if (format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT) throw invalid("Unexpected road entry origin");
+                    if (!PagedNavigationFile.corridorEnvelopes(format)) throw invalid("Unexpected road entry origin");
                     var extent = pageExtent(in, RoadIndex.RECORDS_PER_PAGE);
                     var bindings = new ArrayList<UUID>(extent.size());
                     for (int i = 0; i < extent.size(); i++) {
@@ -209,13 +218,16 @@ final class RoadPageCodec {
                 }
                 case RoadAssetKey.Outgoing outgoing -> readOutgoing(in, outgoing, checkpoint);
                 case RoadAssetKey.Interior interior -> readInterior(in, interior, checkpoint);
+                case RoadAssetKey.InteriorOrigin ignored -> new RoadIndex.InteriorRange(in.readLong(), in.readLong());
                 case RoadAssetKey.Destination(var destination) -> {
                     if (PagedNavigationFile.stableDestinations(format)) {
                         var target = readAuthoredTarget(in);
                         if (!destination.equals(DestinationKey.authored(target)))
                             throw invalid("Destination marker belongs to another road index key");
-                        if (format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT && in.available() == Long.BYTES)
-                            yield new RoadIndex.Destination(target, List.of(), positive(in.readLong()));
+                        boolean ranged = PagedNavigationFile.indexedDestinationPolicies(format);
+                        if ((ranged || PagedNavigationFile.corridorEnvelopes(format)) && in.available() == Long.BYTES)
+                            yield new RoadIndex.Destination(target, List.of(), positive(in.readLong()), ranged);
+                        if (ranged && in.available() != 0) throw invalid("Unexpected inline destination policy");
                         yield new RoadIndex.Destination(target, format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT
                             ? readDestinationHints(in, checkpoint) : List.of());
                     }
@@ -228,17 +240,10 @@ final class RoadPageCodec {
                         throw invalid("Approach belongs to another road index key");
                     yield new RoadIndex.Approach(route);
                 }
-                case RoadAssetKey.Policy(var ignored, var ordinal) -> {
-                    if (format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT) throw invalid("Unexpected destination policy page");
-                    long pages = positive(in.readLong());
-                    var hints = readHintList(in, RoadIndex.POLICY_RECORDS_PER_PAGE, checkpoint);
-                    if (ordinal >= pages || hints.stream().anyMatch(hint -> RoadIndex.policyPage(hint.point(), pages) != ordinal))
-                        throw invalid("Destination policy entry belongs to another page");
-                    yield new RoadIndex.Policy(pages, hints);
-                }
+                case RoadAssetKey.Policy(var ignored, var ordinal) -> readPolicy(in, format, ordinal, checkpoint);
                 case RoadAssetKey.Dependencies ignored -> readDependencies(in, format, checkpoint);
                 case RoadAssetKey.Suffix ignored -> {
-                    if (format != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT) throw invalid("Unexpected road suffix page");
+                    if (!PagedNavigationFile.corridorEnvelopes(format)) throw invalid("Unexpected road suffix page");
                     int count = count(in, RoadIndex.PIECES_PER_PAGE);
                     var costs = new ArrayList<Double>(count);
                     for (int i = 0; i < count; i++) {
@@ -256,6 +261,11 @@ final class RoadPageCodec {
         } catch (EOFException | IllegalArgumentException malformed) {
             throw new InvalidNavigationArtifactException("Invalid road page", malformed);
         }
+    }
+
+    static void requireKeyFormat(RoadAssetKey key, int format) throws IOException {
+        if (key instanceof RoadAssetKey.InteriorOrigin && !PagedNavigationFile.indexedDestinationPolicies(format))
+            throw invalid("Unexpected road interior origin");
     }
 
     private static Map<RoadAssetKey, byte[]> readBundledAssets(RoadIndex.Page page, DataInputStream in) throws IOException {
@@ -300,6 +310,46 @@ final class RoadPageCodec {
             out.writeLong(hint.nextRoadPage());
             if (hint.nextPoint() != null) writeId(out, hint.nextPoint());
         }
+    }
+
+    private static void writePolicy(DataOutputStream out, RoadIndex.Policy policy) throws IOException {
+        out.writeLong(policy.pages());
+        if (policy.pages() == 0) out.writeBoolean(!policy.ranges().isEmpty());
+        if (policy.ranges().isEmpty()) {
+            writeHints(out, policy.hints());
+        } else {
+            out.writeInt(policy.ranges().size());
+            for (var range : policy.ranges()) {
+                writeId(out, range.firstPoint());
+                out.writeLong(range.page());
+            }
+        }
+    }
+
+    private static RoadIndex.Policy readPolicy(DataInputStream in, int format, long ordinal, Runnable checkpoint)
+            throws IOException {
+        boolean ranged = PagedNavigationFile.indexedDestinationPolicies(format);
+        if (!ranged && !PagedNavigationFile.corridorEnvelopes(format)) throw invalid("Unexpected destination policy page");
+        long pages = in.readLong();
+        if (ranged) {
+            if (pages != 0) throw invalid("Unexpected hash-based destination policy");
+            if (!in.readBoolean()) return new RoadIndex.Policy(0, readHintList(in, RoadIndex.POLICY_RECORDS_PER_PAGE, checkpoint));
+            int count = count(in, RoadIndex.POLICY_RECORDS_PER_PAGE);
+            var ranges = new ArrayList<RoadIndex.PolicyRange>(count);
+            for (int i = 0; i < count; i++) {
+                checkpoint.run();
+                var range = new RoadIndex.PolicyRange(readId(in), in.readLong());
+                if (range.page() >= ordinal) throw invalid("Destination policy child must precede its parent");
+                ranges.add(range);
+            }
+            return new RoadIndex.Policy(0, List.of(), ranges);
+        }
+
+        positive(pages);
+        var hints = readHintList(in, RoadIndex.POLICY_RECORDS_PER_PAGE, checkpoint);
+        if (ordinal >= pages || hints.stream().anyMatch(hint -> RoadIndex.policyPage(hint.point(), pages) != ordinal))
+            throw invalid("Destination policy entry belongs to another page");
+        return new RoadIndex.Policy(pages, hints);
     }
 
     private static long positive(long value) throws IOException {
@@ -388,7 +438,7 @@ final class RoadPageCodec {
             positions.add(position);
         }
         var lastPieces = new ArrayList<Long>();
-        if (format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT && in.available() != 0) {
+        if (PagedNavigationFile.corridorEnvelopes(format) && in.available() != 0) {
             if (in.available() != Long.BYTES * extent.size()) throw invalid("Invalid road dependency occurrence extent");
             for (int i = 0; i < extent.size(); i++) {
                 checkpoint.run();

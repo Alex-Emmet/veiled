@@ -35,12 +35,14 @@ final class ShardedNavigationRelationships {
         this.blockBytes = reservation.blockSize();
     }
 
-    static NavigationNodeRef validate(ShardedNavigationFile physical, PositionRegion origin, Path scratch, Runnable checkpoint)
+    static NavigationNodeRef validate(ShardedNavigationFile physical, PositionRegion origin, Path scratch, boolean seedIndex,
+            Runnable checkpoint)
             throws IOException {
         var path = Files.createTempFile(scratch, "navigation-relationships-", ".tmp");
         try (var reservation = PackageScratch.track(scratch);
                 var matched = FileChannel.open(path, StandardOpenOption.WRITE, StandardOpenOption.READ, StandardOpenOption.SPARSE)) {
-            return physical.validate(origin, new ShardedNavigationRelationships(physical, matched, reservation, checkpoint), checkpoint);
+            return physical.validate(origin, new ShardedNavigationRelationships(physical, matched, reservation, checkpoint),
+                seedIndex, checkpoint);
         } finally {
             Files.deleteIfExists(path);
         }

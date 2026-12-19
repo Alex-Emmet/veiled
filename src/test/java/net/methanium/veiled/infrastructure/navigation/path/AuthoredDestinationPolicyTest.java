@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -37,6 +38,26 @@ final class AuthoredDestinationPolicyTest {
     private static final BlockPos DOOR = new BlockPos(4, 1, 0);
 
     @Test
+    void aRangePolicyDistinguishesUnavailabilityFromAnAbsentPoint() throws IOException {
+        var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
+        var assets = new PagedRoadTestAssets(pages);
+        var costs = RoadDestinationCosts.of(assets, DESTINATION, new RoadIndex.Destination(REGION, List.of(), 2, true));
+
+        assertEquals(new RoadDestinationCosts.Lookup.Unknown(), RoadDestinationCosts.NONE.lookup(MARKER.id(), () -> {}));
+        var root = new RoadAssetKey.Policy(DESTINATION, 1);
+        assertEquals(new RoadDestinationCosts.Lookup.Pending(root), costs.lookup(MARKER.id(), () -> {}));
+        pages.put(root, new RoadIndex.Policy(0, List.of(), List.of(new RoadIndex.PolicyRange(MARKER.id(), 0))));
+        assertEquals(new RoadDestinationCosts.Lookup.Unreachable(), costs.lookup(AT_ORIGIN.id(), () -> {}));
+        var leaf = new RoadAssetKey.Policy(DESTINATION, 0);
+        assertEquals(new RoadDestinationCosts.Lookup.Pending(leaf), costs.lookup(MARKER.id(), () -> {}));
+        var hint = new RoadIndex.DestinationHint(MARKER.id(), 2, 1, true, null, -1);
+        pages.put(leaf, new RoadIndex.Policy(0, List.of(hint)));
+        assertEquals(new RoadDestinationCosts.Lookup.Known(hint), costs.lookup(MARKER.id(), () -> {}));
+        assertEquals(new RoadDestinationCosts.Lookup.Unreachable(), costs.lookup(NEXT.id(), () -> {}));
+        assertEquals(0, assets.activeLeases());
+    }
+
+    @Test
     void anEntryJoinKeepsItsProofWhileFollowingTheDestinationPolicy() throws IOException {
         var bound = road(1, MARKER, NEXT, Set.of());
         var join = join(bound);
@@ -67,6 +88,24 @@ final class AuthoredDestinationPolicyTest {
                 assertEquals(List.of(new PathPassage.Id(false, bound.id()), new PathPassage.Id(true, approach.id())), ids(passages));
             }
             assertEquals(0, assets.activeLeases());
+        }
+    }
+
+    @Test
+    void equalAttachmentScoresForDifferentInteriorsDeferToFullSearch() throws IOException {
+        var otherMarker = point(3, MARKER.position());
+        var first = PathPassage.paged(road(1, MARKER, NEXT, Set.of()));
+        var second = PathPassage.paged(road(2, otherMarker, NEXT, Set.of()));
+        var interiors = List.of(new ForwardRoadQuery.InteriorEntry(NEXT.id(), first, null),
+            new ForwardRoadQuery.InteriorEntry(NEXT.id(), second, null));
+        var hint = new RoadIndex.DestinationHint(NEXT.id(), 3, 10, true, null, -1);
+        var assets = new PagedRoadTestAssets(Map.of());
+        var costs = RoadDestinationCosts.of(assets, DESTINATION, new RoadIndex.Destination(REGION, List.of(hint)));
+        try (var policy = new AuthoredDestinationPolicy(assets, DESTINATION, costs, Set.of(), 3)) {
+            assertEquals(AuthoredDestinationPolicy.Step.INCOMPLETE,
+                policy.advance(List.of(), interiors, List.of(), null, new PathWork(1)));
+            assertEquals(AuthoredDestinationPolicy.Step.TIED,
+                policy.advance(List.of(), interiors, List.of(), null, new PathWork(1)));
         }
     }
 
@@ -142,13 +181,19 @@ final class AuthoredDestinationPolicyTest {
     void aPartialTailResumesTheSamePolicyFromItsBoundary() throws IOException {
         var chain = new Chain(8, -1);
         try (var policy = new AuthoredDestinationPolicy(chain.assets, DESTINATION, chain.costs, Set.of(), 3);
-                var tail = new JourneyPassages(false)) {
-            for (int i = 0; i < 5; i++) tail.append(PathPassage.paged(chain.roads.get(i)));
-            policy.resume(tail, chain.points.get(5).id());
-            assertEquals(AuthoredDestinationPolicy.Step.PREFIX, extend(policy));
-            assertEquals(chain.ids(0, 8), ids(tail));
-            assertEquals(AuthoredDestinationPolicy.Step.FOUND, extend(policy));
-            assertEquals(chain.ids(0, 8).size() + 1, tail.size());
+                var captured = new JourneyPassages(false)) {
+            for (int i = 0; i < 5; i++) captured.append(PathPassage.paged(chain.roads.get(i)));
+            var tail = RoadTail.capture(DESTINATION, Set.of(), captured, RouteGuarantee.PREFIX_VALIDATED, true);
+            AuthoredDestinationPolicy.Step step;
+            do step = policy.advance(chain.start(), List.of(), List.of(), tail, new PathWork(1));
+            while (step == AuthoredDestinationPolicy.Step.INCOMPLETE);
+            assertEquals(AuthoredDestinationPolicy.Step.PREFIX, step);
+            try (var selected = policy.takeSelection().passages()) {
+                assertEquals(AuthoredDestinationPolicy.Step.PREFIX, extend(policy));
+                assertEquals(AuthoredDestinationPolicy.Step.FOUND, extend(policy));
+                assertEquals(chain.ids(0, 8).size() + 1, selected.size());
+            }
+            assertTrue(policy.reusedTail());
             assertEquals(3, chain.outgoingReads());
         }
         assertEquals(0, chain.assets.activeLeases());
@@ -229,7 +274,7 @@ final class AuthoredDestinationPolicyTest {
     private static AuthoredDestinationPolicy.Step finish(AuthoredDestinationPolicy policy,
             List<LocalConnectorSearch.Attachment> exact, List<RoadEntrySearch.Candidate> joins) throws IOException {
         for (int slice = 0; slice < 100; slice++) {
-            var step = policy.advance(exact, List.of(), joins, new PathWork(1));
+            var step = policy.advance(exact, List.of(), joins, null, new PathWork(1));
             if (step != AuthoredDestinationPolicy.Step.INCOMPLETE) return step;
         }
         throw new AssertionError("Destination policy did not settle");

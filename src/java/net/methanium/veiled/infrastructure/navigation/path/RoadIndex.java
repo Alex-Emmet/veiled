@@ -72,10 +72,16 @@ public final class RoadIndex {
     }
 
     public sealed interface Page permits Absent, Point, Spatial, Outgoing, Destination, Policy, Approach, Dependencies,
-            Geometry, Interior, Suffix, EntryJoin, EntryOrigin {}
+            Geometry, Interior, InteriorRange, Suffix, EntryJoin, EntryOrigin {}
     public record Transfer(Page page, Map<RoadAssetKey, Page> bundled) {}
-    public record Absent(NavigationPageId spatialSuccessor) implements Page {
-        public Absent() { this(null); }
+    public record Absent(NavigationPageId spatialSuccessor, boolean directoryRange) implements Page {
+        public Absent(NavigationPageId spatialSuccessor) { this(spatialSuccessor, true); }
+        public Absent() { this(null, false); }
+
+        boolean coversAfter(NavigationPageId requested, NavigationPageId coordinate) {
+            return directoryRange && coordinate.compareTo(requested) > 0
+                && (spatialSuccessor == null || coordinate.compareTo(spatialSuccessor) < 0);
+        }
     }
     public record NodeGate(UUID id, double horizontalRadius, double verticalTolerance) {
         public NodeGate {
@@ -144,11 +150,15 @@ public final class RoadIndex {
         }
     }
     // A positive policy page count certifies a complete destination policy split across Policy pages.
-    public record Destination(PositionRegion target, List<DestinationHint> hints, long policyPages) implements Page {
+    public record Destination(PositionRegion target, List<DestinationHint> hints, long policyPages, boolean rangedPolicy) implements Page {
         public Destination {
             hints = sortedHints(hints, MAX_DESTINATION_HINTS);
             if (target == null && !hints.isEmpty() || policyPages < 0 || policyPages > 0 && (target == null || !hints.isEmpty()))
                 throw new IllegalArgumentException("Invalid road destination hints");
+            if (rangedPolicy && policyPages == 0) throw new IllegalArgumentException("Empty destination policy range");
+        }
+        public Destination(PositionRegion target, List<DestinationHint> hints, long policyPages) {
+            this(target, hints, policyPages, false);
         }
         public Destination(PositionRegion target, List<DestinationHint> hints) { this(target, hints, 0); }
         public Destination(PositionRegion target) { this(target, List.of()); }
@@ -158,15 +168,43 @@ public final class RoadIndex {
 
         public DestinationHint hint(UUID point) { return findHint(hints, point); }
     }
-    public record Policy(long pages, List<DestinationHint> hints) implements Page {
+    public record PolicyRange(UUID firstPoint, long page) {
+        public PolicyRange {
+            Objects.requireNonNull(firstPoint);
+            if (page < 0) throw new IllegalArgumentException("Invalid destination policy child page");
+        }
+    }
+
+    public record Policy(long pages, List<DestinationHint> hints, List<PolicyRange> ranges) implements Page {
         public Policy {
             hints = sortedHints(hints, POLICY_RECORDS_PER_PAGE);
-            if (pages <= 0) throw new IllegalArgumentException("Invalid destination policy page");
+            ranges = List.copyOf(ranges);
+            if (pages < 0 || pages == 0 && hints.isEmpty() == ranges.isEmpty()
+                    || !ranges.isEmpty() && (pages != 0 || ranges.size() > POLICY_RECORDS_PER_PAGE))
+                throw new IllegalArgumentException("Invalid destination policy page");
+            for (int i = 1; i < ranges.size(); i++) {
+                if (ranges.get(i - 1).firstPoint().compareTo(ranges.get(i).firstPoint()) >= 0
+                        || ranges.get(i - 1).page() >= ranges.get(i).page())
+                    throw new IllegalArgumentException("Unsorted destination policy ranges");
+            }
         }
 
-        public long retainedUnits() { return 1L + 8L * hints.size(); }
+        public Policy(long pages, List<DestinationHint> hints) { this(pages, hints, List.of()); }
+
+        public long retainedUnits() { return 1L + 8L * hints.size() + 3L * ranges.size(); }
 
         public DestinationHint hint(UUID point) { return findHint(hints, point); }
+
+        public long range(UUID point) {
+            int low = 0;
+            int high = ranges.size() - 1;
+            while (low <= high) {
+                int middle = (low + high) >>> 1;
+                if (ranges.get(middle).firstPoint().compareTo(point) <= 0) low = middle + 1;
+                else high = middle - 1;
+            }
+            return high < 0 ? -1 : ranges.get(high).page();
+        }
     }
 
     private static DestinationHint findHint(List<DestinationHint> hints, UUID point) {
@@ -299,5 +337,10 @@ public final class RoadIndex {
     }
     public record Interior(List<Entry> entries, boolean more) implements Page {
         public Interior { entries = List.copyOf(entries); }
+    }
+    public record InteriorRange(long firstOrdinal, long lastOrdinal) implements Page {
+        public InteriorRange {
+            if (firstOrdinal < 0 || lastOrdinal < firstOrdinal) throw new IllegalArgumentException("Invalid road interior range");
+        }
     }
 }

@@ -2,6 +2,7 @@ package net.methanium.veiled.client.navigation;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -18,11 +19,17 @@ import net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSn
 import net.methanium.veiled.infrastructure.navigation.search.DStarLitePlanner;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class ClientNavigationObstructionTest {
+    @Test void movingWithinTheSameSectionsChangesTheGeometryKey() {
+        var region = new ClientNavigationObservation.Region(7);
+        assertNotEquals(region.key(null, new BlockPos(7, 7, 7)), region.key(null, new BlockPos(8, 7, 7)));
+    }
+
     @Test void observedMovementChecksCollisionsBetweenLegacySweepSamples() {
         var from = new Vec3(0, 1, 0);
         var to = new Vec3(1, 1, 1);

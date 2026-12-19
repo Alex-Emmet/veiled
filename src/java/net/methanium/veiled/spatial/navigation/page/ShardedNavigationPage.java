@@ -2,24 +2,29 @@ package net.methanium.veiled.spatial.navigation.page;
 
 import java.util.List;
 import java.util.Objects;
+import net.minecraft.world.phys.Vec3;
 
 public sealed interface ShardedNavigationPage {
     int NODES_PER_SHARD = 1_024;
     int ADJACENCY_PER_PAGE = 256;
+    int SEED_CELL_SIZE = 2;
+    int SEED_BUCKETS = 16;
 
     enum Kind {
-        NODES(0), OUTGOING(1), INCOMING(2);
+        NODES(0), OUTGOING(1), INCOMING(2), SEEDS(3);
 
         private final int code;
 
         Kind(int code) { this.code = code; }
         public int code() { return code; }
+        public boolean adjacency() { return this == OUTGOING || this == INCOMING; }
 
         public static Kind fromCode(int code) {
             return switch (code) {
                 case 0 -> NODES;
                 case 1 -> OUTGOING;
                 case 2 -> INCOMING;
+                case 3 -> SEEDS;
                 default -> throw new IllegalArgumentException("Unknown physical page kind");
             };
         }
@@ -30,9 +35,11 @@ public sealed interface ShardedNavigationPage {
         public Key {
             Objects.requireNonNull(coordinate);
             Objects.requireNonNull(kind);
-            if (shard < 0 || (kind == Kind.NODES
-                    ? localNode != -1 || firstOrdinal != 0
-                    : localNode < 0 || localNode >= NavigationPage.MAX_NODES || firstOrdinal < 0 || firstOrdinal % ADJACENCY_PER_PAGE != 0))
+            if (shard < 0 || firstOrdinal < 0 || firstOrdinal % ADJACENCY_PER_PAGE != 0 || switch (kind) {
+                case NODES -> localNode != -1 || firstOrdinal != 0;
+                case SEEDS -> shard != Long.MAX_VALUE || localNode < 0 || localNode >= SEED_BUCKETS;
+                case OUTGOING, INCOMING -> localNode < 0 || localNode >= NavigationPage.MAX_NODES;
+            })
                 throw new IllegalArgumentException("Invalid sharded physical page key");
         }
 
@@ -43,6 +50,10 @@ public sealed interface ShardedNavigationPage {
         public static Key adjacency(NavigationNodeRef ref, Kind kind, long ordinal) {
             if (ordinal < 0) throw new IllegalArgumentException("Negative adjacency ordinal");
             return new Key(ref.page(), ref.shard(), ref.localId(), kind, ordinal - ordinal % ADJACENCY_PER_PAGE);
+        }
+
+        public static Key seeds(NavigationPageId coordinate, int bucket, long first) {
+            return new Key(coordinate, Long.MAX_VALUE, bucket, Kind.SEEDS, first);
         }
 
         public void requirePhysical() {
@@ -104,6 +115,43 @@ public sealed interface ShardedNavigationPage {
         }
 
         @Override public int size() { return entries.size(); }
+    }
+
+    record Seed(NavigationNodeRef ref, Vec3 position) {
+        public Seed {
+            requireShardedRef(ref);
+            if (!NavigationPage.validPoint(position) || !NavigationPageId.containing(position).equals(ref.page()))
+                throw new IllegalArgumentException("Physical seed is outside its coordinate");
+        }
+    }
+
+    record Seeds(Key key, List<Seed> entries) implements ShardedNavigationPage {
+        public Seeds {
+            entries = List.copyOf(entries);
+            validatePage(key, Kind.SEEDS, entries.size(), ADJACENCY_PER_PAGE);
+            NavigationNodeRef previous = null;
+            for (var seed : entries) {
+                if (!seed.ref().page().equals(key.coordinate()) || seedCell(seed.position()) != key.localNode() / 2
+                        || previous != null && previous.compareTo(seed.ref()) >= 0)
+                    throw new IllegalArgumentException("Invalid physical seed order or cell");
+                previous = seed.ref();
+            }
+        }
+
+        @Override public int size() { return entries.size(); }
+    }
+
+    static int seedBucket(NavigationNode node) {
+        return seedCell(node.position()) * 2 + (node.kind() == NavigationNodeKind.LADDER ? 1 : 0);
+    }
+
+    static int seedBucket(int cellX, int cellY, int cellZ, boolean climbing) {
+        return ((cellX & 1) * 4 + (cellY & 1) * 2 + (cellZ & 1)) * 2 + (climbing ? 1 : 0);
+    }
+
+    private static int seedCell(Vec3 point) {
+        return seedBucket((int) Math.floor(point.x / SEED_CELL_SIZE), (int) Math.floor(point.y / SEED_CELL_SIZE),
+            (int) Math.floor(point.z / SEED_CELL_SIZE), false) / 2;
     }
 
     Key key();

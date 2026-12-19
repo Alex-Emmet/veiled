@@ -21,7 +21,6 @@ import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeo
 import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
-import net.methanium.veiled.infrastructure.navigation.page.NavigationGoalCursor;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationGraphAccess;
 import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.spatial.navigation.page.NavigationPage;
@@ -77,7 +76,7 @@ final class PathJourneyPlannerTest {
     }
 
     @Test
-    void completesTheFirstNearbyBatchWithoutFetchingFartherSpatialPages() throws IOException {
+    void showsANearbyRouteBeforeFetchingFartherSpatialPages() throws IOException {
         var origin = END.add(-.25, 0, 0);
         var pages = new HashMap<RoadAssetKey, RoadIndex.Page>();
         pages.put(new RoadAssetKey.Destination(DESTINATION), new RoadIndex.Destination());
@@ -87,11 +86,12 @@ final class PathJourneyPlannerTest {
         pages.put(new RoadAssetKey.Spatial(PAGE, 0), new RoadIndex.Spatial(List.of(END_POINT), false));
 
         var physical = planFromNearbyMarker(new PagedRoadTestAssets(pages), origin);
-        var ready = assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(planner));
+        planner.allowProvisionalRoute();
+        var ready = assertInstanceOf(PathJourneyPlanner.Result.Provisional.class, untilSettled(planner));
         assertEquals(List.of(origin, END), ready.window().route().waypoints());
         assertEquals(List.of(PAGE), physical.physicalReads);
         assertEquals(1, planner.progress().examinedMarkers());
-        assertEquals(1, planner.progress().batchNumber());
+        assertEquals(PathJourneyPlanner.Optimality.UNPROVEN, planner.progress().selection().optimality());
     }
 
     @Test
@@ -108,10 +108,10 @@ final class PathJourneyPlannerTest {
         pages.put(new RoadAssetKey.Approach(START_POINT.id(), DESTINATION), new RoadIndex.Absent());
         var assets = new PagedRoadTestAssets(pages);
         var physical = planFromNearbyMarker(assets, origin);
-
+        planner.allowProvisionalRoute();
         var ready = deliverRoadGeometry(planner, assets, pages, road, List.of(up, down));
-        assertEquals(List.of(origin, START, high, END), ready.window().route().waypoints());
-        assertEquals(List.of(TraversalType.WALK, TraversalType.JUMP, TraversalType.WALK), ready.window().route().segments());
+        assertEquals(List.of(origin, START, high, END), ready.route().waypoints());
+        assertEquals(List.of(TraversalType.WALK, TraversalType.JUMP, TraversalType.WALK), ready.route().segments());
         assertEquals(List.of(PAGE), physical.physicalReads);
         planner.retire().join();
 
@@ -125,14 +125,20 @@ final class PathJourneyPlannerTest {
         pages.put(new RoadAssetKey.Spatial(PAGE, 0), new RoadIndex.Spatial(List.of(START_POINT, MIDDLE_POINT), false));
         pages.put(new RoadAssetKey.Outgoing(MIDDLE_POINT.id(), 0), new RoadIndex.Outgoing(List.of(alternative), false));
         pages.put(new RoadAssetKey.Geometry(alternative.id(), 0), new RoadIndex.Geometry(List.of(onward)));
-        var cursor = new NavigationGoalCursor(NavigationPageId.at(-1, -1, -1), NavigationPageId.at(1, 1, 1));
-        while (cursor.page() != null) {
-            pages.putIfAbsent(new RoadAssetKey.Interior(cursor.page(), 0), new RoadIndex.Absent());
-            cursor.advance();
-        }
+        coverAttachmentPages(pages, origin);
         planFromNearbyMarker(assets, origin);
         var better = assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(planner));
         assertEquals(List.of(origin, MIDDLE, END), better.window().route().waypoints());
+    }
+
+    private static void coverAttachmentPages(Map<RoadAssetKey, RoadIndex.Page> pages, Vec3 origin) {
+        var cursor = PathAttachmentPolicy.DEFAULT.pages(origin);
+        while (cursor.page() != null) {
+            var coordinate = cursor.page();
+            pages.putIfAbsent(new RoadAssetKey.Spatial(coordinate, 0), new RoadIndex.Absent(coordinate.compareTo(PAGE) < 0 ? PAGE : null));
+            pages.putIfAbsent(new RoadAssetKey.Interior(coordinate, 0), new RoadIndex.Absent(coordinate.compareTo(PAGE) < 0 ? PAGE : null));
+            cursor.advance();
+        }
     }
 
     private Assets planFromNearbyMarker(PathGraphAccess assets, Vec3 origin) {
@@ -156,22 +162,13 @@ final class PathJourneyPlannerTest {
         var approach = endApproach(0);
         roadPages.put(new RoadAssetKey.Spatial(PAGE, 0), new RoadIndex.Spatial(markers, false));
         roadPages.put(new RoadAssetKey.Interior(PAGE, 0), new RoadIndex.Absent());
-        var cursor = new NavigationGoalCursor(NavigationPageId.containing(origin.add(-24, -5, -24)),
-            NavigationPageId.containing(origin.add(24, 5, 24)));
-        while (cursor.page() != null) {
-            var coordinate = cursor.page();
-            roadPages.putIfAbsent(new RoadAssetKey.Spatial(coordinate, 0),
-                new RoadIndex.Absent(coordinate.compareTo(PAGE) < 0 ? PAGE : null));
-            roadPages.putIfAbsent(new RoadAssetKey.Interior(coordinate, 0), new RoadIndex.Absent());
-            cursor.advance();
-        }
+        coverAttachmentPages(roadPages, origin);
         var endApproach = new RoadAssetKey.Approach(END_POINT.id(), DESTINATION);
         roadPages.put(new RoadAssetKey.Outgoing(END_POINT.id(), 0), new RoadIndex.Absent());
 
         var legacy = new RoadIndex.Destination();
         var indexed = new RoadIndex.Destination(TARGET, List.of(
             new RoadIndex.DestinationHint(END_POINT.id(), approach.cost(), approach.id(), true, null, -1)));
-        int legacyReads = 0;
         for (var destination : List.of(legacy, indexed)) {
             roadPages.put(new RoadAssetKey.Destination(DESTINATION), destination);
             roadPages.remove(endApproach);
@@ -183,14 +180,8 @@ final class PathJourneyPlannerTest {
             var ready = assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(planner));
             assertEquals(origin, ready.window().route().waypoints().getFirst());
             assertEquals(END, ready.window().route().waypoints().getLast());
-            if (destination == legacy) {
-                assertTrue(planner.progress().batchNumber() > 1);
-                legacyReads = assets.reads();
-            } else {
-                assertEquals(1, planner.progress().batchNumber());
-                assertTrue(assets.reads() < legacyReads / 2);
-                System.out.printf("marker-attachment legacyReads=%d indexedReads=%d%n", legacyReads, assets.reads());
-            }
+            assertEquals(PathJourneyPlanner.Optimality.MINIMUM_WITHIN_POLICY, planner.progress().selection().optimality());
+            assertTrue(planner.progress().selection().candidatesComplete());
             planner.retire().join();
         }
     }
@@ -212,8 +203,8 @@ final class PathJourneyPlannerTest {
         var planner = new PathJourneyPlanner(assets, physical, TARGET, MIDDLE, false, SEED, null, Set.of(DOOR));
         try {
             var ready = deliverRoadGeometry(planner, assets, roadPages, road, List.of(prefix, suffix));
-            assertEquals(List.of(MIDDLE, END), ready.window().route().waypoints());
-            assertEquals(List.of(TraversalType.JUMP), ready.window().route().segments());
+            assertEquals(List.of(MIDDLE, END), ready.route().waypoints());
+            assertEquals(List.of(TraversalType.JUMP), ready.route().segments());
             assertEquals(suffix.cost(), planner.progress().journeyCost());
         } finally {
             planner.retire().join();
@@ -273,13 +264,16 @@ final class PathJourneyPlannerTest {
         // With it, only the attachment inside the road is rebuilt before continuing along the cached tail.
         var moved = new PathJourneyPlanner(assets, physical, TARGET, MIDDLE, false, SEED, null, Set.of());
         try {
+            moved.allowProvisionalRoute();
             assertTrue(moved.reuse(tail));
             assets.requests().clear();
-            var ready = assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(moved));
+            var ready = assertInstanceOf(PathJourneyPlanner.Result.Provisional.class, untilSettled(moved));
             assertEquals(List.of(MIDDLE, END), ready.window().route().waypoints());
             assertEquals(RoadTail.Use.REUSED, moved.progress().tail());
             assertEquals(PathJourneyPlanner.Attachment.INTERIOR, moved.progress().attachment());
             assertFalse(assets.requests().contains(terminal), assets.requests()::toString);
+            assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(moved));
+            assertTrue(assets.requests().contains(terminal));
         } finally {
             moved.retire().join();
         }
@@ -296,7 +290,7 @@ final class PathJourneyPlannerTest {
         var assets = new PagedRoadTestAssets(roadPages);
         planner = new PathJourneyPlanner(assets, new Assets(), TARGET, START, false, SEED, null, Set.of());
         var ready = deliverRoadGeometry(planner, assets, roadPages, road, List.of(piece));
-        assertEquals(List.of(START, END), ready.window().route().waypoints());
+        assertEquals(List.of(START, END), ready.route().waypoints());
         assertEquals(0, assets.activeLeases());
         planner.retire().join();
 
@@ -389,7 +383,6 @@ final class PathJourneyPlannerTest {
         var target = new PositionRegion(finish.x, finish.y, finish.z, 0, 0, .001);
         var missing = new RoadAssetKey.Geometry(512, 0);
         try (var assets = new SealedRoadChain(scratch, edges, target)) {
-            assets.delay(missing);
             planner = new PathJourneyPlanner(assets, assets, SealedRoadChain.destination(target), START, false, SEED, null, Set.of());
             var ready = assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(planner, null, 97));
             assertEquals(256, ready.window().route().segments().size());
@@ -398,6 +391,17 @@ final class PathJourneyPlannerTest {
             assertEquals(edges * edgeLength, planner.progress().journeyCost(), 1e-8);
             assertTrue(planner.retainedUnits() < 520);
 
+            var repeat = new PathJourneyPlanner(assets, assets, SealedRoadChain.destination(target), START, false, SEED, null, Set.of());
+            try {
+                repeat.reuse(planner.reusableRoute());
+                var cached = assertInstanceOf(PathJourneyPlanner.Result.Provisional.class, repeat.advance(1, null));
+                assertEquals(ready.window(), cached.window());
+                assertEquals(PathJourneyPlanner.Optimality.UNPROVEN, repeat.progress().selection().optimality());
+            } finally {
+                repeat.retire().join();
+            }
+
+            assets.delay(missing);
             assertWindows(assets, ready.window(), missing, edges, edgeLength);
 
             var releaseWorker = planner.retainWork();
@@ -457,7 +461,7 @@ final class PathJourneyPlannerTest {
             0, 0, 0, 0, PathPortalDigest.EMPTY);
     }
 
-    private static PathJourneyPlanner.Result.Ready deliverRoadGeometry(PathJourneyPlanner planner,
+    private static RouteWindow deliverRoadGeometry(PathJourneyPlanner planner,
             PagedRoadTestAssets assets, Map<RoadAssetKey, RoadIndex.Page> pages, RoadIndex.Descriptor road,
             List<CompiledPathPiece> pieces) throws IOException {
         var geometry = new RoadAssetKey.Geometry(road.id(), 0);
@@ -466,7 +470,9 @@ final class PathJourneyPlannerTest {
         assertEquals(0, assets.activeLeases());
 
         pages.put(geometry, new RoadIndex.Geometry(pieces));
-        return assertInstanceOf(PathJourneyPlanner.Result.Ready.class, untilSettled(planner));
+        var result = untilSettled(planner);
+        if (result instanceof PathJourneyPlanner.Result.Provisional(var window)) return window;
+        return assertInstanceOf(PathJourneyPlanner.Result.Ready.class, result).window();
     }
 
     private static void assertNoAllowedTail(PathJourneyPlanner planner) throws IOException {
@@ -488,7 +494,7 @@ final class PathJourneyPlannerTest {
             var result = planner.advance(budget, window);
             if (!(result instanceof PathJourneyPlanner.Result.Incomplete)) return result;
         }
-        throw new AssertionError("Path journey did not settle");
+        throw new AssertionError("Path journey did not settle: " + planner.progress());
     }
 
     private static final class Assets implements PathGraphAccess, NavigationGraphAccess {

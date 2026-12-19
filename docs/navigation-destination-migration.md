@@ -22,3 +22,11 @@ its destination.
 
 Publishing regenerates the historical seat terminals from source as meeting
 approaches with a new artifact identity.
+
+Publishing a map with legacy-preferred navigation now retains every road point
+that can reach an automatic destination within the final-approach cost limit.
+Review the retained approaches in the map preview before publishing. To limit
+which entrances guidance can use, approve the intended points explicitly.
+Previously published navigation keeps the approach set recorded in its artifact
+until the map is republished. Authored-required navigation requires explicit
+approvals for every terminal.

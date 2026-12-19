@@ -32,6 +32,7 @@ final class PhysicalNavigationCompilation {
     private final PinnedSamplingAnchors anchors;
     private final NavigationMovementProfile profile;
     private final boolean certifyLinearMotion;
+    private final boolean seedIndex;
     private NavigationSamplingAnchors legacy;
     private final Runnable checkpoint;
     private final PartitionWindow partitions;
@@ -46,12 +47,13 @@ final class PhysicalNavigationCompilation {
 
     PhysicalNavigationCompilation(CapturedMapGeometry source, Path target, PinnedSamplingAnchors anchors,
             NavigationMovementProfile profile, Executor cpu, Executor io, Runnable checkpoint, Consumer<AutoCloseable> cleanupAdmission,
-            PartitionWindow partitions, PreparationTrace trace, boolean certifyLinearMotion) {
+            PartitionWindow partitions, PreparationTrace trace, boolean certifyLinearMotion, boolean seedIndex) {
         this.source = source;
         this.target = target;
         this.anchors = anchors;
         this.profile = profile;
         this.certifyLinearMotion = certifyLinearMotion;
+        this.seedIndex = seedIndex;
         this.checkpoint = checkpoint;
         this.partitions = partitions;
         this.trace = trace;
@@ -189,7 +191,7 @@ final class PhysicalNavigationCompilation {
             this.geometry = geometry;
             this.windowAnchors = windowAnchors;
             this.arcs = arcs;
-            output = new ShardedPhysicalCompiler.WindowOutput(window, arcs, checkpoint, certifyLinearMotion);
+            output = new ShardedPhysicalCompiler.WindowOutput(window, arcs, checkpoint, certifyLinearMotion, seedIndex);
             steps = work.child();
             completion = steps.settledResult();
         }

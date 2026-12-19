@@ -30,6 +30,7 @@ import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
 import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationScratchIndex;
 import net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity;
+import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.persistence.PathSourceRepository.View;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -55,10 +56,12 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
     private final MVMap<String, byte[]> destinationMarkers;
     private final MVMap<String, byte[]> bundleReferences;
     private final RoadDestinationHints destinationHints;
+    private final RoadPolicyCompiler destinationPolicies;
     private long passage;
     private final boolean stableDestinations;
     private final boolean corridorProofs;
     private final boolean corridorEnvelopes;
+    private final NavigationMovementProfile movement;
     private final View gateSource;
     private final ShardedNavigationFile physical;
     private DestinationKey lastDestination;
@@ -72,7 +75,7 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
             String compilationFingerprint, int format, View gateSource, PagedNavigationFile.PathProducer producer, Runnable checkpoint)
             throws IOException {
         if (revision < 0 || !PagedNavigationFile.shardedPaths(format)) throw new IllegalArgumentException("Invalid navigation revision or format");
-        try (var physical = format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT && gateSource != null
+        try (var physical = PagedNavigationFile.corridorEnvelopes(format) && gateSource != null
                 ? ShardedNavigationFile.open(artifact, physicalIdentity, checkpoint) : null;
                 var file = FileChannel.open(artifact, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
             ShardedNavigationFile.verifyStaged(file, physicalIdentity, checkpoint);
@@ -134,16 +137,18 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
         this.file = file;
         stableDestinations = PagedNavigationFile.stableDestinations(format);
         corridorProofs = MapCompatibility.authoredProofFormat(format);
-        corridorEnvelopes = format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT;
+        corridorEnvelopes = PagedNavigationFile.corridorEnvelopes(format);
+        movement = PagedNavigationFile.movement(format);
         this.gateSource = gateSource;
         this.physical = physical;
-        destinationHints = format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT
+        boolean indexedPolicies = PagedNavigationFile.indexedDestinationPolicies(format);
+        destinationHints = !indexedPolicies && format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT
             ? new RoadDestinationHints(corridorEnvelopes) : null;
         directory = new RoadAssetDirectory.Writer(file, scratch, checkpoint);
         var cleanup = new ArrayList<AutoCloseable>();
         cleanup.add(directory);
         try {
-            entries = new RoadEntryPages(scratch, checkpoint);
+            entries = new RoadEntryPages(scratch, indexedPolicies, checkpoint);
             cleanup.add(entries);
             entryOrigins = physical == null ? null : new RoadEntryOriginPages(scratch, checkpoint);
             if (entryOrigins != null) cleanup.add(entryOrigins);
@@ -154,7 +159,8 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
             routeCounts = new NavigationScratchIndex(scratch);
             cleanup.add(routeCounts);
             counts = routeCounts.map("counts");
-            destinationMarkers = destinationHints == null ? null : routeCounts.map("destination-markers");
+            destinationPolicies = indexedPolicies ? new RoadPolicyCompiler(routeCounts, checkpoint) : null;
+            destinationMarkers = destinationHints == null && destinationPolicies == null ? null : routeCounts.map("destination-markers");
             bundleReferences = format < PagedNavigationFile.CROSSING_HIERARCHY_FORMAT ? null : routeCounts.map("bundle-references");
         } catch (IOException | RuntimeException | Error failure) {
             for (var resource : cleanup.reversed()) {
@@ -222,6 +228,7 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
         RoadPageCodec.writeDescriptor(new DataOutputStream(bytes), descriptor);
         outgoing.add(bytes.toByteArray());
         if (destinationHints != null) destinationHints.road(descriptor, index / RoadIndex.RECORDS_PER_PAGE);
+        if (destinationPolicies != null) destinationPolicies.road(descriptor, index / RoadIndex.RECORDS_PER_PAGE);
         counts.put(key, ByteBuffer.allocate(Long.BYTES).putLong(Math.incrementExact(index)).array());
         if (passage % 256 == 0) routeCounts.flush();
     }
@@ -233,7 +240,7 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
         var descriptor = writePassage(null, point, null, destination, storedTarget, -1, steps);
         if (!destination.equals(lastDestination)) {
             var marker = new RoadIndex.Destination(stableDestinations ? storedTarget : null);
-            if (destinationHints == null) {
+            if (destinationMarkers == null) {
                 add(new RoadAssetKey.Destination(destination), marker);
             } else {
                 if (destinationMarkers.putIfAbsent(destination.digest(), RoadPageCodec.encode(marker)) != null)
@@ -243,6 +250,7 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
             lastDestination = destination;
         }
         if (destinationHints != null) destinationHints.approach(descriptor);
+        if (destinationPolicies != null) destinationPolicies.approach(descriptor);
         addBundled(new RoadAssetKey.Approach(point.id(), destination), new RoadIndex.Approach(descriptor), List.of(descriptor));
     }
 
@@ -257,10 +265,9 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
             var route = new Route(id, from.position(), portals, costs);
             PathNetworkCompiler.ProvenRouteSink sink = (witness, piece, proof) -> {
                 if (corridorEnvelopes && route.count == 0 && proof != null) {
-                    var profile = PagedNavigationFile.movement(PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT);
                     route.envelope = link == null
-                        ? CorridorProofValidation.approachEnvelope(gateSource, proof.corridor(), target.objectId(), from, profile)
-                        : CorridorProofValidation.connection(gateSource, link, proof.direction(), from, to, profile).envelope();
+                        ? CorridorProofValidation.approachEnvelope(gateSource, proof.corridor(), target.objectId(), from, movement)
+                        : CorridorProofValidation.connection(gateSource, link, proof.direction(), from, to, movement).envelope();
                 }
                 if (outgoingIndex >= 0 && route.count > 0) {
                     entries.add(new RoadIndex.Entry(witness.from(), piece.from(), from.id(),
@@ -431,7 +438,7 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
         outgoingPages.flush(false);
         entries.visit(this::add);
         if (entryOrigins != null) entryOrigins.visit(this::add);
-        if (destinationHints != null) {
+        if (destinationMarkers != null) {
             var markers = destinationMarkers.keyIterator(null);
             while (markers.hasNext()) {
                 checkpoint.run();
@@ -439,7 +446,11 @@ final class RoadArtifactWriter implements PathNetworkCompiler.Output, AutoClosea
                 var destination = new DestinationKey(digest);
                 var key = new RoadAssetKey.Destination(destination);
                 var marker = (RoadIndex.Destination) RoadPageCodec.decode(key, destinationMarkers.get(digest), true, checkpoint);
-                if (corridorEnvelopes) {
+                if (destinationPolicies != null) {
+                    long pages = destinationPolicies.compile(destination,
+                        (page, policy) -> add(new RoadAssetKey.Policy(destination, page), policy));
+                    add(key, new RoadIndex.Destination(marker.target(), List.of(), pages, pages > 0));
+                } else if (corridorEnvelopes) {
                     var pages = destinationHints.policy(destination, checkpoint);
                     add(key, new RoadIndex.Destination(marker.target(), List.of(), pages.size()));
                     for (int page = 0; page < pages.size(); page++) {

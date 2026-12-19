@@ -4,6 +4,7 @@ import java.util.List;
 import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
 import java.util.Objects;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.core.BlockPos;
 
 public record NavigationMetadata(long artifactRevision, int formatVersion, String movementProfile,
@@ -16,6 +17,8 @@ public record NavigationMetadata(long artifactRevision, int formatVersion, Strin
     public static final String CORRIDOR_PROOF_SEMANTICS = "navigation-authored-corridor-proof-v1";
     public static final String NODE_GATE_PROOF_SEMANTICS = "navigation-authored-corridor-proof-v2";
     public static final String CORRIDOR_ENVELOPE_SEMANTICS = "navigation-authored-corridor-proof-v5";
+    public static final String ALL_APPROACHES_SEMANTICS = "navigation-all-approaches-v1/" + TraversalType.COST_MODEL_ID;
+    public static final String INDEXED_CORRIDOR_ENVELOPE_SEMANTICS = "navigation-indexed-corridor-proof-v1/" + TraversalType.COST_MODEL_ID;
 
     public String compilationSemantics() {
         return compilationSemantics(formatVersion);
@@ -33,6 +36,8 @@ public record NavigationMetadata(long artifactRevision, int formatVersion, Strin
             case PagedNavigationFile.CORRIDOR_PROOF_FORMAT -> CORRIDOR_PROOF_SEMANTICS;
             case PagedNavigationFile.NODE_GATE_PROOF_FORMAT -> NODE_GATE_PROOF_SEMANTICS;
             case PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT -> CORRIDOR_ENVELOPE_SEMANTICS;
+            case PagedNavigationFile.ALL_APPROACHES_FORMAT -> ALL_APPROACHES_SEMANTICS;
+            case PagedNavigationFile.INDEXED_CORRIDOR_ENVELOPE_FORMAT -> INDEXED_CORRIDOR_ENVELOPE_SEMANTICS;
             default -> throw new IllegalArgumentException("Unsupported navigation format " + format);
         };
     }

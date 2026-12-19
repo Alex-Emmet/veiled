@@ -49,6 +49,8 @@ final class RoadArtifactValidation {
     private final boolean stableDestinations;
     private final RoadDestinationHints destinationHints;
     private final boolean pagedPolicies;
+    private final boolean indexedPolicies;
+    private RoadPolicyCompiler destinationPolicies;
     private View proofSource;
     private NavigationScratchIndex index;
     private MVMap<String, byte[]> expectedPoints;
@@ -64,7 +66,8 @@ final class RoadArtifactValidation {
     private NavigationPageId spatialOwner;
     private long outgoingOrdinal, spatialOrdinal;
     private boolean outgoingMore, spatialMore;
-    private long expectedPayloads, payloads, interiorPages, entryOriginPages, policyPages, policyDestinations, passageCount, suffixedPassages;
+    private long expectedPayloads, payloads, interiorPages, interiorOriginPages, entryOriginPages;
+    private long policyPages, policyDestinations, passageCount, suffixedPassages;
     private int hintedDestinations;
 
     RoadArtifactValidation(RoadAssetDirectory.Reader reader, ShardedNavigationFile physical, Path scratch,
@@ -74,8 +77,9 @@ final class RoadArtifactValidation {
         this.scratch = scratch;
         this.format = format;
         stableDestinations = PagedNavigationFile.stableDestinations(format);
-        pagedPolicies = format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT;
-        destinationHints = format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT
+        pagedPolicies = PagedNavigationFile.corridorEnvelopes(format);
+        indexedPolicies = PagedNavigationFile.indexedDestinationPolicies(format);
+        destinationHints = !indexedPolicies && format >= PagedNavigationFile.DESTINATION_HINTS_FORMAT
             ? new RoadDestinationHints(pagedPolicies) : null;
         this.checkpoint = checkpoint;
     }
@@ -197,6 +201,7 @@ final class RoadArtifactValidation {
             automatic = index.map("automatic-targets");
             explicit = index.map("explicit-targets");
             approvals = index.map("expected-approvals");
+            destinationPolicies = indexedPolicies ? new RoadPolicyCompiler(index, checkpoint) : null;
             expectations.read();
             verifyRecords();
         }
@@ -204,13 +209,14 @@ final class RoadArtifactValidation {
 
     private void verifyRecords() throws IOException {
         try (var ids = new SortedRoadRecords(scratch, Long.BYTES, Arrays::compareUnsigned, checkpoint);
-                var entries = new RoadEntryPages(scratch, checkpoint);
+                var entries = new RoadEntryPages(scratch, indexedPolicies, checkpoint);
                 var origins = pagedPolicies ? new RoadEntryOriginPages(scratch, checkpoint) : null) {
             reader.visit(scratch, (key, payload) -> verifyPage(key, payload, ids, entries, origins));
             entries.visit((key, page) -> {
-                if (!page.equals(RoadPageCodec.decode(key, reader.read(key), checkpoint)))
+                if (!page.equals(RoadPageCodec.decode(key, reader.read(key), format, checkpoint)))
                     throw invalid("Road entry index differs from physical witnesses");
-                interiorPages--;
+                if (key instanceof RoadAssetKey.Interior) interiorPages--;
+                else interiorOriginPages--;
             });
             if (origins != null) origins.visit((key, page) -> {
                 if (!page.equals(RoadPageCodec.decode(key, reader.read(key), format, checkpoint)))
@@ -226,12 +232,15 @@ final class RoadArtifactValidation {
         }
         if (!expectedPoints.isEmpty() || indexedSpatially.sizeAsLong() != pointCount || !directions.isEmpty()
                 || !unclaimed.isEmpty() || !approvals.isEmpty()
-                || spatialMore || outgoingMore || expectedPayloads != payloads || interiorPages != 0 || entryOriginPages != 0)
+                || spatialMore || outgoingMore || expectedPayloads != payloads || interiorPages != 0
+                || interiorOriginPages != 0 || entryOriginPages != 0)
             throw invalid("Incomplete or unreferenced road index records");
-        if ((suffixedPassages != 0 || policyDestinations != 0) && suffixedPassages != passageCount)
+        if ((suffixedPassages != 0 || pagedPolicies && policyDestinations != 0) && suffixedPassages != passageCount)
             throw invalid("Incomplete road suffix summary coverage");
 
-        if (destinationHints != null) {
+        if (destinationPolicies != null) {
+            verifyIndexedPolicies();
+        } else if (destinationHints != null) {
             for (var destination : destinationHints.destinations()) {
                 var key = new RoadAssetKey.Destination(destination);
                 if (!(RoadPageCodec.decode(key, reader.read(key), format, checkpoint) instanceof RoadIndex.Destination marker))
@@ -245,8 +254,29 @@ final class RoadArtifactValidation {
                     if (!expected.isEmpty()) hintedDestinations--;
                 }
             }
-            if (hintedDestinations != 0 || policyPages != 0 || policyDestinations != 0)
-                throw invalid("Unexpected road destination policies");
+        }
+        if (hintedDestinations != 0 || policyPages != 0 || policyDestinations != 0)
+            throw invalid("Unexpected road destination policies");
+    }
+
+    private void verifyIndexedPolicies() throws IOException {
+        var records = destinations.keyIterator(null);
+        while (records.hasNext()) {
+            checkpoint.run();
+            var digest = records.next();
+            if (destinations.get(digest).length == 0) continue;
+            var destination = new DestinationKey(digest);
+            var markerKey = new RoadAssetKey.Destination(destination);
+            if (!(RoadPageCodec.decode(markerKey, reader.read(markerKey), format, checkpoint) instanceof RoadIndex.Destination marker))
+                throw invalid("Missing road destination");
+            long count = destinationPolicies.compile(destination, (page, expected) -> {
+                var key = new RoadAssetKey.Policy(destination, page);
+                if (!expected.equals(RoadPageCodec.decode(key, reader.read(key), format, checkpoint)))
+                    throw invalid("Destination policy range differs from directed passages");
+                policyPages--;
+            });
+            if (count != marker.policyPages()) throw invalid("Destination policy coverage differs from directed passages");
+            if (count > 0) policyDestinations--;
         }
     }
 
@@ -270,6 +300,10 @@ final class RoadArtifactValidation {
         }
         if (key instanceof RoadAssetKey.Interior) {
             interiorPages = Math.incrementExact(interiorPages);
+            return;
+        }
+        if (key instanceof RoadAssetKey.InteriorOrigin) {
+            interiorOriginPages = Math.incrementExact(interiorOriginPages);
             return;
         }
         var decoded = RoadPageCodec.decodeBundle(key, payload, format, checkpoint);
@@ -297,10 +331,12 @@ final class RoadArtifactValidation {
                 String destination = route.destination().digest();
                 boolean approved = explicit.containsKey(destination);
                 var approval = approved ? remove(approvals, approvalKey(route.destination(), route.fromId())) : null;
+                var automaticKey = PagedNavigationFile.allAutomaticApproaches(format)
+                    ? approvalKey(route.destination(), route.fromId()) : destination;
                 if (!destinations.containsKey(destination)
                         || proofSource == null && route.cost() > NavigationValidationInput.MAX_FINAL_APPROACH_COST
                         || approved && approval == null || proofSource != null && !approved
-                        || !approved && !add(automatic, destination)
+                        || !approved && !add(automatic, automaticKey)
                         || !hasDestinationMarker(route))
                     throw invalid("Unexpected road destination approach");
                 remove(unclaimed, destination);
@@ -311,6 +347,7 @@ final class RoadArtifactValidation {
                 }
                 verifyPassage(route, ids, null, 0, 0, decoded.assets(), Direction.FORWARD, approvalId);
                 if (destinationHints != null) destinationHints.approach(route);
+                if (destinationPolicies != null) destinationPolicies.approach(route);
             }
             default -> throw invalid("Unexpected road index page kind");
         }
@@ -377,6 +414,7 @@ final class RoadArtifactValidation {
             verifyPassage(route, ids, entries, key.ordinal(), offset, bundled,
                 direction[0] == 0 ? Direction.FORWARD : Direction.REVERSE, null);
             if (destinationHints != null) destinationHints.road(route, key.ordinal());
+            if (destinationPolicies != null) destinationPolicies.road(route, key.ordinal());
         }
         outgoingMore = outgoing.more();
     }
@@ -410,7 +448,7 @@ final class RoadArtifactValidation {
                 var key = new RoadAssetKey.Geometry(route.id(), ordinal);
                 var payload = required(key, bundled);
                 var geometry = proof == null ? null : (RoadIndex.Geometry) RoadPageCodec.decode(key, payload, format, checkpoint);
-                if (format == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT && ordinal == 0)
+                if (PagedNavigationFile.corridorEnvelopes(format) && ordinal == 0)
                     proof.verifyEnvelope(geometry.corridor());
                 var chunk = geometry == null ? PathAssetCodec.decodeChunk(payload, true, true, checkpoint) : null;
                 var pieces = geometry == null ? chunk.pieces() : geometry.pieces();

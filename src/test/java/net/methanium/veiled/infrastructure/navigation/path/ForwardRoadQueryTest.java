@@ -32,10 +32,12 @@ final class ForwardRoadQueryTest {
         var end = point(2);
         var catalogue = new PathCatalogue(List.of(first, second, end),
             List.of(arc(0, first, second, 1), arc(1, second, end, 1)), List.of(terminal(end)));
-        try (var query = new ForwardRoadQuery(catalogue, DESTINATION,
-                List.of(new LocalConnectorSearch.Attachment(first, 0)), Set.of(), 1, 1)) {
-            assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
-            assertEquals(List.of(new PathPassage.Id(false, 0), new PathPassage.Id(false, 1), new PathPassage.Id(true, 0)), ids(query));
+        for (int allowance : new int[] {1, 10}) {
+            try (var query = new ForwardRoadQuery(catalogue, DESTINATION,
+                    List.of(new LocalConnectorSearch.Attachment(first, 0)), Set.of(), allowance, allowance)) {
+                assertEquals(ForwardRoadQuery.Step.FOUND, finish(query));
+                assertEquals(List.of(new PathPassage.Id(false, 0), new PathPassage.Id(false, 1), new PathPassage.Id(true, 0)), ids(query));
+            }
         }
     }
 
@@ -66,6 +68,43 @@ final class ForwardRoadQueryTest {
         try (var reverse = query(catalogue, List.of(new LocalConnectorSearch.Attachment(wrongWay, 0)), Set.of())) {
             assertEquals(ForwardRoadQuery.Step.UNREACHABLE, finish(reverse));
         }
+    }
+
+    @Test
+    void matchesSimplePathEnumerationAcrossEntryOrderWorkSlicesAndRejectedRoads() throws IOException {
+        var a = point(0);
+        var b = point(1);
+        var c = point(2);
+        var d = point(3);
+        var catalogue = new PathCatalogue(List.of(a, b, c, d),
+            List.of(arc(0, a, b, 2), arc(1, b, a, 2), arc(2, b, c, 2), arc(3, a, d, 7), arc(4, b, d, 2)),
+            List.of(terminal(c), terminal(d)));
+        var entries = List.of(new LocalConnectorSearch.Attachment(a, 1), new LocalConnectorSearch.Attachment(b, 3));
+        for (var rejected : List.of(Set.<PathPassage.Id>of(), Set.of(new PathPassage.Id(false, 4)))) {
+            double expected = entries.stream().mapToDouble(entry -> entry.cost()
+                + simplePathCost(catalogue, entry.point().id(), rejected, new java.util.HashSet<>())).min().orElseThrow();
+            for (var order : List.of(entries, entries.reversed())) {
+                for (int slice : new int[] {1, 13}) {
+                    try (var query = query(catalogue, order, rejected)) {
+                        assertEquals(ForwardRoadQuery.Step.FOUND, finish(query, slice));
+                        assertEquals(expected, query.candidate().cost());
+                    }
+                }
+            }
+        }
+    }
+
+    private static double simplePathCost(PathCatalogue catalogue, UUID point, Set<PathPassage.Id> rejected, Set<UUID> visited) {
+        if (!visited.add(point)) return Double.POSITIVE_INFINITY;
+        var terminal = catalogue.terminal(point, DESTINATION);
+        double best = terminal == null ? Double.POSITIVE_INFINITY : catalogue.terminals().get(terminal).cost();
+        for (int id : catalogue.outgoing(point)) {
+            if (rejected.contains(new PathPassage.Id(false, id))) continue;
+            var arc = catalogue.connections().get(id);
+            best = Math.min(best, arc.cost() + simplePathCost(catalogue, arc.toId(), rejected, visited));
+        }
+        visited.remove(point);
+        return best;
     }
 
     @Test

@@ -87,7 +87,7 @@ class ParallelMapCompilationTest {
             job.finished().get(30, java.util.concurrent.TimeUnit.SECONDS);
             try (var products = job.result().join().result()) {
                 var staged = products.stagedNavigation().orElseThrow();
-                assertEquals(PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT, staged.metadata().formatVersion());
+                assertEquals(PagedNavigationFile.INDEXED_CORRIDOR_ENVELOPE_FORMAT, staged.metadata().formatVersion());
                 assertTrue(staged.issues().stream().anyMatch(issue -> issue.severity() == IssueSeverity.WARNING
                     && issue.code().equals("map.paths.missing_approach")));
                 assertThrows(IOException.class,
@@ -226,8 +226,8 @@ class ParallelMapCompilationTest {
         assertEquals(RoadTail.Use.REUSED, progress.get().tail());
         assertEquals(AuthoredJourneyPlanner.Attachment.ORIGIN_MARKER, progress.get().attachment());
         assertEquals(List.of(id(2)), moved.nodeGates().stream().map(gate -> gate.pointId()).toList());
-        assertTrue(pages.reads().stream().noneMatch(key -> key instanceof RoadAssetKey.Approach || key instanceof RoadAssetKey.Policy),
-            pages.reads()::toString);
+        assertTrue(pages.reads().stream().anyMatch(RoadAssetKey.Policy.class::isInstance));
+        assertTrue(pages.reads().stream().noneMatch(RoadAssetKey.Approach.class::isInstance), pages.reads()::toString);
 
         // Entry evidence proven for the old origin never carries over to a pose without its own attachment.
         var stale = planFrom(staged(artifact), interior.add(0, 0, 1), tail.get(), plan -> progress.set(plan.progress()));

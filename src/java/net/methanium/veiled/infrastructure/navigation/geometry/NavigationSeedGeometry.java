@@ -38,7 +38,7 @@ public record NavigationSeedGeometry(NavigationObstacles obstacles, Set<BlockPos
     }
 
     @Override public List<AABB> collisions(AABB bounds) {
-        return obstacles.boxes().stream().filter(shape -> shape.intersects(bounds)).toList();
+        return obstacles.collisions(bounds);
     }
 
     @Override public boolean safeSupport(AABB bounds) {

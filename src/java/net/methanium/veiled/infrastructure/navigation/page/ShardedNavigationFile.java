@@ -195,7 +195,7 @@ public final class ShardedNavigationFile implements AutoCloseable {
     private List<ShardedNavigationPage.Key> nearby(ShardedNavigationPage.Key key, BitSet delivered, Runnable checkpoint)
             throws IOException {
         key.requirePhysical();
-        if (key.kind() == ShardedNavigationPage.Kind.NODES || key.firstOrdinal() != 0) return List.of();
+        if (!key.kind().adjacency() || key.firstOrdinal() != 0) return List.of();
         if (!(read(ShardedNavigationPage.Key.nodes(key.coordinate(), key.shard()), checkpoint)
                 instanceof ShardedNavigationPage.Nodes nodes) || key.localNode() >= nodes.size()) return List.of();
 
@@ -213,7 +213,7 @@ public final class ShardedNavigationFile implements AutoCloseable {
 
     public static ShardedNavigationPage.Key localityAnchor(List<ShardedNavigationPage.Key> requested) {
         for (var key : requested) {
-            if (key.kind() != ShardedNavigationPage.Kind.NODES && key.firstOrdinal() == 0) return key;
+            if (key.kind().adjacency() && key.firstOrdinal() == 0) return key;
         }
         return null;
     }
@@ -309,12 +309,16 @@ public final class ShardedNavigationFile implements AutoCloseable {
     }
 
     public void validatePageStructure(Runnable checkpoint) throws IOException {
-        validate(null, null, checkpoint);
+        validatePageStructure(false, checkpoint);
     }
 
-    NavigationNodeRef validate(PositionRegion origin, ShardedNavigationRelationships relationships, Runnable checkpoint)
+    public void validatePageStructure(boolean seedIndex, Runnable checkpoint) throws IOException {
+        validate(null, null, seedIndex, checkpoint);
+    }
+
+    NavigationNodeRef validate(PositionRegion origin, ShardedNavigationRelationships relationships, boolean seedIndex, Runnable checkpoint)
             throws IOException {
-        var validation = new ShardedNavigationPageValidation(pageCount, origin);
+        var validation = new ShardedNavigationPageValidation(pageCount, origin, seedIndex);
         ShardedNavigationDirectory.visit(file, directory, (key, payload) -> {
             var page = decode(key, payload, checkpoint);
             validation.accept(page, payload.offset(), payload.length());

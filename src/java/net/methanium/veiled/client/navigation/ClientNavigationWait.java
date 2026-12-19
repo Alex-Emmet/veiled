@@ -7,15 +7,19 @@ final class ClientNavigationWait {
     private long since;
     private PerformanceStage stage;
 
+    PerformanceStage stage() { return stage; }
+
     void pause(PerformanceStage stage, long now) {
         this.stage = stage;
         since = now;
     }
 
-    void resume(long now, PerformanceRegistry registry) {
-        if (stage == null) return;
-        registry.recordWall(stage, now - since);
+    long resume(long now, PerformanceRegistry registry) {
+        if (stage == null) return 0;
+        long elapsed = now - since;
+        registry.recordWall(stage, elapsed);
         clear();
+        return elapsed;
     }
 
     void clear() { stage = null; }

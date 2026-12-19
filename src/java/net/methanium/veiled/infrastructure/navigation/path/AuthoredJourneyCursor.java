@@ -53,7 +53,7 @@ public final class AuthoredJourneyCursor {
     private LinearAuthoredCorridor corridor;
 
     public AuthoredJourneyCursor(GuidedRouteWindow first, long motionEpoch, long sequence, Pose pose, int queueLimit) {
-        if (first.geometry().startSegment() != 0 || first.artifact().formatVersion() != PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT
+        if (first.geometry().startSegment() != 0 || !PagedNavigationFile.corridorEnvelopes(first.artifact().formatVersion())
                 || motionEpoch < 0 || sequence < 0 || queueLimit <= 0 || !pose.grounded()
                 || !first.geometry().route().waypoints().getFirst().equals(pose.feet()))
             throw new IllegalArgumentException("Guidance cursor requires a current supported pose at its proven start");

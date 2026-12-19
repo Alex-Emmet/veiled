@@ -70,6 +70,8 @@ public final class NavigationObserver {
     private final double aboveFeet;
     private final NavigationObservation observation = new NavigationObservation();
     private final Vec3 origin = Vec3.atLowerCornerOf(ORIGIN);
+    private long requestedAt;
+    private int requestedTick;
     private final NavigationObserveCapture screenshots;
     private final NavigationObserveFixture fixture;
     private MapKind compiledKind = MapKind.LOBBY;
@@ -205,10 +207,10 @@ public final class NavigationObserver {
 
         var before = PerformanceRegistry.shared.snapshot();
         try {
-            long requested = System.nanoTime();
-            int requestedTick = test.computeOnClient(client -> client.gui.hud.getGuiTicks());
+            requestedAt = System.nanoTime();
+            requestedTick = test.computeOnClient(client -> client.gui.hud.getGuiTicks());
             var target = requestGuidance(server, player, marker, objectId);
-            plan(requested, requestedTick, start, target);
+            plan(start, target);
             if (scenario.walkRoute() && observation.routeFound()) walk(target);
             screenshots.screenshot("final");
         } finally {
@@ -227,7 +229,7 @@ public final class NavigationObserver {
     }
 
     /** Samples every tick until the first route has settled, applying scripted movement on the way. */
-    private void plan(long requested, int requestedTick, Vec3 start, GuidanceTarget target) {
+    private void plan(Vec3 start, GuidanceTarget target) {
         var script = new ArrayList<Vec3>();
         script.add(start);
         scenario.movementWhilePlanning().forEach(point -> script.add(point.add(origin)));
@@ -248,7 +250,7 @@ public final class NavigationObserver {
             var current = route == null ? null : observation.routes.getLast();
             if (route != null && observation.firstRoute == null) {
                 observation.firstRouteTicks = test.computeOnClient(client -> client.gui.hud.getGuiTicks()) - requestedTick;
-                observation.firstRouteMs = (System.nanoTime() - requested) / 1e6;
+                observation.firstRouteMs = (System.nanoTime() - requestedAt) / 1e6;
                 observation.firstRoute = current;
                 screenshots.screenshot("first-route");
                 screenshots.firstPerson("first-route-first-person");
@@ -262,11 +264,17 @@ public final class NavigationObserver {
             else if (settledAt < 0 || current != previous) settledAt = tick;
             else if (tick - settledAt >= SETTLE_TICKS) {
                 observation.route = current;
-                break;
+                if (selectionSettled()) break;
             }
             previous = current;
             test.waitTick();
         }
+    }
+
+    private boolean selectionSettled() {
+        if (scenario.policy() == NavigationRoutingPolicy.AUTHORED_REQUIRED) return true;
+        var last = observation.diagnostics.isEmpty() ? null : observation.diagnostics.getLast().selection();
+        return last == null || last.optimality() != net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner.Optimality.UNPROVEN;
     }
 
     private void walk(GuidanceTarget target) {
@@ -400,7 +408,13 @@ public final class NavigationObserver {
             }
             sample.status = sample.probes.get("client") instanceof Map<?, ?> values ? String.valueOf(values.get("status")) : null;
             var diagnostics = ClientNavigationService.lastRequestDiagnostics();
-            if (diagnostics != null && diagnostics.request() != primingRequest) observation.diagnostics.add(diagnostics);
+            if (diagnostics != null && diagnostics.request() != primingRequest) {
+                observation.diagnostics.add(diagnostics);
+                if (diagnostics.selection() != null && diagnostics.selection().minimumNanos() != null && observation.firstMinimumMs == null) {
+                    observation.firstMinimumTicks = client.gui.hud.getGuiTicks() - requestedTick;
+                    observation.firstMinimumMs = (System.nanoTime() - requestedAt) / 1e6;
+                }
+            }
             return Map.entry(sample, java.util.Optional.ofNullable(route));
         });
         var sample = state.getKey();

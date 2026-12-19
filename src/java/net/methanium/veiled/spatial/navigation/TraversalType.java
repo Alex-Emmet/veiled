@@ -6,6 +6,8 @@ import net.minecraft.world.phys.Vec3;
 public enum TraversalType {
     WALK(1), JUMP(2), CLIMB(3);
 
+    public static final String COST_MODEL_ID = "weighted-traversal-v1";
+
     private final int id;
 
     TraversalType(int id) { this.id = id; }

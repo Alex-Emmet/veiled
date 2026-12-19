@@ -60,6 +60,8 @@ public final class NavigationPageLease implements AutoCloseable {
         return owner.physical instanceof ShardedNavigationPage.Nodes nodes && nodes.size() == ShardedNavigationPage.NODES_PER_SHARD;
     }
 
+    public List<ShardedNavigationPage.Seed> seeds() { return ((ShardedNavigationPage.Seeds) owner.physical).entries(); }
+
     public ShardedNavigationPage.Node node(int local) {
         if (owner.physical instanceof ShardedNavigationPage.Nodes nodes) return nodes.entries().get(local);
         var node = page().nodes().get(local);

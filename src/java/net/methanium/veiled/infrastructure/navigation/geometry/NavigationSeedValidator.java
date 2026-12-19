@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
+import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
@@ -48,6 +49,21 @@ public final class NavigationSeedValidator {
         return pages;
     }
 
+    public static List<ShardedNavigationPage.Key> candidateSeedPages(Vec3 origin, boolean climbing) {
+        var pages = new ArrayList<ShardedNavigationPage.Key>();
+        for (int x = seedCell(origin.x - RADIUS); x <= seedCell(origin.x + RADIUS); x++) {
+            for (int z = seedCell(origin.z - RADIUS); z <= seedCell(origin.z + RADIUS); z++) {
+                for (int y = seedCell(origin.y - VERTICAL); y <= seedCell(origin.y + VERTICAL); y++) {
+                    var coordinate = NavigationPageId.at(x >> 1, y >> 1, z >> 1);
+                    pages.add(ShardedNavigationPage.Key.seeds(coordinate, ShardedNavigationPage.seedBucket(x, y, z, climbing), 0));
+                }
+            }
+        }
+        return pages;
+    }
+
+    private static int seedCell(double coordinate) { return (int) Math.floor(coordinate / ShardedNavigationPage.SEED_CELL_SIZE); }
+
     public Seed to(Vec3 point) {
         if (point.distanceToSqr(origin) > RADIUS * RADIUS || Math.abs(point.y - origin.y) > VERTICAL) return null;
         List<Vec3> passage;
@@ -76,7 +92,7 @@ public final class NavigationSeedValidator {
 
     public boolean allowsObservedMovement(Vec3 from, Vec3 to) {
         return NavigationBoundaryClearance.allows(boundary, from, List.of(to))
-            && NavigationSweep.clearContinuous(from, to, geometry.obstacles().boxes(),
+            && NavigationSweep.clearContinuous(from, to, geometry.obstacles(),
                 NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT)
             && collectPortals(from, to, new LinkedHashSet<>(), true);
     }
@@ -96,7 +112,7 @@ public final class NavigationSeedValidator {
         var portals = new LinkedHashSet<BlockPos>();
         if (passage.isEmpty() && !collectPortals(from, from, portals, continuous)) return null;
         for (var next : passage) {
-            if (continuous && (!observed(from, next) || !NavigationSweep.clearContinuous(from, next, geometry.obstacles().boxes(),
+            if (continuous && (!observed(from, next) || !NavigationSweep.clearContinuous(from, next, geometry.obstacles(),
                     NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT))
                     || !collectPortals(from, next, portals, continuous)) return null;
             from = next;

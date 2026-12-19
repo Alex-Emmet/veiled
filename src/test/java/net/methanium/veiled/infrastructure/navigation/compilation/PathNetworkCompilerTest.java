@@ -268,6 +268,21 @@ class PathNetworkCompilerTest {
         }
     }
 
+    @Test void automaticApproachesKeepAnInsidePointAndAReachableOutsidePoint() throws Exception {
+        var outside = point(1, 7.5, 5, 8.5);
+        var inside = point(2, 9.5, 5, 8.5);
+        var link = new PathLink(new UUID(0, 3), outside.id(), inside.id(), PathLink.Direction.FORWARD);
+        var source = new PathNetworkDefinition(List.of(outside, inside), List.of(link));
+        var target = region(inside.x(), inside.y(), inside.z(), .1, .1);
+        var geometry = geometry(source, target, floor());
+        try (var physical = buildPhysical(geometry)) {
+            var compiled = compile(geometry, physical, PagedNavigationFile.ALL_APPROACHES_FORMAT);
+            assertEquals(Map.of(inside.id(), 0.0, outside.id(), 2.0),
+                compiled.network().terminals().stream().collect(java.util.stream.Collectors.toMap(Terminal::pointId, Terminal::cost)));
+            assertEquals(List.of(), compiled.issues());
+        }
+    }
+
     @Test void explicitApproachesReplaceAutomaticSelectionAndSealEveryApproval() throws Exception {
         var left = point(1, 7.5, 5, 8.5);
         var closest = point(2, 8.5, 5, 8.5);
@@ -452,10 +467,15 @@ class PathNetworkCompilerTest {
     }
 
     private static Compilation compile(CapturedMapGeometry geometry, PagedNavigationFile physical) throws IOException {
+        return compile(geometry, physical, PagedNavigationFile.FORMAT_VERSION);
+    }
+
+    private static Compilation compile(CapturedMapGeometry geometry, PagedNavigationFile physical, int format) throws IOException {
         var points = new ArrayList<Point>();
         var connections = new ArrayList<Connection>();
         var terminals = new ArrayList<Terminal>();
-        var issues = PathNetworkCompiler.compileTo(geometry, physical, () -> {}, new PathNetworkCompiler.Output() {
+        var issues = PathNetworkCompiler.compileTo(geometry, physical, Path.of(System.getProperty("java.io.tmpdir")), format,
+            () -> {}, new PathNetworkCompiler.Output() {
             @Override public void points(List<Point> bound) { points.addAll(bound); }
             @Override public void connection(Connection compiled) { connections.add(compiled); }
             @Override public void terminal(Terminal compiled) { terminals.add(compiled); }

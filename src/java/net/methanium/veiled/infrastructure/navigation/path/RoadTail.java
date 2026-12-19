@@ -23,13 +23,16 @@ public final class RoadTail {
     private final Set<BlockPos> blocked;
     private final List<PathPassage> passages;
     private final RouteGuarantee guarantee;
+    private final boolean compiledMinimum;
     private final double[] remaining;
 
-    private RoadTail(DestinationKey destination, Set<BlockPos> blocked, List<PathPassage> passages, RouteGuarantee guarantee) {
+    private RoadTail(DestinationKey destination, Set<BlockPos> blocked, List<PathPassage> passages, RouteGuarantee guarantee,
+            boolean compiledMinimum) {
         this.destination = destination;
         this.blocked = blocked;
         this.passages = passages;
         this.guarantee = guarantee;
+        this.compiledMinimum = compiledMinimum;
         remaining = new double[passages.size()];
         double cost = 0;
         for (int i = passages.size() - 1; i >= 0; i--) remaining[i] = cost += passages.get(i).cost();
@@ -38,6 +41,11 @@ public final class RoadTail {
     // Copies paged road passages after the attachment suffix, up to the retention limit.
     static RoadTail capture(DestinationKey destination, Set<BlockPos> blocked, JourneyPassages itinerary,
             RouteGuarantee guarantee) throws IOException {
+        return capture(destination, blocked, itinerary, guarantee, false);
+    }
+
+    static RoadTail capture(DestinationKey destination, Set<BlockPos> blocked, JourneyPassages itinerary,
+            RouteGuarantee guarantee, boolean compiledMinimum) throws IOException {
         long first = itinerary.size() > 0 && itinerary.get(0).firstPiece() > 0 ? 1 : 0;
         long count = itinerary.size() - first;
         if (count == 0 || count > PASSAGE_LIMIT) return null;
@@ -48,17 +56,18 @@ public final class RoadTail {
             passages.add(passage);
         }
         if (passages.getLast().terminal() != (guarantee == RouteGuarantee.FULLY_VALIDATED)) return null;
-        return new RoadTail(destination, Set.copyOf(blocked), List.copyOf(passages), guarantee);
+        return new RoadTail(destination, Set.copyOf(blocked), List.copyOf(passages), guarantee, compiledMinimum);
     }
 
     boolean matches(DestinationKey destination, Set<BlockPos> blocked) {
         return this.destination.equals(destination) && this.blocked.equals(blocked);
     }
 
+    public DestinationKey destination() { return destination; }
     public int passages() { return passages.size(); }
     public RouteGuarantee guarantee() { return guarantee; }
-    // The marker a partial tail ends at, where its destination policy continues.
-    UUID boundary() { return passages.getLast().origin().to(); }
+    int compiledOffset(UUID point) { return compiledMinimum ? from(point) : -1; }
+    PathPassage passage(int index) { return passages.get(index); }
 
     // Picks the cheapest attachment whose exit lies on this tail; a continuation's suffix leads into the tail.
     ForwardRoadQuery.Candidate select(List<LocalConnectorSearch.Attachment> entries,

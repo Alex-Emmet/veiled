@@ -83,7 +83,8 @@ final class ForwardRoadQuery implements AutoCloseable {
             RoadDetour detour) {
         this.catalogue = catalogue;
         this.assets = assets;
-        dependencies = catalogue == null ? new RoadDependencies(assets, blocked) : null;
+        // The legacy planner validates selected geometry before publishing it.
+        dependencies = catalogue == null && (detour == null || !blocked.isEmpty()) ? new RoadDependencies(assets, blocked) : null;
         this.destination = destination;
         this.costs = costs;
         this.target = catalogue == null ? target : null;
@@ -98,7 +99,7 @@ final class ForwardRoadQuery implements AutoCloseable {
         if (candidate != null) return Step.FOUND;
         awaiting = null;
         if (reconstruct == null) {
-            while (seedOffset < entries.size() && work.take()) {
+            while (seedOffset < entries.size() && store.advanceMaintenance(work) && work.take()) {
                 var entry = entries.get(seedOffset);
                 UUID point = entry.point().id();
                 var score = new AttachmentScore(entry.cost(), entry.cost(), point);
@@ -111,7 +112,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                 seedOffset++;
             }
             if (seedOffset < entries.size()) return Step.INCOMPLETE;
-            while (interiorOffset < interiors.size() && work.take()) {
+            while (interiorOffset < interiors.size() && store.advanceMaintenance(work) && work.take()) {
                 var entry = interiors.get(interiorOffset);
                 double connector = entry.attachment() == null ? 0 : entry.attachment().cost();
                 var score = new AttachmentScore(entry.suffix().cost() + connector, connector, entry.exit());
@@ -127,6 +128,7 @@ final class ForwardRoadQuery implements AutoCloseable {
         }
 
         while (reconstruct == null && work.available()) {
+            if (!store.advanceMaintenance(work) || !work.available()) return Step.INCOMPLETE;
             if (expanding == null) {
                 work.spend(1);
                 var next = store.pollBest();
@@ -203,12 +205,12 @@ final class ForwardRoadQuery implements AutoCloseable {
                         var passage = PathPassage.paged(route);
                         int before = work.remaining();
                         var improved = improveGoal(passage);
-                        if (improved != null) {
+                        if (improved != null && dependencies != null) {
                             var status = dependencies.check(route, work);
                             var pending = pendingDependencies(status);
                             if (pending != null) return pending;
                             if (status == PathPassage.Availability.ALLOWED) goal = improved;
-                        }
+                        } else if (improved != null) goal = improved;
                         if (work.remaining() == before) work.spend(1);
                     }
                     default -> throw new IOException("Invalid road approach page");
@@ -231,7 +233,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                     || more && routes.size() != RoadIndex.RECORDS_PER_PAGE)
                 throw new IOException("Invalid outgoing road page: " + key);
 
-            while (edgeOffset < routes.size() && work.available()) {
+            while (edgeOffset < routes.size() && !store.maintenancePending() && work.available()) {
                 var arc = routes.get(edgeOffset);
                 if (!point.equals(arc.fromId()) || arc.destination() != null)
                     throw new IOException("Outgoing road does not match its key");
@@ -244,7 +246,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                 var score = score(arc.toId(), cost, passage);
                 int before = work.remaining();
                 if (score != null) {
-                    var status = bypassed ? PathPassage.Availability.ALLOWED : dependencies.check(arc, work);
+                    var status = bypassed || dependencies == null ? PathPassage.Availability.ALLOWED : dependencies.check(arc, work);
                     var pending = pendingDependencies(status);
                     if (pending != null) return pending;
                     if (status == PathPassage.Availability.ALLOWED) relax(arc.toId(), passage, score, cost);
@@ -253,7 +255,7 @@ final class ForwardRoadQuery implements AutoCloseable {
                 if (work.remaining() == before) work.spend(1);
                 edgeOffset++;
             }
-            if (edgeOffset < routes.size()) return Step.INCOMPLETE;
+            if (edgeOffset < routes.size()) return store.maintenancePending() ? null : Step.INCOMPLETE;
             if (more) {
                 outgoingPage++;
                 edgeOffset = 0;
@@ -288,22 +290,18 @@ final class ForwardRoadQuery implements AutoCloseable {
     }
 
     private Lookup cost(UUID point, Runnable checkpoint) throws IOException {
-        return costs.indexed() ? costs.lookup(point, checkpoint) : null;
+        return costs.lookup(point, checkpoint);
     }
 
     private double lowerBound(Lookup remaining, Vec3 position, AttachmentScore score) {
         double cost = score.totalCost();
-        if (remaining == null) {
+        if (remaining instanceof Lookup.Unknown) {
             if (target == null) return cost;
-            double estimate = cost + target.distanceTo(position.x, position.y, position.z);
-            // Road descriptors tolerate 1e-9 per edge, and forward cost sums can round down.
-            return Math.max(cost, estimate - PathJourneyPlanner.MAX_JOURNEY_SEARCH_WORK * (1e-9 + Math.ulp(estimate)));
+            return cost + RoutedCostChecks.distanceLowerBound(target.distanceTo(position.x, position.y, position.z), cost);
         }
         if (!(remaining instanceof Lookup.Known(var hint))) return Double.POSITIVE_INFINITY;
 
-        double estimate = cost + hint.cost();
-        // Reverse and forward cost sums can round in opposite directions.
-        return Math.max(cost, estimate - Math.ulp(estimate) * (4.0 * costs.records()));
+        return cost + RoutedCostChecks.reverseLowerBound(hint.cost(), cost, costs.records());
     }
 
     private Goal improveGoal(PathPassage terminal) throws IOException {
@@ -337,13 +335,20 @@ final class ForwardRoadQuery implements AutoCloseable {
 
     Set<PathAssetKey> requestedPages(Runnable checkpoint) throws IOException {
         if (awaiting instanceof RoadAssetKey.Dependencies) return dependencies.requestedPages(checkpoint);
-        if (!costs.indexed() || !(awaiting instanceof RoadAssetKey.Approach || awaiting instanceof RoadAssetKey.Outgoing
-                || awaiting instanceof RoadAssetKey.Policy))
+        if (!(awaiting instanceof RoadAssetKey.Approach || awaiting instanceof RoadAssetKey.Outgoing || awaiting instanceof RoadAssetKey.Policy))
             return Set.of(awaiting);
 
         var pages = new LinkedHashSet<PathAssetKey>();
         pages.add(awaiting);
-        if (expanding != null) {
+        if (!costs.indexed()) {
+            if (awaiting instanceof RoadAssetKey.Approach(var point, var ignored))
+                RoadPages.requestIfMissing(assets, pages, new RoadAssetKey.Outgoing(point, 0), checkpoint);
+            var next = store.nextResidentPoint();
+            if (next != null) {
+                RoadPages.requestIfMissing(assets, pages, new RoadAssetKey.Approach(next, destination), checkpoint);
+                RoadPages.requestIfMissing(assets, pages, new RoadAssetKey.Outgoing(next, 0), checkpoint);
+            }
+        } else if (expanding != null) {
             costs.lookahead(expanding.point(), pages, RoadPages.REQUEST_BATCH_SIZE, checkpoint);
         } else {
             // Seeds wait on independent policy records, so request the next few together.

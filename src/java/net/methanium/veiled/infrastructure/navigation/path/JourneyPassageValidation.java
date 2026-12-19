@@ -52,6 +52,8 @@ final class JourneyPassageValidation {
         return validatedSegments >= requiredSegments || validationOffset == passages.size() ? null : new Result.Incomplete();
     }
 
+    boolean complete(JourneyPassages passages) { return validationOffset == passages.size(); }
+
     void reset() {
         validationOffset = 0;
         validatedSegments = 0;

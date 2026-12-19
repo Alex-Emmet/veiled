@@ -97,7 +97,7 @@ public final class NavigationTransferData {
     }
 
     public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(ShardedNavigationPage.Key key, int batchBudget, BitSet delivered) {
-        return prefetchPages((lease, cancellation) -> physical(lease).transferBatch(key, batchBudget, delivered, cancellation::check));
+        return prefetchPages((lease, cancellation) -> physical(lease, List.of(key)).transferBatch(key, batchBudget, delivered, cancellation::check));
     }
 
     public WorldIoExecutor.CancellableSubmission<Fragment> prefetchPhysical(ShardedNavigationPage.Key key) {
@@ -106,12 +106,15 @@ public final class NavigationTransferData {
 
     public WorldIoExecutor.CancellableSubmission<Fragment> prefetch(List<ShardedNavigationPage.Key> requested, int budget,
             BitSet delivered) {
-        return prefetchPages((lease, cancellation) -> physical(lease).transferRequested(requested, budget, delivered, cancellation::check));
+        return prefetchPages((lease, cancellation) -> physical(lease, requested).transferRequested(requested, budget, delivered, cancellation::check));
     }
 
-    private static ShardedNavigationFile physical(NavigationSourceLease lease) throws java.io.IOException {
-        var physical = lease.pagedFile().sharded();
+    private static ShardedNavigationFile physical(NavigationSourceLease lease, List<ShardedNavigationPage.Key> requested)
+            throws java.io.IOException {
+        var artifact = lease.pagedFile();
+        var physical = artifact.sharded();
         if (physical == null) throw new InvalidNavigationArtifactException("Historical navigation has no sharded physical pages");
+        for (var key : requested) PagedNavigationFile.requirePhysicalKey(key, artifact.identity().formatVersion());
         return physical;
     }
 

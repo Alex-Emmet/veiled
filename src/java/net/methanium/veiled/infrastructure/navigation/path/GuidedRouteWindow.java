@@ -44,7 +44,7 @@ public record GuidedRouteWindow(RouteWindow geometry, NavigationArtifactIdentity
             if (span.sourceSegment() != from + i || span.traversal() != geometry.route().segments().get(i)
                     || !segmentStart.equals(geometry.route().waypoints().get(i))
                     || !passage.get(span.segment()).equals(geometry.route().waypoints().get(i + 1))
-                    || (artifact.formatVersion() == PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT)
+                    || PagedNavigationFile.corridorEnvelopes(artifact.formatVersion())
                         != (span.corridor() != null || span.entry() != null)
                     || i > 0 && !span.follows(spans.get(i - 1)))
                 throw new IllegalArgumentException("Discontinuous guidance segment provenance");

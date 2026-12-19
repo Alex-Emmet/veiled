@@ -20,6 +20,11 @@ public record SanitizedFailure(List<Cause> causes, boolean truncated) {
 
     public SanitizedFailure { causes = List.copyOf(causes); }
 
+    @SuppressWarnings("removal")
+    public static boolean isJvmFatal(Throwable failure) {
+        return failure instanceof VirtualMachineError || failure instanceof ThreadDeath;
+    }
+
     public static boolean expected(Throwable failure) {
         Throwable current = failure;
         var seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());

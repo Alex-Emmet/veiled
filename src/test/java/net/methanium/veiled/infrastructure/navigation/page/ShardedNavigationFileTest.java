@@ -24,7 +24,9 @@ import net.methanium.veiled.spatial.navigation.page.ShardedNavigationPage;
 import net.methanium.veiled.spatial.navigation.page.NavigationNodeRef;
 import net.methanium.veiled.spatial.navigation.page.NavigationPageId;
 import net.methanium.veiled.spatial.navigation.page.NavigationNode;
+import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.path.CompiledPathPiece;
 import net.methanium.veiled.infrastructure.navigation.search.NavigationSearchResult;
@@ -85,6 +87,49 @@ final class ShardedNavigationFileTest {
         try (var source = ShardedNavigationFile.open(incomplete, identity, CHECKPOINT)) {
             assertThrows(InvalidNavigationArtifactException.class, () -> source.node(ORIGIN, CHECKPOINT));
         }
+    }
+
+    @Test void authenticatesSeedCellsAndRejectsAnOmittedOrChangedSupport(@TempDir Path root) throws IOException {
+        var lower = new NavigationNode(0, new Vec3(-.25, .75, .5), NavigationNodeKind.GROUND);
+        var upper = new NavigationNode(1, new Vec3(-.25, 2.25, .5), NavigationNodeKind.GROUND);
+        var ladder = new NavigationNode(2, new Vec3(-.25, 2.25, .5), NavigationNodeKind.LADDER);
+        var coordinate = NavigationPageId.containing(lower.position());
+        var nodes = new ShardedNavigationPage.Nodes(ShardedNavigationPage.Key.nodes(coordinate, 0),
+            List.of(lower, upper, ladder).stream().map(node -> new ShardedNavigationPage.Node(node, 0, 0)).toList());
+        var lowerPage = seedPage(coordinate, lower, lower.position());
+        var upperPage = seedPage(coordinate, upper, upper.position());
+        var ladderPage = seedPage(coordinate, ladder, ladder.position());
+        var stage = root.resolve("seed-index.bin");
+        var identity = ShardedNavigationFile.write(stage, List.of(nodes, lowerPage, upperPage, ladderPage), CHECKPOINT);
+        try (var source = ShardedNavigationFile.open(stage, identity, CHECKPOINT)) {
+            source.validatePageStructure(true, CHECKPOINT);
+            assertThrows(InvalidNavigationArtifactException.class, () -> source.validatePageStructure(CHECKPOINT));
+            var origin = new Vec3(-.02, 2.25, .5);
+            var standing = NavigationSeedValidator.candidateSeedPages(origin, false);
+            var climbing = NavigationSeedValidator.candidateSeedPages(origin, true);
+            assertTrue(standing.contains(upperPage.key()));
+            assertTrue(climbing.contains(ladderPage.key()));
+            var empty = standing.stream().filter(key -> !key.coordinate().equals(coordinate)).findFirst().orElseThrow();
+            assertNull(source.receive(empty, source.transfer(empty, CHECKPOINT), CHECKPOINT).page());
+            var encoded = source.transfer(ladderPage.key(), CHECKPOINT);
+            assertEquals(ladderPage, source.receive(ladderPage.key(), encoded, CHECKPOINT).page());
+        }
+
+        var incomplete = root.resolve("missing-seed.bin");
+        var wrong = root.resolve("wrong-seed.bin");
+        var omitted = ShardedNavigationFile.write(incomplete, List.of(nodes, lowerPage, upperPage), CHECKPOINT);
+        var wrongLadder = seedPage(coordinate, ladder, ladder.position().add(0, .125, 0));
+        var changed = ShardedNavigationFile.write(wrong, List.of(nodes, lowerPage, upperPage, wrongLadder), CHECKPOINT);
+        try (var missing = ShardedNavigationFile.open(incomplete, omitted, CHECKPOINT);
+                var invalid = ShardedNavigationFile.open(wrong, changed, CHECKPOINT)) {
+            assertThrows(InvalidNavigationArtifactException.class, () -> missing.validatePageStructure(true, CHECKPOINT));
+            assertThrows(InvalidNavigationArtifactException.class, () -> invalid.validatePageStructure(true, CHECKPOINT));
+        }
+    }
+
+    private static ShardedNavigationPage.Seeds seedPage(NavigationPageId coordinate, NavigationNode node, Vec3 position) {
+        var key = ShardedNavigationPage.Key.seeds(coordinate, ShardedNavigationPage.seedBucket(node), 0);
+        return new ShardedNavigationPage.Seeds(key, List.of(new ShardedNavigationPage.Seed(new NavigationNodeRef(coordinate, node.id()), position)));
     }
 
     @Test void individualProofIsReadableAfterAnotherPageBreaksTheBatch(@TempDir Path root) throws IOException {
