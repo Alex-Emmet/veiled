@@ -6,6 +6,7 @@ import net.methanium.veiled.client.session.ClientGameState;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.infrastructure.navigation.display.DisplayRoute;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
@@ -24,11 +25,15 @@ public final class NavigationPathRenderer {
     private static double routeFraction;
     private static int blockedSegment = -1;
     private static Connector connector;
+    private static DisplayRoute display;
+    private static Display shown;
     private static final AtomicReference<FirstDraw> firstDraw = new AtomicReference<>();
 
     record Accepted(NavigationSurfaceCache.GeometryKey key, RouteSupportSnapshot support, long startSegment,
                     double base, int segment, double fraction, Connector connector, int blockedSegment, boolean arrived) {}
     record Connector(Vec3 from, List<Vec3> passage, double fraction) {}
+    /** The corner-to-corner route with the player's distance along it and the distance at which it is blocked. */
+    record Display(DisplayRoute route, double progress, double blocked) {}
     private record FirstDraw(long context, long generation, long started, long acceptedAt, PerformanceStage stage) {}
 
     private NavigationPathRenderer() {}
@@ -45,6 +50,10 @@ public final class NavigationPathRenderer {
         var previous = spatialGuidance;
         var previousLevel = acceptedLevel;
         var previousSupport = support;
+        // Until the new corners are ready, keep showing the old ones where the player last was.
+        shown = previous != null && !route.authoredProgress() && previousLevel == Minecraft.getInstance().level
+            && previous.contextSequence() == route.contextSequence() && previous.target().equals(route.target()) ? display() : null;
+        display = null;
         guidance = null;
         spatialGuidance = route.route().waypoints().isEmpty() ? null : route;
         accepted();
@@ -81,6 +90,14 @@ public final class NavigationPathRenderer {
         routeFraction = fraction;
     }
 
+    static void display(DisplayRoute next) { display = next; }
+
+    static Display display() {
+        if (display != null) shown = new Display(display, display.distance(routeSegment, routeFraction),
+            blockedSegment < 0 ? Double.POSITIVE_INFINITY : display.distance(blockedSegment, 0));
+        return shown;
+    }
+
     static void connector(Connector next) { connector = next; }
 
     static void clipAt(int segment) { blockedSegment = segment; }
@@ -106,6 +123,8 @@ public final class NavigationPathRenderer {
         support = null;
         acceptedLevel = null;
         connector = null;
+        display = null;
+        shown = null;
         NavigationSurfaceRenderer.invalidateGeometry();
     }
 

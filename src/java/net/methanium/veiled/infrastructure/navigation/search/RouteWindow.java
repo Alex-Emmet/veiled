@@ -1,12 +1,20 @@
 package net.methanium.veiled.infrastructure.navigation.search;
 
 import java.util.Objects;
+import java.util.Set;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.navigation.TraversalType;
+import net.minecraft.world.phys.Vec3;
 
-public record RouteWindow(NavigationRoute route, long startSegment, double startDistance, boolean last) {
+/** {@code roadBends} are the waypoints in this window where the authored road turns. */
+public record RouteWindow(NavigationRoute route, long startSegment, double startDistance, boolean last, Set<Vec3> roadBends) {
+    public RouteWindow(NavigationRoute route, long startSegment, double startDistance, boolean last) {
+        this(route, startSegment, startDistance, last, Set.of());
+    }
+
     public RouteWindow {
         Objects.requireNonNull(route);
+        roadBends = Set.copyOf(roadBends);
         if (route.waypoints().isEmpty() || startSegment < 0 || !Double.isFinite(startDistance) || startDistance < 0)
             throw new IllegalArgumentException("Invalid route window");
     }

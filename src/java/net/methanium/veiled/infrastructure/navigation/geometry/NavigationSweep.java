@@ -21,7 +21,7 @@ public final class NavigationSweep {
             .expandTowards(0, height, 0).inflate(1e-7));
     }
 
-    static boolean clearContinuous(Vec3 from, Vec3 to, List<AABB> obstacles, double width, double height) {
+    public static boolean clearContinuous(Vec3 from, Vec3 to, List<AABB> obstacles, double width, double height) {
         double radius = width / 2;
         double clearance = .00001;
         for (var obstacle : obstacles) {
@@ -45,7 +45,7 @@ public final class NavigationSweep {
         return true;
     }
 
-    public static boolean clear(Vec3 from, Vec3 to, List<AABB> obstacles, double width, double height) {
+    static boolean clear(Vec3 from, Vec3 to, List<AABB> obstacles, double width, double height) {
         if (obstacles.isEmpty()) return true;
 
         double radius = width / 2;

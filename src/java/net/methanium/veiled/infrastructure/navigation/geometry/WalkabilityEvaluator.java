@@ -146,19 +146,9 @@ public final class WalkabilityEvaluator {
         Vec3 previous = from;
         for (int i = 1; i <= steps; i++) {
             Vec3 sample = i == steps ? to : from.lerp(to, i / (double) steps);
-            double previousY = previous.y;
-            var floor = landings(sample.x, sample.z, previousY - WALK_LANDING_WINDOW, previousY + WALK_LANDING_WINDOW).stream()
-                .min(Comparator.comparingDouble(candidate -> Math.abs(candidate.y - previousY)));
-            if (floor.isEmpty()) return java.util.Optional.empty();
-            Vec3 point = floor.get();
-            double upperY = Math.max(previous.y, point.y);
-            Vec3 raised = new Vec3(previous.x, upperY, previous.z);
-            Vec3 across = new Vec3(point.x, upperY, point.z);
-            // Minecraft steps up before crossing a riser, and steps down after it.
-            // Sweeping a diagonal between floor heights cuts through lower slabs.
-            if (!previous.equals(raised) && !swept(previous, raised, from, to)
-                    || !swept(raised, across, from, to)
-                    || !across.equals(point) && !swept(across, point, from, to)) return java.util.Optional.empty();
+            var stride = stride(previous, sample, from, to);
+            if (stride.isEmpty()) return java.util.Optional.empty();
+            Vec3 raised = stride.get(0), across = stride.get(1), point = stride.get(2);
             if (verifiedEnds != null) {
                 if (!previous.equals(raised)) verifiedEnds.add(raised);
                 if (!raised.equals(across)) verifiedEnds.add(across);
@@ -175,6 +165,24 @@ public final class WalkabilityEvaluator {
         // Longer staircases connect through intermediate graph nodes.
         if (points.size() > 4) return java.util.Optional.empty();
         return java.util.Optional.of(List.copyOf(points));
+    }
+
+    /** One foot sample of a walk: the points raised to, moved across to and landed on. Empty if the body cannot make it. */
+    public List<Vec3> stride(Vec3 previous, Vec3 sample, Vec3 from, Vec3 to) {
+        double previousY = previous.y;
+        var floor = landings(sample.x, sample.z, previousY - WALK_LANDING_WINDOW, previousY + WALK_LANDING_WINDOW).stream()
+            .min(Comparator.comparingDouble(candidate -> Math.abs(candidate.y - previousY)));
+        if (floor.isEmpty()) return List.of();
+        Vec3 point = floor.get();
+        double upperY = Math.max(previous.y, point.y);
+        Vec3 raised = new Vec3(previous.x, upperY, previous.z);
+        Vec3 across = new Vec3(point.x, upperY, point.z);
+        // Minecraft steps up before crossing a riser, and steps down after it.
+        // Sweeping a diagonal between floor heights cuts through lower slabs.
+        if (!previous.equals(raised) && !swept(previous, raised, from, to)
+                || !swept(raised, across, from, to)
+                || !across.equals(point) && !swept(across, point, from, to)) return List.of();
+        return List.of(raised, across, point);
     }
 
     private static void appendWalkPoint(List<Vec3> points, Vec3 point) {

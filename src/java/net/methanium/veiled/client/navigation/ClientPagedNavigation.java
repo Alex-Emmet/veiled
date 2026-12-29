@@ -57,7 +57,7 @@ final class ClientPagedNavigation {
     private final NavigationAccounting accounting;
     private final ClientNavigationRetirement.Receipts retirements = new ClientNavigationRetirement.Receipts();
     private CompletableFuture<Void> shutdown;
-    private final ClientRoutePresentation presentation;
+    final ClientRoutePresentation presentation;
     private final ClientNavigationObservation.Sampler observations = new ClientNavigationObservation.Sampler();
     private final ClientNavigationMotion motion = new ClientNavigationMotion();
 

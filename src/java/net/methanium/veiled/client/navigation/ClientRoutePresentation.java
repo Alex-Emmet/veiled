@@ -2,12 +2,14 @@ package net.methanium.veiled.client.navigation;
 
 import java.util.Set;
 import java.util.function.Supplier;
+import net.methanium.veiled.client.boundary.ClientBoundaryState;
 import net.methanium.veiled.client.navigation.ClientNavigationPages.Dependencies;
 import net.methanium.veiled.client.navigation.ClientNavigationPages.Ready;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Binding;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.RouteAttempt;
 import net.methanium.veiled.client.navigation.ClientNavigationPlan.Terminal;
 import net.methanium.veiled.client.navigation.ClientNavigationService.Status;
+import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
@@ -49,6 +51,7 @@ final class ClientRoutePresentation {
 
     final ClientRoutePlayback playback = new ClientRoutePlayback();
     final ClientGuidedProgress guided = new ClientGuidedProgress();
+    final ClientDisplayRoute display = new ClientDisplayRoute();
     boolean obstructed;
 
     private final NavigationManifestPayload manifest;
@@ -239,6 +242,9 @@ final class ClientRoutePresentation {
         var window = playback.repaired() || playback.current == null ? null : playback.current.geometry();
         NavigationPathRenderer.update(new GuidanceRoute(manifest.contextSequence(), manifest.dimension(), target, playback.route,
             generation, window == null ? 0 : window.startSegment(), window == null ? 0 : window.startDistance(), guided.active()));
+        if (!guided.active()) display.show(new ClientDisplayRoute.Request(Minecraft.getInstance().level, target, playback.route,
+            playback.current == null ? Set.of() : playback.current.geometry().roadBends(),
+            ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension())));
         renderProgress();
     }
 
@@ -270,6 +276,7 @@ final class ClientRoutePresentation {
         sampledBlock = proofBlock = -1;
         prefetchedLanding = null;
         playback.clear();
+        display.clear();
         if (resident != null) resident.close();
         resident = null;
         if (!retainPrefix) NavigationPathRenderer.clear();

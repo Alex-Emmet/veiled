@@ -8,6 +8,16 @@ The client samples collision top faces for up to 128 new walking spans when it a
 
 Planar turns use shared edges or bevels. When a change in plane cannot share a suitable seam, the mesh builder trims both neighboring strips and folds them through the waypoint. It narrows intersecting joins and can taper them to a point while preserving the surrounding route intervals. If repair cannot produce disjoint geometry, the builder rejects the mesh and records the intersecting source segments. On a retrace, the renderer displays the earliest unconsumed part of any coincident interval.
 
+## Display route
+
+`DisplayRouteBuilder` turns any path into straight legs between its corners. The client builds one for each accepted legacy route, and `NavigationPathRenderer.display()` returns it with the player's distance and the blocked distance along it. The strip still draws the original waypoints. Strict routes have no display route.
+
+A shortcut walks a standing player's body along the leg in its travel direction. It is rejected if the body hits something, leaves the floor or the movement boundary, changes height differently from the path, or enters an avoided area or a door the path does not use. Stairs, slopes, ledges, doors, authored road bends, and every jump point stay corners. Straight ladder runs become one leg. Waypoints in unloaded chunks stay as they are until the chunk loads.
+
+A replacement path to the same target keeps the shown corners if it starts within 2 blocks of the line and leads to the same upcoming corners. The client budgets 128 terrain samples or shortcut steps per tick. The previous display route stays available until the next one is ready. Changes to a sampled block or chunk trigger a rebuild.
+
+`DisplayTerrain.avoided` takes areas that no shortcut may enter. The client does not know where other players' houses are, so it currently passes none.
+
 ## Client configuration
 
 Edit `config/veiled/navigation.json` to configure the client's route search and guidance rendering.

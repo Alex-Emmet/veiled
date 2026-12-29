@@ -80,6 +80,8 @@ public final class NavigationObservation {
     public Route firstRoute;
     public Route route;
     public List<Route> routes = new ArrayList<>();
+    /** Every distinct corner-to-corner display route built for {@link #routes}. */
+    public List<Route> displayRoutes = new ArrayList<>();
     public List<Sample> timeline = new ArrayList<>();
     public List<String> traces = new ArrayList<>();
     public LinkedHashSet<NavigationRequestDiagnostics> diagnostics = new LinkedHashSet<>();
@@ -112,6 +114,11 @@ public final class NavigationObservation {
     public boolean crosses(String door) { return routeFound() && route.doorsCrossed.contains(door); }
 
     public boolean clearOfSolids() { return routeFound() && routes.stream().allMatch(value -> value.solidHits.isEmpty()); }
+
+    /** Display legs may end in the original path's points, but never cut through a block the body cannot enter. */
+    public boolean displayClearOfSolids() {
+        return !displayRoutes.isEmpty() && displayRoutes.stream().allMatch(value -> value.solidHits.isEmpty());
+    }
 
     public boolean arrived() { return walk.arrived; }
 
