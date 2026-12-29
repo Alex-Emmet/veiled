@@ -78,6 +78,8 @@ public record NavigationScenario(String name, String description, NavigationScen
         public Builder advise(String label, Predicate<NavigationObservation> check) { expectations.add(new Expectation(label, false, check)); return this; }
 
         public NavigationScenario build() {
+            if (policy.permitsPhysicalFallback())
+                expect("display route never passes through solid blocks", NavigationObservation::displayClearOfSolids);
             return new NavigationScenario(name, description, scene, policy, Objects.requireNonNull(start, "start"), yaw,
                 Objects.requireNonNull(destination, "destination"), List.copyOf(movement), movementTicks, walk, Set.copyOf(locked),
                 timeout, camera, entry, corridorAboveFeet, List.copyOf(expectations));

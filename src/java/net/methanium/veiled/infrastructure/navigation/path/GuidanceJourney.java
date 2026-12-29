@@ -16,6 +16,7 @@ import net.methanium.veiled.infrastructure.navigation.search.RouteWindow;
 import net.methanium.veiled.infrastructure.navigation.search.RouteWindowBuilder;
 import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
 import net.methanium.veiled.map.model.position.PositionTarget;
+import net.minecraft.world.phys.Vec3;
 
 public final class GuidanceJourney {
     public sealed interface JourneyWindow permits GuidedRouteWindow, JourneyWindow.Unproven {
@@ -36,6 +37,8 @@ public final class GuidanceJourney {
         }
     }
 
+    private static final double STRAIGHT_ROAD_COSINE = Math.cos(Math.toRadians(5));
+
     private final NavigationRoute entry;
     private final JourneyPassages passages;
     private final RoadDetour.Replacement detour;
@@ -51,6 +54,7 @@ public final class GuidanceJourney {
     private RoadIndex.DirectedCorridor corridor;
     private RouteGuarantee guarantee = RouteGuarantee.FULLY_VALIDATED;
     private long boundary = -1;
+    private Vec3 roadFrom;
 
     record Proof(NavigationArtifactIdentity artifact, long itineraryRevision, PathGraphAccess assets, NavigationGraphAccess.Sharded graph,
             PositionTarget target) {
@@ -85,6 +89,7 @@ public final class GuidanceJourney {
         this.detour = detour;
         this.proof = proof;
         this.entryJoin = entryJoin;
+        roadFrom = entry.waypoints().getFirst();
     }
 
     // A prefix-validated journey grows as its itinerary is extended and never ends a window before the destination.
@@ -188,6 +193,7 @@ public final class GuidanceJourney {
                     if (chunk == -1) {
                         chunk = passage.firstChunk();
                         piece = passage.firstOffset();
+                        if (proof == null && turns(roadFrom, passage.from(), passage.to())) display.bendRoad();
                     }
                 }
                 if (detour != null && detour.replaces(passage)) {
@@ -310,6 +316,7 @@ public final class GuidanceJourney {
         private void finishPassage() throws IOException {
             if (proof != null && !display.end().equals(passage.to())) throw invalid("Proven passage endpoint differs from geometry");
             if (proof != null && passage.terminal()) terminal = passage.origin();
+            roadFrom = passage.from();
             passageIndex++;
             passage = null;
             corridor = null;
@@ -329,6 +336,13 @@ public final class GuidanceJourney {
             preceding = geometry;
             return preceding;
         }
+    }
+
+    private static boolean turns(Vec3 before, Vec3 point, Vec3 after) {
+        var arriving = point.subtract(before).horizontal();
+        var leaving = after.subtract(point).horizontal();
+        double lengths = arriving.length() * leaving.length();
+        return lengths > 0 && arriving.dot(leaving) < STRAIGHT_ROAD_COSINE * lengths;
     }
 
     private static InvalidNavigationArtifactException invalid(String reason) {

@@ -1,6 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.search;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.world.phys.Vec3;
@@ -10,6 +11,7 @@ public final class RouteWindowBuilder {
     private static final int OVERLAP_SEGMENTS = 4;
     private final ArrayList<Vec3> points = new ArrayList<>();
     private final ArrayList<TraversalType> types = new ArrayList<>();
+    private final HashSet<Vec3> roadBends = new HashSet<>();
     private final long startSegment;
     private final double startDistance;
 
@@ -26,6 +28,7 @@ public final class RouteWindowBuilder {
             for (int i = 0; i < first; i++) distance += previous.route().segmentVector(i).length();
             startDistance = distance;
             points.addAll(preceding.subList(first, preceding.size()));
+            for (var point : points) if (previous.roadBends().contains(point)) roadBends.add(point);
             types.addAll(previous.route().segments().subList(first, previous.route().segments().size()));
         }
     }
@@ -42,7 +45,9 @@ public final class RouteWindowBuilder {
         types.add(traversal);
     }
 
+    public void bendRoad() { roadBends.add(end()); }
+
     public RouteWindow finish(boolean last) {
-        return new RouteWindow(new NavigationRoute(points, types), startSegment, startDistance, last);
+        return new RouteWindow(new NavigationRoute(points, types), startSegment, startDistance, last, roadBends);
     }
 }

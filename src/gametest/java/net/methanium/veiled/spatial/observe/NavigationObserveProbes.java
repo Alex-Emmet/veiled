@@ -11,6 +11,8 @@ import net.methanium.veiled.client.navigation.ClientNavigationService;
 import net.methanium.veiled.client.navigation.GuidanceRoute;
 import net.methanium.veiled.client.navigation.NavigationPathRenderer;
 import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
+import net.methanium.veiled.infrastructure.navigation.display.DisplayRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -45,6 +47,11 @@ public final class NavigationObserveProbes {
     }
 
     static GuidanceRoute guidance() { return (GuidanceRoute) field(NavigationPathRenderer.class, "spatialGuidance"); }
+
+    /** The finished corner-to-corner route for the current guidance, or null while it is being built. */
+    static NavigationRoute displayRoute() {
+        return field(NavigationPathRenderer.class, "display") instanceof DisplayRoute display ? display.route() : null;
+    }
 
     static Object connector() { return field(NavigationPathRenderer.class, "connector"); }
 

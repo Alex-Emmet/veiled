@@ -254,7 +254,7 @@ final class ClientNavigationObstacleTracker {
             return !block.hasDynamicShape() && BuiltInRegistries.BLOCK.getKey(block).getNamespace().equals("minecraft");
         }
 
-        private static List<AABB> boxes(ClientLevel level, BlockPos pos, BlockState state) {
+        static List<AABB> boxes(ClientLevel level, BlockPos pos, BlockState state) {
             var kind = NavigationBlockPolicy.classify(level, pos, state);
             return switch (kind) {
                 case AIR, CARPET, LADDER -> List.of();

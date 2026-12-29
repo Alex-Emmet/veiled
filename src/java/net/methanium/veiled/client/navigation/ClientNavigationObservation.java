@@ -96,6 +96,7 @@ record ClientNavigationObservation(ClientLevel level, long revision, NavigationS
         private static void chunkChanged(ClientLevel level, ChunkPos pos) {
             int x = pos.x() << 4, z = pos.z() << 4;
             changed(level, x, Integer.MIN_VALUE, z, x + 15, Integer.MAX_VALUE, z + 15);
+            ClientNavigationService.chunkGeometryChanged(level, pos);
         }
 
         private static void changed(ClientLevel level, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {

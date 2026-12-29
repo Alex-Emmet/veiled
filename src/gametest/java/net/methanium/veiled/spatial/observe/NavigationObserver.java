@@ -44,6 +44,7 @@ import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.spatial.GuidanceTarget;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.observe.NavigationObserveFixture.Mounted;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -370,6 +371,8 @@ public final class NavigationObserver {
         test.getInput().releaseKey(options -> options.keyUse);
     }
 
+    private record ObservedRoute(NavigationObservation.Sample sample, ClientRoute route, NavigationRoute display) {}
+
     /** Records the client's state for this tick and returns its route for the requested destination, if any. */
     private ClientRoute sample(GuidanceTarget target) {
         var state = test.computeOnClient(client -> {
@@ -415,14 +418,15 @@ public final class NavigationObserver {
                     observation.firstMinimumMs = (System.nanoTime() - requestedAt) / 1e6;
                 }
             }
-            return Map.entry(sample, java.util.Optional.ofNullable(route));
+            return new ObservedRoute(sample, route, route == null ? null : NavigationObserveProbes.displayRoute());
         });
-        var sample = state.getKey();
+        if (state.display() != null) recordDisplay(state.display());
+        var sample = state.sample();
         var timeline = observation.timeline;
         if (timeline.isEmpty() || timeline.getLast().generation != sample.generation
                 || sample.screen != null || !Objects.equals(timeline.getLast().status, sample.status) || !timeline.getLast().probes.equals(sample.probes))
             timeline.add(sample);
-        var route = state.getValue().orElse(null);
+        var route = state.route();
         if (route == null) return null;
         var last = observation.routes.isEmpty() ? null : observation.routes.getLast();
         var waypoints = route.waypoints().stream().map(point -> array(point.subtract(origin))).toList();
@@ -430,6 +434,18 @@ public final class NavigationObserver {
                 || !sameWaypoints(last.waypoints, waypoints))
             observation.routes.add(describe(route, waypoints, target));
         return route;
+    }
+
+    private void recordDisplay(NavigationRoute display) {
+        var waypoints = display.waypoints().stream().map(point -> array(point.subtract(origin))).toList();
+        if (!observation.displayRoutes.isEmpty() && sameWaypoints(observation.displayRoutes.getLast().waypoints, waypoints)) return;
+        var value = new NavigationObservation.Route();
+        value.tick = tick;
+        value.waypoints = new ArrayList<>(waypoints);
+        value.segments = display.segments().stream().map(Enum::name).toList();
+        value.length = polylineLength(display.waypoints());
+        value.end = waypoints.getLast();
+        observation.displayRoutes.add(value);
     }
 
     private NavigationObservation.Route describe(ClientRoute route, List<double[]> local, GuidanceTarget target) {
@@ -463,16 +479,23 @@ public final class NavigationObserver {
 
     /** Marks solid intersections and door crossings on every recorded route, using the server's blocks. */
     private void markGeometry(ServerLevel level) {
+        markGeometry(level, observation.routes, List.of(new Vec3(0, .9, 0), new Vec3(0, 1.6, 0)));
+        // Display legs also probe the body's corners at head height, above any stair they climb.
+        markGeometry(level, observation.displayRoutes, List.of(new Vec3(0, .9, 0), new Vec3(0, 1.6, 0),
+            new Vec3(.29, 1.6, .29), new Vec3(.29, 1.6, -.29), new Vec3(-.29, 1.6, .29), new Vec3(-.29, 1.6, -.29)));
+    }
+
+    private void markGeometry(ServerLevel level, List<NavigationObservation.Route> routes, List<Vec3> probes) {
         var doors = scenario.scene().doors();
-        for (var route : observation.routes) {
+        for (var route : routes) {
             var points = route.waypoints.stream().map(point -> new Vec3(point[0], point[1], point[2]).add(origin)).toList();
             double length = polylineLength(points);
             int steps = Math.max(1, (int) Math.ceil(length / .2));
             var hits = new LinkedHashMap<BlockPos, Vec3>();
             for (int step = 0; step <= steps; step++) {
                 var feet = along(points, length * step / steps);
-                for (double lift : new double[] {.9, 1.6}) {
-                    var probe = feet.add(0, lift, 0);
+                for (var offset : probes) {
+                    var probe = feet.add(offset);
                     var block = BlockPos.containing(probe);
                     for (var door : doors.entrySet())
                         if (door.getValue().contains(block.subtract(ORIGIN))) route.doorsCrossed.add(door.getKey());
