@@ -39,7 +39,7 @@ public final class NavigationBlockPolicy {
         if (state.getBlock() instanceof TrapDoorBlock) return Kind.TRAPDOOR;
         if (!state.getFluidState().isEmpty() || NavigationHazards.isHazard(state)) return Kind.HAZARD;
         if (state.getBlock() instanceof CarpetBlock) return Kind.CARPET;
-        if (state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()) return Kind.DOOR;
+        if (state.getBlock() instanceof DoorBlock) return Kind.DOOR;
         if (state.getCollisionShape(world, pos, CollisionContext.empty()).isEmpty()) return Kind.AIR;
         return Kind.SOLID;
     }

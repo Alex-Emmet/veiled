@@ -158,7 +158,7 @@ final class ClientNavigationObstacleTracker {
             var state = entry.getValue();
             chunks.add(ChunkPos.pack(pos.getX() >> 4, pos.getZ() >> 4));
             if (NavigationBlockPolicy.climbable(state, snapshot.states().get(pos.below().asLong()))) climbable.add(pos);
-            if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock door && door.type().canOpenByHand()
+            if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock
                     || state.is(net.minecraft.tags.BlockTags.WOODEN_TRAPDOORS)) portals.add(pos);
             if (!state.getFluidState().isEmpty() || NavigationHazards.isHazard(state)) hazards.add(pos);
         }

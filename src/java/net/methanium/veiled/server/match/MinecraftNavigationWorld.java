@@ -63,7 +63,7 @@ public final class MinecraftNavigationWorld implements WorldCollisionAdapter {
                 (int) Math.floor(bounds.maxY) + 1, (int) Math.floor(bounds.maxZ) + 1)) {
             var actual = shapes.computeIfAbsent(pos.immutable(), this::shapesAt);
             BlockState state = level.getBlockState(pos);
-            if (state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()
+            if (state.getBlock() instanceof DoorBlock
                     && !state.getValue(DoorBlock.OPEN)
                     && actual.stream().anyMatch(shape -> shape.intersects(bounds))
                     && (portals == null || !portals.holdsWedge(pos))
