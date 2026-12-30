@@ -28,6 +28,7 @@ class GuidanceAnchorTest {
     private final List<AABB> blocks = new ArrayList<>(List.of(FLOOR));
     private GuidanceLine line;
     private double progress;
+    private boolean corridorOnly;
 
     @Test void staysPutWithinItsLeashAndIsDraggedJustFarEnoughBeyond() {
         show(at(4, 4), at(40, 4));
@@ -116,6 +117,20 @@ class GuidanceAnchorTest {
         assertEquals(line.knots().get(2).distance(), anchor.aim(), 1e-6);
     }
 
+    @Test void staysInAnAuthoredCorridorAroundATurn() {
+        corridorOnly = true;
+        show(at(4, 4), at(12, 4), at(12, 30));
+        stand(at(4, 4), .5);
+        walk(at(12, 4), FRAME);
+        stand(at(12, 4), 2);
+        var start = anchor.start();
+        var end = line.at(anchor.aim()).point();
+        assertEquals(30, end.z, 1e-6);
+        assertTrue(12 - start.lerp(end, (7 - start.z) / (end.z - start.z)).x < .6, start.toString());
+        stand(at(12, 4), 1);
+        assertEquals(start, anchor.start());
+    }
+
     @Test void returnsToAPassedCornerOnlyAfterThePlayerTurnsAround() {
         blocks.add(new AABB(10, 0, 0, 11, 3, 10));
         show(at(4, 5), at(10.5, 11), at(20, 5));
@@ -194,7 +209,7 @@ class GuidanceAnchorTest {
 
     private void update(Vec3 position, boolean grounded, double seconds) {
         feet = position;
-        anchor.update(seconds, new GuidanceAnchor.Guide(line, progress, Double.POSITIVE_INFINITY, false),
+        anchor.update(seconds, new GuidanceAnchor.Guide(line, progress, Double.POSITIVE_INFINITY, corridorOnly),
             new GuidanceAnchor.Pose(position, position.add(0, 1.62, 0), grounded), terrain());
     }
 
