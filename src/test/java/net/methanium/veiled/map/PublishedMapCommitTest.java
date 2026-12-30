@@ -1,5 +1,6 @@
 package net.methanium.veiled.map;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures;
 import net.methanium.veiled.map.fixtures.MapFixtures;
 
 import net.methanium.veiled.map.authoring.MapDraft;
@@ -20,8 +21,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTestGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.map.publication.PublicationCheckpoint;
 import net.methanium.veiled.map.publication.PublicationOutcome;
@@ -196,17 +195,15 @@ class PublishedMapCommitTest {
         assertTrue(transactions.loadAll().isEmpty());
     }
 
-    @Test void changedNavigationBlocksMetadataCommitUnderTheAcceptedOperationId() {
+    @Test void changedNavigationBlocksMetadataCommitUnderTheAcceptedOperationId() throws Exception {
         var artifacts = new AcousticArtifactStore(root.resolve("acoustics"));
         var transactions = new MapSaveTransactionStore(root.resolve("transactions"));
         var definition = MapFixtures.map("changed-navigation", 7);
         var trace = new PreparationTrace(java.util.UUID.randomUUID());
         var checked = new java.util.concurrent.atomic.AtomicBoolean();
         var worlds = templatePublishingWorlds();
-        var graph = new NavigationGraph(7, NavigationGraph.STANDARD_PLAYER,
-            java.util.List.of(new NavigationNode(0, new net.minecraft.world.phys.Vec3(0, 64, 0))),
-            java.util.List.of(java.util.List.of()), java.util.List.of());
-        var products = new MapCompilationResult(AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0)), graph);
+        var products = new MapCompilationResult(AcousticTestGrid.topology(new AcousticGrid(0, 0, 0, 0, 0, 0)),
+            NavigationFixtures.stage(artifacts.navigationArtifacts(), definition));
         var committer = new MapRevisionCommitter(worlds, artifacts, transactions, storage, Runnable::run,
             (reservation, id) -> java.util.concurrent.CompletableFuture.completedFuture(false), checkpoint -> {
                 if (checkpoint != PublicationCheckpoint.NAVIGATION_PUBLISHED) return;
@@ -226,7 +223,7 @@ class PublishedMapCommitTest {
 
         assertTrue(checked.get());
         var rejected = assertInstanceOf(PublicationOutcome.NotCommitted.class, outcome);
-        assertInstanceOf(net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException.class,
+        assertInstanceOf(net.methanium.veiled.spatial.navigation.InvalidNavigationArtifactException.class,
             net.methanium.veiled.server.diagnostic.FailureCauses.unwrap(rejected.failure()));
     }
 

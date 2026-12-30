@@ -47,9 +47,7 @@ import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStor
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.search.*;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
 import net.methanium.veiled.network.codec.cartography.CartographyCodec;
@@ -278,7 +276,7 @@ public final class MapPackageExporter {
             int navigationFormat = NavigationArtifactStore.format(root.resolve("payload/worlds/navigation/" + navigationPath + ".bin"));
             var compatibility = new MapCompatibility(minecraftVersion, Math.toIntExact(sourceSchema),
                 AcousticArtifactStore.format(root.resolve("payload/worlds/acoustics/" + revision + ".bin")),
-                navigationFormat, PagedNavigationFile.movement(navigationFormat).id(),
+                navigationFormat, DirectionFile.MOVEMENT_PROFILE,
                 config.veiledBuildFingerprint(), config.registryProfileFingerprint(), List.copyOf(stems), staged.runtimePreparationFormat(),
                 navigationRevision == null ? null : MapCompatibility.PRODUCT_REVISION_FORMAT);
             PanoramaDescriptor panorama = null;

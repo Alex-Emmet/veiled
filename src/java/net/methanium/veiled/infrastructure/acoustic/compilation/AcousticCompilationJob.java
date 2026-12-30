@@ -7,13 +7,13 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCom
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow;
 
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.function.Supplier;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.validation.MapOpticalPaletteValidator;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
-import net.methanium.veiled.infrastructure.navigation.compilation.NavigationGraphCompiler;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationPublicationMode;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
@@ -54,7 +54,7 @@ public final class AcousticCompilationJob {
     private NavigationArtifactStore navigationStaging;
     private NavigationCompileSource navigationSource;
     private AcousticArtifactStore acousticStaging;
-    private boolean buildAcoustics = true;
+    private Callable<AcousticTopology> retainedAcoustics;
     private PartitionWindow partitions;
     private java.util.concurrent.Executor artifactIo;
     private java.util.function.Consumer<AutoCloseable> cleanupAdmission;
@@ -168,9 +168,9 @@ public final class AcousticCompilationJob {
         return this;
     }
 
-    AcousticCompilationJob stageAcoustics(AcousticArtifactStore store, boolean build) {
-        buildAcoustics = build;
-        acousticStaging = build ? store : null;
+    AcousticCompilationJob stageAcoustics(AcousticArtifactStore store, Callable<AcousticTopology> retained) {
+        retainedAcoustics = retained;
+        acousticStaging = retained == null ? store : null;
         return this;
     }
 
@@ -321,14 +321,14 @@ public final class AcousticCompilationJob {
         var completion = new CompletableFuture<Compiled>();
         roomFuture = completion;
         var capturedSpool = capture == null ? null : capture.spool();
-        if (!buildAcoustics && (staging == null || policy == NavigationPublicationMode.DISABLED)) {
+        if (retainedAcoustics != null && (staging == null || policy == NavigationPublicationMode.DISABLED)) {
             throw requiredNavigationUnavailable();
         }
-        if (validatePublication && (acoustics != null || !buildAcoustics) && staging != null
+        if (validatePublication && (acoustics != null || retainedAcoustics != null) && staging != null
                 && sections instanceof CapturedAcousticSections captured
                 && (policy != NavigationPublicationMode.DISABLED || partitions != null && !authoredPaths)) {
             var mode = authoredPaths ? NavigationPublicationMode.REQUIRED : policy;
-            parallel = new ParallelMapCompilation(worker, artifactIo, acoustics, staging, definition, capturedBounds, captured,
+            parallel = new ParallelMapCompilation(worker, acoustics, retainedAcoustics, staging, definition, capturedBounds, captured,
                 capturedSpool, mode, preparation, captureWall, copied, reused, partitions, source, cleanupAdmission);
             roomFuture = parallel.result();
             var settled = workerFinished;
@@ -339,7 +339,7 @@ public final class AcousticCompilationJob {
             phase = Phase.BUILDING_ROOMS;
             return;
         }
-        if (!buildAcoustics) throw new IllegalStateException("Navigation-only compilation requires detached capture");
+        if (retainedAcoustics != null) throw new IllegalStateException("Navigation-only compilation requires detached capture");
         // Capture only detached inputs. The worker must not retain this job or its live-world reader.
         var task = new java.util.concurrent.FutureTask<Void>(() -> {
             MapCompilationResult result = null;
@@ -373,11 +373,11 @@ public final class AcousticCompilationJob {
                         }
                         mode = NavigationPublicationMode.REQUIRED;
                     }
-                    result = staging == null
-                        ? MapCompilationResult.compile(topology, mode,
-                            () -> NavigationGraphCompiler.compileWithStats(new CapturedMapGeometry(definition, sections)))
-                        : MapCompilationResult.compilePaged(topology, mode, staging,
-                            new CapturedMapGeometry(definition, sections), source, AcousticCompilationJob::checkCancelled);
+                    if (mode == NavigationPublicationMode.REQUIRED && staging == null) throw requiredNavigationUnavailable();
+                    var rooms = topology;
+                    result = new MapCompilationResult(topology, staging == null ? MapCompilationResult.NavigationProduct.absent()
+                        : MapCompilationResult.compileNavigation(mode, () -> staging.prepare(new CapturedMapGeometry(definition, sections),
+                            source, rooms::roomOnWorker, AcousticCompilationJob::checkCancelled)));
                     result.cleanupAdmission(cleanupAdmission);
                     if (result.optionalNavigationFailure().isEmpty()) span.complete(result.hasNavigationOutput() ? 1 : 0, 0);
                 } catch (net.methanium.veiled.map.validation.MapCompilationException failure) {
@@ -394,7 +394,7 @@ public final class AcousticCompilationJob {
                 }
                 var report = new net.methanium.veiled.debug.performance.PublicationReport(definition.id(), definition.revision(),
                     captureWall, workerStarted - submitted, acousticFinished - workerStarted, System.nanoTime() - acousticFinished,
-                    copied, reused, result.navigationStats().orElse(null), 0,
+                    copied, reused, 0,
                     result.optionalNavigationFailure().orElse(null), 0, false);
                 if (capturedSpool != null) {
                     result.opticalReport(capturedSpool.opticalReport());

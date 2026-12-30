@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Measures navigation guidance on a dedicated server with real clients. See "Navigation guidance baseline" in docs/Performance.md.
+// Measures navigation guidance on a dedicated server with real clients. See "Navigation guidance" in docs/Performance.md.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -148,7 +148,7 @@ class Client {
         client.name = name;
         client.directory = join(work, `client-${name}`);
         client.display = display;
-        rmSync(join(client.directory, 'baseline'), { recursive: true, force: true });
+        for (const stale of ['baseline', 'cache/veiled']) rmSync(join(client.directory, stale), { recursive: true, force: true });
         mkdirSync(join(client.directory, 'baseline'), { recursive: true });
         write(join(client.directory, 'mods/navigation-baseline-probe.jar'),
             readFileSync(join(root, 'build/navigation-baseline/navigation-baseline-probe.jar')));
@@ -231,19 +231,24 @@ async function publish() {
 }
 
 const mean = metric => metric ? metric.totalMs / metric.count : null;
+const micros = ms => ms === null || ms === undefined ? null : Math.round(ms * 1000);
 const round = value => value === null || value === undefined ? null : Math.round(value * 10) / 10;
 
-// The table keeps the card's fields. The raw reports stay in the results file.
+// Time from a teleport to the first route that differs from the one shown before it.
+function rerouteMs(timeline) {
+    const moved = timeline.findIndex(({ teleports }, index) => index > 0 && teleports !== timeline[0].teleports);
+    const next = timeline.slice(moved).find(({ route }) => route && route.generation !== timeline[0].route?.generation);
+    return moved > 0 && timeline[0].route && next ? next.ms - timeline[moved].ms : null;
+}
+
+// Lookup times are in microseconds, everything else in milliseconds or KiB. The raw reports stay in the results file.
 function summarise({ match, step, player, client, server }) {
-    const wall = client.wall, execution = client.execution;
+    const wall = client.wall;
     return {
         match, step, player,
         firstRoute: round(mean(wall.NAVIGATION_FIRST_ROUTE)), firstDraw: round(mean(wall.NAVIGATION_FIRST_DRAW)),
-        pageWait: round(wall.NAVIGATION_DEPENDENCY_WAIT?.totalMs), pageWaits: wall.NAVIGATION_DEPENDENCY_WAIT?.count,
-        resubmitWait: round(wall.NAVIGATION_SEARCH_RESUBMIT_WAIT?.totalMs),
-        resultWait: round(wall.NAVIGATION_SEARCH_RESULT_WAIT?.totalMs),
-        search: round((execution.NAVIGATION_ROAD_SEARCH_SLICE?.totalMs ?? 0) + (execution.NAVIGATION_PHYSICAL_SEARCH_SLICE?.totalMs ?? 0)),
-        drawWait: round(wall.NAVIGATION_ROUTE_DRAW_WAIT?.totalMs), rejoinDraw: round(mean(wall.NAVIGATION_REJOIN_DRAW)), status: client.status,
+        reroute: round(rerouteMs(client.timeline)), lookupMean: micros(mean(wall.NAVIGATION_LOOKUP)), lookupMax: micros(wall.NAVIGATION_LOOKUP?.maxMs),
+        drawWait: round(wall.NAVIGATION_ROUTE_DRAW_WAIT?.totalMs), status: client.status,
         downloadKiB: round(client.fragmentBytes / 1024), frameP50: round(client.frames?.p50Ms), frameP99: round(client.frames?.p99Ms),
         frameMax: round(client.frames?.maxMs), tickMean: round(server?.tick.meanMs), tickMax: round(server?.tick.maxMs),
     };
@@ -306,11 +311,10 @@ async function run() {
         }
     }
 
-    async function guided(match, step, begin) {
+    async function guided(match, step, begin, shownYet = state => state.firstDraws > 0) {
         await reset();
         begin();
-        const shown = await until('the first draw', async () => (await states()).every(state => state.firstDraws > 0), Number(options.wait) * 1000)
-            .then(() => true, () => false);
+        const shown = await until('the route', async () => (await states()).every(shownYet), Number(options.wait) * 1000).then(() => true, () => false);
         await sleep(10_000);
         await sample(match, step);
         return shown;
@@ -323,9 +327,12 @@ async function run() {
 
     // The middle of the shown path is outdoors more often than the start, so walking away from it is less likely to hit a wall.
     async function reroute(match, dimension) {
-        const middles = (await states()).map(state => state.route.middle);
+        const before = await states();
+        if (before.some(state => !state.route)) return;
+        const middles = before.map(state => state.route.middle);
         const shown = await guided(match, 'moved along the path', () => clients.forEach((client, index) =>
-            server.send(`execute in ${dimension} run tp ${client.name} ${middles[index].join(' ')}`)));
+            server.send(`execute in ${dimension} run tp ${client.name} ${middles[index].join(' ')}`)),
+            (state, index) => state.route && state.route.generation !== before[index].route.generation);
         if (!shown) return;
 
         for (const side of [1, -1]) {
@@ -344,6 +351,7 @@ async function run() {
         const lobby = (await states())[0].dimension;
         const check = await server.run('veiled match check', /System chat: (.*)/);
         if (!/ready/i.test(check[1])) throw new Error(check[1]);
+        await reset();
         await server.persist('veiled match start', /Loading the match map/);
         const loading = performance.now();
         await until('the match world', async () => (await states()).every(state => state.phase && state.dimension !== lobby), 600_000, 200);
@@ -353,9 +361,10 @@ async function run() {
 
         for (const round of ['cold', 'warm']) {
             await advance('FREE_DAY');
-            await reset();
+            // The cold sample also covers the downloads since the match started.
+            if (round === 'warm') await reset();
             await toStarts(dimension, players);
-            await sample(match, `${round} pages before guidance`);
+            await sample(match, `${round} download before guidance`);
 
             await reset();
             await sleep(10_000);

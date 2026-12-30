@@ -19,14 +19,14 @@ class ClientNavigationSettingsTest {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var failures = new ArrayList<Throwable>();
-        var loaded = new NavigationSettings(5_000, 20);
+        var loaded = new NavigationSettings(20);
         try (var worker = new WorldIoExecutor()) {
             var settings = new ClientNavigationSettings(worker, () -> {
                 return switch (calls.incrementAndGet()) {
                     case 1 -> {
                         entered.countDown();
                         assertTrue(release.await(5, TimeUnit.SECONDS));
-                        yield new NavigationSettings(4_000, 15);
+                        yield new NavigationSettings(15);
                     }
                     case 2 -> loaded;
                     default -> throw new IOException("Malformed settings");
@@ -58,7 +58,7 @@ class ClientNavigationSettingsTest {
             worker.drain().get(5, TimeUnit.SECONDS);
             var settings = new ClientNavigationSettings(worker, () -> {
                 calls.incrementAndGet();
-                return new NavigationSettings(5_000, 20);
+                return new NavigationSettings(20);
             }, () -> {}, failures::add);
             settings.requestReload();
             settings.tick();

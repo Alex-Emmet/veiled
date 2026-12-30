@@ -305,7 +305,7 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
                 } finally {
                     acoustics.discardStaging(binding);
                 }
-                try (var navigation = acoustics.navigationArtifacts().prepare(new CapturedMapGeometry(map, sections), input, cancellation::check)) {
+                try (var navigation = acoustics.navigationArtifacts().prepare(new CapturedMapGeometry(map, sections), input, pos -> null, cancellation::check)) {
                     navigation.installPublication(repo, previous, map.artifactRevision());
                 }
                 OpticalPublication.install(repo, previous, map, repo.installedArtifacts(previous).get(MATCH_TEMPLATE), optical);
@@ -335,7 +335,7 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
                         throw new AssertionError(method.getName());
                     });
                 try (var storage = new MapStorageCoordinator();
-                        var navigation = acoustics.navigationArtifacts().prepare(geometry, input, cancellation::check)) {
+                        var navigation = acoustics.navigationArtifacts().prepare(geometry, input, pos -> null, cancellation::check)) {
                     var committer = new MapRevisionCommitter(worlds, acoustics, new MapSaveTransactionStore(directory.resolve("transactions")),
                         storage, Runnable::run, (reservation, definition) -> fail("Reconciliation called"), PublicationFaultInjector.NONE);
                     var owner = new MapRevisionCommitter.MetadataCommit(() -> {
@@ -393,12 +393,12 @@ final class MapDefinitionProductBindingsTest extends MinecraftTestBootstrap {
         packages.commit(unpacked, release, release.compatibility());
         try (var resolved = new ResolvedMatchSource(packages.acquire(release.selection(), release.compatibility()));
                 var navigation = resolved.acoustics().navigationArtifacts().loadPublishedSource(map.worldTemplateId(),
-                    resolved.encodedRevision(NAVIGATION), resolved.navigation(), cancellation::check, null);
+                    resolved.encodedRevision(NAVIGATION), resolved.navigation(), cancellation::check, null, closed -> fail("Rejected navigation"));
                 var topology = resolved.acoustics().load(map.worldTemplateId(), resolved.encodedRevision(ACOUSTIC), cancellation)) {
             assertEquals(candidate, resolved.definition());
             assertEquals(5, resolved.encodedRevision(NAVIGATION));
             assertTrue(resolved.hasMatchTemplate());
-            assertNotNull(navigation.pagedFile());
+            assertNotNull(navigation.directions());
             assertNotNull(resolved.runtimePreparation(topology, cancellation));
             assertNull(resolved.opticalHints());
         }

@@ -20,6 +20,16 @@ public final class PathNetworkViewCodec {
         return new DestinationKey(HexFormat.of().formatHex(digest));
     }
 
+    public static void writePreference(FriendlyByteBuf buffer, PathLink.Preference preference) {
+        buffer.writeByte(preference.ordinal());
+    }
+
+    public static PathLink.Preference readPreference(FriendlyByteBuf buffer) {
+        int value = buffer.readUnsignedByte();
+        if (value >= PathLink.Preference.values().length) throw new IllegalArgumentException("Invalid path link preference");
+        return PathLink.Preference.values()[value];
+    }
+
     public static void writeDirection(FriendlyByteBuf buffer, PathLink.Direction direction) {
         buffer.writeByte(switch (direction) {
             case FORWARD -> 1;

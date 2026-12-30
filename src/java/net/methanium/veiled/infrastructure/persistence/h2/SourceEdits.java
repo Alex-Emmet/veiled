@@ -25,6 +25,7 @@ import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.storage.IoProgress;
 import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.persistence.AuthoredNavigation;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.*;
@@ -50,7 +51,6 @@ final class SourceEdits {
         if (edit instanceof Edit rows && rows.changes().size() > maxChanges) throw new EditAllowanceExceeded();
         var changes = switch (edit) {
             case Edit rows -> rows.changes().stream().sorted(Comparator.comparing(Change::kind).thenComparing(Change::id)).toList();
-            case CorridorCommand corridor -> CorridorCommands.prepare(corridor.action(), maxChanges);
             case PathCommand ignored -> List.<Change>of();
         };
         var digest = PackageHashes.sha256Digest();
@@ -58,7 +58,6 @@ final class SourceEdits {
             boolean authored = changes.stream().anyMatch(change -> change.kind().authoredNavigation());
             bytes.writeUTF(switch (edit) {
                 case PathCommand ignored -> "veiled:path-authoring:v1";
-                case CorridorCommand ignored -> "veiled:path-corridor-authoring:v1";
                 case Edit ignored -> authored ? "veiled:path-source-edit:v2" : "veiled:path-source-edit:v1";
             });
             uuid(bytes, edit.expected().mapId());
@@ -66,7 +65,6 @@ final class SourceEdits {
             uuid(bytes, edit.actorId());
             switch (edit) {
                 case PathCommand path -> PathCommands.fingerprint(bytes, path.action());
-                case CorridorCommand corridor -> CorridorCommands.fingerprint(bytes, corridor.action(), changes);
                 case Edit ignored -> bytes.writeInt(changes.size());
             }
             for (var change : changes) {
@@ -112,10 +110,11 @@ final class SourceEdits {
 
     static Outcome write(Connection connection, Command command, int allowance) throws SQLException {
         int version = Jdbc.one(connection, "SELECT schema_version FROM veiled_schema", row -> row.getInt(1));
-        return write(connection, command, allowance, version >= 2);
+        return write(connection, command, allowance, version);
     }
 
-    static Outcome write(Connection connection, Command command, int allowance, boolean authoredSchema) throws SQLException {
+    static Outcome write(Connection connection, Command command, int allowance, int schema) throws SQLException {
+        boolean authoredSchema = schema >= 2;
         var edit = command.edit();
         UUID map = edit.expected().mapId();
         var head = lock(connection, map);
@@ -132,15 +131,13 @@ final class SourceEdits {
         try {
             var requested = switch (edit) {
                 case PathCommand path -> PathCommands.resolve(connection, map, path.action(), allowance, authoredSchema);
-                case CorridorCommand corridor -> {
-                    if (!authoredSchema) throw new InvalidEdit();
-                    yield CorridorCommands.resolve(connection, map, corridor.action(), command.changes(), allowance);
-                }
                 case Edit ignored -> command.changes();
             };
             if (requested.size() > allowance) throw new EditAllowanceExceeded();
             for (var change : requested) {
                 if (!authoredSchema && change.kind().authoredNavigation()) throw new InvalidEdit();
+                if (schema < H2SourceDatabase.LINK_PREFERENCE_VERSION && change instanceof Put(Link(var link))
+                        && link.preference() != PathLink.Preference.NORMAL) throw new InvalidEdit();
                 var key = new Key(change.kind(), change.id());
                 if (changes.containsKey(key)) throw new InvalidEdit();
                 Value old = plan.current(key);

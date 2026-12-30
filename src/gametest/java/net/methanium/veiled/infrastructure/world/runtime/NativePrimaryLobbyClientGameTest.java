@@ -21,7 +21,6 @@ import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.client.screen.cartography.render.MapCanvasTransform;
 import net.methanium.veiled.client.screen.widgets.UiRect;
 import net.methanium.veiled.fixtures.PathEditorClientFixtures;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.authoring.MapDraft;
@@ -229,7 +228,7 @@ public final class NativePrimaryLobbyClientGameTest implements FabricClientGameT
                 boolean navigationInInventory = false;
                 try (var inventory = installed.assets().inventory(new IoCancellation())) {
                     for (var artifact = inventory.next(); artifact != null; artifact = inventory.next()) {
-                        navigationInInventory |= artifact.sha256().equals(navigation.hash())
+                        navigationInInventory |= artifact.sha256().equals(navigation.metadata().contentHash())
                             && artifact.length() == navigation.metadata().encodedBytes();
                     }
                 } catch (IOException failure) {
@@ -237,8 +236,7 @@ public final class NativePrimaryLobbyClientGameTest implements FabricClientGameT
                 }
                 if (release.format() != LobbyRelease.FORMAT || !release.hasPinnedNavigation()
                         || !release.publicationId().equals(published.operationId()) || !release.equals(installed.release())
-                        || runtime.prepared().world().level() != server.overworld() || !navigation.hasPaths()
-                        || navigation.metadata().formatVersion() != PagedNavigationFile.FORMAT_VERSION
+                        || runtime.prepared().world().level() != server.overworld()
                         || !navigationInInventory) {
                     throw new AssertionError("The primary Overworld did not admit players with the sealed native navigation");
                 }

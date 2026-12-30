@@ -26,6 +26,7 @@ public final class VeiledWorkerScheduler {
 
         public Executor cpu() { return cpu; }
         public Executor io() { return io; }
+        public int slots() { return slots; }
 
         public synchronized CompletableFuture<Reservation> reserve() {
             if (!reserved) {

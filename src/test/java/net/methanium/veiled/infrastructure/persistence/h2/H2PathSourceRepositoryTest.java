@@ -23,7 +23,6 @@ import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.map.navigation.DestinationKey;
-import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 import org.junit.jupiter.api.Tag;
@@ -68,7 +67,7 @@ final class H2PathSourceRepositoryTest {
                 var history = successor.repository().pin(revision)) {
             assertEquals(1, old.sourceSchemaVersion());
             assertEquals(2, successor.sourceSchemaVersion());
-            assertEquals(NavigationRoutingPolicy.LEGACY_PREFERRED, history.routingPolicy());
+            assertTrue(history.routingSettings().isEmpty());
             assertEquals(FIRST, history.point(FIRST.id()).orElseThrow());
             assertEquals(revision, successor.repository().outcome(edit).orElseThrow().committed().orElseThrow());
             assertFalse(successor.repository().retire(revision));
@@ -103,8 +102,17 @@ final class H2PathSourceRepositoryTest {
         }
         var optical = SourceSchemaMigration.activate(directory, id(93));
         try (var successor = H2SourceDatabase.open(directory.resolve("generations").resolve(optical.generation()).resolve("database"), 1)) {
-            assertEquals(5, successor.sourceSchemaVersion());
+            assertEquals(6, successor.sourceSchemaVersion());
             assertTrue(successor.publications().supports(OPTICAL));
+            var repository = successor.repository();
+            var road = new PathLink(id(120), id(100), id(121), PathLink.Direction.FORWARD, PathLink.Preference.STRONG);
+            var saved = apply(repository, edit(repository.draftHead(MAP), 44,
+                new Put(new Point(new PathPoint(id(121), 4, 0, 30))), new Put(new Link(road))));
+            try (var view = repository.pin(saved)) {
+                var links = view.links(-1, new Allowance(4096, 1 << 20, 8192)).values();
+                assertTrue(links.contains(road));
+                assertTrue(links.stream().filter(link -> !link.equals(road)).allMatch(link -> link.preference() == PathLink.Preference.NORMAL));
+            }
         }
     }
 

@@ -1,8 +1,5 @@
 package net.methanium.veiled.server.lobby;
 
-import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
 import net.methanium.veiled.server.lobby.content.LobbyContentCompatibility;
 import net.methanium.veiled.server.lobby.content.LobbyContentIssue;
@@ -48,7 +45,7 @@ public final class PrimaryLobbyCompatibility {
             problems.add(new Problem("lobby.compatibility.spawn_bounds", map.id()));
         }
         if (release.compatibility() != null && (!host.adapterContract().equals(release.primaryAdapterPolicy())
-                || !release.compatibility().canLoadOn(installedCompatibility(host.mapCompatibility(), release)))) {
+                || !release.compatibility().canLoadOn(host.mapCompatibility()))) {
             problems.add(new Problem("lobby.compatibility.release_contract", release.releaseId()));
         }
         for (var issue : LobbyContentCompatibility.compare(release.contentRequirements(), content)) {
@@ -60,16 +57,5 @@ public final class PrimaryLobbyCompatibility {
             }
         }
         if (!problems.isEmpty()) throw new Rejected(problems);
-    }
-
-    private static MapCompatibility installedCompatibility(MapCompatibility installed, LobbyRelease release) {
-        int format = release.compatibility().navigationFormat();
-        if (release.format() < LobbyRelease.PUBLICATION_FORMAT
-                && PagedNavigationFile.stableDestinations(installed.navigationFormat())
-                && !PagedNavigationFile.stableDestinations(format)
-                && (format == NavigationArtifactCodec.FORMAT_VERSION || PagedNavigationFile.supports(format))) {
-            return installed.withNavigationFormat(format);
-        }
-        return installed;
     }
 }

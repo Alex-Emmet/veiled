@@ -13,7 +13,6 @@ import java.util.Optional;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
@@ -47,7 +46,7 @@ final class PathSourcePackageToolTest {
         Path database = Files.createDirectory(directory.resolve("authored"));
         var first = id(100);
         var second = id(101);
-        var road = new PathLink(id(102), first, second, PathLink.Direction.BOTH);
+        var road = new PathLink(id(102), first, second, PathLink.Direction.BOTH, PathLink.Preference.STRONG);
         var corridor = new Corridor(id(103), new Owner(OwnerKind.LINK, road.id()), new Envelope(2, 1, 3),
             java.util.Set.of(Traversal.CLIMB, Traversal.WALK));
         var control = new Control(id(104), corridor.id(), 300, new Position(8, 64, 70), ControlRole.WAYPOINT);
@@ -74,7 +73,8 @@ final class PathSourcePackageToolTest {
         assertEquals(PathSourcePackage.AUTHORED_FORMAT, manifest.origin().format());
         try (var source = PathSourcePackageImport.openTemporary(exported, new IoCancellation()); var view = source.pin()) {
             assertEquals(manifest, source.manifest());
-            assertEquals(NavigationRoutingPolicy.AUTHORED_REQUIRED, view.routingPolicy());
+            assertTrue(view.routingSettings().isPresent());
+            assertEquals(List.of(road), view.links(-1, PathSourcePackage.PAGE).values());
             assertEquals(member, view.authored(Kind.ORIGIN_MEMBER, member.id()).orElseThrow());
             assertEquals(required, view.authored(Kind.REQUIRED_ROUTE, required.id()).orElseThrow());
             assertEquals(binding, view.authored(Kind.ENTRY_BINDING, binding.id()).orElseThrow());

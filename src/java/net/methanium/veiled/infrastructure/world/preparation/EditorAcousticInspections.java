@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.world.preparation;
 
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,12 +72,12 @@ final class EditorAcousticInspections {
 
     CompletableFuture<MapCompilationResult> compile(RuntimeMap runtime, MapDefinition definition, AcousticCompilationKey key,
             PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor) {
-        return compile(runtime, definition, key, trace, source, sealEditor, true);
+        return compile(runtime, definition, key, trace, source, sealEditor, null);
     }
 
     CompletableFuture<MapCompilationResult> compile(RuntimeMap runtime, MapDefinition definition, AcousticCompilationKey key,
             PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor,
-            boolean buildAcoustics) {
+            java.util.concurrent.Callable<AcousticTopology> retainedAcoustics) {
         validate.accept(runtime);
         runtimeWork.requireAccepting(runtime.runtimeId());
         boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
@@ -129,7 +130,7 @@ final class EditorAcousticInspections {
                 }, server);
                 return inspection.sealing;
             };
-            var compilation = acoustics.submitOwned(key, runtime.level(), definition, trace, source, columns, beforeCompile, buildAcoustics);
+            var compilation = acoustics.submitOwned(key, runtime.level(), definition, trace, source, columns, beforeCompile, retainedAcoustics);
             inspection.compiler = compilation.ownershipSettled();
             var settled = compilation.workerFinished().handleAsync((ignored, failure) -> inspection.sealing
                 .handle((sealed, sealingFailure) -> failure == null ? sealingFailure : failure), server).thenCompose(Function.identity());

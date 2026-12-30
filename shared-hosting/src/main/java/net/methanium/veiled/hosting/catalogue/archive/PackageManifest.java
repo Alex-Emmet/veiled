@@ -58,14 +58,9 @@ public record PackageManifest(String format, String mapId, long metadataRevision
         PackagePaths.requireId(worldTemplateId);
         Objects.requireNonNull(compatibility);
         boolean streamed = FORMAT_V3.equals(format);
-        int navigation = compatibility.navigationFormat();
-        boolean requiresPinnedNavigation = navigation >= 9 && navigation <= MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT
-            || navigation == MapCompatibility.ALL_APPROACHES_NAVIGATION_FORMAT
-            || navigation == MapCompatibility.INDEXED_CORRIDOR_ENVELOPE_NAVIGATION_FORMAT;
         boolean preparation = PREPARATION_READINESS.equals(readinessProfile) || PINNED_PREPARATION_READINESS.equals(readinessProfile);
         boolean pinned = PINNED_READINESS.equals(readinessProfile) || PINNED_PREPARATION_READINESS.equals(readinessProfile);
-        boolean supportedReadiness = (READINESS.equals(readinessProfile) || PREPARATION_READINESS.equals(readinessProfile)) && !requiresPinnedNavigation
-            || streamed && pinned && (navigation == 8 || requiresPinnedNavigation);
+        boolean supportedReadiness = READINESS.equals(readinessProfile) || PREPARATION_READINESS.equals(readinessProfile) || streamed && pinned;
         if ((!streamed && !FORMAT.equals(format) && !FORMAT_V2.equals(format)) || FORMAT.equals(format) && panorama != null
                 || streamed != (inventory != null)
                 || !supportedReadiness

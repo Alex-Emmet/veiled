@@ -181,6 +181,14 @@ final class MapEditorPathCommands {
         });
     }
 
+    void setPreference(ServerPlayer editor, MapEditorAction.SetPathLinkPreference action) {
+        owner.editorWorlds.requireCurrent(editor);
+        owner.mutate(editor, draft -> {
+            var paths = draft.paths().withPreference(action.linkId(), action.preference());
+            if (!paths.equals(draft.paths())) draft.setPaths(paths);
+        });
+    }
+
     void deleteLink(ServerPlayer editor, MapEditorAction.DeletePathLink action) {
         owner.editorWorlds.requireCurrent(editor);
         owner.mutate(editor, draft -> draft.setPaths(draft.paths().withoutLink(action.linkId())));

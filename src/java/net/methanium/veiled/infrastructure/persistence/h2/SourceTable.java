@@ -25,7 +25,7 @@ import net.methanium.veiled.map.spatial.SpatialMetadata;
 
 enum SourceTable {
     POINT("x DOUBLE PRECISION,y DOUBLE PRECISION,z DOUBLE PRECISION,cell_x BIGINT,cell_y BIGINT,cell_z BIGINT"),
-    LINK("from_id UUID,to_id UUID,direction VARCHAR(8),first_id UUID,second_id UUID",
+    LINK("from_id UUID,to_id UUID,direction VARCHAR(8),first_id UUID,second_id UUID,preference VARCHAR(16)",
         "FOREIGN KEY (map_id, from_id) REFERENCES source_identity",
         "FOREIGN KEY (map_id, to_id) REFERENCES source_identity"),
     DESTINATION("destination_kind VARCHAR(16),x_bits BIGINT,y_bits BIGINT,z_bits BIGINT,yaw_bits INT,pitch_bits INT,"
@@ -161,8 +161,12 @@ enum SourceTable {
             }
             case Link(var link) -> {
                 boolean ordered = link.fromId().compareTo(link.toId()) < 0;
-                yield new Object[]{link.fromId(), link.toId(), link.direction().name(),
-                    ordered ? link.fromId() : link.toId(), ordered ? link.toId() : link.fromId()};
+                var first = ordered ? link.fromId() : link.toId();
+                var second = ordered ? link.toId() : link.fromId();
+                // Normal links use the column default, so they match earlier schemas and edit fingerprints.
+                yield link.preference() == PathLink.Preference.NORMAL
+                    ? new Object[]{link.fromId(), link.toId(), link.direction().name(), first, second}
+                    : new Object[]{link.fromId(), link.toId(), link.direction().name(), first, second, link.preference().name()};
             }
             case Destination(var id, var kind, var target, var presentation) -> new Object[]{kind.name(),
                 Double.doubleToLongBits(target.x()), Double.doubleToLongBits(target.y()), Double.doubleToLongBits(target.z()),
@@ -194,7 +198,7 @@ enum SourceTable {
         return switch (this) {
             case POINT -> new Point(new PathPoint(id, row.getDouble("x"), row.getDouble("y"), row.getDouble("z")));
             case LINK -> new Link(new PathLink(id, row.getObject("from_id", UUID.class), row.getObject("to_id", UUID.class),
-                PathLink.Direction.valueOf(row.getString("direction"))));
+                PathLink.Direction.valueOf(row.getString("direction")), preference(row)));
             case DESTINATION -> {
                 var kind = DestinationKind.valueOf(row.getString("destination_kind"));
                 var presentation = kind == DestinationKind.LOCATION
@@ -231,6 +235,15 @@ enum SourceTable {
         };
     }
 
+    private static PathLink.Preference preference(ResultSet row) throws SQLException {
+        var columns = row.getMetaData();
+        for (int i = columns.getColumnCount(); i > 0; i--) {
+            if (columns.getColumnLabel(i).equalsIgnoreCase("preference"))
+                return PathLink.Preference.valueOf(row.getString(i));
+        }
+        return PathLink.Preference.NORMAL;
+    }
+
     private static UUID id(ResultSet row, String column) throws SQLException {
         return row.getObject(column, UUID.class);
     }
@@ -263,7 +276,7 @@ enum SourceTable {
     }
 
     void append(Connection connection, UUID map, UUID id, long order, long ordinal, Value value) throws SQLException {
-        var fields = value == null ? new Object[columns.length] : fields(value);
+        var fields = value == null ? new Object[0] : fields(value);
         var parameters = new Object[4 + fields.length];
         parameters[0] = map;
         parameters[1] = id;
@@ -272,9 +285,9 @@ enum SourceTable {
         System.arraycopy(fields, 0, parameters, 4, fields.length);
 
         String placeholders = "?, ".repeat(parameters.length);
-        String columnNames = Arrays.stream(columns).map(column -> column.split(" ", 2)[0])
-            .collect(Collectors.joining(", "));
-        String keys = " (map_id, object_id, identity_order, ordinal, " + columnNames;
+        String columnNames = Arrays.stream(columns, 0, fields.length).map(column -> ", " + column.split(" ", 2)[0])
+            .collect(Collectors.joining());
+        String keys = " (map_id, object_id, identity_order, ordinal" + columnNames;
         Jdbc.update(connection, "INSERT INTO " + history + keys + ", deleted) VALUES (" + placeholders
             + (value == null ? "TRUE)" : "FALSE)"), parameters);
         if (value != null) {

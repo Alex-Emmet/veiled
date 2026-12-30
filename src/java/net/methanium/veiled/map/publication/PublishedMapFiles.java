@@ -1,5 +1,6 @@
 package net.methanium.veiled.map.publication;
 
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -132,8 +133,9 @@ public final class PublishedMapFiles {
             if (navigation != null) {
                 Path navigationPath = acoustics.navigationArtifacts().path(navigation.encodedTemplateId(), navigation.encodedRevision());
                 copy(repository, navigation, navigationPath, scratch, cancellation);
-                NavigationArtifactStore.requireEncodedIdentity(navigationPath, navigation.encodedRevision(),
-                    navigation.receipt().compatibility().formatVersion(), cancellation::check);
+                NavigationArtifactStore.requireEncodedRevision(navigationPath, navigation.encodedRevision());
+                if (navigation.receipt().compatibility().formatVersion() != DirectionFile.FORMAT_VERSION)
+                    throw new IOException("Navigation format differs from the publication receipt");
             }
             return materialized;
         } catch (SQLException | IllegalArgumentException failure) {

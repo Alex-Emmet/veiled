@@ -1,0 +1,89 @@
+# Direction maps
+
+Guidance follows directions that were computed when the map was published. For each destination, the published map stores the next step from every walkable spot. The client looks up the spot under the player, follows the stored steps as far as the line is drawn, and straightens the result. Rerouting is another lookup. [Navigation surfaces](navigation-surfaces.md) covers how the route is drawn.
+
+Update servers and clients together, and republish every map and lobby release. Navigation files from earlier builds are not read.
+
+## Publishing
+
+Navigation samples the captured blocks while the acoustic rooms compile. `DirectionCompiler` uses those rooms when it weighs the routes.
+
+1. Find every spot where a standing player fits, on a half-block grid. Each spot keeps its exact height.
+2. Connect spots with the steps, jumps, climbs and drops that the player can make. Every connection has a direction.
+3. Lay the path links onto the spots and make them cheaper to walk.
+4. Search backwards once from each destination: every house, the meeting area, execution slots, named locations and the lobby spawn. The search follows connections against their direction, so it never sends anyone up a ledge they can only drop from.
+5. Split the result into pieces and write the navigation file.
+
+Publishing the same map twice gives the same pieces.
+
+### Costs
+
+One block of open ground costs 1.
+
+| Constant | Value | Meaning |
+| --- | ---: | --- |
+| `RoadNetwork.NORMAL_COST` | 0.6 | One block along a Normal link |
+| `RoadNetwork.PREFERRED_COST` | 0.4 | One block along a Preferred link |
+| `RoadNetwork.STRONG_COST` | 0.25 | One block along a Strongly preferred link |
+| `RoadNetwork.AGAINST_COST` | 1.5 | One block against a one-way link |
+| `DirectionSearch.HOUSE_ENTRY_BLOCKS` | 200 | Entering a house room that is not the destination |
+
+Roads are a preference. A route can join or leave a link anywhere along it, and it leaves the road when open ground is cheaper. A one-way link makes the other direction expensive but does not forbid it. No link makes a drop climbable.
+
+Set a link's preference in the path editor. Links drawn with one, two or three rails are Normal, Preferred and Strongly preferred. The level applies in every direction the link allows. It is stored with the map source and included in source exports.
+
+### Drops
+
+`NavigationMovementProfile.MAXIMUM_DROP` sets the longest drop, currently 8 blocks. It applies to stepping off a ledge and to jumping down. The compiler checks that the fall is clear and that the player can stand on the landing. Changing the constant changes the reach of the landing search, including the neighboring sections it loads. Republish maps afterwards.
+
+### Houses
+
+The acoustic rooms tell which spots belong to a house. The entry cost applies once, to the connection that crosses into the room. Leaving is free, so a player inside someone else's house is guided out normally. Routes go through a house only when the other way is more than 200 blocks longer or does not exist.
+
+Doors count as open, including iron doors.
+
+### Validation
+
+| Issue | Severity | Meaning |
+| --- | --- | --- |
+| `map.navigation.origin_invalid` | Error | A player cannot stand at the destination |
+| `map.navigation.destination_unreachable` | Warning | A destination cannot be reached from the rest of the map |
+| `map.navigation.dead_end` | Warning | A player can drop into a place and cannot leave it towards a destination |
+
+The editor shows the warnings when publishing and still publishes the map. The compiler reports up to 64 issues and summarizes the rest.
+
+## File and pieces
+
+The navigation file uses format 19 and movement profile `standing-player-0.6x1.8-v7`. It holds a table followed by compressed pieces. Each piece covers one region of 64 by 64 blocks:
+
+- The core pieces hold the walkable spots, their connections and which of them are in a house. They do not say whose house it is.
+- Each destination has its own direction pieces with one byte per spot.
+
+The table lists the SHA-256 of every piece. Spots are numbered within their region. A piece keeps its hash if its contents stay the same. An edit can change directions in distant regions if their shortest routes cross the edited area.
+
+## Downloads
+
+When a match starts, the server sends a manifest with the table's hash. The client reads the table and downloads the pieces it lacks in the background, two at a time: the core first, then directions to the meeting area, then to the player's own house. The manifest names only the player's own house. The client never asks for another player's assigned house.
+
+When guidance starts before its data is ready, the pieces it needs move to the front of the queue. The destination ring is visible meanwhile, and the line appears as soon as the pieces around the player and along the route arrive.
+
+A failed or damaged piece is requested again. After three failed attempts the client reports that guidance is unavailable and keeps retrying every 30 seconds.
+
+Pieces are cached in `cache/veiled/navigation-pieces` under their hash, so rejoining can reuse any pieces still in the cache. Loading a cached piece checks its hash again. When the cache exceeds its limit, the client deletes the oldest pieces first. Set the limit in bytes in `config/veiled/navigation-cache.json`. The default is 256 MiB, and 0 turns the cache off. The previous cache directory, `cache/veiled/navigation`, is unused and can be deleted.
+
+## In game
+
+`GuidedRoute` traces the stretch that will be drawn plus 24 blocks and extends it as the player moves. While the player is in the air, it waits for the landing before looking up a new route.
+
+The client compares the visible stretch with the blocks in the world. If something was placed in the way, `LocalDetour` searches up to 4,096 spots for a way around that returns to the route further on. It follows connections forwards only, so it respects one-way drops. If it finds nothing, the line ends at the obstacle.
+
+`ClientNavigationService.status()` drives the hint on the HUD:
+
+| Status | Hint |
+| --- | --- |
+| `LOADING` | Path is still downloading |
+| `REROUTING` | Finding a way around |
+| `BLOCKED` | The route is blocked |
+| `UNREACHABLE` | No route available |
+| `UNAVAILABLE` | Route guidance is unavailable |
+| `ASCEND`, `DESCEND` | Follow the route up or down |

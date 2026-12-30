@@ -9,13 +9,7 @@ import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationP
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
 import net.methanium.veiled.hosting.catalogue.release.MapContentProfile;
 import net.methanium.veiled.map.model.MapDefinition;
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.state.properties.Property;
@@ -38,8 +32,7 @@ public final class HostCompatibility {
             String content=contentProfile();
             net.methanium.veiled.Veiled.LOGGER.info("Host compatibility: build={}, content={}, installed mods={}",build.getProperty("fingerprint"),content,registry);
             return new MapCompatibility(net.minecraft.SharedConstants.getCurrentVersion().name(), MapDefinition.CARTOGRAPHY_ARCHIVE_SCHEMA,
-                PagedAcousticFile.FORMAT_VERSION, PagedNavigationFile.INDEXED_CORRIDOR_ENVELOPE_FORMAT,
-                PagedNavigationFile.movement(PagedNavigationFile.INDEXED_CORRIDOR_ENVELOPE_FORMAT).id(),
+                PagedAcousticFile.FORMAT_VERSION, DirectionFile.FORMAT_VERSION, DirectionFile.MOVEMENT_PROFILE,
                 Objects.requireNonNull(build.getProperty("fingerprint")), content, List.of("minecraft:overworld"),
                 RuntimePreparationPlanCodec.FORMAT_VERSION, MapCompatibility.PRODUCT_REVISION_FORMAT);
         } catch (java.io.IOException | java.security.NoSuchAlgorithmException failure) { throw new IllegalStateException("Cannot identify host profile", failure); }

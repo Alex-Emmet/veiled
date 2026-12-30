@@ -326,8 +326,6 @@ public final class VeiledClientNetworking {
                 ClientHandState.set(payload.playerId(), payload.state())
             )
         );
-        net.methanium.veiled.client.network.ClientPayloadDispatch.register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload.TYPE,
-            (payload, context) -> context.client().execute(() -> NavigationPathRenderer.update(payload)));
         net.methanium.veiled.client.network.ClientPayloadDispatch.register(
             SessionEndedPayload.TYPE,
             (payload, context) -> context.client().execute(() ->

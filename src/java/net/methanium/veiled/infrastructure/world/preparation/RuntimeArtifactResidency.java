@@ -27,7 +27,7 @@ import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidati
 import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationCompiler;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import net.methanium.veiled.infrastructure.world.ResolvedMatchSource;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
@@ -112,7 +112,6 @@ final class RuntimeArtifactResidency {
     private final Function<String, ResolvedMatchSource> sources;
     private final ArtifactResidency<Key, LoadedArtifacts> artifacts;
     private final Set<CompletableFuture<Void>> navigationReleases = ConcurrentHashMap.newKeySet();
-    private final NavigationAccounting navigationAccounting = new NavigationAccounting();
     private final Map<String, ArtifactResidency<Key, LoadedArtifacts>.Lease> runtimeArtifacts = new HashMap<>();
     private final Map<MatchChunkPreparation, ArtifactResidency<Key, LoadedArtifacts>.Lease> preparationArtifacts = new IdentityHashMap<>();
     private final Map<MatchChunkPreparation, LoadEntry> subscriptions = new IdentityHashMap<>();
@@ -155,7 +154,6 @@ final class RuntimeArtifactResidency {
     }
 
     ArtifactResidency.Status status() { return artifacts.status(); }
-    NavigationAccounting.Usage navigationUsage() { return navigationAccounting.usage(); }
     int loadCount() { return loads.size(); }
 
     private CompletableFuture<Void> retireNavigationAfter(CompletableFuture<Void> finished, AutoCloseable resource) {
@@ -244,24 +242,23 @@ final class RuntimeArtifactResidency {
                 if (declared == null) throw new LobbyArtifactIntegrityException("Navigation is missing from the lobby inventory");
                 var expected = publication != null ? publication.navigation()
                     : LobbyReleaseStore.publishedNavigation(root, navigation, map, release.hasPinnedNavigation(),
-                        release.publicationId(), release.movementProfile(), cancellation);
+                        release.publicationId(), cancellation);
                 var navigationPin = installed != null ? installed.assets().retain() : retainNavigationPin(publication);
                 source = expected == null ? navigation.loadSource(map.worldTemplateId(), map.artifactRevision(),
-                    NavigationValidationInput.from(map), navigationAccounting, cancellation::check, navigationPin, retire)
+                    NavigationValidationInput.from(map), cancellation::check, navigationPin, retire)
                     : navigation.loadPublishedSource(map.worldTemplateId(), map.artifactRevision(), expected,
                         cancellation::check, navigationPin, retire);
-                if (release.compatibility() != null && release.compatibility().navigationFormat() != source.metadata().formatVersion()) {
+                if (release.compatibility() != null && release.compatibility().navigationFormat() != DirectionFile.FORMAT_VERSION) {
                     throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
                 }
                 if (release.contentRequirements() != null
-                        && !release.contentRequirements().navigationSemantics().equals(source.metadata().compilationSemantics())) {
+                        && !release.contentRequirements().navigationSemantics().equals(DirectionFile.SEMANTICS)) {
                     throw new LobbyArtifactIntegrityException("Lobby navigation semantics differ from its published contract");
                 }
                 if (!source.metadata().contentHash().equals(declared.sha256()) || source.metadata().encodedBytes() != declared.length()) {
                     throw new LobbyArtifactIntegrityException("Navigation source differs from the lobby inventory");
                 }
-                return new LoadedArtifacts(topology, source, new NavigationTransferData(source, navigationWorker,
-                    navigationAccounting, this::retireNavigationAfter),
+                return new LoadedArtifacts(topology, source, new NavigationTransferData(source, navigationWorker, this::retireNavigationAfter),
                     true, releasePin, null, lobbyPlan, cartography, null);
             } catch (java.io.IOException | RuntimeException | Error failure) {
                 retire.accept(new LoadedArtifacts(topology, source, null, true, releasePin, null, null, cartography, null));
@@ -353,13 +350,12 @@ final class RuntimeArtifactResidency {
                 var expected = source == null ? null : source.navigation();
                 var navigationPin = retainNavigationPin(pin);
                 navigationSource = expected == null
-                    ? navigation.loadSource(key.templateId(), navigationRevision, entry.input, navigationAccounting,
+                    ? navigation.loadSource(key.templateId(), navigationRevision, entry.input,
                         cancellation::check, navigationPin, this::retireCleanup)
                     : navigation.loadPublishedSource(key.templateId(), navigationRevision, expected,
                         cancellation::check, navigationPin, this::retireCleanup);
             }
-            var transfer = navigationSource == null ? null : new NavigationTransferData(navigationSource, navigationWorker,
-                navigationAccounting, this::retireNavigationAfter);
+            var transfer = navigationSource == null ? null : new NavigationTransferData(navigationSource, navigationWorker, this::retireNavigationAfter);
             var plan = acousticPin == null ? null : acousticPin.runtimePreparation(topology, cancellation);
             return new LoadedArtifacts(topology, navigationSource, transfer, matchTemplate, releasePin, null, null, null, plan);
         } catch (java.io.IOException | RuntimeException | Error failure) {
@@ -475,9 +471,9 @@ final class RuntimeArtifactResidency {
         var namespace = "lobby:" + installed.receipt().installationId();
         if (!installed.release().hasPinnedNavigation()) return key(runtime, namespace);
         var map = runtime.definition();
-        var receipt = loaded.source().validationReceipt();
-        return new Key(namespace, map.worldTemplateId(), map.artifactRevision(), receipt.destinationDigest(),
-            receipt.pathDefinitionDigest(), receipt.compilationFingerprint());
+        var identity = loaded.source().validationReceipt().identity();
+        return new Key(namespace, map.worldTemplateId(), map.artifactRevision(), identity.destinationDigest(),
+            identity.pathDigest(), identity.compilationFingerprint());
     }
 
     private void discardOwned(Key key, LoadedArtifacts loaded) {
@@ -498,15 +494,15 @@ final class RuntimeArtifactResidency {
             if (plan.boundary() != null) decoded += plan.boundary().estimatedBytes();
         }
         var navigation = loaded.navigation();
-        long metadataBytes = navigation == null ? 0 : 160L + 32L * navigation.metadata().portals().size();
+        long metadataBytes = navigation == null ? 0 : navigation.residentBytes();
         return new ArtifactResidency.Weight(0, decoded + metadataBytes);
     }
 
     private static void validate(Key key, LoadedArtifacts loaded) {
         if (loaded.source() != null) {
-            var receipt = loaded.source().validationReceipt();
-            if (!receipt.destinationDigest().equals(key.destinationDigest()) || !receipt.pathDefinitionDigest().equals(key.pathDigest())
-                    || !receipt.compilationFingerprint().equals(key.compilationFingerprint()))
+            var identity = loaded.source().validationReceipt().identity();
+            if (!identity.destinationDigest().equals(key.destinationDigest()) || !identity.pathDigest().equals(key.pathDigest())
+                    || !identity.compilationFingerprint().equals(key.compilationFingerprint()))
                 throw new IllegalArgumentException("Navigation inputs changed during preparation");
         }
     }

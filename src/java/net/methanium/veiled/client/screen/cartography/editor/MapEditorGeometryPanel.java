@@ -192,6 +192,13 @@ final class MapEditorGeometryPanel {
             port.close();
             PathEditorTool.startLink(PathLink.Direction.BOTH);
         }).bounds(x + 155, y, 145, 20).build());
+        y += 26;
+        var preference = port.add(Button.builder(Component.translatable("screen.veiled.map_editor.path_link_preference"), button -> {
+            port.close();
+            PathEditorTool.startEdit(PathEditorTool.Mode.PREFERENCE);
+        }).bounds(x, y, 300, 20).build());
+        preference.setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+            Component.translatable("tooltip.veiled.map_editor.path_link_preference")));
         return y + 26;
     }
 

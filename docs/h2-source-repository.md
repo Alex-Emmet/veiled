@@ -21,9 +21,9 @@ Edits send the same operation ID, authenticated actor, expected revision and can
 
 | Boundary | Current contract | Migration |
 | --- | --- | --- |
-| Source database | H2 engine pin, schema version 1, verified schema and migration digests | Reopen with the matching build. Use staged import for legacy maps or export earlier H2 snapshots with the build that last wrote them. |
+| Source database | H2 engine pin, schema version 6, verified schema and migration digests | Reopen with the matching build. Use staged import for legacy maps or export earlier H2 snapshots with the build that last wrote them. Schema 6 adds the preference level of path links. |
 | Map metadata | Schema 11, or schema 12 with an external cartography archive | Keep the referenced archive with the metadata. An H2 publication with cartography carries both in its map definition envelope. |
-| Navigation | Format 13, movement profile v6, and validator 6 for native H2 publication | Retain historical formats and their receipts. Republish to compile sparse jump candidates and obtain a new receipt. |
+| Navigation | Format 19, movement profile v7 | Republish. Earlier formats are not read. |
 | Acoustics | Paged format 12 | Dense format 11 remains readable. Republish for a paged artifact. |
 | Editor transport | `path_edit_v1` for durable source edits and `map_editor_action_v4` for legacy path gestures | Update the editor client and server together before selecting a generation. |
 | Playable package | Streamed v3 with the pinned readiness profile for native navigation | Preserve the pinned source and exact receipt with the package. Historical profiles retain their original source projection. |
@@ -38,7 +38,7 @@ For an existing legacy map, stage the import and select its verified generation 
 
 Use stable destination object IDs to approve, remove, replace or reset approaches. Before choosing a generation, repair any unresolved geometry-key bindings reported by the importer. Removing the last approval leaves an explicit empty policy. Deleting its point leaves a broken reference and removes incident ordinary roads. Use the separate automatic action to reset the policy. If a move, deletion, replacement or reset exceeds the per-edit allowance, the server rejects the whole edit. Remove approvals in smaller edits before resetting a large set.
 
-Routes may pass through a destination marker on the way to another destination. In the path editor, select a point and then a destination to approve a terminal approach. Select a destination and then a point to create a road link from its marker. The editor places one path point at the marker anchor, or reuses the point already there. One-way mode links away from the marker. Connect ordinary roads into and out of the marker point to route through it. An explicit destination also approves the marker point, so routes to that destination can end there. The marker anchor must be standing ground. Strict maps need the usual corridor for the new link and a terminal anchor for the new approach.
+Routes may pass through a destination marker on the way to another destination. In the path editor, select a point and then a destination to approve a terminal approach. Select a destination and then a point to create a road link from its marker. The editor places one path point at the marker anchor, or reuses the point already there. One-way mode links away from the marker. Connect ordinary roads into and out of the marker point to route through it. An explicit destination also approves the marker point, so routes to that destination can end there. The marker anchor must be standing ground.
 
 Each applied path acknowledgement reports the saved H2 source revision. Draft checkpoints save changed destination geometry together with its map metadata. Publishing changed destination geometry first checkpoints the draft and its world, then prepares artifacts from that source revision. The editor then reloads its source window at a fixed revision. Compilation and publication have their own progress and outcomes. A portable source snapshot transfers path rows and policy, while reconnect recovery needs the operation receipt in the owning database.
 
@@ -62,6 +62,12 @@ Undo leases keep the encoded data available after decoded blocks are evicted or 
 
 Use the offline staging and activation commands for a host migration. They recheck the legacy inputs, register the checked releases, and write a durable selector after the staged database reopens successfully. [Legacy migration and recovery](administrative-commands.md#migrate-legacy-maps-to-h2)
 
+An existing source database needs a schema upgrade before links can store a preference level. Stop the server and run the command with the `path-source` directory of its storage. It copies the database into a new generation, upgrades and verifies the copy, and selects it. The previous generation stays in place. Retry with the same UUID if it is interrupted.
+
+```sh
+nix develop -c bash ./gradlew sourcePackage --args='migrate-schema STORAGE_DIRECTORY OPERATION_UUID'
+```
+
 ## Portable navigation source
 
 Stop the server that owns the source database before running the offline tool. Pass the H2 database directory and source map UUID. Use `published` to export the revision named by the committed publication and record the publication operation UUID. Use a retained revision ordinal to export another snapshot.
@@ -71,7 +77,7 @@ nix develop -c ./gradlew sourcePackage --args='export SOURCE_DATABASE MAP_UUID p
 nix develop -c ./gradlew sourcePackage --args='import roads.ndjson NEW_GENERATION_DIRECTORY'
 ```
 
-`veiled-path-source-v1` is a UTF-8 JSON lines format. The header identifies the source map, revision and optional publication operation. Rows follow in this order: tombstones, points, links, destinations, policies and approaches. Each section follows repository paging order. Policies on deleted destinations precede policies on live destinations. The final record gives the row count and the SHA-256 of the header and rows, including their line endings.
+`veiled-path-source-v1` is a UTF-8 JSON lines format. The header identifies the source map, revision and optional publication operation. Links carry their preference level, and links without one import as Normal. Rows follow in this order: tombstones, points, links, destinations, policies and approaches. Each section follows repository paging order. Policies on deleted destinations precede policies on live destinations. The final record gives the row count and the SHA-256 of the header and rows, including their line endings.
 
 Import writes bounded batches into a new generation directory. It preserves the source map UUID, revision ordinal, destination IDs, policies, approach IDs and deleted identities. It compares current and pinned reads after reopening H2 before publishing the directory. `source-package-verification.json` records the package manifest and the local engine and schema. This generation contains the selected snapshot. Keep the original store for earlier revisions, operation receipts and private host data.
 
@@ -108,7 +114,7 @@ The editor, clone, preview and match start use the selected native publication U
 
 Publication retirement is disabled. A retirement claim must share the publication admission monitor and preserve the source root while any publication lease is active. Artifact registration acquires the blob-reference monitor before locking the source map row. Keep that order and hash or copy artifact files outside both monitors and the map-row transaction.
 
-Native navigation uses format 13 and validator 6. Formats 9 through 13 hash the object UUID and captured containment geometry for each destination. Formats 10 through 13 can store reverse road routing hints. Formats 11 through 13 store a bounded directed physical routing summary. Validation recomputes the summary from authenticated physical pages and checks its bytes. Format 13 identifies the v6 movement profile. Earlier sharded artifacts keep their v5 profile. Formats 10 through 12 retain validator 6. Format 9 retains validator 5. Format 8 keeps its geometry-only destination contract and validator 4. Selected editor publications record a digest over pinned rows. Their compilation fingerprint includes the H2 map and revision. Match startup validates the committed source revision and the exact bytes in the receipt. Private-host exports carry the canonical source and receipt in the pinned readiness profile. Existing playable archives keep their original profile and artifact bytes.
+Native navigation uses format 19. [Direction maps](navigation-directions.md) Selected editor publications record a digest over pinned rows. Their compilation fingerprint includes the H2 map and revision. Match startup validates the committed source revision and the exact bytes in the receipt. Private-host exports carry the canonical source and receipt in the pinned readiness profile. Existing playable archives keep their original profile and artifact bytes.
 
 A native publication fork copies live canonical rows from the selected revision in durable batches. The target preserves row IDs and publishes its source and draft metadata after its terrain is durable. A metadata-only publication can reuse verified terrain and compiled bytes when its source, world and artifact dependencies match. It writes a fresh definition and new publication-bound receipts.
 

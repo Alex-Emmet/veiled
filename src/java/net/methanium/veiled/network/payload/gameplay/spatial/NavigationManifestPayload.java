@@ -1,86 +1,53 @@
 package net.methanium.veiled.network.payload.gameplay.spatial;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import net.methanium.veiled.Veiled;
-import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
-import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
-import net.methanium.veiled.spatial.navigation.format.NavigationArtifactHeader;
-import net.methanium.veiled.spatial.navigation.format.NavigationFormat;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
-public record NavigationManifestPayload(UUID matchId, long contextSequence, String dimension, long revision,
-        String hash, long length, int fragments, String pageHeader) implements CustomPacketPayload {
-    private static final int ROOT_HEX_LENGTH = NavigationArtifactHeader.ROUTING_HEADER_BYTES * 2;
-
-    public NavigationManifestPayload(UUID id, String dimension, long revision, String hash, int length, int fragments) {
-        this(id, 0, dimension, revision, hash, length, fragments);
-    }
-
-    public NavigationManifestPayload(UUID id, long sequence, String dimension, long revision, String hash, int length, int fragments) {
-        this(id, sequence, dimension, revision, hash, length, fragments, "");
-    }
+/**
+ * Tells one player which direction table their map uses.
+ *
+ * @param hash the SHA-256 of the direction table
+ * @param length the size of the direction table
+ * @param preloads the direction maps this player will need, most urgent first; never names another player's house
+ */
+public record NavigationManifestPayload(UUID context, long sequence, String dimension, long revision, String hash, int length,
+        List<Integer> preloads) implements CustomPacketPayload {
+    private static final int MAX_PRELOADS = 8;
 
     public NavigationManifestPayload {
-        if (contextSequence < 0 || !hash.matches("[0-9a-f]{64}") || revision < 0)
+        preloads = List.copyOf(preloads);
+        if (sequence < 0 || revision < 0 || !hash.matches("[0-9a-f]{64}") || length < 1 || length > NavigationFragmentLayout.MAX_TABLE_BYTES
+                || preloads.size() > MAX_PRELOADS || preloads.stream().anyMatch(map -> map < 0))
             throw new IllegalArgumentException("Invalid navigation manifest");
-        if (pageHeader.isEmpty()) {
-            if (length <= 0 || length > NavigationFormat.MAX_LEGACY_BYTES
-                    || fragments != NavigationFragmentLayout.count(length, NavigationFormat.FRAGMENT_BYTES))
-                throw new IllegalArgumentException("Invalid legacy navigation layout");
-        } else if (length <= 0 || fragments != 0
-                || (pageHeader.length() != NavigationArtifactHeader.CURRENT_HEADER_BYTES * 2
-                && pageHeader.length() != NavigationArtifactHeader.HEADER_BYTES * 2
-                && pageHeader.length() != NavigationArtifactHeader.SHARDED_HEADER_BYTES * 2 && pageHeader.length() != ROOT_HEX_LENGTH)
-                || !pageHeader.matches("[0-9a-f]+")) {
-            throw new IllegalArgumentException("Invalid paged navigation layout");
-        } else {
-            try {
-                var header = java.util.HexFormat.of().parseHex(pageHeader);
-                int format = NavigationArtifactHeader.version(header);
-                if (MapCompatibility.authoredProofFormat(format) && !MapCompatibility.corridorEnvelopeFormat(format))
-                    throw new IllegalArgumentException("Obsolete corridor proof navigation requires republication");
-                if (NavigationArtifactHeader.revision(header) != revision)
-                    throw new IllegalArgumentException("Invalid paged navigation revision");
-            } catch (java.io.IOException invalid) {
-                throw new IllegalArgumentException("Invalid paged navigation root", invalid);
-            }
-        }
     }
 
-    public boolean paged() { return !pageHeader.isEmpty(); }
-
-    public NavigationRoutingPolicy routingPolicy() {
-        if (!paged()) return NavigationRoutingPolicy.LEGACY_PREFERRED;
-        try {
-            return policy(NavigationArtifactHeader.version(java.util.HexFormat.of().parseHex(pageHeader)));
-        } catch (java.io.IOException invalid) {
-            throw new IllegalStateException("Validated navigation manifest has an invalid format", invalid);
-        }
-    }
-
-    private static NavigationRoutingPolicy policy(int format) {
-        return MapCompatibility.authoredProofFormat(format)
-            ? NavigationRoutingPolicy.AUTHORED_REQUIRED : NavigationRoutingPolicy.LEGACY_PREFERRED;
-    }
-
-    public static final Type<NavigationManifestPayload> TYPE = new Type<>(Veiled.id("spatial_navigation_manifest_v8"));
+    public static final Type<NavigationManifestPayload> TYPE = new Type<>(Veiled.id("navigation_manifest"));
     public static final StreamCodec<RegistryFriendlyByteBuf, NavigationManifestPayload> CODEC = StreamCodec.of(
-        (buf, value) -> {
-            NavigationWireSource.write(buf, value.matchId(), value.contextSequence(), value.hash());
-            buf.writeUtf(value.dimension(), 256);
-            buf.writeLong(value.revision());
-            buf.writeVarLong(value.length());
-            buf.writeVarInt(value.fragments());
-            buf.writeUtf(value.pageHeader(), ROOT_HEX_LENGTH);
-        },
-        buf -> {
-            var source = NavigationWireSource.read(buf);
-            return new NavigationManifestPayload(source.match(), source.sequence(), buf.readUtf(256), buf.readLong(),
-                source.hash(), buf.readVarLong(), buf.readVarInt(), buf.readUtf(ROOT_HEX_LENGTH));
-        });
+        (output, value) -> {
+            output.writeUUID(value.context());
+            output.writeVarLong(value.sequence());
+            output.writeUtf(value.dimension(), 256);
+            output.writeLong(value.revision());
+            output.writeUtf(value.hash(), 64);
+            output.writeVarInt(value.length());
+            output.writeVarInt(value.preloads().size());
+            for (int map : value.preloads()) output.writeVarInt(map);
+        }, input -> new NavigationManifestPayload(input.readUUID(), input.readVarLong(), input.readUtf(256), input.readLong(),
+            input.readUtf(64), input.readVarInt(), preloads(input)));
+
+    private static List<Integer> preloads(RegistryFriendlyByteBuf input) {
+        int count = input.readVarInt();
+        if (count < 0 || count > MAX_PRELOADS) throw new IllegalArgumentException("Invalid navigation manifest");
+        var maps = new ArrayList<Integer>(count);
+        for (int index = 0; index < count; index++) maps.add(input.readVarInt());
+        return maps;
+    }
 
     @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
 }

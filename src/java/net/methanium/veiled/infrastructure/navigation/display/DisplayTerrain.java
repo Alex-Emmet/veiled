@@ -1,25 +1,23 @@
 package net.methanium.veiled.infrastructure.navigation.display;
 
-import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import net.methanium.veiled.infrastructure.navigation.geometry.WorldCollisionAdapter;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** What a shortcut is checked against. A null boundary is unbounded, and no shortcut enters an avoided area. */
+/** What a shortcut is checked against. A null boundary is unbounded, and no shortcut passes through a house. */
 public record DisplayTerrain(WorldCollisionAdapter world, Predicate<BlockPos> doors, CompiledMovementPlan boundary,
-        List<AABB> avoided) {
+        Predicate<Vec3> house) {
     // Enough for a stair to leave the straight line between its ends.
     static final double WALK_TOLERANCE = .8;
 
     public DisplayTerrain {
         Objects.requireNonNull(world);
         Objects.requireNonNull(doors);
-        avoided = List.copyOf(avoided);
+        Objects.requireNonNull(house);
     }
 
     /** Whether a player can walk straight between two points without passing a door. */

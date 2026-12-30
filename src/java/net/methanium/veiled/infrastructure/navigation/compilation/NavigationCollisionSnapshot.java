@@ -1,12 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.compilation;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBlockPolicy;
+import net.methanium.veiled.infrastructure.navigation.geometry.WorldCollisionAdapter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,14 +15,13 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** Worker-local shape memoization over detached palettes, with a fixed standing-player profile. */
-final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
-    private record Cell(List<AABB> shapes, boolean hazardous, boolean door, boolean trapdoor) {}
-    private static final Cell EMPTY = new Cell(List.of(), false, false, false);
+public final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
+    private record Cell(List<AABB> shapes, boolean hazardous) {}
+    private static final Cell EMPTY = new Cell(List.of(), false);
     private final CapturedMapGeometry geometry;
     private final Map<Long, Cell> cells = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
-    NavigationCollisionSnapshot(CapturedMapGeometry geometry) { this.geometry = geometry; }
+    public NavigationCollisionSnapshot(CapturedMapGeometry geometry) { this.geometry = geometry; }
     List<AABB> supportShapes(BlockPos pos) { return cell(pos).shapes(); }
-    int cacheEntries() { return cells.size(); }
     @Override public boolean loaded(AABB box) {
         var area = geometry.definition().playArea();
         return box.minY >= geometry.getMinY() && box.maxY < geometry.getMinY() + geometry.getHeight()
@@ -49,7 +43,7 @@ final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
             }
             var shapes = hazardous ? List.of(new AABB(pos)) : state.getCollisionShape(geometry, pos, CollisionContext.empty())
                 .toAabbs().stream().map(box -> box.move(pos)).toList();
-            return new Cell(shapes, hazardous, door, trapdoor);
+            return new Cell(shapes, hazardous);
         });
     }
     @Override public List<AABB> collisions(AABB box) {
@@ -67,16 +61,6 @@ final class NavigationCollisionSnapshot implements WorldCollisionAdapter {
             if (NavigationBlockPolicy.climbable(geometry.getBlockState(pos), geometry.getBlockState(pos.below()))) return true;
         }
         return false;
-    }
-    List<BlockPos> doors(Vec3 from, List<Vec3> passage) {
-        var bounds = new AABB(from, from);
-        for (var point : passage) bounds = bounds.minmax(new AABB(point, point));
-        double radius = WalkabilityEvaluator.STANDARD_BODY_WIDTH / 2;
-        bounds = bounds.inflate(radius, 0, radius).expandTowards(0, WalkabilityEvaluator.STANDARD_BODY_HEIGHT, 0);
-        var result = new ArrayList<BlockPos>();
-        for (var pos : positions(bounds, 0)) if (cell(pos).door() || cell(pos).trapdoor()
-                && geometry.getBlockState(pos).is(BlockTags.WOODEN_TRAPDOORS)) result.add(pos.immutable());
-        return List.copyOf(result);
     }
     private Iterable<BlockPos> positions(AABB box, int padding) {
         return BlockPos.betweenClosed((int) Math.floor(box.minX) - padding, (int) Math.floor(box.minY) - padding,

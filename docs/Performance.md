@@ -18,13 +18,9 @@ Exports run on `Veiled-Artifact-IO` and appear in `debug/veiled/performance/`. T
 
 On a separate Minecraft client, use `/veiled-client-performance reset` before a routing workload and `/veiled-client-performance export` afterward. Client reports go to `debug/veiled/performance-client/` on the artifact worker and use the same benchmark format. Dedicated-server exports cannot contain the clients' local route-search timings. Integrated servers share the process registry with their client.
 
-For paged guidance, `NAVIGATION_FIRST_ROUTE` measures the time from the first plan to route handoff to the renderer. `NAVIGATION_FIRST_DRAW` ends at the first submitted route-surface draw. Both include time spent switching to a physical fallback. Road and physical search slices record queue wait, worker execution, and time until the result reaches the client. Road attachment, query, passage validation, and window construction have separate worker timings. Road and physical page timings start when the client requests a page and end when it installs the decoded result. Requests can overlap. Page counts, transfer retries, and physical fallbacks appear in the counters.
+For guidance, `NAVIGATION_FIRST_ROUTE` measures the time from a new target until the first route reaches the renderer, including any wait for downloads. `NAVIGATION_FIRST_DRAW` ends at the first submitted draw of the line. `NAVIGATION_LOOKUP` measures the per-tick lookup, tracing and obstacle check. `NAVIGATION_DISPLAY_ROUTE` measures building the straightened line.
 
-`NAVIGATION_SEARCH_RESUBMIT_WAIT` measures the gap between applying an unfinished initial-route search slice and submitting its next slice when the required pages are already ready. If the search is blocked on pages, `NAVIGATION_DEPENDENCY_WAIT` measures that interval through the resubmission tick. `NAVIGATION_REJOIN_RESUBMIT_WAIT` measures the same scheduling gap for local A* repairs. These metrics exclude background reverse preparation and the intentional delay before fetching a later route window.
-
-`NAVIGATION_ROAD_DEPENDENCY_WAIT` and `NAVIGATION_PHYSICAL_DEPENDENCY_WAIT` break down the initial-route dependency waits by asset type. `NAVIGATION_SEARCH_RESULT_WAIT` covers the interval between a worker finishing a slice and the client applying its result. Client navigation debug traces include cumulative counts and nanoseconds for each request's completed slices, queueing, search work, result delivery, and resubmissions. The trace also records the planner stage, attachment, outcome, and route validation guarantee.
-
-`NAVIGATION_ROUTE_DRAW_WAIT` measures the interval from accepting a route or repair to its first submitted draw. It includes render preparation and the wait for a frame. `NAVIGATION_FIRST_DRAW` and `NAVIGATION_REJOIN_DRAW` still measure end-to-end latency for their respective route attempts. A route retired before its first draw contributes no draw sample.
+`NAVIGATION_ROUTE_DRAW_WAIT` measures the interval from accepting a route to its first submitted draw. It includes render preparation and the wait for a frame. A route retired before its first draw contributes no draw sample.
 
 `SERVER_TICK` measures the interval between Veiled's Fabric start-tick and end-tick callbacks, including Minecraft simulation and Veiled's tick work. It excludes inter-tick sleep and callbacks outside that interval. Use spark/JFR for complete server MSPT attribution. `SERVER_VEILED_TICK` measures Veiled's end-tick callback only. `SERVER_QUEUED_TASKS` measures Veiled's start-tick task queue. `NETWORK_PAYLOAD_SEND` measures packet enqueue calls, not delivery latency.
 
@@ -39,7 +35,7 @@ The following settings live in `config/veiled/world.properties`:
 | Property | Default | Meaning |
 | --- | --- | --- |
 | `performanceDetailedTracing` | `false` | Retain individual startup spans |
-| `navigationGraphSharing` | `true` | Transfer the published physical navigation graph to match participants |
+| `navigationGraphSharing` | `true` | Let match participants download directions. When `false`, players get no guidance line |
 | `navigationPublicationMode` | `REQUIRED` | `REQUIRED` blocks publication on graph failures. `OPTIONAL` reports classified graph failures and publishes valid acoustics without guidance. `DISABLED` skips graph compilation. Cancellation and infrastructure failures always fail publication. |
 | `geometryCacheSections` | `1024` | Maximum detached palettes retained per editor, including maps larger than the limit. This bounds entries, not heap bytes. |
 | `acousticSearchMode` | `ASYNCHRONOUS_INDEXED` | Run field searches on bounded workers. Set `SYNCHRONOUS_INDEXED` to search on the server thread. |
@@ -99,15 +95,6 @@ Content providers with growing candidate searches can stream ordered values thro
 
 For each workload, reset counters immediately before running it. Export after completion. Repeat with the same map revision, population, simulation distance, view distance, JVM arguments, and configuration. Keep cold and warm cache runs separate. Do not infer performance from an empty server.
 
-The physical navigation benchmark runs in the Minecraft client against an integrated server. It compiles 16 blocks of flat stone, a 36-block course with gaps, 50 blocks of alternating heights, and 80 blocks of slabs from pinned map source. It measures first route acceptance and draw with whole-map preload disabled. Run it from the Java 25 dev shell with an active graphical session.
-
-```bash
-VEILED_BENCHMARK_PHYSICAL_NAVIGATION=1 ./gradlew --dependency-verification=strict runClientGameTest \
-  -PclientGameTestClasses=net.methanium.veiled.spatial.PagedNavigationClientGameTest
-```
-
-The `Physical navigation` log lines report each artifact's content hash, time to compile and open the artifact, page requests, client search and draw timings, and how many course sections are compiled and visible when the first route draw is observed. Each course runs with classic transparency at four chunks and improved transparency at ten chunks. The test verifies that the route reaches the selected location and that the destination marker draws when the player approaches it.
-
 The comparison utility stores environment metadata beside an exported report:
 
 ```bash
@@ -138,11 +125,11 @@ Look for `veiled.PerformanceStage` events alongside thread samples and GC pauses
 
 World simulation settings are deployment choices. Test simulation distance and view distance separately. Do not disable redstone, entities, scheduled updates, or random ticks without checking the map's requirements.
 
-### Navigation guidance baseline
+### Navigation guidance
 
-Recorded on 30 December 2026 at commit `945da04d`, before the change that removes page downloads and the client search. The scripts measure guidance with a dedicated server and real clients on one machine: Ryzen 7 5700X, RX 9070 XT, Mesa 26.3.2, 31 GiB RAM, Nix JDK 25. Clients render at 1280 × 720 in headless Weston, with shaders off and both distances at 10. One-player runs are capped at 120 fps and six-player runs at 60 fps.
+Recorded on 30 December 2026. "Before" is commit `945da04d`, which downloaded graph pages and searched on the client. "After" uses [direction maps](navigation-directions.md). The scripts measure guidance with a dedicated server and real clients on one machine: Ryzen 7 5700X, RX 9070 XT, Mesa 26.3.2, 31 GiB RAM, Nix JDK 25. Clients render at 1280 × 720 in headless Weston, with shaders off and both distances at 10. One-player runs are capped at 120 fps and runs with several players at 60 fps.
 
-The map is Pueblo metadata revision 69 (artifact revision 65), cloned to `pueblo-baseline` and published twice with the current compiler. Matches use revision 2 of the clone. `scripts/navigation-baseline/plans.json` pins each player's start and house. The meeting area is centred on (-1.67, 74, -2.00) with radius 15. Players start inside their assigned house, and `RETURN_HOME` leads from the centre of the meeting area back to it.
+The map is Pueblo, cloned to `pueblo-baseline` and published twice. Before used metadata revision 69 (artifact revision 65) and after used revision 82, so the two maps differ slightly. Matches use revision 2 of the clone. `scripts/navigation-baseline/plans.json` pins each player's start and house. The meeting area is centred on (-1.67, 74, -2.00) with radius 15. Players start inside their assigned house, and `RETURN_HOME` leads from the centre of the meeting area back to it.
 
 | `--starts` | House | Position | Straight-line distance |
 | ---: | ---: | --- | ---: |
@@ -153,9 +140,10 @@ The map is Pueblo metadata revision 69 (artifact revision 65), cloned to `pueblo
 | 4 | 14 | 8.64, 82, -62.72 | 62 blocks |
 | 5 | 0 | 28.42, 81, -10.19 | 32 blocks |
 
-Copy `config/veiled/maps/<map>` and the map's `veiled-worlds` entries into `build/navigation-baseline/run/server`, then run from the dev shell. `weston` must be on the path. Pass `--java` a JDK built against the host's glibc if the pinned one cannot load the graphics driver.
+Copy `config/veiled/maps/<map>` and the map's `veiled-worlds` entries into `build/navigation-baseline/run/server`, then run from the dev shell. The first command compiles what the probe needs. `weston` must be on the path. Pass `--java` a JDK built against the host's glibc if the pinned one cannot load the graphics driver.
 
 ```bash
+bash ./gradlew classes clientClasses
 for task in runServer runClient; do
   bash ./gradlew --init-script scripts/navigation-baseline/launch.gradle $task
 done
@@ -164,44 +152,50 @@ node scripts/navigation-baseline.mjs run --map pueblo-baseline --starts 5,4,2,1 
 node scripts/navigation-baseline.mjs run --map pueblo-baseline --players 6 --wait 180 --fps 60
 ```
 
-Cold means the first guidance in a new match. Warm repeats the same trip in the next round of that match. "Pages" is `NAVIGATION_DEPENDENCY_WAIT` with its count, "search" is worker time in search slices, and "pickup" is `NAVIGATION_SEARCH_RESULT_WAIT`, the time finished slices wait for the client. `NAVIGATION_SEARCH_RESUBMIT_WAIT` stayed below 30 ms in every run. Times are in seconds, from one match per row.
+Cold means the first guidance in a new match. Warm repeats the same trip in the next round of that match. "First route" is the time until the first directions are traced, and "first draw" is the time until the line is visible. Times are in seconds, from one trip each.
 
-| One player, cold | First route | First draw | Pages | Search | Pickup | Draw wait | Download | Warm first draw |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `MEETING`, house 0 | 1.73 | 1.79 | 1.11 (27) | 0.17 | 0.36 | 0.05 | 1.1 MiB | 0.17 |
-| `MEETING`, house 14 | 6.04 | 6.06 | 4.34 (109) | 0.41 | 1.24 | 0.02 | 4.6 MiB | 3.24 |
-| `MEETING`, house 3 | 9.54 | 9.56 | 6.79 (179) | 0.64 | 2.02 | 0.02 | 7.8 MiB | 1.40 |
-| `MEETING`, house 15 | 11.24 | 11.25 | 8.08 (214) | 0.71 | 2.43 | 0.01 | 9.2 MiB | 9.25 |
-| `MEETING`, house 9 | none in 120 | none | 59.36 (1,500) | 31.79 | 38.12 | | 47.5 MiB | not run |
-| `RETURN_HOME`, house 0 | 4.68 | 4.72 | 3.20 (82) | 0.43 | 0.95 | 0.04 | 4.1 MiB | 0.67 |
-| `RETURN_HOME`, house 14 | 14.74 | 14.76 | 10.67 (272) | 1.05 | 2.87 | 0.03 | 13.2 MiB | 1.95 |
-| `RETURN_HOME`, house 3 | 124.64 | 124.68 | 42.73 (1,086) | 39.58 | 41.43 | 0.04 | 35.4 MiB | 124.68 |
-| `RETURN_HOME`, house 15 | none in 120 | none | 49.24 (1,207) | 37.78 | 42.47 | | 39.8 MiB | none in 120 |
+| One player | First route before | First draw before | First route after | First draw after | Warm first draw before | Warm first draw after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `MEETING`, house 0 | 1.73 | 1.79 | 0.013 | 0.15 | 0.17 | 0.06 |
+| `MEETING`, house 14 | 6.04 | 6.06 | 0.003 | 0.20 | 3.24 | 0.16 |
+| `MEETING`, house 3 | 9.54 | 9.56 | 0.001 | 0.05 | 1.40 | 0.06 |
+| `MEETING`, house 15 | 11.24 | 11.25 | 0.001 | 0.15 | 9.25 | 0.15 |
+| `MEETING`, house 9 | none in 120 | none | 0.001 | 0.06 | not run | 0.05 |
+| `MEETING`, house 17 | not run | not run | 0.001 | 0.06 | not run | 0.10 |
+| `RETURN_HOME`, house 0 | 4.68 | 4.72 | 0.002 | 0.11 | 0.67 | 0.06 |
+| `RETURN_HOME`, house 14 | 14.74 | 14.76 | 0.001 | 0.11 | 1.95 | 0.11 |
+| `RETURN_HOME`, house 3 | 124.64 | 124.68 | 0.001 | 0.15 | 124.68 | 0.15 |
+| `RETURN_HOME`, house 15 | none in 120 | none | 0.001 | 0.21 | none in 120 | 0.15 |
+| `RETURN_HOME`, house 9 | not run | not run | 0.001 | 0.20 | not run | 0.15 |
+| `RETURN_HOME`, house 17 | not run | not run | 0.002 | 0.10 | not run | 0.10 |
 
-| Six players entering `MEETING` together, cold | First route | First draw | Pages | Search | Pickup | Draw wait | Download |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| House 0 | 3.98 | 4.06 | 2.95 (24) | 0.14 | 0.82 | 0.07 | 1.0 MiB |
-| House 14 | 11.25 | 11.29 | 7.32 (118) | 0.47 | 3.33 | 0.04 | 4.6 MiB |
-| House 17 | 14.72 | 14.77 | 11.13 (111) | 0.42 | 3.03 | 0.04 | 4.5 MiB |
-| House 3 | 17.62 | 17.68 | 11.55 (191) | 0.72 | 5.19 | 0.06 | 8.2 MiB |
-| House 15 | 26.10 | 26.14 | 18.52 (235) | 0.88 | 6.50 | 0.04 | 9.7 MiB |
-| House 9 | none in 180 | none | 106.39 (1,194) | 17.76 | 65.08 | | 39.3 MiB |
+The first trace after starting the game takes 10 to 14 ms while Java warms up, and later ones 1 to 3 ms. The rest of the first draw is straightening the line within the per-tick budget and waiting for a frame. Before, waiting for graph pages took most of the time.
 
-Waiting for pages takes most of the time whenever a route appears within the map's 30-second positioning limit: 64 to 76 percent of the time to first route. Searching takes 3 to 10 percent and pickup accounts for almost all of the rest. On the one-player trips that ran for two minutes, search and pickup together took longer than page waits. With six players, page waits stayed ahead. Some warm trips downloaded pages again.
+| Several players entering `MEETING` together, cold | First route | First draw | Download per player |
+| --- | ---: | ---: | ---: |
+| Before, six players | 3.98 to 26.10 s, house 9 none in 180 s | 4.06 to 26.14 s | 1.0 to 39.3 MiB |
+| After, three players | 0.011 to 0.012 s | 0.26 to 0.45 s | 1.2 MiB, before guidance started |
 
-| Other measurement | Result |
-| --- | --- |
-| New path after moving a player along the shown one | First draw in 0.18 to 0.41 s, four samples |
-| Rejoining after walking off the path | Drawn in 9 to 24 ms. Three of eight walks triggered it, and one of those also needed a new route, accepted after 0.44 s |
-| Client frame interval, one player | 8.3 ms median with and without guidance. 99th percentile up to 12.9 ms with it and 11.8 ms without, longest 50 ms |
-| Client frame interval, six players | 16.6 ms median with and without guidance. 99th percentile 19.2 and 19.0 ms, longest 70 and 26 ms |
-| Server tick, one player | Mean 2.7 to 5.7 ms with guidance and 2.6 to 6.2 ms without. Longest 101 ms with it and 123 ms without |
-| Server tick, six players | Mean 5.5 ms with guidance and 6.4 ms without. Longest 51 and 11 ms |
-| Navigation file | 445,489,490 bytes in the current format. The file published with revision 65 is 17,230,217 bytes |
-| Publish time | 582 s first, 592 s repeated. Navigation compilation took 553 and 563 s of that |
-| Match loading, start command to match world | 160 to 196 s |
+| Other measurement | Before | After |
+| --- | --- | --- |
+| Download, first match on a map | 1.1 to 47.5 MiB for each trip | 1.2 MiB for all destinations a player needs |
+| Download, next match with another house | Not measured | 34 to 64 KiB |
+| Download, next round or the same house again | Some pages again | None |
+| New path after leaving the line | New search, one took 0.44 s | Part of the same tick's lookup |
+| Lookup, tracing and obstacle check per tick | | Mean below 0.11 ms, longest 9.6 ms for the first and 3.0 ms after it |
+| Client frame interval, one player | 8.3 ms median, 99th percentile up to 12.9 ms with guidance and 11.8 ms without | 8.3 ms median, 99th percentile up to 10.1 ms with guidance and 9.8 ms without |
+| Client frame interval, several players | 16.6 ms median, 99th percentile up to 19.2 ms (six players) | 16.7 ms median, 99th percentile up to 23.8 ms cold and 18.7 ms warm (three players) |
+| Server tick, one player, with guidance | Mean 2.7 to 5.7 ms, longest 101 ms | Mean 2.5 to 3.7 ms, longest 12.6 ms |
+| Navigation file | 445,489,490 bytes | 2,901,537 bytes |
+| Publish time | 582 s first, 592 s repeated | 56.1 s first, 53.1 s repeated |
+| Navigation part of publishing | 553 and 563 s | 28.2 and 25.6 s |
+| Match loading, start command to match world | 160 to 196 s | 3.5 to 4.7 s |
 
-Still to record: six players entering `RETURN_HOME` together, solo runs from houses 17 and 9 with a longer limit, repeats of each cold trip, and a map with authored roads. The machine went offline during the six-player run.
+Publishing the same map twice gave the same pieces. The three-player run used an earlier build of the new version, which checked the visible line in one go instead of over several ticks.
+
+On this revision, Pueblo has 318,270 walkable spots and 2.44 million connections in 34 regions. The core data takes 1.07 MB and each direction map about 90 KB. A client with the core data and both of its maps loaded holds about 10 MiB. Every house reached the meeting area except the vault behind an iron door. Iron doors still counted as walls when this was recorded, and count as open now.
+
+Still to record: six players together after the change and a map with authored roads. The machine went offline during the six-player run before the change.
 
 ## Verification
 
@@ -231,13 +225,13 @@ Boundary wire v2 still installs the admitted collision plan before the client ca
 
 ## Navigation and template publication
 
-Publication discovers support heights in detached section geometry. Each compilation window includes the neighboring sections required by its movement rules and emits bounded navigation pages. Primitive half-block column keys retain deduplicated heights. Exact destination columns remain separate, so off-lattice positions cannot alias ordinary samples. Shape queries use a snapshot-backed `BlockGetter`, never a live server world. The fixed movement profile is a standing 0.6 by 1.8 player. Unknown block-entity collision is treated as an obstruction and unsafe support. Nodes retain height, directed edges retain their passage waypoints and door references, and the compiler still validates standing positions and directed passages with `WalkabilityEvaluator`. Reports include publication wall time and the recorded navigation artifact size.
+Publication discovers support heights in detached section geometry. Each compilation window includes the neighboring sections required by its movement rules. Primitive half-block column keys retain deduplicated heights. Shape queries use a snapshot-backed `BlockGetter`, never a live server world. The fixed movement profile is a standing 0.6 by 1.8 player. Unknown block-entity collision is treated as an obstruction and unsafe support. The compiler validates standing positions and connections with `WalkabilityEvaluator`, then searches backwards from each destination. Reports include publication wall time and the recorded navigation artifact size. [Direction maps](navigation-directions.md)
 
-Native H2 publication writes sharded navigation format 13. Its v6 movement profile considers sparse directed jump candidates and validates their passages before emitting edges. Destination and approach lookups use the pinned object UUID and containment geometry, so overlapping objects keep independent entries in the index and compiled previews. Formats 10 through 13 compute reverse shortest road costs for networks of up to 1,024 markers, 8,192 roads, 8,192 approaches, and 64 destinations. The client uses these costs and checks live access. Formats 11 through 13 store a 4 KiB directed physical routing summary. Cells start at 16 by 16 blocks horizontally and 4 blocks vertically, then coarsen to fit the summary. Zero movement cost within each cell and minimum crossing costs keep its coarse estimates optimistic. Earlier navigation formats retain their encoded movement profile and compatibility rules. Paged acoustic publication writes format 12. Dense acoustic format 11 remains readable. Live navigation contexts retain metadata and a lease on the published source. Encoding, reads, and validation run on owned workers.
+Paged acoustic publication writes format 12. Dense acoustic format 11 remains readable. Live navigation contexts retain the piece table and a lease on the published source. Encoding, reads, and validation run on owned workers.
 
 Primary lobby release format 8 resolves the exact H2 publication and stages its files on disk. Its manifest references an authenticated inventory with checked 64-bit counts. The retained copy streams those pages and checks sealed hashes before adopting terrain. Runtime navigation uses the portable source and receipt. Cartography sends page metadata first and reads raster and detail on demand from the retained archive. Artifact reads and transfer workers hold bundle leases until they finish. Interrupted copies resume against the release recorded in their copy journal. Historical releases keep their original manifest and inventory formats.
 
-Paged acoustic and navigation jobs can compile the same frozen capture concurrently. Each keeps the existing page order and validators. The owner collects both results after the workers finish, then rechecks the editor revision before transfer to publication. The save log records one operation ID with dependency spans for capture, compile, publication, receipt verification, and metadata adoption. Capture summaries include owner time, inspected sections, palette reuse, encoded bytes, and capture writer wait. Compare terminal save elapsed time between cold and warm runs, since compile spans can overlap.
+Navigation compiles from the same frozen capture once the acoustic rooms are ready. The owner rechecks the editor revision before transfer to publication. The save log records one operation ID with dependency spans for capture, compile, publication, receipt verification, and metadata adoption. Capture summaries include owner time, inspected sections, palette reuse, encoded bytes, and capture writer wait. Compare terminal save elapsed time between cold and warm runs, since compile spans can overlap.
 
 A local Minecraft 26.3 server GameTest on a Ryzen 7 5700X, Nix JDK 25, and ext4 published the same H2 source revision and editor world three times. The map was a 15 × 15 platform with one enclosed house and a door, four destinations, two path points, and one bidirectional link. The first save began after source setup and a draft checkpoint, with an empty section cache.
 
@@ -268,19 +262,11 @@ New streamed packages with schema-12 cartography carry a small preview root and 
 
 The offline `sourcePackage` command writes navigation authoring snapshots in `veiled-path-source-v1`. Export pins one revision and requests at most 128 rows per page. Import stages batches of up to 128 rows and reconciles current and historical reads after reopening H2. The package byte limit applies to the stream. The historical point and link limits apply to the legacy map definition readers.
 
-The server sends a manifest for the published artifact. Set the client file `config/veiled/navigation-cache.json` to a nonnegative byte count to allow whole-map background downloads to the content-addressed disk cache. The default budget is zero. A completed download must pass file hash and manifest verification before the client switches to local authenticated reads. On-demand pages serve guidance during background downloads and for artifacts that exceed the cache budget. Formats 8 through 13 also serve keyed path marker, road, and approach pages. The send scheduler shares byte and packet limits across page and background transfers. A transfer from a retired context cannot install into its replacement.
-
-Legacy whole-graph guidance waits for a temporarily busy cache or transfer reservation. Waiting for local memory does not consume a network attempt. Invalid data, unsupported formats, and graphs that exceed the configured limits produce an unavailable status.
-
-Clients with graph sharing can inspect physical map connectivity. Set `navigationGraphSharing=false` when passages must remain private. The server still enforces position rules with sharing disabled.
-
-Initial physical guidance runs forward A* over compiled outgoing passages. Once the route appears and the map is local, the client prepares reverse costs in small worker slices. A usable route stays in place while the player moves, and local A* can reconnect it. Larger changes in start position or door access reuse the reverse planner for the same destination. It recalculates the player connector and repairs costs for affected doors. The reverse planner also handles initial searches beyond 16,384 label admissions. Its cost pages, priority heap, dirty queue, and portal dependency index can spill to disk. The client installs completed transfers before advancing a search and captures local collision inputs before submitting work.
-
-Authored-road reconstruction writes one 89-byte scratch record per directed passage or terminal approach. Road labels and frontier entries use a disk index with a bounded resident cache. On paged artifacts without compiled destination costs, the road search uses distance to the destination region as a lower bound. The planner releases the disk index before validating the selected passages and requests up to four needed assets per wait. Authored and ordinary routes use windows of up to 256 segments with four overlapping segments. The client can retain a displayed window, its prepared successor and a replacement search independently. Planner creation reserves a disposal slot before allocating scratch. Retirement waits for the final worker lease and retries failed cleanup on a separate worker. Accounting remains charged until disposal succeeds. `NAVIGATION_OBSTACLE_CAPTURE` times local collision sampling. `NAVIGATION_OBSTACLE_CACHE_HITS` counts observations reused without sampling.
+The server sends a manifest for the published directions, and clients download and cache the pieces they lack. The send scheduler limits bytes and packets per tick. A transfer from a retired context cannot install into its replacement. [Downloads](navigation-directions.md#downloads)
 
 A local JDK 25 probe measured CPU mesh construction for a straight 4,096-point route with approximate walking support. It produced 4,095 sections in 385 ms on the first build and 33 to 40 ms on three subsequent builds.
 
-`NavigationAccessProjector` uses shared guidance eligibility and authoritative physical night locks. The overlay permits guidance only during return-home and meeting positioning, without adding free-day house-ownership restrictions. Effective permission changes increment the access revision; unrelated phase changes do not send another identical overlay. It includes no roles, room owners, or other participants' permissions. Directed access extensions remain unnecessary for current guidance phases. The old live-world navigation adapter remains available for validation GameTests but is no longer part of runtime routing.
+`NavigationGuidancePolicy` permits guidance only during return-home and meeting positioning.
 
 ## Conditional optimizations and validation status
 

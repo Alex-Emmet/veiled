@@ -216,12 +216,6 @@ final class CatalogueSnapshot {
     private static IndexedMapRelease recommendation(Connection db, long id, MapCompatibility compatibility) throws SQLException, IOException {
         var supported = recommendationForNavigation(db, id, compatibility);
         if (supported != null) return supported;
-        if (compatibility.navigationFormat() == MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT) {
-            for (int format = MapCompatibility.SPARSE_JUMP_NAVIGATION_FORMAT; format >= 8; format--) {
-                var legacy = recommendationForNavigation(db, id, compatibility.withNavigationFormat(format));
-                if (legacy != null) return legacy;
-            }
-        }
 
         try (var statement = query(db, "SELECT * FROM releases USE INDEX (family_sequence) WHERE family_id = ? ORDER BY family_id DESC, sequence_no DESC LIMIT 1", id);
                 var row = statement.executeQuery()) {

@@ -2,89 +2,88 @@ package net.methanium.veiled.infrastructure.navigation.storage;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
-import net.methanium.veiled.map.validation.ValidationIssue;
-import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import java.util.UUID;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
+import net.methanium.veiled.infrastructure.navigation.direction.RoadNetwork.Road;
+import net.methanium.veiled.infrastructure.navigation.direction.RouteTrace;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.map.navigation.CompiledPathPreview.Manifest;
+import net.methanium.veiled.map.navigation.CompiledPathPreview.Piece;
 import net.methanium.veiled.map.publication.PublicationReceiptBinding;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationRepository.ArtifactKind;
 import net.methanium.veiled.map.publication.PublicationRepository.Blob;
 import net.methanium.veiled.map.publication.PublicationRepository.Digest;
 import net.methanium.veiled.map.publication.PublicationRepository.ValidatedArtifact;
+import net.methanium.veiled.map.validation.ValidationIssue;
+import net.minecraft.world.phys.Vec3;
 
 public final class StagedNavigationArtifact implements AutoCloseable {
     private final Path path;
-    private final long revision;
     private final NavigationMetadata metadata;
-    private final NavigationValidationReceipt receipt;
-
+    private final PinnedNavigationIdentity identity;
     private final List<ValidationIssue> issues;
-    private final String pathDigest;
-    private final String destinationDigest;
-    private final String compilationFingerprint;
+    private final List<Road> roads;
 
-    StagedNavigationArtifact(Path path, NavigationMetadata metadata, List<ValidationIssue> issues,
-            PinnedNavigationIdentity identity) {
+    StagedNavigationArtifact(Path path, NavigationMetadata metadata, PinnedNavigationIdentity identity,
+            List<ValidationIssue> issues, List<Road> roads) {
         this.path = path;
-        this.issues = List.copyOf(issues);
-        this.pathDigest = identity.pathDigest();
-        this.destinationDigest = identity.destinationDigest();
-        this.compilationFingerprint = identity.compilationFingerprint();
-        this.revision = metadata.artifactRevision();
         this.metadata = metadata;
-        receipt = NavigationValidationReceipt.forSource(metadata, identity);
+        this.identity = identity;
+        this.issues = List.copyOf(issues);
+        this.roads = List.copyOf(roads);
     }
 
+    /** The compiled roads for the editor, or null for a map without any. */
     public PathPreviewStore readPathPreview(Runnable checkpoint) throws IOException {
-        return PathPreviewReader.read(path, pathDigest, compilationFingerprint, checkpoint);
+        if (roads.isEmpty()) return null;
+        var store = new PathPreviewStore(path.getParent(),
+            new Manifest(UUID.randomUUID(), identity.pathDigest(), identity.compilationFingerprint()));
+        try (var writer = store.writer()) {
+            for (var road : roads) {
+                checkpoint.run();
+                for (int index = 0; index < road.traversals().size(); index++) {
+                    var traversal = road.traversals().get(index);
+                    var from = road.positions().get(index);
+                    var vertices = new ArrayList<Vec3>(List.of(from));
+                    vertices.addAll(RouteTrace.passage(from, road.positions().get(index + 1), traversal));
+                    writer.append(new Piece(road.link() == null ? null : road.link().id(), road.destinationKey(), road.destination(),
+                        road.from(), index, road.traversals().size(), traversal.id(), vertices, List.of()));
+                }
+            }
+        } catch (IOException | RuntimeException | Error failure) {
+            ResourceCleanup.closeAfterFailure(store, failure);
+            throw failure;
+        }
+        return store;
     }
 
     public long encodedBytes() { return metadata.encodedBytes(); }
-    public NavigationValidationReceipt receipt() { return receipt; }
-
     public NavigationMetadata metadata() { return metadata; }
-
     public List<ValidationIssue> issues() { return issues; }
 
     public boolean matches(long expectedRevision, NavigationValidationInput input) {
-        return revision == expectedRevision && pathDigest.equals(input.pathDigest())
-            && compilationFingerprint.equals(input.compilationFingerprint())
-            && destinationDigest.equals(NavigationValidationReceipt.digestDestinations(input.destinations()));
-    }
-
-    public void installPublication(PublicationRepository repository, PublicationRepository.Intent intent,
-            long expectedArtifactRevision, NavigationValidationInput capturedInput) throws IOException, SQLException {
-        if (!matches(expectedArtifactRevision, capturedInput)) {
-            throw new IllegalArgumentException("Navigation receipt differs from the captured publication");
-        }
-        installPublication(repository, intent, expectedArtifactRevision);
+        return metadata.artifactRevision() == expectedRevision && identity.equals(PinnedNavigationIdentity.legacy(input));
     }
 
     public void installPublication(PublicationRepository repository, PublicationRepository.Intent intent,
             long expectedArtifactRevision) throws IOException, SQLException {
-        int format = metadata.formatVersion();
-        if (MapCompatibility.authoredProofFormat(format) && !PagedNavigationFile.corridorEnvelopes(format))
-            throw new IOException("Obsolete corridor proof navigation requires republication");
-        var compatibility = receipt.publicationCompatibility(metadata.formatVersion());
-        if (revision != expectedArtifactRevision || !compatibility.equals(intent.compatibility(ArtifactKind.NAVIGATION))) {
+        var compatibility = NavigationValidationReceipt.publicationCompatibility(identity);
+        if (metadata.artifactRevision() != expectedArtifactRevision || !compatibility.equals(intent.compatibility(ArtifactKind.NAVIGATION)))
             throw new IllegalArgumentException("Navigation receipt differs from the captured publication");
-        }
-        repository.install(intent, ArtifactKind.NAVIGATION, path, persisted -> {
-            var blob = new Blob(new Digest(receipt.contentHash()), metadata.encodedBytes(), "application/vnd.veiled.navigation");
-            var result = PublicationReceiptBinding.digest(receipt.compilationSemantics(), Long.toString(revision));
-            return new ValidatedArtifact(blob, compatibility, result);
-        });
+        repository.install(intent, ArtifactKind.NAVIGATION, path, persisted -> new ValidatedArtifact(
+            new Blob(new Digest(metadata.contentHash()), metadata.encodedBytes(), "application/vnd.veiled.navigation"),
+            compatibility, PublicationReceiptBinding.digest(DirectionFile.SEMANTICS, Long.toString(metadata.artifactRevision()))));
     }
 
     long promote(Path target, long expectedRevision) throws IOException {
-        if (MapCompatibility.authoredProofFormat(metadata.formatVersion()))
-            throw new IOException("Proof-bearing navigation requires a pinned publication receipt");
-        if (revision != expectedRevision) throw new IllegalArgumentException("Navigation revision mismatch");
+        if (metadata.artifactRevision() != expectedRevision) throw new IllegalArgumentException("Navigation revision mismatch");
         DurableFiles.createDirectories(target.getParent());
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Navigation revision already exists: " + target);
         DurableFiles.replace(path, target);

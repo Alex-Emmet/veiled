@@ -26,10 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PrimaryLobbyInstallerTest {
     @TempDir Path temporary;
 
-    private static final net.methanium.veiled.server.lobby.PrimaryLobbyHostContract HOST =
-        new net.methanium.veiled.server.lobby.PrimaryLobbyHostContract("minecraft263-primary-overworld-v1",
-            new net.methanium.veiled.hosting.catalogue.release.MapCompatibility("26.3", 1, 1, 1,
-                "player", "build", "registries", List.of("minecraft:overworld")), "minecraft:overworld", -64, 384);
+    private static final net.methanium.veiled.server.lobby.PrimaryLobbyHostContract HOST = PrimaryLobbyFixture.HOST;
 
     private static net.methanium.veiled.server.lobby.LobbyHealthCheckpoint health(InstalledLobby installed) {
         return new net.methanium.veiled.server.lobby.LobbyHealthCheckpoint(installed.receipt().installationId(), 1, 1,

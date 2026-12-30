@@ -1,13 +1,5 @@
 package net.methanium.veiled.infrastructure.navigation.geometry;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
 import net.methanium.veiled.block.VeiledBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;

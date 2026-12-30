@@ -30,9 +30,8 @@ class ConfigDocumentationTest {
     void navigationDocumentationMatchesActiveDefaults() throws Exception {
         var documentation = Files.readString(Path.of("docs/navigation-surfaces.md"));
         var defaults = NavigationSettings.defaults();
-        assertTrue(documentation.contains("| `maxVisitedNodes` | `" + defaults.maxVisitedNodes() + "` |"));
         assertTrue(documentation.contains("| `visibilityDistance` | `" + defaults.visibilityDistance() + "` |"));
-        for (String retired : List.of("searchRadius", "verticalRange", "recheckTicks", "retryTicks")) {
+        for (String retired : List.of("searchRadius", "verticalRange", "recheckTicks", "retryTicks", "maxVisitedNodes")) {
             assertFalse(documentation.contains("| `" + retired + "` |"), retired);
         }
     }

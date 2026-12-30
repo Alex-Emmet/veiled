@@ -10,7 +10,7 @@ import net.methanium.veiled.game.items.item.transaction.ItemCommitFailureExcepti
 import net.methanium.veiled.game.session.state.GameSession;
 import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayload;
 import net.methanium.veiled.network.payload.gameplay.feedback.RequestDeferredPayload;
-import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceRequestPayload;
 import net.methanium.veiled.network.payload.inventory.InventoryOutcomePayload;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestHeader;
 import net.methanium.veiled.network.payload.gameplay.action.GameplayRequestProtocol;
@@ -30,7 +30,7 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 public final class ParticipantNetworkRuntime {
     public enum Traffic {
         PRIVATE(8, 4), BROADCAST(3, 1), READ(4, 2), READY(2, 1), MUTATION_WIRE(12, 6), CONTROL(8, 2),
-        NAVIGATION(NavigationGraphRequestPayload.ADMISSION_BURST, NavigationGraphRequestPayload.ADMISSION_REFILL);
+        NAVIGATION(NavigationPieceRequestPayload.ADMISSION_BURST, NavigationPieceRequestPayload.ADMISSION_REFILL);
 
         final int capacity;
         final int refill;

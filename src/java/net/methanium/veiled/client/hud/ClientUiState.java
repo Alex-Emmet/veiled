@@ -295,38 +295,30 @@ public final class ClientUiState {
             return;
         }
         var position = view == null ? null : view.requiredPosition();
+        String guidance = switch (ClientNavigationService.status()) {
+            case NONE -> null;
+            case LOADING -> "loading";
+            case REROUTING -> "rerouting";
+            case BLOCKED -> "blocked";
+            case UNREACHABLE -> "no_route";
+            case UNAVAILABLE -> "unavailable";
+            case ASCEND -> "ascend";
+            case DESCEND -> "descend";
+        };
+        var hint = guidance == null ? null : Component.translatable("hud.veiled.navigation." + guidance);
         if (needsPositionGuidance(position)) {
             Component message = positionMessage(position.kind());
-            String guidance = switch (ClientNavigationService.status()) {
-                case NONE -> null;
-                case FINDING -> "pending";
-                case LOADING -> "loading";
-                case REROUTING -> "rerouting";
-                case CONTINUING -> "continuing";
-                case NO_LEGAL_JOIN -> "no_legal_join";
-                case BLOCKED -> "blocked";
-                case UNREACHABLE -> "no_route";
-                case UNAVAILABLE -> {
-                    var failure = ClientNavigationService.assetFailure();
-                    yield failure == null ? "unavailable" : switch (failure) {
-                        case CAPACITY -> "unavailable_capacity";
-                        case TIMEOUT -> "unavailable_timeout";
-                        case INVALID_ARTIFACT -> "unavailable_artifact";
-                        case LOCAL_STORAGE -> "unavailable_storage";
-                        case TRANSPORT -> "unavailable_transport";
-                    };
-                }
-                case ASCEND -> "ascend";
-                case DESCEND -> "descend";
-            };
-            if (guidance != null)
-                message = message.copy().append(" ").append(Component.translatable("hud.veiled.navigation." + guidance));
+            if (hint != null) message = message.copy().append(" ").append(hint);
             showOwnedActionBar(minecraft, arrivalRemainingTicks() > 0
                 ? Component.translatable("hud.veiled.position.countdown", message, formatDuration(arrivalRemainingTicks())) : message);
             return;
         }
         if (timedActionBar != null) {
             showOwnedActionBar(minecraft, timedActionBar.text());
+            return;
+        }
+        if (hint != null) {
+            showOwnedActionBar(minecraft, hint);
             return;
         }
         Component prompt = PointingNomination.actionBarPrompt();

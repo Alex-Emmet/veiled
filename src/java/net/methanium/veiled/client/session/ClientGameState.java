@@ -66,7 +66,6 @@ public final class ClientGameState {
             lastResultMatchId = newView.matchId();
         }
         ClientUiState.onViewChanged(previous, newView);
-        NavigationPathRenderer.reconcile(newView);
         ClientHandState.reconcile(newView.players());
         net.methanium.veiled.client.onboarding.ClientOnboarding.participantViewAccepted(previous, newView);
     }

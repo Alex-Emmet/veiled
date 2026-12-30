@@ -114,6 +114,13 @@ public record PathNetworkDefinition(List<PathPoint> points,
             links.stream().filter(link -> !link.id().equals(id)).toList(), destinationBindings);
     }
 
+    public PathNetworkDefinition withPreference(UUID linkId, PathLink.Preference preference) {
+        if (links.stream().noneMatch(link -> link.id().equals(linkId))) throw new IllegalArgumentException("Missing link");
+        return new PathNetworkDefinition(points,
+            links.stream().map(link -> link.id().equals(linkId) ? link.withPreference(preference) : link).toList(),
+            destinationBindings);
+    }
+
     public PathNetworkDefinition splitLink(UUID linkId, PathPoint inserted, UUID firstLinkId, UUID secondLinkId) {
         var original = links.stream().filter(link -> link.id().equals(linkId)).findFirst()
             .orElseThrow(() -> new IllegalArgumentException("Missing link"));
@@ -125,8 +132,8 @@ public record PathNetworkDefinition(List<PathPoint> points,
         nextPoints.add(inserted);
         var nextLinks = new ArrayList<>(links);
         nextLinks.remove(original);
-        nextLinks.add(new PathLink(firstLinkId, original.fromId(), inserted.id(), original.direction()));
-        nextLinks.add(new PathLink(secondLinkId, inserted.id(), original.toId(), original.direction()));
+        nextLinks.add(new PathLink(firstLinkId, original.fromId(), inserted.id(), original.direction(), original.preference()));
+        nextLinks.add(new PathLink(secondLinkId, inserted.id(), original.toId(), original.direction(), original.preference()));
         return new PathNetworkDefinition(nextPoints, nextLinks, destinationBindings);
     }
 

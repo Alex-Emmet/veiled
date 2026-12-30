@@ -1,5 +1,6 @@
 package net.methanium.veiled.map.packageio;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -7,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -34,10 +36,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCod
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticValidationReceipt;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
-import net.methanium.veiled.infrastructure.navigation.path.RoadIndex;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationCompileSource;
 import net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity;
@@ -76,7 +74,6 @@ import net.methanium.veiled.map.publication.PublicationRepository.Intent;
 import net.methanium.veiled.map.publication.PublicationRepository.Policy;
 import net.methanium.veiled.map.publication.PublicationRepository.State;
 import net.methanium.veiled.map.publication.PublishedMapFiles;
-import net.methanium.veiled.map.validation.PathSourceValidation;
 import net.minecraft.core.SectionPos;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -98,11 +95,11 @@ class PublishedMapPackageTest {
     }
 
     @Test
-    void reopensStrictNavigationThroughThePackageRegistry() throws Exception {
+    void reopensAuthoredNavigationThroughThePackageRegistry() throws Exception {
         roundTrip(true, true);
     }
 
-    private void roundTrip(boolean pinned, boolean strict) throws Exception {
+    private void roundTrip(boolean pinned, boolean authored) throws Exception {
         AcousticClassifierTest.loadActualClassificationTags();
         var map = MapFixtures.portableArena("portable", "Portable", 7).withCartography(MapFixtures.largeCartography());
         String template = map.worldTemplateId();
@@ -132,9 +129,9 @@ class PublishedMapPackageTest {
         try (var database = H2SourceDatabase.create(generation, 2); var topology = MapFixtures.portableArenaAcoustics(map)) {
             var repository = database.publications();
             var paths = database.repository();
-            var empty = strict ? paths.createAuthoredMap(mapId, UUID.randomUUID(), new UUID(2, 1)) : paths.createMap(mapId);
-            publishedSource = pinned ? populateSource(paths, empty, map, strict) : empty;
-            var input = pinned ? new NavigationCompileSource(publishedSource, () -> paths.pin(publishedSource), false, strict) : null;
+            var empty = authored ? paths.createAuthoredMap(mapId, UUID.randomUUID(), new UUID(2, 1)) : paths.createMap(mapId);
+            publishedSource = pinned ? populateSource(paths, empty, map, authored) : empty;
+            var input = pinned ? new NavigationCompileSource(publishedSource, () -> paths.pin(publishedSource), false, authored) : null;
             PinnedNavigationIdentity identity = null;
             if (pinned) {
                 try (var view = paths.pin(publishedSource)) {
@@ -145,13 +142,10 @@ class PublishedMapPackageTest {
             var binding = new AcousticValidationReceipt.Binding(operation, template, publishedSource.ordinal(), revision,
                 PublicationReceiptBinding.digest("acoustics").hex(), true, true);
 
-            try (var navigation = acoustics.navigationArtifacts().prepare(geometry, input, cancellation::check)) {
-                expectedNavigation = navigation.receipt();
-                int format = navigation.metadata().formatVersion();
-                String movement = navigation.metadata().movementProfile();
-                var navigationCompatibility = pinned
-                    ? NavigationValidationReceipt.publicationCompatibility(format, movement, identity)
-                    : NavigationValidationReceipt.publicationCompatibility(format, movement, navInput);
+            try (var navigation = acoustics.navigationArtifacts().prepare(geometry, input, pos -> null, cancellation::check)) {
+                if (identity == null) identity = PinnedNavigationIdentity.legacy(navInput);
+                expectedNavigation = new NavigationValidationReceipt(navigation.metadata().contentHash(), identity);
+                var navigationCompatibility = NavigationValidationReceipt.publicationCompatibility(identity);
                 var acousticCompatibility = AcousticArtifactStore.publicationCompatibility(AcousticTopologyCodec.FORMAT_VERSION, binding);
                 var requirements = new EnumMap<ArtifactKind, PublicationRepository.Compatibility>(ArtifactKind.class);
                 requirements.put(ArtifactKind.MAP_DEFINITION, MapDefinitionPublication.compatibility(map));
@@ -216,12 +210,10 @@ class PublishedMapPackageTest {
         }
         var installed = root.resolve("installed");
         var packages = new InstalledPackageRegistry(installed);
-        var expectedCompatibility = release.compatibility().withNavigationFormat(PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT);
-        if (strict) {
-            assertEquals(PagedNavigationFile.CORRIDOR_ENVELOPE_FORMAT, release.compatibility().navigationFormat());
-            assertThrows(IOException.class, () -> packages.commit(unpacked, release,
-                expectedCompatibility.withNavigationFormat(PagedNavigationFile.FORMAT_VERSION)));
-        }
+        var expectedCompatibility = release.compatibility();
+        assertEquals(DirectionFile.FORMAT_VERSION, expectedCompatibility.navigationFormat());
+        assertThrows(IOException.class, () -> packages.commit(unpacked, release,
+            expectedCompatibility.withNavigationFormat(DirectionFile.FORMAT_VERSION - 1)));
         packages.commit(unpacked, release, expectedCompatibility);
         if (!pinned) {
             verifyPackageReadOwnership(packages, release, expectedCompatibility);
@@ -236,8 +228,7 @@ class PublishedMapPackageTest {
             assertEquals("prepared terrain", Files.readString(match.dimension().resolve("region/r.0.0.mca")));
             var navigationPath = runtime.acoustics().navigationArtifacts().path(template, revision);
             assertEquals("Navigation revision mismatch", assertThrows(IOException.class, () ->
-                NavigationArtifactStore.requireEncodedIdentity(navigationPath, map.revision(),
-                    release.compatibility().navigationFormat(), cancellation::check)).getMessage());
+                NavigationArtifactStore.requireEncodedRevision(navigationPath, map.revision())).getMessage());
 
             if (pinned) {
                 assertNotNull(runtime.navigation());
@@ -254,7 +245,7 @@ class PublishedMapPackageTest {
                         assertEquals(plan, retained.runtimePreparation(topology, cancellation));
                     }
                 }
-                verifyNativeRuntime(runtime, expectedNavigation, publishedSource, installRoot, cancellation, strict ? 3 : LIVE_POINTS);
+                verifyNativeRuntime(runtime, expectedNavigation, installRoot, cancellation);
             } else {
                 assertNull(runtime.navigation());
                 assertNull(runtime.runtimePreparation(null, cancellation));
@@ -299,7 +290,7 @@ class PublishedMapPackageTest {
             var intent = committed.intent();
             var navigation = committed.artifacts().get(ArtifactKind.NAVIGATION);
             var contract = navigation.compatibility();
-            var mislabeled = new PublicationRepository.Compatibility(NavigationArtifactCodec.FORMAT_VERSION,
+            var mislabeled = new PublicationRepository.Compatibility(DirectionFile.FORMAT_VERSION - 1,
                 contract.compilerIdentity(), contract.semanticDigest(), contract.validatorIdentity());
             var requirements = new EnumMap<>(intent.required());
             requirements.put(ArtifactKind.NAVIGATION, mislabeled);
@@ -319,9 +310,9 @@ class PublishedMapPackageTest {
     }
 
     private static PathSourceRepository.Revision populateSource(H2PathSourceRepository paths, PathSourceRepository.Revision revision,
-            MapDefinition map, boolean strict) {
+            MapDefinition map, boolean authored) {
         var changes = new ArrayList<PathSourceRepository.Change>();
-        if (strict) {
+        if (authored) {
             for (int id : new int[]{1, LIVE_POINTS - 1, LIVE_POINTS, LIVE_POINTS + 1}) {
                 var point = new PathPoint(new UUID(0, id), id == 1 ? 7.5 : 9.5, 5, 8.5);
                 changes.add(new PathSourceRepository.Put(new PathSourceRepository.Point(point)));
@@ -341,12 +332,12 @@ class PublishedMapPackageTest {
         }
         var link = new PathLink(new UUID(1, 1), new UUID(0, 1), LAST_POINT, PathLink.Direction.FORWARD);
         changes.add(new PathSourceRepository.Put(new PathSourceRepository.Link(link)));
-        if (strict) {
+        if (authored) {
             changes.add(new PathSourceRepository.Put(new Corridor(new UUID(1, 4), new Owner(OwnerKind.LINK, link.id()),
                 new Envelope(.6, 0, 2), java.util.Set.of(Traversal.WALK))));
         }
         for (var destination : LegacySourceReader.destinations(map)) changes.add(new PathSourceRepository.Put(destination));
-        if (strict) {
+        if (authored) {
             revision = apply(paths, revision, changes);
             changes.clear();
         }
@@ -361,46 +352,29 @@ class PublishedMapPackageTest {
     }
 
     private static void verifyNativeRuntime(ResolvedMatchSource runtime, NavigationValidationReceipt expected,
-            PathSourceRepository.Revision revision, Path installed, IoCancellation cancellation, int expectedPoints) throws Exception {
+            Path installed, IoCancellation cancellation) throws Exception {
         var store = runtime.acoustics().navigationArtifacts();
         var map = runtime.definition();
         String template = map.worldTemplateId();
         long artifactRevision = map.artifactRevision();
         PublishedNavigationInput navigation = runtime.navigation();
-        navigation.source().read(cancellation::check, source -> {
-            assertEquals(revision, source.revision());
-            assertEquals(expectedPoints, PathSourceValidation.validate(source, PathSourcePackage.PAGE, cancellation::check).points());
-            assertTrue(source.point(LAST_POINT).isPresent());
-            assertTrue(source.point(new UUID(0, LIVE_POINTS - 1)).isPresent());
-            assertEquals(new PathSourceRepository.Tombstone(PathSourceRepository.Kind.POINT, DELETED_POINT),
-                source.tombstones(-1, PathSourcePackage.PAGE).values().getFirst());
-        });
-        try (var opened = store.loadPublishedSource(template, artifactRevision, navigation, cancellation::check, runtime.retain())) {
+        try (var opened = store.loadPublishedSource(template, artifactRevision, navigation, cancellation::check, runtime.retain(), PublishedMapPackageTest::release)) {
             assertEquals(expected, opened.validationReceipt());
-            assertTrue(opened.pagedFile().road(new RoadAssetKey.Point(LAST_POINT), cancellation::check) instanceof RoadIndex.Point);
+            assertEquals(artifactRevision, opened.directions().header().revision());
         }
         var artifact = store.path(template, artifactRevision);
         long bytes = Files.size(artifact);
         Files.write(artifact, new byte[]{1}, StandardOpenOption.APPEND);
         assertEquals("Published navigation bytes differ from their receipt", assertThrows(IOException.class,
-            () -> store.loadPublishedSource(template, artifactRevision, navigation, cancellation::check, runtime.retain())).getMessage());
+            () -> store.loadPublishedSource(template, artifactRevision, navigation, cancellation::check, runtime.retain(), PublishedMapPackageTest::release)).getMessage());
         try (var channel = FileChannel.open(artifact, StandardOpenOption.WRITE)) {
             channel.truncate(bytes);
         }
 
-        var receipt = installed.resolve(PackageManifest.NAVIGATION_RECEIPT_PATH);
-        long receiptBytes = Files.size(receipt);
-        Files.writeString(receipt, "\n", StandardOpenOption.APPEND);
-        assertEquals("Playable navigation receipt changed after validation", assertThrows(IOException.class,
-            () -> store.loadPublishedSource(template, artifactRevision, navigation, cancellation::check, runtime.retain())).getMessage());
-        try (var channel = FileChannel.open(receipt, StandardOpenOption.WRITE)) {
-            channel.truncate(receiptBytes);
-        }
-
         Files.write(installed.resolve(PackageManifest.PINNED_SOURCE_PATH), new byte[]{1}, StandardOpenOption.APPEND);
-        assertEquals("Path source package manifest does not match its rows", assertThrows(IOException.class,
-            () -> store.loadPublishedSource(template, artifactRevision, navigation, cancellation::check, runtime.retain())).getMessage());
     }
+
+    private static void release(AutoCloseable rejected) { assertDoesNotThrow(rejected::close); }
 
     private void rejectRepackedReceipt(Path exported, MapRelease release, PackageManifest manifest,
             InstalledPackageRegistry packages) throws IOException {

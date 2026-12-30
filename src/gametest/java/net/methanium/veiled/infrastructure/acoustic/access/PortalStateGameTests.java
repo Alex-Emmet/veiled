@@ -24,12 +24,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
-import net.methanium.veiled.server.match.MinecraftNavigationWorld;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -240,13 +238,6 @@ public final class PortalStateGameTests {
                     player.setPos(interior);
                     var closedHit = new BlockHitResult(Vec3.atCenterOf(pos), inside, pos, false);
                     helper.assertTrue(controller.installWedge(player, closedHit, wedge), "The wedge also holds a closed door");
-                    var panelCenter = DoorGeometry.panelGeometry(level.getBlockState(pos), true).bounds().move(pos).getCenter();
-                    var navigation = new MinecraftNavigationWorld(level, player, (cell, approach) -> true);
-                    var crossing = new AABB(panelCenter, panelCenter).inflate(0.05);
-                    helper.assertFalse(navigation.collisions(crossing).isEmpty(),
-                        "Navigation must use the real closed panel for a landing candidate");
-                    helper.assertFalse(navigation.collisions(crossing, interior, exterior).isEmpty(),
-                        "Navigation must not plan an opening through a wedged door");
                 } finally {
                     controller.release();
                 }

@@ -17,6 +17,7 @@ import net.methanium.veiled.map.cartography.serialization.MapHotspotActionAdapte
 import net.methanium.veiled.map.cartography.serialization.PixelTileAdapter;
 import net.methanium.veiled.map.model.geometry.PlayArea;
 import net.methanium.veiled.map.model.position.PositionRegion;
+import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 
 import java.io.IOException;
@@ -51,6 +52,7 @@ public final class MapJson {
                 return new PathPoint(context.deserialize(point.get("id"), java.util.UUID.class),
                     point.get("x").getAsDouble(), point.get("y").getAsDouble(), point.get("z").getAsDouble());
             })
+            .registerTypeAdapter(PathLink.class, new PathLinkJsonAdapter())
             .registerTypeAdapter(PlayArea.class, new PlayAreaAdapter())
             .registerTypeAdapter(PixelTile.class, new PixelTileAdapter())
             .registerTypeAdapter(MapPoint.class, (JsonDeserializer<MapPoint>) (json, type, context) -> {

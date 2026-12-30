@@ -4,13 +4,11 @@ import static net.methanium.veiled.infrastructure.navigation.display.GuidanceLin
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures;
 import java.util.List;
 import java.util.Set;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.navigation.TraversalType;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -66,7 +64,7 @@ class GuidanceLineTest {
 
     private static GuidanceLine raise(NavigationRoute route) { return GuidanceLine.raise(DisplayRoute.of(route), world()); }
 
-    private static NavigationSeedGeometry world(AABB... boxes) {
-        return new NavigationSeedGeometry(new NavigationObstacles(List.of(boxes)), Set.of(), Set.of(), Set.of(), Set.of(ChunkPos.pack(0, 0)));
+    private static NavigationFixtures.BoxWorld world(AABB... boxes) {
+        return new NavigationFixtures.BoxWorld(List.of(boxes));
     }
 }

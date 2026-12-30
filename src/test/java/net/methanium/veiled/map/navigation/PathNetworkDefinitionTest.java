@@ -98,7 +98,8 @@ final class PathNetworkDefinitionTest {
         assertTrue(document.mutate(value -> value.setDaySpawn(moved)));
         assertEquals(binding.objectId(), draft.daySpawn().objectId());
         var fork = MapDraft.fork("copy", draft.build(2)).build(1);
-        assertEquals(List.of(A), NavigationValidationInput.from(fork).approvedApproaches().get(DestinationKey.of(moved)));
+        assertEquals(binding.objectId(), fork.paths().destinationBindings().getFirst().objectId());
+        assertEquals(DestinationKey.of(moved), NavigationValidationInput.from(fork).objectKeys().get(binding.objectId()));
     }
 
     @Test void installedReadersProjectHistoricalMetadataAndRequireCurrentPaths(@TempDir Path root) throws Exception {

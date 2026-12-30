@@ -20,13 +20,8 @@ its destination.
    the area or on the wrong floor, repair the seat or meeting geometry before
    publishing.
 
-Publishing regenerates the historical seat terminals from source as meeting
-approaches with a new artifact identity.
+Publishing turns the approved points of the old seat bindings into meeting
+approaches.
 
-Publishing a map with legacy-preferred navigation now retains every road point
-that can reach an automatic destination within the final-approach cost limit.
-Review the retained approaches in the map preview before publishing. To limit
-which entrances guidance can use, approve the intended points explicitly.
-Previously published navigation keeps the approach set recorded in its artifact
-until the map is republished. Authored-required navigation requires explicit
-approvals for every terminal.
+An automatic destination can be entered from any side. To limit which entrances
+guidance prefers, approve the intended points explicitly. [Direction maps](navigation-directions.md)

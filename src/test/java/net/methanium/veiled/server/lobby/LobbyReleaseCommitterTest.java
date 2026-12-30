@@ -1,12 +1,12 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.persistence.DurableWriteResult;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
@@ -61,18 +61,16 @@ final class LobbyReleaseCommitterTest {
         writeTestRegion(region, true);
         templates.matchVariants().publish("lobby", 1, source, "minecraft:overworld");
         var spawn = new PositionRegion(.5, 1, .5, 0, 0, .1);
-        var node = new NavigationNode(0, new Vec3(spawn.x(), spawn.y(), spawn.z()));
-        var graph = new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER, List.of(node), List.of(List.of()), List.of());
         var grid = new AcousticGrid(-2, 2, 0, 3, -2, 2);
         var rooms = NightRoomIndexBuilder.buildAll(grid);
         var topology = new AcousticTopology(grid, rooms, List.of(), List.of())
             .requiringNavigation().requiringMatchTemplate();
-        acoustics.navigationArtifacts().save("lobby", 1, graph);
         acoustics.save("lobby", 1, topology);
 
         var definition = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "lobby", "Lobby", "lobby",
             new CircularPlayArea(0, 0, 2), new VerticalPlayBounds(-3, 4), spawn,
             List.of(), List.of(), GameConfigs.standard(), 1, null, null, 1, MapKind.LOBBY, SpatialMetadata.EMPTY);
+        acoustics.navigationArtifacts().save("lobby", 1, NavigationFixtures.stage(acoustics.navigationArtifacts(), definition));
         Path releases = Files.createDirectory(root.resolve("releases"));
         pins = new SpatialArtifactPins();
         store = new LobbyReleaseStore(releases, world, templates, acoustics, pins);
@@ -80,8 +78,8 @@ final class LobbyReleaseCommitterTest {
         var compatibility = new net.methanium.veiled.hosting.catalogue.release.MapCompatibility(
             net.minecraft.SharedConstants.getCurrentVersion().name(), MapDefinition.CURRENT_SCHEMA,
             net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec.FORMAT_VERSION,
-            net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec.FORMAT_VERSION,
-            NavigationGraph.STANDARD_PLAYER, "test-build", "test-content-profile", List.of("minecraft:overworld"));
+            DirectionFile.FORMAT_VERSION,
+            DirectionFile.MOVEMENT_PROFILE, "test-build", "test-content-profile", List.of("minecraft:overworld"));
         host = new PrimaryLobbyHostContract("minecraft263-primary-overworld-v1", compatibility, "minecraft:overworld", -64, 384);
         var fluid = new HostContentSnapshot.EntryKey("fluid", "minecraft:water");
         var definitions = Map.of(
@@ -97,7 +95,7 @@ final class LobbyReleaseCommitterTest {
             new HostContentSnapshot.EntryKey("worldgen/biome", "minecraft:plains"), content(),
             fluid, content());
         content = new HostContentSnapshot(definitions, Map.of(), Map.of(),
-            "acoustic-test-v1", net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec.SEMANTICS);
+            "acoustic-test-v1", DirectionFile.SEMANTICS);
         candidate = store.seals().prepare("first", definition, host, content);
     }
 
