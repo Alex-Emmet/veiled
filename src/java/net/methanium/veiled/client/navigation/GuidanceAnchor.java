@@ -26,6 +26,7 @@ final class GuidanceAnchor {
     private static final double PREVIEW = 14;
     private static final double PREVIEW_STEP = .5;
     private static final double STARTED_DOWN = .3;
+    private static final double CORNER_CUT = .5;
     private static final int LANDING_KNOTS = 8;
 
     interface Surroundings {
@@ -94,11 +95,27 @@ final class GuidanceAnchor {
         hidden = Math.abs(wantedHidden - hidden) < .01 ? wantedHidden : ease(hidden, wantedHidden, 5, seconds);
 
         var join = line.at(Math.min(aim, guide.limit()));
-        if (!stranded && !world.open(raisedAnchor, join.point())) {
+        if (!stranded && (!world.open(raisedAnchor, join.point()) || guide.corridorOnly() && cutsCorner(join.ground()))) {
             var body = new Vec3(feet.x, ground, feet.z);
             anchor = anchor.distanceTo(body) < .02 ? body : anchor.lerp(body, 1 - Math.exp(-5 * seconds));
             raisedAnchor = world.raised(anchor);
         }
+    }
+
+    // An authored corridor may be narrower than the shortcut a trailing anchor takes past the last corner.
+    private boolean cutsCorner(Vec3 join) {
+        int passed = line.after(aim - 1e-3) - 1;
+        if (passed <= 0) return false;
+        var corner = line.knots().get(passed).ground();
+        double along = GuidanceLine.fraction(anchor.horizontal(), join.horizontal(), corner.horizontal());
+        return along > 0 && along < 1 && offset(corner, anchor, join) > offset(corner, feet, join) + CORNER_CUT;
+    }
+
+    /** Horizontal distance of a point from the straight line through two others. */
+    private static double offset(Vec3 point, Vec3 from, Vec3 to) {
+        var line = to.subtract(from).horizontal();
+        double length = line.length();
+        return length < 1e-6 ? 0 : point.subtract(from).horizontal().cross(line).length() / length;
     }
 
     private static double ease(double from, double to, double rate, double seconds) {

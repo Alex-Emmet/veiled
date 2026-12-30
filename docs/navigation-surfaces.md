@@ -18,7 +18,7 @@ Only the part from the anchor to the next corner moves. Every later leg keeps it
 - It follows the last grounded height with 0.6 blocks of slack, so jumping does not move the line.
 - It snaps to the player after a teleport, respawn, dimension change, or new destination.
 - It moves to the landing after a drop. If the route only continues above a ledge the player cannot climb, the moving part is hidden until a new route arrives.
-- It eases toward the player while blocks cut it off from the next corner. Rerouting stays with the existing route checks.
+- It eases toward the player while blocks cut it off from the next corner. On strict routes it also does so after a turn, so the moving part does not cut the corner of the authored corridor. Rerouting stays with the existing route checks.
 
 The line moves on to the following corner once the player can see it and walk straight to it. It never skips the foot or top of stairs, so it stays along the steps. The join slides along the route instead of jumping. Strict routes advance from the authored cursor or when the player reaches the corner, without the early corner lookahead. The line returns to an earlier corner only after the player loses sight of the current one for half a second and walks 2 blocks away from it.
 
