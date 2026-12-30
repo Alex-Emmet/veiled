@@ -138,6 +138,71 @@ Look for `veiled.PerformanceStage` events alongside thread samples and GC pauses
 
 World simulation settings are deployment choices. Test simulation distance and view distance separately. Do not disable redstone, entities, scheduled updates, or random ticks without checking the map's requirements.
 
+### Navigation guidance baseline
+
+Recorded on 30 December 2026 at commit `945da04d`, before the change that removes page downloads and the client search. The scripts measure guidance with a dedicated server and real clients on one machine: Ryzen 7 5700X, RX 9070 XT, Mesa 26.3.2, 31 GiB RAM, Nix JDK 25. Clients render at 1280 × 720 in headless Weston, with shaders off and both distances at 10. One-player runs are capped at 120 fps and six-player runs at 60 fps.
+
+The map is Pueblo metadata revision 69 (artifact revision 65), cloned to `pueblo-baseline` and published twice with the current compiler. Matches use revision 2 of the clone. `scripts/navigation-baseline/plans.json` pins each player's start and house. The meeting area is centred on (-1.67, 74, -2.00) with radius 15. Players start inside their assigned house, and `RETURN_HOME` leads from the centre of the meeting area back to it.
+
+| `--starts` | House | Position | Straight-line distance |
+| ---: | ---: | --- | ---: |
+| 0 | 9 | 11.98, 65, -131.06 | 130 blocks |
+| 1 | 15 | 27.96, 64, 83.51 | 91 blocks |
+| 2 | 3 | 40.16, 91, 48.41 | 68 blocks |
+| 3 | 17 | -31.85, 83, 48.13 | 59 blocks |
+| 4 | 14 | 8.64, 82, -62.72 | 62 blocks |
+| 5 | 0 | 28.42, 81, -10.19 | 32 blocks |
+
+Copy `config/veiled/maps/<map>` and the map's `veiled-worlds` entries into `build/navigation-baseline/run/server`, then run from the dev shell. `weston` must be on the path. Pass `--java` a JDK built against the host's glibc if the pinned one cannot load the graphics driver.
+
+```bash
+for task in runServer runClient; do
+  bash ./gradlew --init-script scripts/navigation-baseline/launch.gradle $task
+done
+node scripts/navigation-baseline.mjs publish --map pueblo
+node scripts/navigation-baseline.mjs run --map pueblo-baseline --starts 5,4,2,1 --fps 120
+node scripts/navigation-baseline.mjs run --map pueblo-baseline --players 6 --wait 180 --fps 60
+```
+
+Cold means the first guidance in a new match. Warm repeats the same trip in the next round of that match. "Pages" is `NAVIGATION_DEPENDENCY_WAIT` with its count, "search" is worker time in search slices, and "pickup" is `NAVIGATION_SEARCH_RESULT_WAIT`, the time finished slices wait for the client. `NAVIGATION_SEARCH_RESUBMIT_WAIT` stayed below 30 ms in every run. Times are in seconds, from one match per row.
+
+| One player, cold | First route | First draw | Pages | Search | Pickup | Draw wait | Download | Warm first draw |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `MEETING`, house 0 | 1.73 | 1.79 | 1.11 (27) | 0.17 | 0.36 | 0.05 | 1.1 MiB | 0.17 |
+| `MEETING`, house 14 | 6.04 | 6.06 | 4.34 (109) | 0.41 | 1.24 | 0.02 | 4.6 MiB | 3.24 |
+| `MEETING`, house 3 | 9.54 | 9.56 | 6.79 (179) | 0.64 | 2.02 | 0.02 | 7.8 MiB | 1.40 |
+| `MEETING`, house 15 | 11.24 | 11.25 | 8.08 (214) | 0.71 | 2.43 | 0.01 | 9.2 MiB | 9.25 |
+| `MEETING`, house 9 | none in 120 | none | 59.36 (1,500) | 31.79 | 38.12 | | 47.5 MiB | not run |
+| `RETURN_HOME`, house 0 | 4.68 | 4.72 | 3.20 (82) | 0.43 | 0.95 | 0.04 | 4.1 MiB | 0.67 |
+| `RETURN_HOME`, house 14 | 14.74 | 14.76 | 10.67 (272) | 1.05 | 2.87 | 0.03 | 13.2 MiB | 1.95 |
+| `RETURN_HOME`, house 3 | 124.64 | 124.68 | 42.73 (1,086) | 39.58 | 41.43 | 0.04 | 35.4 MiB | 124.68 |
+| `RETURN_HOME`, house 15 | none in 120 | none | 49.24 (1,207) | 37.78 | 42.47 | | 39.8 MiB | none in 120 |
+
+| Six players entering `MEETING` together, cold | First route | First draw | Pages | Search | Pickup | Draw wait | Download |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| House 0 | 3.98 | 4.06 | 2.95 (24) | 0.14 | 0.82 | 0.07 | 1.0 MiB |
+| House 14 | 11.25 | 11.29 | 7.32 (118) | 0.47 | 3.33 | 0.04 | 4.6 MiB |
+| House 17 | 14.72 | 14.77 | 11.13 (111) | 0.42 | 3.03 | 0.04 | 4.5 MiB |
+| House 3 | 17.62 | 17.68 | 11.55 (191) | 0.72 | 5.19 | 0.06 | 8.2 MiB |
+| House 15 | 26.10 | 26.14 | 18.52 (235) | 0.88 | 6.50 | 0.04 | 9.7 MiB |
+| House 9 | none in 180 | none | 106.39 (1,194) | 17.76 | 65.08 | | 39.3 MiB |
+
+Waiting for pages takes most of the time whenever a route appears within the map's 30-second positioning limit: 64 to 76 percent of the time to first route. Searching takes 3 to 10 percent and pickup accounts for almost all of the rest. On the one-player trips that ran for two minutes, search and pickup together took longer than page waits. With six players, page waits stayed ahead. Some warm trips downloaded pages again.
+
+| Other measurement | Result |
+| --- | --- |
+| New path after moving a player along the shown one | First draw in 0.18 to 0.41 s, four samples |
+| Rejoining after walking off the path | Drawn in 9 to 24 ms. Three of eight walks triggered it, and one of those also needed a new route, accepted after 0.44 s |
+| Client frame interval, one player | 8.3 ms median with and without guidance. 99th percentile up to 12.9 ms with it and 11.8 ms without, longest 50 ms |
+| Client frame interval, six players | 16.6 ms median with and without guidance. 99th percentile 19.2 and 19.0 ms, longest 70 and 26 ms |
+| Server tick, one player | Mean 2.7 to 5.7 ms with guidance and 2.6 to 6.2 ms without. Longest 101 ms with it and 123 ms without |
+| Server tick, six players | Mean 5.5 ms with guidance and 6.4 ms without. Longest 51 and 11 ms |
+| Navigation file | 445,489,490 bytes in the current format. The file published with revision 65 is 17,230,217 bytes |
+| Publish time | 582 s first, 592 s repeated. Navigation compilation took 553 and 563 s of that |
+| Match loading, start command to match world | 160 to 196 s |
+
+Still to record: six players entering `RETURN_HOME` together, solo runs from houses 17 and 9 with a longer limit, repeats of each cold trip, and a map with authored roads. The machine went offline during the six-player run.
+
 ## Verification
 
 ```bash
