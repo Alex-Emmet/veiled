@@ -49,36 +49,6 @@ final class ClientRouteConnectors {
             && validator.allowsPassage(join, local);
     }
 
-    static void update(Minecraft client, ClientRoutePlayback playback, Vec3 position, String dimension, Set<BlockPos> blocked,
-            java.util.function.Supplier<NavigationSeedGeometry> geometry) {
-        var points = playback.route.waypoints();
-        int segment = playback.progress.segmentIndex();
-        double fraction = playback.progress.fraction();
-        var node = points.get(Math.min(segment + 1, points.size() - 1));
-        var join = playback.progress.pointOn(playback.route);
-        NavigationPathRenderer.connector(null);
-        if (!playback.route.segments().isEmpty() && playback.route.segments().get(segment) == TraversalType.JUMP) return;
-        if (position.distanceToSqr(join) < 1e-8) return;
-
-        var movement = ClientBoundaryState.collisionPlan(ClientSpatialState.context(), dimension);
-        var validator = connectorValidator(client, position, geometry.get(), movement, blocked);
-        var direct = validator.to(node);
-        if (direct != null) {
-            NavigationPathRenderer.connector(new NavigationPathRenderer.Connector(position, direct.passage(), 1));
-        } else {
-            var rejoin = validator.to(join);
-            if (rejoin != null)
-                NavigationPathRenderer.connector(new NavigationPathRenderer.Connector(position, rejoin.passage(), fraction));
-        }
-    }
-
-    static void updateGuided(ClientGuidedProgress guided, ClientRoutePlayback playback, Vec3 position,
-            ClientGuidedMovement movement) {
-        var passage = guided.displayConnector(movement);
-        NavigationPathRenderer.connector(passage.isEmpty() ? null
-            : new NavigationPathRenderer.Connector(position, passage, playback.progress.fraction()));
-    }
-
     private static NavigationSeedValidator connectorValidator(Minecraft client, Vec3 position, NavigationSeedGeometry seed,
             CompiledMovementPlan movement, Set<BlockPos> blocked) {
         return new NavigationSeedValidator(position, climbing(client), seed, movement, blocked);

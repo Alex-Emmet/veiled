@@ -33,13 +33,18 @@ public final class NavigationObserveScenarios {
         NavigationObserveScenarios::movingPlayer,
         policy -> climbNodeShortLoop(policy, false, false),
         policy -> climbNodeShortLoop(policy, true, false),
-        policy -> climbNodeShortLoop(policy, false, true));
+        policy -> climbNodeShortLoop(policy, false, true),
+        NavigationObserveScenarios::lineOpen,
+        NavigationObserveScenarios::lineStairs,
+        NavigationObserveScenarios::lineDoorway,
+        NavigationObserveScenarios::lineInterior);
 
     private NavigationObserveScenarios() {}
 
     public static List<NavigationScenario> all() {
         var scenarios = new ArrayList<NavigationScenario>();
         for (var factory : FACTORIES) for (var policy : NavigationRoutingPolicy.values()) scenarios.add(factory.apply(policy));
+        scenarios.add(lineLedge(NavigationRoutingPolicy.LEGACY_PREFERRED));
         return scenarios;
     }
 
@@ -311,6 +316,73 @@ public final class NavigationObserveScenarios {
         if (moving) builder.expect("no physical fallback", NavigationObservation::noPhysicalFallback)
             .expect("same continuation reuses the offered tail", NavigationObserveScenarios::reusesOfferedTail);
         return builder.build();
+    }
+
+    /** Open ground with a pillar in the way, so the line has one corner to pass. */
+    static NavigationScenario lineOpen(NavigationRoutingPolicy policy) {
+        return lineScene(policy, NavigationScene.builder("line-open")
+            .floor(0, 0, 40, 24, 0, Blocks.GRASS_BLOCK)
+            .wall(18, 0, 21, 10, 0, 4)
+            .point("start", 2.5, 0, 6.5).point("bend", 20, 0, 14.5).point("goal", 38.5, 0, 6.5)
+            .point("near", 11, 0, 10.5).point("far", 29, 0, 10.5)
+            .chain("start", "near", "bend", "far", "goal"));
+    }
+
+    static NavigationScenario lineStairs(NavigationRoutingPolicy policy) {
+        return lineScene(policy, NavigationScene.builder("line-stairs")
+            .floor(0, 0, 30, 8, 0)
+            .fill(14, 0, 0, 30, 3, 8, Blocks.STONE_BRICKS)
+            .stairs(10, 0, 3, Direction.EAST, 4, 3)
+            .point("start", 2.5, 0, 4.5).point("foot", 8.5, 0, 4.5).point("top", 15.5, 4, 4.5).point("goal", 28.5, 4, 4.5)
+            .link("start", "foot").link("foot", "top", new Vec3(10.5, 1, 4.5), new Vec3(13.5, 4, 4.5)).link("top", "goal"));
+    }
+
+    /** Legacy only, since a strict corridor cannot include a free drop. */
+    static NavigationScenario lineLedge(NavigationRoutingPolicy policy) {
+        return lineScene(policy, NavigationScene.builder("line-ledge")
+            .floor(0, 0, 32, 12, 0)
+            .fill(0, 0, 0, 14, 2, 12, Blocks.STONE_BRICKS)
+            .stairs(17, 0, 10, Direction.WEST, 3, 2)
+            .point("start", 2.5, 3, 4.5).point("edge", 13.5, 3, 4.5).point("landing", 17.5, 0, 4.5).point("goal", 30.5, 0, 4.5)
+            .point("foot", 19.5, 0, 10).point("top", 13.5, 3, 10)
+            .link("start", "edge").oneWay("edge", "landing").link("landing", "goal")
+            // Every destination needs a way back up.
+            .link("landing", "foot").link("foot", "top", new Vec3(17.5, 1, 10), new Vec3(15.5, 3, 10)).link("top", "edge"));
+    }
+
+    static NavigationScenario lineDoorway(NavigationRoutingPolicy policy) {
+        return lineScene(policy, NavigationScene.builder("line-doorway")
+            .floor(0, 0, 28, 10, 0)
+            .wall(12, 0, 12, 10, 0, 4)
+            .door("door", 12, 0, 6, Direction.EAST, false)
+            .point("start", 2.5, 0, 3.5).point("outside", 9.5, 0, 6.5).point("inside", 15.5, 0, 6.5).point("goal", 26.5, 0, 6.5)
+            .chain("start", "outside", "inside", "goal"));
+    }
+
+    /** One-block corridors that turn every few blocks under a two-block ceiling. */
+    static NavigationScenario lineInterior(NavigationRoutingPolicy policy) {
+        return lineScene(policy, NavigationScene.builder("line-interior")
+            .floor(0, 0, 16, 12, 0)
+            .fill(0, 0, 0, 16, 2, 12, Blocks.STONE_BRICKS)
+            .clear(1, 0, 1, 4, 1, 1).clear(4, 0, 1, 4, 1, 4).clear(4, 0, 4, 7, 1, 4).clear(7, 0, 4, 7, 1, 7)
+            .clear(7, 0, 7, 10, 1, 7).clear(10, 0, 7, 10, 1, 10).clear(10, 0, 10, 15, 1, 10)
+            .fill(3, 2, 1, 3, 2, 1, Blocks.SEA_LANTERN).fill(4, 2, 4, 4, 2, 4, Blocks.SEA_LANTERN)
+            .fill(7, 2, 6, 7, 2, 6, Blocks.SEA_LANTERN).fill(10, 2, 9, 10, 2, 9, Blocks.SEA_LANTERN)
+            .point("start", 1.5, 0, 1.5).point("a", 4.5, 0, 1.5).point("b", 4.5, 0, 4.5).point("c", 7.5, 0, 4.5)
+            .point("d", 7.5, 0, 7.5).point("e", 10.5, 0, 7.5).point("f", 10.5, 0, 10.5).point("goal", 14.5, 0, 10.5)
+            .chain("start", "a", "b", "c", "d", "e", "f", "goal"));
+    }
+
+    private static NavigationScenario lineScene(NavigationRoutingPolicy policy, NavigationScene.Builder builder) {
+        var start = builder.position("start");
+        var goal = builder.position("goal");
+        var scene = builder.marker("goal", MarkerKind.LOCATION, goal.x, goal.y, goal.z, .6, "goal").build();
+        return NavigationScenario.builder(scene.name() + "." + suffix(policy), scene, policy)
+            .describe("First-person captures of the guidance line.")
+            .start(start.x, start.y, start.z, -90).to("goal").inputWalk().walkRoute()
+            .expect("route found", NavigationObservation::routeFound)
+            .expect("walker arrives", NavigationObservation::arrived)
+            .build();
     }
 
     private static NavigationScenario expectNoJoin(NavigationScenario.Builder builder) {

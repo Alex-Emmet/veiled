@@ -17,8 +17,6 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
 import net.methanium.veiled.spatial.navigation.page.LinearMotion;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.NavigationArtifactIdentity;
@@ -40,8 +38,6 @@ import net.methanium.veiled.map.navigation.DestinationKey;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Direction;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Envelope;
 import net.methanium.veiled.map.persistence.AuthoredNavigation.Traversal;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -276,10 +272,7 @@ class GuidedRouteWindowTest {
     }
 
     @Test
-    void connectsInsideTheCurrentWalkingSpanWithoutAdvancingItsGate() throws IOException {
-        var geometry = new NavigationSeedGeometry(new NavigationObstacles(List.of(new AABB(-16, 0, -16, 16, 1, 16))),
-            Set.of(), Set.of(), Set.of(), Set.of(ChunkPos.pack(-1, -1), ChunkPos.pack(0, -1),
-                ChunkPos.pack(-1, 0), ChunkPos.pack(0, 0)));
+    void followsAPlayerBesideTheRoadWithoutAdvancingItsGate() throws IOException {
         try (var passages = new JourneyPassages()) {
             var frontier = singleRoadCursor(passages, 3);
             var anchor = position(5).lerp(position(6), .5);
@@ -288,14 +281,6 @@ class GuidedRouteWindowTest {
             assertEquals(AuthoredJourneyCursor.State.TRACKING, trace(frontier, 32));
             assertEquals(5, frontier.sourceSegment());
 
-            var passage = frontier.displayConnector(geometry, null, Set.of(), (from, to, traversal, portals, supported, floor) ->
-                AuthoredJourneyCursor.Verification.PERMITTED);
-            assertFalse(passage.isEmpty());
-            assertEquals(anchor, passage.getLast());
-            for (var verification : List.of(AuthoredJourneyCursor.Verification.PENDING, AuthoredJourneyCursor.Verification.BLOCKED)) {
-                assertTrue(frontier.displayConnector(geometry, null, Set.of(),
-                    (from, to, traversal, portals, supported, floor) -> verification).isEmpty());
-            }
             assertEquals(feet, frontier.tracedFeet());
             assertEquals(5, frontier.sourceSegment());
             assertEquals(0, frontier.nextGateOrdinal());
@@ -304,8 +289,6 @@ class GuidedRouteWindowTest {
             frontier.observe(9, 2, new AuthoredJourneyCursor.Pose(gateSpan, true));
             assertEquals(AuthoredJourneyCursor.State.TRACKING, trace(frontier, 512));
             assertEquals(PIECES - 2, frontier.sourceSegment());
-            assertTrue(frontier.displayConnector(geometry, null, Set.of(), (from, to, traversal, portals, supported, floor) ->
-                AuthoredJourneyCursor.Verification.PERMITTED).isEmpty());
             assertEquals(0, frontier.nextGateOrdinal());
         }
     }

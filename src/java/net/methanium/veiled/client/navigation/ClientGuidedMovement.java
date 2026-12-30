@@ -16,21 +16,15 @@ import net.minecraft.world.phys.Vec3;
 
 final class ClientGuidedMovement implements AuthoredJourneyCursor.Movement {
     private final NavigationSeedGeometry observed;
-    private final CompiledMovementPlan boundary;
     private final NavigationAccessSnapshot access;
     private final NavigationSeedValidator validator;
     private final WalkabilityEvaluator walkability;
 
     ClientGuidedMovement(NavigationSeedGeometry observed, CompiledMovementPlan boundary, NavigationAccessSnapshot access) {
         this.observed = observed;
-        this.boundary = boundary;
         this.access = access;
         validator = new NavigationSeedValidator(Vec3.ZERO, false, observed, boundary, access.blockedPositions());
         walkability = new WalkabilityEvaluator(observed, NavigationMovementProfile.BODY_WIDTH, NavigationMovementProfile.BODY_HEIGHT);
-    }
-
-    List<Vec3> displayConnector(AuthoredJourneyCursor cursor) {
-        return cursor.displayConnector(observed, boundary, access.blockedPositions(), this);
     }
 
     @Override public Verification verify(Vec3 from, Vec3 to, TraversalType traversal, List<BlockPos> portals,

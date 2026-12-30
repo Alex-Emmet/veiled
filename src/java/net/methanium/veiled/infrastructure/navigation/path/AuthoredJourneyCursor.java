@@ -3,14 +3,10 @@ package net.methanium.veiled.infrastructure.navigation.path;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.compilation.LinearAuthoredCorridor;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedValidator;
 import net.methanium.veiled.spatial.navigation.page.NavigationNodeKind;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -78,69 +74,6 @@ public final class AuthoredJourneyCursor {
         var direction = points.get(index + 1).subtract(from);
         double length = direction.lengthSqr();
         return length == 0 ? 0 : Math.clamp(traced.feet().subtract(from).dot(direction) / length, 0, 1);
-    }
-
-    public List<Vec3> displayConnector(NavigationSeedGeometry geometry, CompiledMovementPlan boundary,
-            Set<BlockPos> blocked, Movement movement) {
-        int index = Math.toIntExact(sourceSegment - window.geometry().startSegment());
-        if (reattach || complete || !started || !pending.isEmpty() || !traced.grounded() || index >= window.spans().size())
-            return List.of();
-
-        var span = window.spans().get(index);
-        if (span.corridor() == null || !span.corridor().equals(envelope) || span.traversal() != TraversalType.WALK
-                || span.fromSection() != section || span.toSection() != section) return List.of();
-        var gate = window.nodeGates().stream().filter(next -> next.gateOrdinal() == nextGateOrdinal).findFirst().orElse(null);
-        if (gate == null || gate.incoming().occurrence() != span.occurrence() || gate.sourceExitSegment() <= sourceSegment + 1)
-            return List.of();
-
-        var points = window.geometry().route().waypoints();
-        var start = points.get(index);
-        var end = points.get(index + 1);
-        var offset = end.subtract(start);
-        double fraction = fraction();
-        if (start.y != end.y || fraction <= 0 || fraction >= 1) return List.of();
-        var physical = span.physical();
-        var ends = physical.geometry().motion().ends();
-        var microStart = microsegment == 0 ? physical.source().position() : ends.get(microsegment - 1);
-        var microEnd = ends.get(microsegment);
-        if (microStart.subtract(start).cross(offset).lengthSqr() != 0
-                || microEnd.subtract(start).cross(offset).lengthSqr() != 0) return List.of();
-
-        var anchor = start.lerp(end, fraction);
-        var feet = traced.feet();
-        if (feet.distanceToSqr(anchor) < 1e-8) return List.of();
-        double alongStart = microStart.subtract(start).dot(offset);
-        double alongEnd = microEnd.subtract(start).dot(offset);
-        double alongFeet = feet.subtract(start).dot(offset);
-        if (alongFeet <= alongStart || alongFeet >= alongEnd) return List.of();
-
-        var seed = new NavigationSeedValidator(feet, false, geometry, boundary, blocked).to(anchor);
-        if (seed == null || seed.traversal() != TraversalType.WALK || seed.passage().isEmpty()
-                || !anchor.equals(seed.passage().getLast())) return List.of();
-
-        var previous = feet;
-        var portals = span.physical().geometry().portals();
-        for (var point : seed.passage()) {
-            double along = point.subtract(start).dot(offset);
-            if (along <= alongStart || along >= alongEnd
-                    || corridor.observedSection(previous, point, section, Math.max(0, section - 1),
-                        Math.min(envelope.waypoints().size(), section + 1)) != section
-                    || reachesGate(previous, point, gate.arrival())
-                    || movement.verify(previous, point, TraversalType.WALK, portals, true, null) != Verification.PERMITTED)
-                return List.of();
-            previous = point;
-        }
-        return seed.passage();
-    }
-
-    private static boolean reachesGate(Vec3 from, Vec3 to, RoadIndex.Point gate) {
-        var anchor = gate.point().position();
-        var delta = to.subtract(from);
-        double length = delta.horizontalDistanceSqr();
-        double fraction = length == 0 ? 0 : Math.clamp(
-            ((anchor.x - from.x) * delta.x + (anchor.z - from.z) * delta.z) / length, 0, 1);
-        double radius = gate.gate().horizontalRadius();
-        return from.lerp(to, fraction).subtract(anchor).horizontalDistanceSqr() <= radius * radius;
     }
 
     public boolean install(GuidedRouteWindow next) {

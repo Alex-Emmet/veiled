@@ -239,7 +239,7 @@ final class ClientPagedNavigation {
             case REPLAN -> {
                 if (ClientNavigationPlan.canRebase(pending, accepted, binding)) return searches.searching() || !rebase(client, binding, position, ClientRouteConnectors.climbing(client));
                 if (pending != null && pending.provisional) clearSearch();
-                clearRoute(presentation.obstructed);
+                clearRoute(true);
                 replanning = true;
                 return false;
             }
@@ -272,7 +272,7 @@ final class ClientPagedNavigation {
             return false;
         }
 
-        boolean retainPrefix = presentation.obstructed && accepted != null && binding.equals(accepted.binding);
+        boolean retainPrefix = binding.equals(source.binding());
         if (reusable) {
             if (accepted != null && source == accepted.producer) accepted.producer = null;
             clearRoute(retainPrefix);
@@ -537,7 +537,7 @@ final class ClientPagedNavigation {
         var position = player.position();
         var observed = observation(client);
         var adoption = presentation.adopt(client, plan, candidate, window, observed.seed(), observed.revision(),
-            access.blockedPositions(), attempt, () -> clearRoute(false));
+            access.blockedPositions(), attempt, () -> clearRoute(true));
         switch (adoption) {
             case ARRIVED -> { invalidate(); return false; }
             case STALE_ORIGIN -> { restartAttachment(); discardAttempt(); return false; }

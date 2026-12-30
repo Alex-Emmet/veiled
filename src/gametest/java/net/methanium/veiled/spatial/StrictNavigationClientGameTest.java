@@ -19,7 +19,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.TestServerProperties;
 import net.methanium.veiled.client.navigation.ClientNavigationService;
-import net.methanium.veiled.client.navigation.NavigationPathRenderer;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
@@ -184,7 +183,7 @@ public final class StrictNavigationClientGameTest implements FabricClientGameTes
             test.runOnClient(client -> client.gui.toastManager().clear());
         }
         capture(test, "attachment", 12);
-        verifyLocalConnector(test, cursor, rendered.generation());
+        verifyBesideRoute(test, cursor, rendered.generation());
         for (var point : points.subList(1, points.size() - 1)) {
             test.runOnClient(client -> client.player.setPos(point));
             test.waitFor(client -> cursor() == cursor && cursor.tracedFeet().equals(point), TIMEOUT);
@@ -203,19 +202,15 @@ public final class StrictNavigationClientGameTest implements FabricClientGameTes
         System.out.println("Strict guided navigation traversed " + points + " and completed after crossing its node gate");
     }
 
-    private static void verifyLocalConnector(ClientGameTestContext test, AuthoredJourneyCursor cursor, long generation) {
-        var anchor = START.add(.0625, 0, 0);
-        var feet = anchor.add(0, 0, .125);
+    private static void verifyBesideRoute(ClientGameTestContext test, AuthoredJourneyCursor cursor, long generation) {
+        var feet = START.add(.0625, 0, .125);
         test.runOnClient(client -> client.player.setPos(feet));
         test.waitFor(client -> {
-            var connector = field(NavigationPathRenderer.class, "connector");
             var route = PagedNavigationClientGameTest.renderedGuidance();
             return cursor() == cursor && cursor.tracedFeet().equals(feet) && cursor.nextGateOrdinal() == 0
-                && cursor.sourceSegment() == 0 && route != null && route.generation() == generation
-                && connector != null && field(connector, "from").equals(feet)
-                && ((List<?>) field(connector, "passage")).getLast().equals(anchor);
+                && cursor.sourceSegment() == 0 && route != null && route.generation() == generation;
         }, TIMEOUT);
-        capture(test, "local-connector", 12);
+        capture(test, "beside-route", 12);
     }
 
     private static void verifyAccessResume(ClientGameTestContext test, AuthoredJourneyCursor cursor, long generation,

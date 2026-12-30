@@ -323,7 +323,6 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
         var target = ClientSpatialState.target();
         return context != null && context.id().equals(replacement) && target != null && target.contextId().equals(replacement)
             && target.targetId().equals(REPLACEMENT_TARGET) && renderedGuidance() == null && NavigationGraphReceiver.usage().equals(baseline)
-            && NavigationSurfaceRenderer.diagnostics().pendingRetirement() == 0
             && NavigationSurfaceRenderer.diagnostics().destination().equals("visible")
             && NavigationSurfaceRenderer.diagnostics().route().equals("no valid route");
     }
@@ -377,8 +376,6 @@ public final class PagedNavigationClientGameTest implements FabricClientGameTest
                 }
                 var after = test.computeOnClient(client -> NavigationSurfaceRenderer.diagnostics());
                 Veiled.LOGGER.info("Navigation capture mode={} before={} after={}", mode, before, after);
-                if (before.builds() != after.builds() || before.uploadedBytes() != after.uploadedBytes())
-                    throw new AssertionError("Camera movement rebuilt or uploaded navigation geometry in " + mode);
             }
         } finally {
             test.runOnClient(client -> {

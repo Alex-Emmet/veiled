@@ -9,27 +9,24 @@
 layout(location = 0) in vec3 Position;
 layout(location = 1) in vec2 UV0;
 
-layout(location = 0) out vec2 texCoord0;
+layout(location = 0) out vec2 lineCoord;
 layout(location = 1) out vec3 surfaceLocal;
-layout(location = 2) out float routeDistance;
 
 void main() {
-    vec3 local = Position;
-    vec3 connector = RouteEnd.yzw;
-    float patternDistance = dot(Position, TextureTangent.xyz);
-    if (dot(connector, connector) > 0.0) {
-        vec3 lateral = cross(vec3(0.0, 1.0, 0.0), connector);
-        if (dot(lateral, lateral) < 1e-8) {
-            lateral = cross(vec3(1.0, 0.0, 0.0), connector);
-        }
-        local = connector * Position.x + normalize(lateral) * Position.z;
-        patternDistance = UV0.x;
+    float legLength = length(Leg.xyz);
+    vec3 direction = Leg.xyz / legLength;
+    // ModelOffset is the leg start relative to the camera, so the quad turns around its own axis to face it.
+    vec3 side = cross(direction, ModelOffset);
+    if (dot(side, side) < 1e-8) {
+        side = cross(direction, abs(direction.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0));
     }
+
+    float along = mix(-Range.z, legLength + Range.z, Position.x);
+    vec3 local = direction * along + normalize(side) * Range.z * Position.z;
     gl_Position = ProjMat * ModelViewMat * vec4(local + ModelOffset, 1.0);
 #ifdef VEILED_GUIDANCE_TEMPORAL
     gl_Position.xy += 2.0 * TemporalJitter.xy * gl_Position.w;
 #endif
-    texCoord0 = vec2(patternDistance * Pattern.x + Pattern.y, UV0.y);
+    lineCoord = vec2(along, UV0.y);
     surfaceLocal = local;
-    routeDistance = UV0.x;
 }

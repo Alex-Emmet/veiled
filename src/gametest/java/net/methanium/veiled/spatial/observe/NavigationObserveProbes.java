@@ -14,6 +14,7 @@ import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
 import net.methanium.veiled.infrastructure.navigation.display.DisplayRoute;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Hook point for planner state. Each probe samples the client once per observed tick; changed values land in the report
@@ -50,10 +51,17 @@ public final class NavigationObserveProbes {
 
     /** The finished corner-to-corner route for the current guidance, or null while it is being built. */
     static NavigationRoute displayRoute() {
-        return field(NavigationPathRenderer.class, "display") instanceof DisplayRoute display ? display.route() : null;
+        return field(field(NavigationPathRenderer.class, "display"), "route") instanceof DisplayRoute display ? display.route() : null;
     }
 
-    static Object connector() { return field(NavigationPathRenderer.class, "connector"); }
+    /** Where the moving leg starts and where it joins the fixed line, for every change of the guidance line. */
+    static GuidanceLineState line() {
+        var anchor = field(NavigationSurfaceRenderer.class, "anchor");
+        return field(anchor, "line") == null ? null : new GuidanceLineState((Vec3) call(anchor, "start"),
+            (double) call(anchor, "aim"), (double) call(anchor, "hidden"));
+    }
+
+    record GuidanceLineState(Vec3 start, double aim, double hidden) {}
 
     static Object paged() { return field(ClientNavigationService.class, "paged"); }
 
@@ -85,7 +93,6 @@ public final class NavigationObserveProbes {
                 values.put("accepted", accepted != null);
                 values.put("acceptedPhysical", call(field(accepted, "producer"), "physical"));
                 values.put("guidedCursor", field(field(field(paged, "presentation"), "guided"), "cursor") != null);
-                values.put("connector", connector() != null);
                 return values;
             }
         };

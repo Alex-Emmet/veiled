@@ -1,6 +1,5 @@
 package net.methanium.veiled.client.navigation;
 
-import java.util.List;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor.Pose;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor.State;
@@ -24,10 +23,6 @@ final class ClientGuidedProgress {
     void releaseItinerary() { itineraryRevision = 0; }
     boolean active() { return cursor != null; }
     Vec3 tracedFeet() { return cursor.tracedFeet(); }
-
-    List<Vec3> displayConnector(ClientGuidedMovement movement) {
-        return movement.displayConnector(cursor);
-    }
 
     boolean start(GuidedRouteWindow first, Pose pose, long motionEpoch) {
         if (first.itineraryRevision() != itineraryRevision) return false;

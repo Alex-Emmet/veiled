@@ -12,6 +12,7 @@ import net.methanium.veiled.client.navigation.ClientNavigationService.Status;
 import net.methanium.veiled.client.session.ClientSpatialState;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
+import net.methanium.veiled.infrastructure.navigation.display.DisplayRouteBuilder;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
 import net.methanium.veiled.infrastructure.navigation.path.GuidedRouteWindow;
@@ -80,7 +81,6 @@ final class ClientRoutePresentation {
             accepted.producer = new ClientNavigationPlan(producer.id(), binding, producer.position(), producer.observation(), producer.owner());
         }
         render(binding.target());
-        clipObstruction();
         return true;
     }
 
@@ -106,7 +106,6 @@ final class ClientRoutePresentation {
             ClientNavigationPages pages, ClientRouteRepair repair, Set<BlockPos> blocked,
             Supplier<ClientGuidedMovement> movement, Supplier<NavigationSeedGeometry> seed) {
         var verifier = guided.active() ? movement.get() : null;
-        if (guided.active()) NavigationPathRenderer.connector(null);
         var tracking = track(position, airborne, client.player.onGround(), pages, verifier);
         if (tracking == AuthoredJourneyCursor.State.REATTACH) return Follow.CONTINUITY_LOST;
         if (tracking == AuthoredJourneyCursor.State.COMPLETE) return Follow.ARRIVED;
@@ -125,9 +124,6 @@ final class ClientRoutePresentation {
 
         if (repair.active()) repair.clear();
         advance(position, airborne, target);
-        if (!guided.active()) ClientRouteConnectors.update(client, playback, position, manifest.dimension(), blocked, seed);
-        else if (tracking == AuthoredJourneyCursor.State.TRACKING && client.player.onGround())
-            ClientRouteConnectors.updateGuided(guided, playback, position, verifier);
         return Follow.ADVANCED;
     }
 
@@ -219,6 +215,7 @@ final class ClientRoutePresentation {
 
     private void advance(Vec3 position, boolean airborne, GuidanceTarget target) {
         if (!guided.active() && playback.advance(position, airborne)) {
+            sampledBlock = -1;
             charge();
             render(target);
         } else renderProgress();
@@ -241,11 +238,13 @@ final class ClientRoutePresentation {
     void render(GuidanceTarget target) {
         var window = playback.repaired() || playback.current == null ? null : playback.current.geometry();
         NavigationPathRenderer.update(new GuidanceRoute(manifest.contextSequence(), manifest.dimension(), target, playback.route,
-            generation, window == null ? 0 : window.startSegment(), window == null ? 0 : window.startDistance(), guided.active()));
-        if (!guided.active()) display.show(new ClientDisplayRoute.Request(Minecraft.getInstance().level, target, playback.route,
-            playback.current == null ? Set.of() : playback.current.geometry().roadBends(),
+            generation, window == null ? 0 : window.startSegment(), guided.active()));
+        display.show(new ClientDisplayRoute.Request(Minecraft.getInstance().level, target, playback.route,
+            guided.active() ? DisplayRouteBuilder.turns(playback.route)
+                : playback.current == null ? Set.of() : playback.current.geometry().roadBends(),
             ClientBoundaryState.collisionPlan(ClientSpatialState.context(), manifest.dimension())));
         renderProgress();
+        clipObstruction();
     }
 
     void renderProgress() {

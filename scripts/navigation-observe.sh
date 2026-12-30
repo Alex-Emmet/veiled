@@ -36,9 +36,10 @@ shift $((OPTIND - 1))
 
 source_file=src/gametest/java/net/methanium/veiled/spatial/observe/NavigationObserveScenarios.java
 if [ "$list" = 1 ]; then
-    rg -o 'builder\("[a-z0-9-]+\." \+ suffix|String name = [^;]+' "$source_file" \
+    rg -o 'builder\("[a-z0-9-]+\." \+ suffix|lineScene\(policy, NavigationScene.builder\("[a-z0-9-]+|String name = [^;]+' "$source_file" \
         | rg -o '"[a-z0-9-]+' | tr -d '"' | sort -u \
-        | while IFS= read -r name; do printf '%s.legacy\n%s.strict\n' "$name" "$name"; done
+        | while IFS= read -r name; do printf '%s.legacy\n%s.strict\n' "$name" "$name"; done \
+        | grep -vx 'line-ledge\.strict'
     exit 0
 fi
 

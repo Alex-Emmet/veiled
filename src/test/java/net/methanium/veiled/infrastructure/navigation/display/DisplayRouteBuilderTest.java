@@ -131,6 +131,31 @@ class DisplayRouteBuilderTest {
         assertEquals(List.of(at(2.5, 2.5), bend, at(12.5, 12.5)), shown.route().waypoints());
     }
 
+    @Test void keepingTurnsStillStraightensStairs() {
+        var boxes = new ArrayList<>(List.of(FLOOR));
+        for (int i = 0; i < 4; i++) boxes.add(new AABB(8 + i * .5, 0, 0, 20, (i + 1) * .5, 20));
+        var points = new ArrayList<>(List.of(at(2.5, 2.5), at(2.5, 4.5), at(5, 4.5)));
+        for (int i = 0; i < 4; i++) {
+            points.add(new Vec3(7.7 + i * .5, i * .5, 4.5));
+            points.add(new Vec3(7.7 + i * .5, (i + 1) * .5, 4.5));
+        }
+        points.add(new Vec3(14.5, 2, 4.5));
+        var path = new NavigationRoute(points);
+        assertEquals(Set.of(at(2.5, 4.5)), DisplayRouteBuilder.turns(path));
+        var corners = build(path, DisplayRouteBuilder.turns(path), terrain(boxes.toArray(AABB[]::new)), null).route().waypoints();
+        assertEquals(List.of(points.get(0), points.get(1), points.get(3), points.get(10), points.getLast()), corners);
+    }
+
+    @Test void turnsIgnoreGridStepsAlongADiagonal() {
+        var points = new ArrayList<>(List.of(at(2.5, 2.5)));
+        for (double step = 0; step < 5; step += .5) {
+            points.add(at(3.5 + 2 * step, 2.5 + step));
+            points.add(at(3.5 + 2 * step, 3 + step));
+        }
+        points.add(at(12.5, 13.5));
+        assertEquals(Set.of(at(12.5, 7)), DisplayRouteBuilder.turns(new NavigationRoute(points)));
+    }
+
     @Test void shortcutsStayOutOfAvoidedAreasAndTheBoundary() {
         var path = path(at(4.5, 4.5), at(4.5, 14.5), at(14.5, 14.5));
         var house = new AABB(7, 0, 7, 11, 4, 11);

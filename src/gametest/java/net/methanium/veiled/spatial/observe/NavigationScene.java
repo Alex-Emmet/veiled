@@ -135,6 +135,8 @@ public record NavigationScene(String name, List<Placement> blocks, Map<String, P
             return this;
         }
 
+        public Vec3 position(String point) { return points.get(point).local(); }
+
         public Builder link(String from, String to, Vec3... waypoints) { return link(from, to, true, waypoints); }
 
         public Builder oneWay(String from, String to, Vec3... waypoints) { return link(from, to, false, waypoints); }

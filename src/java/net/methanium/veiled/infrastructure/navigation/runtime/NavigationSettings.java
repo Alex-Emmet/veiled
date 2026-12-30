@@ -9,6 +9,6 @@ public record NavigationSettings(int maxVisitedNodes, double visibilityDistance)
     }
 
     public static NavigationSettings defaults() {
-        return new NavigationSettings(12_000, 12);
+        return new NavigationSettings(12_000, 40);
     }
 }

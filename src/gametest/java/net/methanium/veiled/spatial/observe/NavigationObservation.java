@@ -29,7 +29,6 @@ public final class NavigationObservation {
         public double length;
         public List<String> points = new ArrayList<>();
         public String attachment;
-        public Map<String, Object> connector;
         public List<double[]> solidHits = new ArrayList<>();
         public Set<String> doorsCrossed = new LinkedHashSet<>();
         public double[] end;
@@ -42,6 +41,10 @@ public final class NavigationObservation {
         public long generation = -1;
         public double[] position;
         public boolean grounded;
+        /** Start of the guidance line's moving leg, null while it is suppressed. */
+        public double[] lineStart;
+        public Double lineAim;
+        public Double hiddenRadius;
         /** Text of a screen that covered the view, such as a server error; the observer dismisses it after recording. */
         public String screen;
         public Map<String, Object> probes = new LinkedHashMap<>();

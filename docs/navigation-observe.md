@@ -31,6 +31,7 @@ VEILED_NAVIGATION_OBSERVE=nearby-open.legacy nix develop -c ./gradlew runClientG
 | `VEILED_NAVIGATION_OBSERVE_CAPTURE=0` | Skips screenshots and frames. |
 | `VEILED_NAVIGATION_OBSERVE_ASSERT=0` | Records failed expectations without failing the GameTest. |
 | `VEILED_NAVIGATION_OBSERVE_DIR` | Writes output here instead of `build/navigation-observe`. |
+| `VEILED_NAVIGATION_OBSERVE_TRANSPARENCY` | Set to `improved` or `classic` to choose the transparency mode. |
 | `VEILED_NAVIGATION_OBSERVE_WARM=1` | Requests guidance once at the start and clears it before timing a second request in the same context. Select a scene with a legal stationary route. |
 | `VEILED_NAVIGATION_OBSERVE_WALK` | Set to `input` for Minecraft movement or `positions` for scripted poses. Strict and moving scenes default to input, which captures from the player's camera. |
 | `VEILED_NAVIGATION_OBSERVE_GATE_RADIUS` | Overrides the authored gate's 0.375-block horizontal radius. |
@@ -55,9 +56,9 @@ Report positions are scene-local. Add `origin` to get world coordinates. The rep
 - `manifestPolicy`: the routing policy the client derived from the artifact.
 - `firstRouteTicks` and `firstRouteMs`: client ticks and wall time from submitting guidance to the first route observed in the renderer. The `NAVIGATION_FIRST_DRAW` stage records the renderer's first draw separately.
 - `firstMinimumTicks` and `firstMinimumMs`: time until the request proves a minimum-cost journey within the published routing policy and captured access and geometry. An early checked window can be drawn while candidate comparison continues. Both fields stay empty if proof does not finish during the observation.
-- `firstRoute`, `route`, and `routes`: the first route, the route that stayed stable after planning, and the distinct route snapshots. Each route has its waypoints, segment traversals, length, the authored points it passes within 0.75 blocks, its attachment, and samples of solid intersections or door crossings along its waypoints. Attachment is `authored`, `physical`, or `unknown`, followed by `connector` when a local connector is present, `exact` when the route starts at the player, or `offset` with the distance.
+- `firstRoute`, `route`, and `routes`: the first route, the route that stayed stable after planning, and the distinct route snapshots. Each route has its waypoints, segment traversals, length, the authored points it passes within 0.75 blocks, its attachment, and samples of solid intersections or door crossings along its waypoints. Attachment is `authored`, `physical`, or `unknown`, followed by `exact` when the route starts at the player, or `offset` with the distance.
 - `displayRoutes`: the distinct corner-to-corner display routes, with solid intersections sampled at the body's center and at its corners at head height. Every legacy scenario requires at least one, without intersections.
-- `timeline`: a sample when the status, route generation, or a probe value changes, or when a screen covers the view. The observer records the screen in `screen` and closes it. For the Veiled error screen, the report includes the selected error's summary.
+- `timeline`: a sample when the status, route generation, guidance line, or a probe value changes, or when a screen covers the view. The observer records the screen in `screen` and closes it. For the Veiled error screen, the report includes the selected error's summary. `lineStart`, `lineAim`, and `hiddenRadius` give the start of the moving leg, how far along the display route it ends, and the current hidden radius.
 - `traces`: captured `Navigation ...` debug lines, which include planner stages such as `search origin moved` and `try physical route`.
 - `diagnostics`: distinct request diagnostics observed on client ticks, including attachment, destination-policy use, restart, tail reuse, route guarantee, and physical fallback.
 - `counters` and `stages`: changes in `NAVIGATION_*` performance counters and wall-time stages during the observation. Connector ranking work, reused direct-walk checks, reused destination work, and seed-index lookups have separate counters. The first draw and first minimum have separate timing stages.
@@ -66,7 +67,7 @@ Report positions are scene-local. Add `origin` to get world coordinates. The rep
 
 ## Scenarios
 
-Each scene runs under both routing policies, named `<scene>.legacy` for `LEGACY_PREFERRED` and `<scene>.strict` for `AUTHORED_REQUIRED`.
+Unless noted otherwise, each scene runs under both routing policies, named `<scene>.legacy` for `LEGACY_PREFERRED` and `<scene>.strict` for `AUTHORED_REQUIRED`.
 
 | Scene | What it checks |
 | --- | --- |
@@ -81,6 +82,11 @@ Each scene runs under both routing policies, named `<scene>.legacy` for `LEGACY_
 | `climb-node-short-loop` | The player starts five blocks from a ground node, climbs stairs, and takes the short arm of a loop up a slab to a dais. |
 | `climb-node-short-loop-moving` | As `climb-node-short-loop`, walking toward the node while the route is planned. |
 | `climb-node-short-loop-exact` | The combined scene starting on the ground node, for comparison with the nearby start. |
+| `line-open` | First-person guidance line on open ground with one corner to pass. |
+| `line-stairs` | The line up a flight of stairs. |
+| `line-ledge` | The line over a three-block drop and on from the landing. Legacy only. |
+| `line-doorway` | The line through a closed door. |
+| `line-interior` | One-block corridors under a two-block ceiling, where the hidden radius shrinks. |
 
 ## Adding a scenario
 
@@ -116,6 +122,7 @@ Scenario builder:
 - `start(x, y, z, yaw)` and `to(marker)` are required.
 - `moveWhilePlanning(ticks, points...)` gives the player a path to follow over `ticks` right after the guidance request. Input mode steers toward the scheduled positions using Minecraft movement.
 - `walkRoute()` follows the route and responds to rerouting. Position mode uses 0.22-block increments, and input mode uses Minecraft movement and collision. Arrival requires reaching the guidance target's position region. Strict scenarios also require the authored cursor to report completion.
+- `inputWalk()` makes a scenario default to input mode.
 - `lock(door)` blocks a named door through the navigation access overlay.
 - `entry(from, to)` authors a strict entry binding from the start pose to the first point of the named straight, one-way link.
 - `corridorAboveFeet(blocks)` sets the authored corridor's upper bound. The combined climb scene uses 2.5 blocks so the body fits during the full step-up motion at the slab.

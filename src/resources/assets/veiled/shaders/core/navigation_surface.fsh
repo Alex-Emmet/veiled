@@ -7,29 +7,38 @@
 
 uniform sampler2D Sampler0;
 
-layout(location = 0) in vec2 texCoord0;
+layout(location = 0) in vec2 lineCoord;
 layout(location = 1) in vec3 surfaceLocal;
-layout(location = 2) in float routeDistance;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
 #endif
 
 void main() {
-    vec3 delta = surfaceLocal - PlayerAndProgress.xyz;
-    if (routeDistance < PlayerAndProgress.w || routeDistance > RouteEnd.x) {
+    float along = lineCoord.x;
+    vec2 stretch = vec2(length(vec2(dFdx(along), dFdy(along))) * Pattern.x,
+        length(vec2(dFdx(lineCoord.y), dFdy(lineCoord.y))));
+    if (along < Range.x || along > Range.y || dot(surfaceLocal, StartJoin.xyz) < 0.0
+            || dot(surfaceLocal - Leg.xyz, EndJoin.xyz) < 0.0) {
         discard;
     }
-    if (dot(delta, delta) > Pattern.w * Pattern.w) {
+    vec2 cap = vec2(max(max(-along, along - length(Leg.xyz)), 0.0), (lineCoord.y * 2.0 - 1.0) * Range.z);
+    if (cap.x > 0.0 && dot(cap, cap) > Range.z * Range.z) {
         discard;
     }
 
-    bool corner = dot(TextureTangent.xyz, TextureTangent.xyz) == 0.0 && dot(RouteEnd.yzw, RouteEnd.yzw) == 0.0;
-    vec4 surface = NavigationTint * vec4(1.0, 1.0, 1.0, 0.3);
-    if (!corner) {
-        vec2 uv = vec2(texCoord0.x, clamp(texCoord0.y, 0.001, 0.999));
-        surface = veiledGuidancePattern(Sampler0, uv, NavigationTint, Pattern.z);
-    }
+    vec3 offset = surfaceLocal - PlayerAndRadius.xyz;
+    offset.y -= clamp(offset.y, 0.0, Range.w);
+    float separation = length(offset);
+    float near = smoothstep(PlayerAndRadius.w, PlayerAndRadius.w * 4.0 / 3.0, separation);
+    float far = 1.0 - smoothstep(0.75 * Pattern.w, Pattern.w, max(separation, Leg.w + along));
+
+    vec2 uv = vec2(along * Pattern.x + Pattern.y, clamp(lineCoord.y, 0.001, 0.999));
+    vec4 surface = veiledGuidancePattern(Sampler0, uv, NavigationTint, Pattern.z);
+    // Seen from its end the pattern squashes into noise, so it turns into a plain band.
+    vec4 band = vec4(NavigationTint.rgb, NavigationTint.a * 0.9 * smoothstep(0.0, 0.3, 1.0 - abs(lineCoord.y * 2.0 - 1.0)));
+    surface = mix(surface, band, smoothstep(1.2, 2.5, stretch.x / max(stretch.y, 1e-6)));
+    surface.a *= near * far;
     if (surface.a <= 0.0) {
         discard;
     }

@@ -9,12 +9,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
-import net.methanium.veiled.client.session.ClientGameState;
-import net.methanium.veiled.client.navigation.NavigationPathRenderer;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
-import net.methanium.veiled.game.session.state.MatchPhase;
-import net.methanium.veiled.map.model.position.PositionKind;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
@@ -22,7 +18,6 @@ import net.methanium.veiled.infrastructure.navigation.graph.*;
 import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -172,6 +167,7 @@ public final class ClientNavigationService {
 
     public static void positionCorrected() {
         if (paged != null) paged.motionDiscontinuity();
+        else NavigationPathRenderer.snapAnchor();
     }
 
     public static void boundaryChanged() {
@@ -252,15 +248,12 @@ public final class ClientNavigationService {
             obstacleChanges = observation.edgeChanges();
             if (routePlan != null && obstacleChanges.entrySet().stream()
                     .anyMatch(change -> change.getValue() && routePlan.edges().contains(change.getKey()))) {
-                route = NavigationRoute.EMPTY;
-                routePlan = null;
+                discardRoute();
                 deviated = true;
-                NavigationPathRenderer.clear();
             }
             if (!points.isEmpty() && !observation.obstacles().allows(position,
                     points.subList(Math.min(nextWaypoint + 1, points.size()), Math.min(points.size(), nextWaypoint + 4)))) {
                 deviated = true;
-                NavigationPathRenderer.clear();
             }
         }
         if (!changed && !points.isEmpty() && !deviated && !accessDirty && obstacleChanges.isEmpty()) {
@@ -278,14 +271,14 @@ public final class ClientNavigationService {
             graph.graph().revision(), access.revision(), region, start, immutableObservation.revision());
         if (start < 0) {
             if (!searchCache.blocks(key, position)) searchCache.remember(key, position, new NavigationSearchResult.NoStartingNode());
-            route = NavigationRoute.EMPTY; routePlan = null;
-            NavigationPathRenderer.clear();
+            clearRoute();
             retryAt = tick + 20;
             return;
         }
         if (searchCache.blocks(key, position)) {
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.add(
                 net.methanium.veiled.debug.performance.PerformanceCounter.NAVIGATION_UNREACHABLE_CACHE_HITS, 1);
+            clearRoute();
             retryAt = tick + 20;
             return;
         }
@@ -338,7 +331,7 @@ public final class ClientNavigationService {
             if (player == null) return;
             var currentObservation = obstacleTracker.update(requestLevel, player.blockPosition(), immutableGraph);
             if (currentObservation.revision() != immutableObservation.revision()) {
-                clearRoute();
+                discardRoute();
                 return;
             }
             accessDirty = false;
@@ -350,7 +343,7 @@ public final class ClientNavigationService {
                 var candidateProgress = new NavigationRouteProgress();
                 candidateProgress.update(plan.rawRoute(), currentPosition);
                 if (candidateProgress.distanceSquared() > 2.25) {
-                    clearRoute();
+                    discardRoute();
                     return;
                 }
                 var validator = new ClientNavigationShortcutValidator(requestLevel,
@@ -364,7 +357,8 @@ public final class ClientNavigationService {
                 progress.update(route, currentPosition);
                 nextWaypoint = progress.segmentIndex();
                 NavigationPathRenderer.update(new GuidanceRoute(requestDestination.sequence(), requestDestination.dimension(), target,
-                    route, nextRouteGeneration(), 0, 0, false));
+                    route, nextRouteGeneration(), 0, false));
+                NavigationPathRenderer.displayPath(route, boundary);
                 NavigationPathRenderer.progress(nextWaypoint, progress.fraction());
                 searchCache.remember(key, position, new NavigationSearchResult.Found(plan));
             } else {
@@ -381,9 +375,14 @@ public final class ClientNavigationService {
         }, workerLease::close);
     }
 
-    private static void clearRoute() {
+    // The old line stays visible until the search has an answer.
+    private static void discardRoute() {
         route = NavigationRoute.EMPTY;
         routePlan = null;
+    }
+
+    private static void clearRoute() {
+        discardRoute();
         NavigationPathRenderer.clear();
     }
 

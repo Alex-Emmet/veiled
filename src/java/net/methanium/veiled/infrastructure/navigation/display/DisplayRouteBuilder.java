@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.navigation.display;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -27,6 +28,8 @@ public final class DisplayRouteBuilder {
     private static final double KEPT_LINE_DISTANCE = 2.01;
     private static final double KEPT_LINE_HEIGHT = 1.25;
     private static final int TIGHTEN_PASSES = 3;
+    // Strict paths follow a half-block grid, so a diagonal wavers this far around its straight line.
+    private static final double GRID_NOISE = .5;
 
     /** Waypoints joined by checked shortcuts, or by one unchecked original leg when the tolerance is zero. */
     private record Section(int from, int to, TraversalType traversal, double tolerance) {}
@@ -60,6 +63,34 @@ public final class DisplayRouteBuilder {
         this.previous = previous;
         points = path.waypoints();
         along = new double[points.size()];
+    }
+
+    /** The waypoints where a path turns sideways. Keeping them stops shortcuts from leaving the path. */
+    public static Set<Vec3> turns(NavigationRoute path) {
+        var points = path.waypoints();
+        var turns = new HashSet<Vec3>();
+        var spans = new ArrayDeque<int[]>();
+        if (points.size() > 2) spans.push(new int[] {0, points.size() - 1});
+        while (!spans.isEmpty()) {
+            var span = spans.pop();
+            var from = points.get(span[0]).horizontal();
+            var line = points.get(span[1]).horizontal().subtract(from);
+            double farthest = GRID_NOISE;
+            int turn = -1;
+            for (int i = span[0] + 1; i < span[1]; i++) {
+                var offset = points.get(i).horizontal().subtract(from);
+                double along = line.lengthSqr() < 1e-9 ? 0 : Math.clamp(offset.dot(line) / line.lengthSqr(), 0, 1);
+                double deviation = offset.distanceTo(line.scale(along));
+                if (deviation <= farthest) continue;
+                farthest = deviation;
+                turn = i;
+            }
+            if (turn < 0) continue;
+            turns.add(points.get(turn));
+            spans.push(new int[] {span[0], turn});
+            spans.push(new int[] {turn, span[1]});
+        }
+        return turns;
     }
 
     public DisplayRoute result() { return result; }

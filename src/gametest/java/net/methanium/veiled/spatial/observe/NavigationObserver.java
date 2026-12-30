@@ -60,7 +60,7 @@ public final class NavigationObserver {
     private static final double WALK_SPEED = .22;
 
     private record ClientRoute(long generation, String target, List<Vec3> waypoints, List<String> segments,
-            Vec3 player, Object connector, Object physical) {}
+            Vec3 player, Object physical) {}
 
     private final ClientGameTestContext test;
     private final NavigationScenario scenario;
@@ -84,7 +84,7 @@ public final class NavigationObserver {
         this.scenario = scenario;
         this.output = output;
         var walkingMode = System.getenv("VEILED_NAVIGATION_OBSERVE_WALK");
-        inputWalking = walkingMode == null ? !scenario.policy().permitsPhysicalFallback() || scenario.movementTicks() > 0
+        inputWalking = walkingMode == null ? !scenario.policy().permitsPhysicalFallback() || scenario.movementTicks() > 0 || scenario.inputWalk()
             : "input".equals(walkingMode);
         aboveFeet = Double.parseDouble(System.getenv().getOrDefault("VEILED_NAVIGATION_OBSERVE_ABOVE_FEET",
             Double.toString(scenario.corridorAboveFeet())));
@@ -103,6 +103,9 @@ public final class NavigationObserver {
             reset(output);
             try (var world = test.worldBuilder().createServer(TestServerProperties.ephemeralPort()); var connection = world.connect()) {
                 test.waitFor(client -> client.player != null && client.gui.screen() == null && ClientRoomState.view() != null);
+                var transparency = System.getenv("VEILED_NAVIGATION_OBSERVE_TRANSPARENCY");
+                if (transparency != null) test.runOnClient(client ->
+                    client.options.improvedTransparency().set(transparency.equals("improved")));
                 var player = test.computeOnClient(client -> client.player.getUUID());
                 var prepared = world.computeOnServer(server -> fixture.prepare(server, server.getPlayerList().getPlayer(player).level()));
                 compiledKind = prepared.compiled().kind();
@@ -381,7 +384,6 @@ public final class NavigationObserver {
                 || guidance.route().waypoints().isEmpty() ? null : new ClientRoute(guidance.generation(),
                 guidance.target().targetId(), guidance.route().waypoints(),
                 guidance.route().segments().stream().map(Enum::name).toList(), client.player.position(),
-                NavigationObserveProbes.connector(),
                 guidance.authoredProgress() ? Boolean.FALSE : NavigationObserveProbes.call(NavigationObserveProbes.field(NavigationObserveProbes.field(
                     NavigationObserveProbes.paged(), "accepted"), "producer"), "physical"));
             var sample = new NavigationObservation.Sample();
@@ -418,12 +420,21 @@ public final class NavigationObserver {
                     observation.firstMinimumMs = (System.nanoTime() - requestedAt) / 1e6;
                 }
             }
+            var line = NavigationObserveProbes.line();
+            if (line != null) {
+                sample.lineStart = line.start() == null ? null : array(line.start().subtract(origin));
+                sample.lineAim = line.aim();
+                sample.hiddenRadius = line.hidden();
+            }
             return new ObservedRoute(sample, route, route == null ? null : NavigationObserveProbes.displayRoute());
         });
         if (state.display() != null) recordDisplay(state.display());
         var sample = state.sample();
         var timeline = observation.timeline;
         if (timeline.isEmpty() || timeline.getLast().generation != sample.generation
+                || !java.util.Arrays.equals(timeline.getLast().lineStart, sample.lineStart)
+                || !Objects.equals(timeline.getLast().lineAim, sample.lineAim)
+                || !Objects.equals(timeline.getLast().hiddenRadius, sample.hiddenRadius)
                 || sample.screen != null || !Objects.equals(timeline.getLast().status, sample.status) || !timeline.getLast().probes.equals(sample.probes))
             timeline.add(sample);
         var route = state.route();
@@ -460,16 +471,7 @@ public final class NavigationObserver {
             if (distanceToPolyline(route.waypoints(), point.local().add(origin)) < .75) value.points.add(point.name());
         var first = route.waypoints().getFirst();
         String backend = Boolean.TRUE.equals(route.physical()) ? "physical" : route.physical() == null ? "unknown" : "authored";
-        if (route.connector() != null) {
-            value.attachment = backend + "/connector";
-            var connector = new LinkedHashMap<String, Object>();
-            var from = (Vec3) NavigationObserveProbes.field(route.connector(), "from");
-            var passage = NavigationObserveProbes.field(route.connector(), "passage");
-            connector.put("from", from == null ? null : array(from.subtract(origin)));
-            if (passage instanceof List<?> points) connector.put("passage", points.stream()
-                .map(point -> array(((Vec3) point).subtract(origin))).toList());
-            value.connector = connector;
-        } else if (first.distanceTo(route.player()) < .05) value.attachment = backend + "/exact";
+        if (first.distanceTo(route.player()) < .05) value.attachment = backend + "/exact";
         else value.attachment = backend + "/offset %.2f".formatted(first.distanceTo(route.player()));
         var end = route.waypoints().getLast();
         value.end = array(end.subtract(origin));

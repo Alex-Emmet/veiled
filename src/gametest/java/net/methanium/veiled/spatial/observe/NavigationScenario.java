@@ -14,7 +14,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public record NavigationScenario(String name, String description, NavigationScene scene, NavigationRoutingPolicy policy,
         Vec3 start, float startYaw, String destination, List<Vec3> movementWhilePlanning, int movementTicks, boolean walkRoute,
-        Set<String> lockedDoors, int firstRouteTimeoutTicks, Camera camera, NavigationScene.Link entry, double corridorAboveFeet,
+        Set<String> lockedDoors, int firstRouteTimeoutTicks, Camera camera, NavigationScene.Link entry, double corridorAboveFeet, boolean inputWalk,
         List<Expectation> expectations) {
     /** Required expectations fail the run; advisory ones are only recorded, for behaviour that is still being built. */
     public record Expectation(String name, boolean required, Predicate<NavigationObservation> check) {}
@@ -51,6 +51,7 @@ public record NavigationScenario(String name, String description, NavigationScen
         private Camera camera;
         private NavigationScene.Link entry;
         private double corridorAboveFeet = 2;
+        private boolean inputWalk;
         private final List<Expectation> expectations = new ArrayList<>();
 
         private Builder(String name, NavigationScene scene, NavigationRoutingPolicy policy) {
@@ -73,6 +74,8 @@ public record NavigationScenario(String name, String description, NavigationScen
                 && link.from().equals(from) && link.to().equals(to)).findFirst().orElseThrow();
             return this;
         }
+        /** Walks with Minecraft movement, which captures from the player's camera. */
+        public Builder inputWalk() { inputWalk = true; return this; }
         public Builder corridorAboveFeet(double value) { corridorAboveFeet = value; return this; }
         public Builder expect(String label, Predicate<NavigationObservation> check) { expectations.add(new Expectation(label, true, check)); return this; }
         public Builder advise(String label, Predicate<NavigationObservation> check) { expectations.add(new Expectation(label, false, check)); return this; }
@@ -82,7 +85,7 @@ public record NavigationScenario(String name, String description, NavigationScen
                 expect("display route never passes through solid blocks", NavigationObservation::displayClearOfSolids);
             return new NavigationScenario(name, description, scene, policy, Objects.requireNonNull(start, "start"), yaw,
                 Objects.requireNonNull(destination, "destination"), List.copyOf(movement), movementTicks, walk, Set.copyOf(locked),
-                timeout, camera, entry, corridorAboveFeet, List.copyOf(expectations));
+                timeout, camera, entry, corridorAboveFeet, inputWalk, List.copyOf(expectations));
         }
     }
 }
