@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import net.methanium.veiled.spatial.navigation.path.PathAssetKey;
 import net.methanium.veiled.spatial.navigation.path.RoadAssetKey;
@@ -89,13 +90,7 @@ final class GuidanceJourneyTest {
                 .mapToObj(GuidanceJourneyTest::position).toList();
             return new CompiledPathPiece(position(index * 3), TraversalType.JUMP, 6, exact, List.of());
         }).toList();
-        PathGraphAccess assets = new PathGraphAccess() {
-            @Override public boolean hasCatalogue() { return true; }
-            @Override public Asset<PathCatalogue> catalogue() { throw new UnsupportedOperationException(); }
-            @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) {
-                return new Asset.Available<>(pieces, () -> {});
-            }
-        };
+        var assets = assets(key -> pieces);
         try (var passages = new JourneyPassages()) {
             passages.append(new PathPassage(false, 0, position(0), position(300), 600, 100, 1));
             var journey = new GuidanceJourney(new NavigationRoute(List.of(position(0))), passages);
@@ -110,6 +105,36 @@ final class GuidanceJourneyTest {
             assertEquals(position(300), last.route().waypoints().getLast());
             assertTrue(last.route().segments().stream().allMatch(type -> type == TraversalType.JUMP));
         }
+    }
+
+    @Test
+    void aGentlyCurvingRoadKeepsBends() throws IOException {
+        var points = IntStream.rangeClosed(0, 30).mapToObj(index -> {
+            double angle = Math.toRadians(index * 3);
+            return new Vec3(80 * Math.sin(angle), 1, 80 * Math.cos(angle));
+        }).toList();
+        var assets = assets(key -> {
+            int road = ((PathAssetKey.ConnectionChunk) key).connection();
+            var passage = List.of(points.get(road + 1));
+            double cost = TraversalType.WALK.passageCost(points.get(road), passage);
+            return List.of(new CompiledPathPiece(points.get(road), TraversalType.WALK, cost, passage, List.of()));
+        });
+        try (var passages = new JourneyPassages()) {
+            for (int i = 29; i >= 0; i--) passages.append(new PathPassage(false, i, points.get(i), points.get(i + 1), 5, 1, 1));
+            var window = new GuidanceJourney(new NavigationRoute(List.of(points.getFirst())), passages)
+                .new WindowBuilder(null).advance(assets, new PathWork(300));
+            assertTrue(window.roadBends().size() >= 9, window.roadBends().toString());
+        }
+    }
+
+    private static PathGraphAccess assets(Function<PathAssetKey, List<CompiledPathPiece>> chunks) {
+        return new PathGraphAccess() {
+            @Override public boolean hasCatalogue() { return true; }
+            @Override public Asset<PathCatalogue> catalogue() { throw new UnsupportedOperationException(); }
+            @Override public Asset<List<CompiledPathPiece>> chunk(PathAssetKey key) {
+                return new Asset.Available<>(chunks.apply(key), () -> {});
+            }
+        };
     }
 
     private static void assertFollowingWindow(RouteWindow first, RouteWindow last) {

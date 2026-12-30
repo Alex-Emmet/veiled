@@ -1,13 +1,21 @@
 package net.methanium.veiled.infrastructure.navigation.display;
 
+import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.BODY_HEIGHT;
+import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.BODY_WIDTH;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import net.methanium.veiled.infrastructure.navigation.display.CornerAlignment.Corner;
+import net.methanium.veiled.infrastructure.navigation.display.CornerAlignment.Pair;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSweep;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.core.BlockPos;
@@ -24,17 +32,15 @@ public final class DisplayRouteBuilder {
     // A steeper walking segment than a step is a ledge.
     private static final double STEP_HEIGHT = .6;
     private static final double DOOR_SAMPLE_SPACING = .25;
-    private static final double SAME_CORNER_DISTANCE = .75;
-    private static final double KEPT_LINE_DISTANCE = 2.01;
-    private static final double KEPT_LINE_HEIGHT = 1.25;
     private static final int TIGHTEN_PASSES = 3;
     // Strict paths follow a half-block grid, so a diagonal wavers this far around its straight line.
     private static final double GRID_NOISE = .5;
 
     /** Waypoints joined by checked shortcuts, or by one unchecked original leg when the tolerance is zero. */
     private record Section(int from, int to, TraversalType traversal, double tolerance) {}
-    private record Leg(Vec3 from, Vec3 to, double tolerance) {}
-    private record Draft(List<Integer> waypoints, List<Section> legs) {}
+    private record Leg(Vec3 from, Vec3 to, double tolerance, boolean endsAtDrop) {}
+    private record Draft(List<Integer> waypoints, List<Section> legs, NavigationRoute route) {}
+    private record Join(int leg, Vec3 point, List<Pair> pairs) {}
 
     private static final class OutOfStrides extends RuntimeException {
         OutOfStrides() { super(null, null, false, false); }
@@ -48,6 +54,8 @@ public final class DisplayRouteBuilder {
     private final Set<BlockPos> pathDoors = new HashSet<>();
     private final Map<Leg, LegWalk> walks = new HashMap<>();
     private List<Section> sections;
+    private Draft draft;
+    private List<Join> joins;
     private final TreeSet<Integer> anchors = new TreeSet<>();
     private final double[] along;
     private int doorSegment, doorSample;
@@ -114,6 +122,12 @@ public final class DisplayRouteBuilder {
 
     private DisplayRoute build() {
         if (points.isEmpty()) return new DisplayRoute(path, 0, List.of());
+        if (draft == null) draft = draft();
+        var retained = retain(draft);
+        return retained != null ? retained : display(draft, draft.route(), List.of(new Pair(0, 0)), 0, 0);
+    }
+
+    private Draft draft() {
         var waypoints = new ArrayList<Integer>(List.of(0));
         var legs = new ArrayList<Section>();
         for (var section : sections) {
@@ -123,19 +137,20 @@ public final class DisplayRouteBuilder {
                 legs.add(section);
             }
         }
-        var draft = new Draft(waypoints, legs);
-        var retained = retain(draft);
-        return retained != null ? retained
-            : display(draft, waypoints.stream().map(points::get).toList(), 0, 0);
+        return new Draft(waypoints, legs, new NavigationRoute(waypoints.stream().map(points::get).toList(),
+            legs.stream().map(Section::traversal).toList()));
     }
 
-    private DisplayRoute display(Draft draft, List<Vec3> corners, double startDistance, double joined) {
+    // Pairs index the displayed corners. Corners after the last pair are the draft's own.
+    private DisplayRoute display(Draft draft, NavigationRoute shown, List<Pair> pairs, double startDistance, double joined) {
         var stations = new ArrayList<Double>(points.size());
-        double from = startDistance + joined;
+        double from = startDistance;
         double corner = startDistance;
-        for (int leg = 0, waypoint = 0; leg < draft.legs().size(); leg++) {
-            corner += corners.get(leg).distanceTo(corners.get(leg + 1));
-            int first = draft.waypoints().get(leg), last = draft.waypoints().get(leg + 1);
+        for (int leg = 0, next = 0, pair = 1, waypoint = 0; next < draft.legs().size(); pair++) {
+            var end = pair < pairs.size() ? pairs.get(pair) : new Pair(leg + 1, next + 1);
+            for (; leg < end.shown(); leg++) corner += shown.segmentVector(leg).length();
+            if (next == 0) from = Math.min(startDistance + joined, corner);
+            int first = draft.waypoints().get(next), last = draft.waypoints().get(end.next());
             double length = 0, travelled = 0;
             for (int i = first; i < last; i++) length += path.segmentVector(i).length();
             for (; waypoint < last; waypoint++) {
@@ -143,10 +158,10 @@ public final class DisplayRouteBuilder {
                 stations.add(from + (corner - from) * travelled / length);
             }
             from = corner;
+            next = end.next();
         }
         while (stations.size() < points.size()) stations.add(from);
-        return new DisplayRoute(new NavigationRoute(corners, draft.legs().stream().map(Section::traversal).toList()),
-            startDistance, stations);
+        return new DisplayRoute(shown, startDistance, stations);
     }
 
     // Corners after the section start, chosen as far apart as the terrain allows.
@@ -203,13 +218,13 @@ public final class DisplayRouteBuilder {
     }
 
     private boolean clear(int from, int to, Section section) {
-        return to == from + 1 || clear(points.get(from), points.get(to), section.tolerance());
+        return to == from + 1 || clear(points.get(from), points.get(to), section.tolerance(), dropAfter(path, to));
     }
 
-    private boolean clear(Vec3 from, Vec3 to, double tolerance) {
-        var walk = walks.computeIfAbsent(new Leg(from, to, tolerance), leg -> {
+    private boolean clear(Vec3 from, Vec3 to, double tolerance, boolean endsAtDrop) {
+        var walk = walks.computeIfAbsent(new Leg(from, to, tolerance, endsAtDrop), leg -> {
             spendStride();
-            return new LegWalk(terrain, pathDoors, from, to, tolerance);
+            return new LegWalk(terrain, pathDoors, from, to, tolerance, endsAtDrop);
         });
         while (walk.state() == LegWalk.State.WALKING) {
             spendStride();
@@ -218,68 +233,128 @@ public final class DisplayRouteBuilder {
         return walk.state() == LegWalk.State.CLEAR;
     }
 
+    private static boolean dropAfter(NavigationRoute route, int corner) {
+        if (corner == route.segments().size() || route.segments().get(corner) == TraversalType.CLIMB) return false;
+        var drop = route.segmentVector(corner);
+        return drop.y < -LegWalk.LEVEL && drop.horizontalDistance() <= LegWalk.LEVEL;
+    }
+
     private void spendStride() {
         if (strides-- <= 0) throw new OutOfStrides();
     }
 
     private DisplayRoute retain(Draft draft) {
         if (previous == null || draft.legs().isEmpty()) return null;
-        var shown = previous.route();
-        var origin = points.get(draft.waypoints().getFirst());
-        int leg = -1, matched = 0;
-        Vec3 join = null;
-        for (int i = 0; i < shown.segments().size(); i++) {
-            var from = shown.waypoints().get(i);
-            var span = shown.segmentVector(i);
-            var projection = from.add(span.scale(Math.clamp(origin.subtract(from).dot(span) / span.lengthSqr(), 0, 1)));
-            if (origin.subtract(projection).horizontalDistance() > KEPT_LINE_DISTANCE
-                    || Math.abs(origin.y - projection.y) > KEPT_LINE_HEIGHT) continue;
-            int count = sharedCorners(draft, i);
-            if (count < matched || count == 0
-                    || count == matched && origin.distanceToSqr(projection) >= origin.distanceToSqr(join)) continue;
-            leg = i;
-            matched = count;
-            join = projection;
-        }
-
-        for (int count = matched; count > 0; count--) {
-            var corners = new ArrayList<>(shown.waypoints().subList(leg, leg + count + 1));
-            draft.waypoints().stream().skip(count + 1).map(points::get).forEach(corners::add);
-            if (keeps(draft, corners, join, count))
-                return display(draft, corners, previous.legStart(leg), corners.getFirst().distanceTo(join));
+        if (joins == null) joins = joins(draft);
+        for (var join : joins) {
+            int valid = checkedPairs(draft, join);
+            for (int count = valid; count > 1; count--) {
+                var pairs = join.pairs().subList(0, count);
+                if (canSplice(draft, join, pairs.getLast())) return display(draft, join, pairs);
+            }
         }
         return null;
     }
 
-    private int sharedCorners(Draft draft, int leg) {
+    private List<Join> joins(Draft draft) {
         var shown = previous.route();
-        int count = 0;
-        while (count < draft.legs().size() && leg + count < shown.segments().size()
-                && shown.segments().get(leg + count) == draft.legs().get(count).traversal()
-                && matchesCorner(draft, count, shown.waypoints().get(leg + count + 1))) count++;
-        return count;
-    }
+        var origin = points.getFirst();
+        var corners = new ArrayList<Corner>();
+        for (int i = 0; i < draft.waypoints().size(); i++) corners.add(corner(draft, i));
 
-    private boolean matchesCorner(Draft draft, int leg, Vec3 shown) {
-        int waypoint = draft.waypoints().get(leg + 1);
-        var next = points.get(waypoint);
-        boolean exact = waypoint == draft.legs().get(leg).to() || waypoint == draft.waypoints().getLast()
-            || anchors.contains(waypoint) || kept.contains(next);
-        return exact ? shown.equals(next) : shown.distanceTo(next) <= SAME_CORNER_DISTANCE;
-    }
-
-    // Kept corners can differ slightly from the new ones, so check every leg that touches a moved corner.
-    private boolean keeps(Draft draft, List<Vec3> corners, Vec3 join, int count) {
-        for (int i = 0; i <= count && i < draft.legs().size(); i++) {
-            var from = i == 0 ? join : corners.get(i);
-            var to = corners.get(i + 1);
-            if (i > 0 && from.equals(to)) return false;
-            var section = draft.legs().get(i);
-            boolean sameStart = from.distanceToSqr(points.get(draft.waypoints().get(i))) < 1e-6;
-            if (sameStart && to.equals(points.get(draft.waypoints().get(i + 1)))) continue;
-            if (section.tolerance() == 0 || !clear(from, to, section.tolerance())) return false;
+        var alignment = new CornerAlignment(shown, draft.route(), corners);
+        var joins = new ArrayList<Join>();
+        for (int i = 0; i < shown.segments().size(); i++) {
+            var point = CornerAlignment.project(origin, shown.waypoints().get(i), shown.waypoints().get(i + 1));
+            if (!CornerAlignment.beside(origin, point)) continue;
+            var pairs = alignment.pairs(i, point);
+            if (pairs.size() > 1) joins.add(new Join(i, point, pairs));
         }
-        return true;
+        joins.sort(Comparator.<Join>comparingInt(join -> -join.pairs().getLast().next())
+            .thenComparingDouble(join -> origin.distanceToSqr(join.point())));
+
+        return joins;
+    }
+
+    private DisplayRoute display(Draft draft, Join join, List<Pair> pairs) {
+        var shown = previous.route();
+        var end = pairs.getLast();
+        var corners = new ArrayList<>(shown.waypoints().subList(join.leg(), end.shown() + 1));
+        corners.addAll(draft.route().waypoints().subList(end.next() + 1, draft.waypoints().size()));
+        var traversals = new ArrayList<>(shown.segments().subList(join.leg(), end.shown()));
+        traversals.addAll(draft.route().segments().subList(end.next(), draft.legs().size()));
+        return display(draft, new NavigationRoute(corners, traversals),
+            pairs.stream().map(pair -> new Pair(pair.shown() - join.leg(), pair.next())).toList(),
+            previous.legStart(join.leg()), corners.getFirst().distanceTo(join.point()));
+    }
+
+    private Corner corner(Draft draft, int index) {
+        int waypoint = draft.waypoints().get(index);
+        if (index == draft.legs().size() || anchors.contains(waypoint)) return Corner.REQUIRED;
+        if (index == 0) return Corner.FREE;
+        var before = draft.legs().get(index - 1);
+        var after = draft.legs().get(index);
+        if (before.traversal() == TraversalType.CLIMB && after.traversal() == TraversalType.CLIMB) {
+            var incoming = draft.route().segmentVector(index - 1);
+            var outgoing = draft.route().segmentVector(index);
+            double approach = index == 1 ? BODY_WIDTH : LegWalk.LEVEL;
+            if (incoming.horizontalDistance() <= approach && outgoing.horizontalDistance() <= LegWalk.LEVEL
+                    && incoming.y * outgoing.y > 0) return Corner.FREE;
+        }
+        if (before.tolerance() == 0 || after.tolerance() == 0) return Corner.REQUIRED;
+        return waypoint == before.to() ? Corner.SLOPE : Corner.FREE;
+    }
+
+    // Kept corners can differ from the new ones, so check every leg the new path did not already prove.
+    private int checkedPairs(Draft draft, Join join) {
+        var pairs = join.pairs();
+        var shown = previous.route().waypoints();
+        var corners = draft.route().waypoints();
+        for (int i = 1; i < pairs.size(); i++) {
+            var start = pairs.get(i - 1);
+            var end = pairs.get(i);
+            var from = i == 1 ? join.point() : shown.get(start.shown());
+            var to = shown.get(end.shown());
+            boolean single = CornerAlignment.single(start, end);
+            if (single && from.distanceToSqr(corners.get(start.next())) < 1e-12 && to.equals(corners.get(end.next()))) continue;
+
+            var legs = draft.legs().subList(start.next(), end.next());
+            if (legs.getFirst().traversal() == TraversalType.CLIMB) {
+                // The body still touches the same ladder.
+                if (i > 1 || end.shown() != start.shown() + 1 || from.distanceTo(corners.getFirst()) > BODY_WIDTH
+                        || !to.equals(corners.get(end.next()))) return i;
+                var bounds = LegWalk.bodyBounds(from).minmax(LegWalk.bodyBounds(to));
+                if (!terrain.world().loaded(bounds) || !NavigationBoundaryClearance.allows(terrain.boundary(), from, List.of(to))
+                        || !NavigationSweep.clearContinuous(from, to, terrain.avoided(), BODY_WIDTH, BODY_HEIGHT)
+                        || !NavigationSweep.clearContinuous(from, to, terrain.world().collisions(bounds, from, to), BODY_WIDTH, BODY_HEIGHT)) return i;
+                continue;
+            }
+            if (legs.stream().anyMatch(section -> section.tolerance() == 0)) return i;
+            if (!single && i == 1 && !clear(corners.getFirst(), from, DisplayTerrain.WALK_TOLERANCE, false)) return i;
+            for (int leg = start.shown(); leg < end.shown(); leg++) {
+                to = shown.get(leg + 1);
+                double tolerance = single ? legs.getFirst().tolerance()
+                    : Math.abs(to.y - from.y) <= LegWalk.LEVEL ? LegWalk.LEVEL : DisplayTerrain.WALK_TOLERANCE;
+                boolean endsAtDrop = leg + 1 == end.shown() && dropAfter(draft.route(), end.next())
+                    && dropAfter(previous.route(), end.shown());
+                if (!clear(from, to, tolerance, endsAtDrop)) return i;
+                from = to;
+            }
+        }
+        return pairs.size();
+    }
+
+    private boolean canSplice(Draft draft, Join join, Pair last) {
+        if (last.shown() - join.leg() + draft.waypoints().size() - last.next() > NavigationRoute.MAX_WAYPOINTS) return false;
+        if (last.next() == draft.legs().size()) return true;
+        var corners = draft.route().waypoints();
+        var from = previous.route().waypoints().get(last.shown());
+        var to = corners.get(last.next() + 1);
+        if (from.equals(corners.get(last.next()))) return true;
+        // A moved foot or top of a step would turn the step into a diagonal.
+        if (corner(draft, last.next()) == Corner.SLOPE) return false;
+        double tolerance = draft.legs().get(last.next()).tolerance();
+        return !from.equals(to) && tolerance > 0 && clear(from, to, tolerance, dropAfter(draft.route(), last.next() + 1));
     }
 
     private List<Section> sections() {

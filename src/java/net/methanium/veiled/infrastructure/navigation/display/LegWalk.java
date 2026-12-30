@@ -27,11 +27,13 @@ final class LegWalk {
     private final Vec3 from, to;
     private final double tolerance;
     private final int strides;
+    private final boolean overhangs;
+    private boolean supported;
     private int taken;
     private Vec3 feet;
     private State state;
 
-    LegWalk(DisplayTerrain terrain, Set<BlockPos> pathDoors, Vec3 from, Vec3 to, double tolerance) {
+    LegWalk(DisplayTerrain terrain, Set<BlockPos> pathDoors, Vec3 from, Vec3 to, double tolerance, boolean endsAtDrop) {
         this.terrain = terrain;
         this.pathDoors = pathDoors;
         this.from = from;
@@ -39,8 +41,11 @@ final class LegWalk {
         this.tolerance = tolerance;
         walkability = new WalkabilityEvaluator(terrain.world(), BODY_WIDTH, BODY_HEIGHT);
         strides = Math.max(1, (int) Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / FOOT_SAMPLE_SPACING));
-        feet = walkability.landings(from.x, from.z, from.y - tolerance, from.y + tolerance).stream()
-            .min(Comparator.comparingDouble(floor -> Math.abs(floor.y - from.y))).orElse(from);
+        var start = walkability.landings(from.x, from.z, from.y - tolerance, from.y + tolerance).stream()
+            .min(Comparator.comparingDouble(floor -> Math.abs(floor.y - from.y)));
+        feet = start.orElse(from);
+        supported = start.isPresent();
+        overhangs = endsAtDrop && walkability.landings(to.x, to.z, to.y - LEVEL, to.y + LEVEL).isEmpty();
         state = NavigationBoundaryClearance.allows(terrain.boundary(), from, List.of(to))
             && NavigationSweep.clearContinuous(from, to, terrain.avoided(), BODY_WIDTH, BODY_HEIGHT) ? State.WALKING : State.BLOCKED;
     }
@@ -50,15 +55,35 @@ final class LegWalk {
     void stride() {
         var expected = from.lerp(to, ++taken / (double) strides);
         var stride = walkability.stride(feet, expected, from, to);
-        var next = stride.isEmpty() ? null : stride.getLast();
         // Height must follow the leg, so a shortcut cannot cross a trench, a bump or a drop the path avoided.
-        if (next == null || Math.abs(next.y - expected.y) > tolerance
-                || (next.y - feet.y) * Math.signum(to.y - from.y) < -LEVEL || entersOtherDoor(next) || entersAvoidedArea(stride)) {
+        if (follows(stride, expected)) supported = true;
+        else stride = stepOff(expected);
+        if (!follows(stride, expected) || entersOtherDoor(stride.getLast()) || grazes(stride.get(0), stride.get(1))
+                || entersAvoidedArea(stride)) {
             state = State.BLOCKED;
             return;
         }
-        feet = next;
+        feet = stride.getLast();
         if (taken == strides) state = State.CLEAR;
+    }
+
+    private boolean follows(List<Vec3> stride, Vec3 expected) {
+        return !stride.isEmpty() && Math.abs(stride.getLast().y - expected.y) <= tolerance
+            && (stride.getLast().y - feet.y) * Math.signum(to.y - from.y) >= -LEVEL;
+    }
+
+    // A path leaves an edge once the body is past it, so a leg that ends there has no floor under its last bit.
+    private List<Vec3> stepOff(Vec3 expected) {
+        if (!overhangs || !supported || Math.abs(feet.y - to.y) > LEVEL || expected.subtract(to).horizontalDistance() > BODY_WIDTH / 2)
+            return List.of();
+        var across = new Vec3(expected.x, feet.y, expected.z);
+        return terrain.world().loaded(bodyBounds(feet).minmax(bodyBounds(across))) ? List.of(feet, across, across) : List.of();
+    }
+
+    // Strides are checked at their ends, which misses a corner clipped in between.
+    private boolean grazes(Vec3 start, Vec3 end) {
+        return !NavigationSweep.clearContinuous(start, end, terrain.world().collisions(bodyBounds(start).minmax(bodyBounds(end)), from, to),
+            BODY_WIDTH, BODY_HEIGHT);
     }
 
     private boolean entersAvoidedArea(List<Vec3> stride) {

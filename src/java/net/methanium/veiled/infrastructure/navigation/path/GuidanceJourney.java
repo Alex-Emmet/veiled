@@ -54,6 +54,7 @@ public final class GuidanceJourney {
     private RoadIndex.DirectedCorridor corridor;
     private RouteGuarantee guarantee = RouteGuarantee.FULLY_VALIDATED;
     private long boundary = -1;
+    // The last kept bend, so a road that curves gently still gains bends.
     private Vec3 roadFrom;
 
     record Proof(NavigationArtifactIdentity artifact, long itineraryRevision, PathGraphAccess assets, NavigationGraphAccess.Sharded graph,
@@ -193,7 +194,11 @@ public final class GuidanceJourney {
                     if (chunk == -1) {
                         chunk = passage.firstChunk();
                         piece = passage.firstOffset();
-                        if (proof == null && turns(roadFrom, passage.from(), passage.to())) display.bendRoad();
+                        if (proof == null) {
+                            boolean bend = turns(roadFrom, passage.from(), passage.to());
+                            if (bend) display.bendRoad();
+                            if (bend || passageIndex == 0) roadFrom = passage.from();
+                        }
                     }
                 }
                 if (detour != null && detour.replaces(passage)) {
@@ -316,7 +321,6 @@ public final class GuidanceJourney {
         private void finishPassage() throws IOException {
             if (proof != null && !display.end().equals(passage.to())) throw invalid("Proven passage endpoint differs from geometry");
             if (proof != null && passage.terminal()) terminal = passage.origin();
-            roadFrom = passage.from();
             passageIndex++;
             passage = null;
             corridor = null;
