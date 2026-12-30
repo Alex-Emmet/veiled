@@ -14,7 +14,7 @@ import net.minecraft.world.phys.Vec3;
 public record DisplayTerrain(WorldCollisionAdapter world, Predicate<BlockPos> doors, CompiledMovementPlan boundary,
         List<AABB> avoided) {
     // Enough for a stair to leave the straight line between its ends.
-    private static final double WALK_TOLERANCE = .8;
+    static final double WALK_TOLERANCE = .8;
 
     public DisplayTerrain {
         Objects.requireNonNull(world);
@@ -24,7 +24,7 @@ public record DisplayTerrain(WorldCollisionAdapter world, Predicate<BlockPos> do
 
     /** Whether a player can walk straight between two points without passing a door. */
     public boolean walkable(Vec3 from, Vec3 to) {
-        var walk = new LegWalk(this, Set.of(), from, to, WALK_TOLERANCE);
+        var walk = new LegWalk(this, Set.of(), from, to, WALK_TOLERANCE, false);
         while (walk.state() == LegWalk.State.WALKING) walk.stride();
         return walk.state() == LegWalk.State.CLEAR;
     }

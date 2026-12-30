@@ -204,6 +204,63 @@ class DisplayRouteBuilderTest {
         assertEquals(at(2.5, 14.5), away.route().waypoints().getFirst());
     }
 
+    @Test void seeingPastABendDoesNotMoveTheLine() {
+        var beside = at(6.5, 11.5);
+        var terrain = terrain(FLOOR, WALL);
+        var first = build(AROUND_WALL, terrain);
+        var next = path(beside, at(9.5, 10.5), at(14.5, 5.5));
+        var corners = first.route().waypoints();
+        assertFalse(build(next, terrain).route().waypoints().contains(corners.get(1)));
+
+        var kept = build(next, Set.of(), terrain, first);
+        assertEquals(corners, kept.route().waypoints());
+        double last = kept.distance(0, 0);
+        for (int i = 0; i < next.segments().size(); i++) {
+            assertTrue(kept.distance(i, 1) > last);
+            last = kept.distance(i, 1);
+        }
+        assertEquals(first.legStart(corners.size() - 1), last, 1e-6);
+    }
+
+    @Test void removingTheWallStraightensTheLine() {
+        var first = build(AROUND_WALL, terrain(FLOOR, WALL));
+        var straight = path(at(2.5, 5.5), at(14.5, 5.5));
+        assertEquals(List.of(at(2.5, 5.5), at(14.5, 5.5)), build(straight, Set.of(), terrain(FLOOR), first).route().waypoints());
+    }
+
+    @Test void standingBesideAStepDoesNotMoveTheLine() {
+        var terrain = terrain(FLOOR, new AABB(8, 0, 0, 12, .5, 32));
+        var first = build(overStep(2.5, 6.5), terrain);
+        assertEquals(List.of(at(2.5, 6.5), at(7.7, 6.5), new Vec3(7.7, .5, 6.5), new Vec3(12.3, .5, 6.5), at(12.3, 6.5), at(16.5, 6.5)),
+            first.route().waypoints());
+        for (double z : new double[] {5, 6, 7, 8}) {
+            var points = new ArrayList<>(overStep(4.5, z).waypoints());
+            points.set(points.size() - 1, at(16.5, 6.5));
+            assertEquals(first.route().waypoints(),
+                build(new NavigationRoute(points), Set.of(), terrain, first).route().waypoints());
+        }
+    }
+
+    @Test void climbingOffCenterDoesNotMoveTheLine() {
+        var climb = TraversalType.CLIMB;
+        var walk = TraversalType.WALK;
+        var top = new Vec3(5.5, 3, 2.5);
+        var exit = new Vec3(6.5, 3, 2.5);
+        var end = new Vec3(9.5, 3, 2.5);
+        var terrain = terrain(FLOOR, new AABB(6, 0, 0, 12, 3, 8));
+        var first = build(new NavigationRoute(List.of(at(2.5, 2.5), at(5.5, 2.5), top, exit, end), List.of(walk, climb, climb, walk)), terrain);
+        var next = new NavigationRoute(List.of(new Vec3(5.6, 1.4, 2.6), new Vec3(5.5, 2, 2.5), top, exit, end), List.of(climb, climb, climb, walk));
+        var kept = build(next, Set.of(), terrain, first);
+        assertEquals(first.route().waypoints().subList(1, 5), kept.route().waypoints());
+        assertEquals(3 + 1.4, kept.distance(0, 0), 1e-6);
+    }
+
+    @Test void shortcutCannotClipABlockBetweenSamples() {
+        var path = path(at(2.5, 2.5), at(2.5, 12.5), at(12.5, 12.5));
+        var post = new AABB(7.81, 0, 7.19, 8, 2, 7.215);
+        assertTrue(build(path, terrain(FLOOR, post)).route().waypoints().size() > 2);
+    }
+
     @Test void retainsOnlyCornersThatDoNotMoveRequiredPoints() {
         var firstPath = path(at(2.5, 2.5), at(8.5, 2.5), at(15.5, 2.5));
         var first = build(firstPath, Set.of(at(8.5, 2.5)), terrain(FLOOR), null);
@@ -265,6 +322,11 @@ class DisplayRouteBuilderTest {
         for (int x = 0; x < chunks; x++) for (int z = 0; z < 2; z++) loaded.add(ChunkPos.pack(x, z));
         var world = new NavigationSeedGeometry(new NavigationObstacles(List.of(boxes)), Set.of(), doors, Set.of(), loaded);
         return new DisplayTerrain(world, doors::contains, null, avoided);
+    }
+
+    private static NavigationRoute overStep(double x, double z) {
+        return new NavigationRoute(List.of(at(x, z), at(6, z), at(7.7, z), new Vec3(7.7, .5, z), new Vec3(10, .5, z),
+            new Vec3(12.3, .5, z), at(12.3, z), at(16.5, z)));
     }
 
     /** Walks between the given points in half-block steps along each axis. */
