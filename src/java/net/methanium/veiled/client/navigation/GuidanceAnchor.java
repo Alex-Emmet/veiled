@@ -44,7 +44,7 @@ final class GuidanceAnchor {
 
     private GuidanceLine line;
     private Vec3 anchor, raisedAnchor, feet;
-    private double ground;
+    private double ground, lift;
     private double target, aim;
     private double hidden = HIDDEN_RADIUS, wantedHidden = HIDDEN_RADIUS;
     private double sinceLook;
@@ -84,7 +84,7 @@ final class GuidanceAnchor {
             anchor = new Vec3(anchor.x, ease(anchor.y, level, 12, seconds), anchor.z);
         }
 
-        raisedAnchor = world.raised(anchor);
+        raise(world, snapped || landed ? Double.POSITIVE_INFINITY : seconds);
         sinceLook += seconds;
         if (snapped || landed || sinceLook >= LOOK_INTERVAL) {
             look(guide, pose, world);
@@ -97,8 +97,15 @@ final class GuidanceAnchor {
         if (!stranded && !world.open(raisedAnchor, join.point())) {
             var body = new Vec3(feet.x, ground, feet.z);
             anchor = anchor.distanceTo(body) < .02 ? body : anchor.lerp(body, 1 - Math.exp(-5 * seconds));
-            raisedAnchor = world.raised(anchor);
+            raise(world, 0);
         }
+    }
+
+    // Lower immediately to stay clear of ceilings; ease back up when there is room.
+    private void raise(Surroundings world, double seconds) {
+        double wanted = world.raised(anchor).y - anchor.y;
+        lift = Math.min(wanted, ease(lift, wanted, 6, seconds));
+        raisedAnchor = anchor.add(0, lift, 0);
     }
 
     private static double ease(double from, double to, double rate, double seconds) {
@@ -221,19 +228,15 @@ final class GuidanceAnchor {
 
     private void preview(Guide guide, Pose pose, Surroundings world) {
         double farthest = 0;
-        boolean occluded = false;
         for (var point : upcoming(guide)) {
             double distance = bodyDistance(point, feet);
             if (distance <= farthest || distance < SMALLEST_RADIUS) continue;
-            if (!world.visible(pose.eyes(), point)) {
-                occluded = true;
-                continue;
-            }
+            if (!world.visible(pose.eyes(), point)) continue;
             farthest = distance;
             if (farthest >= HIDDEN_RADIUS * FADE) break;
         }
-        if (!occluded || farthest >= HIDDEN_RADIUS * FADE) wantedHidden = HIDDEN_RADIUS;
-        // With nothing in sight at any distance, a smaller radius would not help.
+        if (farthest >= HIDDEN_RADIUS * FADE) wantedHidden = HIDDEN_RADIUS;
+        // With nothing in sight, a smaller radius would not help.
         else if (farthest > 0) wantedHidden = Math.clamp((farthest - .5) / FADE, SMALLEST_RADIUS, HIDDEN_RADIUS);
     }
 
@@ -268,7 +271,7 @@ final class GuidanceAnchor {
     }
 
     /** Distance from a standing player's body, from the feet to the top of the head. */
-    private static double bodyDistance(Vec3 point, Vec3 feet) {
+    static double bodyDistance(Vec3 point, Vec3 feet) {
         var offset = point.subtract(feet);
         return new Vec3(offset.x, offset.y - Math.clamp(offset.y, 0, NavigationMovementProfile.BODY_HEIGHT), offset.z).length();
     }

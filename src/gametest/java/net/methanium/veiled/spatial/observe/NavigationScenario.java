@@ -13,7 +13,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public record NavigationScenario(String name, String description, NavigationScene scene, Vec3 start, float startYaw, String destination,
         List<Vec3> movementWhilePlanning, int movementTicks, boolean walkRoute, boolean inputWalk, int firstRouteTimeoutTicks,
-        int downloadDelayTicks, Obstacle obstacle, Camera camera, List<Expectation> expectations) {
+        int downloadDelayTicks, int lookAwayTicks, Obstacle obstacle, Camera camera, List<Expectation> expectations) {
     /** Required expectations fail the run; advisory ones are only recorded. */
     public record Expectation(String name, boolean required, Predicate<NavigationObservation> check) {}
     /** An overview camera in scene-local coordinates. */
@@ -39,7 +39,7 @@ public record NavigationScenario(String name, String description, NavigationScen
         private int movementTicks;
         private boolean walk, inputWalk;
         private int timeout = 600;
-        private int downloadDelay;
+        private int downloadDelay, lookAway;
         private Obstacle obstacle;
         private Camera camera;
         private final List<Expectation> expectations = new ArrayList<>();
@@ -57,6 +57,8 @@ public record NavigationScenario(String name, String description, NavigationScen
         public Builder firstRouteTimeout(int ticks) { timeout = ticks; return this; }
         /** Holds the server's answers back for this long after guidance is requested. */
         public Builder delayDownload(int ticks) { downloadDelay = ticks; return this; }
+        /** Turns the player's back to the route for this long once it has settled, then slowly turns them around again with the HUD shown. */
+        public Builder lookAway(int ticks) { lookAway = ticks; return this; }
         public Builder obstruct(int x1, int y1, int z1, int x2, int y2, int z2) {
             obstacle = new Obstacle(new BlockPos(x1, y1, z1), new BlockPos(x2, y2, z2));
             return this;
@@ -76,7 +78,7 @@ public record NavigationScenario(String name, String description, NavigationScen
         public NavigationScenario build() {
             return new NavigationScenario(scene.name(), description, scene, Objects.requireNonNull(start, "start"), yaw,
                 Objects.requireNonNull(destination, "destination"), List.copyOf(movement), movementTicks, walk, inputWalk, timeout,
-                downloadDelay, obstacle, camera, List.copyOf(expectations));
+                downloadDelay, lookAway, obstacle, camera, List.copyOf(expectations));
         }
     }
 }

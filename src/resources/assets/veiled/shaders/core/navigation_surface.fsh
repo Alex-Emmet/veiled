@@ -2,13 +2,12 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <minecraft:oit.glsl>
-#include <veiled:guidance_appearance.glsl>
 #include <veiled:navigation_info.glsl>
 
-uniform sampler2D Sampler0;
-
+// Blocks from the leg start, then edge to edge from -1 to 1.
 layout(location = 0) in vec2 lineCoord;
 layout(location = 1) in vec3 surfaceLocal;
+layout(location = 2) flat in vec2 capLength;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -16,29 +15,23 @@ layout(location = 0) out vec4 fragColor;
 
 void main() {
     float along = lineCoord.x;
-    vec2 stretch = vec2(length(vec2(dFdx(along), dFdy(along))) * Pattern.x,
-        length(vec2(dFdx(lineCoord.y), dFdy(lineCoord.y))));
-    if (along < Range.x || along > Range.y || dot(surfaceLocal, StartJoin.xyz) < 0.0
-            || dot(surfaceLocal - Leg.xyz, EndJoin.xyz) < 0.0) {
-        discard;
-    }
-    vec2 cap = vec2(max(max(-along, along - length(Leg.xyz)), 0.0), (lineCoord.y * 2.0 - 1.0) * Range.z);
-    if (cap.x > 0.0 && dot(cap, cap) > Range.z * Range.z) {
+    float cap = max(max(-along / capLength.x, (along - length(Leg.xyz)) / capLength.y), 0.0);
+    float edge = 1.0 - length(vec2(cap, lineCoord.y));
+    float coverage = clamp(edge / max(fwidth(edge), 1e-4) + 0.5, 0.0, 1.0);
+    // Joined legs overlap by a hair, or rounding would leave pinholes between them.
+    const float overlap = -0.003;
+    if (along < Range.x || dot(surfaceLocal, StartJoin.xyz) < overlap || dot(surfaceLocal - Leg.xyz, EndJoin.xyz) < overlap) {
         discard;
     }
 
     vec3 offset = surfaceLocal - PlayerAndRadius.xyz;
-    offset.y -= clamp(offset.y, 0.0, Range.w);
+    offset.y -= clamp(offset.y, 0.0, Range.z);
     float separation = length(offset);
     float near = smoothstep(PlayerAndRadius.w, PlayerAndRadius.w * 4.0 / 3.0, separation);
-    float far = 1.0 - smoothstep(0.75 * Pattern.w, Pattern.w, max(separation, Leg.w + along));
+    float far = 1.0 - smoothstep(0.75 * Range.w, Range.w, max(separation, Leg.w + along));
 
-    vec2 uv = vec2(along * Pattern.x + Pattern.y, clamp(lineCoord.y, 0.001, 0.999));
-    vec4 surface = veiledGuidancePattern(Sampler0, uv, NavigationTint, Pattern.z);
-    // Seen from its end the pattern squashes into noise, so it turns into a plain band.
-    vec4 band = vec4(NavigationTint.rgb, NavigationTint.a * 0.9 * smoothstep(0.0, 0.3, 1.0 - abs(lineCoord.y * 2.0 - 1.0)));
-    surface = mix(surface, band, smoothstep(1.2, 2.5, stretch.x / max(stretch.y, 1e-6)));
-    surface.a *= near * far;
+    vec4 surface = NavigationTint;
+    surface.a *= coverage * near * far;
     if (surface.a <= 0.0) {
         discard;
     }

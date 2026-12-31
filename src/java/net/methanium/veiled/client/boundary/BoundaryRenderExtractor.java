@@ -79,7 +79,7 @@ final class BoundaryRenderExtractor {
 
         double radius = location.horizontalRadius();
         double centerDistance = Math.hypot(player.getX() - anchor.x(), player.getZ() - anchor.z());
-        if (Math.abs(centerDistance - radius) > BoundaryMaterial.OUTER_FAR_DISTANCE + body.getXsize()) return null;
+        if (Math.abs(centerDistance - radius) > BoundaryMaterial.DESTINATION_FAR_DISTANCE + body.getXsize()) return null;
 
         var installed = ClientBoundaryState.collisionPlan(spatial, spatial.dimension());
         var contract = installed != null && match ? installed.contract() : BoundaryGeometryContract.V2;
@@ -92,7 +92,7 @@ final class BoundaryRenderExtractor {
             destinationPlan = BoundaryCompiler.forContract(contract).compile(List.of(volume));
             destinationIndex = BoundaryGeometryContract.V2.equals(contract) ? BoundaryRenderIndex.build(destinationPlan) : null;
         }
-        var mesh = destinations.mesh(destinationPlan, destinationIndex, presentation.textureScale(), body, BoundaryMaterial.OUTER_FAR_DISTANCE);
+        var mesh = destinations.mesh(destinationPlan, destinationIndex, presentation.textureScale(), body, BoundaryMaterial.DESTINATION_FAR_DISTANCE);
         return mesh == null ? null : frame(context, purpose, target.contextId(), target.targetRevision(), mesh, body, meeting);
     }
 

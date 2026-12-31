@@ -3,17 +3,23 @@ package net.methanium.veiled.infrastructure.navigation.display;
 import java.util.ArrayList;
 import java.util.List;
 import net.methanium.veiled.infrastructure.navigation.geometry.WorldCollisionAdapter;
+import net.methanium.veiled.spatial.navigation.NavigationMovementProfile;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** A display route raised above the ground. It is fixed in the world, and drops and jumps turn at right angles. */
 public final class GuidanceLine {
-    /** Blocks between the ground and the line where nothing is in the way. */
-    public static final double HEIGHT = 1.2;
-    public static final double HALF_WIDTH = .16;
+    /** Blocks between the ground and the line where nothing is in the way: one block above the player's head. */
+    public static final double HEIGHT = NavigationMovementProfile.BODY_HEIGHT + 1;
+    public static final double HALF_WIDTH = .055;
 
+    // Room kept around the line, so it runs clear of edges and ceilings.
+    private static final double CLEARANCE = .16;
+    // Under a ceiling too low to pass over the head, the line runs at chest height instead of across the view.
+    private static final double CHEST_HEIGHT = 1.2;
     private static final double LOWEST = .4;
+    private static final double DIP_SLOPE = .5;
     private static final double CEILING_GAP = .05;
     private static final double STEP_HEIGHT = .6;
     private static final double SPACING = .5;
@@ -42,12 +48,14 @@ public final class GuidanceLine {
             heights[i - 1] = Math.min(heights[i - 1], height);
             heights[i] = Math.min(heights[i], height);
         }
+        for (int i = 1; i < heights.length; i++) heights[i] = Math.min(heights[i], heights[i - 1] + dip(samples, i));
+        for (int i = heights.length - 1; i > 0; i--) heights[i - 1] = Math.min(heights[i - 1], heights[i] + dip(samples, i));
 
         var knots = new ArrayList<Knot>();
         double along = display.startDistance();
         for (int i = 0; i < heights.length; i++) {
             var sample = samples.get(i);
-            if (!sample.corner() && heights[i] == heights[i - 1] && heights[i] == heights[i + 1]) continue;
+            if (!sample.corner() && Math.abs(heights[i - 1] + heights[i + 1] - 2 * heights[i]) < EPSILON) continue;
             var point = sample.ground().add(0, heights[i], 0);
             if (!knots.isEmpty()) {
                 double length = knots.getLast().point().distanceTo(point);
@@ -57,6 +65,11 @@ public final class GuidanceLine {
             knots.add(new Knot(sample.ground(), point, sample.distance(), along));
         }
         return new GuidanceLine(knots);
+    }
+
+    /** How much the line may rise between a sample and the one before it, so it slopes down to a doorway and back up. */
+    private static double dip(List<Sample> samples, int index) {
+        return DIP_SLOPE * samples.get(index - 1).ground().distanceTo(samples.get(index).ground());
     }
 
     /** The first knot past a display distance, or the last knot. */
@@ -137,7 +150,7 @@ public final class GuidanceLine {
         int step = steps;
         while (step > 0) {
             var next = from.lerp(to, (step - 1) / (double) steps);
-            var column = new AABB(next.x, to.y + CEILING_GAP, next.z, next.x, from.y + HEIGHT, next.z).inflate(HALF_WIDTH, 0, HALF_WIDTH);
+            var column = new AABB(next.x, to.y + CEILING_GAP, next.z, next.x, from.y + HEIGHT, next.z).inflate(CLEARANCE, 0, CLEARANCE);
             if (!world.loaded(column) || !world.collisions(column).isEmpty()) break;
             step--;
         }
@@ -145,7 +158,7 @@ public final class GuidanceLine {
     }
 
     private static boolean supported(Vec3 feet, WorldCollisionAdapter world) {
-        var sole = new AABB(feet.x, feet.y - CEILING_GAP, feet.z, feet.x, feet.y, feet.z).inflate(HALF_WIDTH, 0, HALF_WIDTH);
+        var sole = new AABB(feet.x, feet.y - CEILING_GAP, feet.z, feet.x, feet.y, feet.z).inflate(CLEARANCE, 0, CLEARANCE);
         return world.loaded(sole) && !world.collisions(sole).isEmpty();
     }
 
@@ -169,13 +182,14 @@ public final class GuidanceLine {
 
     public static double clearHeight(Vec3 from, Vec3 to, WorldCollisionAdapter world) {
         double upper = Math.max(from.y, to.y);
-        var space = new AABB(from, to).inflate(HALF_WIDTH, 0, HALF_WIDTH);
-        space = new AABB(space.minX, upper + STEP_HEIGHT, space.minZ, space.maxX, upper + HEIGHT + HALF_WIDTH + CEILING_GAP, space.maxZ);
+        var space = new AABB(from, to).inflate(CLEARANCE, 0, CLEARANCE);
+        space = new AABB(space.minX, upper + STEP_HEIGHT, space.minZ, space.maxX, upper + HEIGHT + CLEARANCE + CEILING_GAP, space.maxZ);
         if (!world.loaded(space)) return HEIGHT;
         double height = HEIGHT;
         // A shape that starts lower is a step beside the route, not a ceiling.
         for (var box : world.collisions(space))
-            if (box.minY >= upper + STEP_HEIGHT) height = Math.min(height, box.minY - HALF_WIDTH - CEILING_GAP - upper);
+            if (box.minY >= upper + STEP_HEIGHT) height = Math.min(height, box.minY - CLEARANCE - CEILING_GAP - upper);
+        if (height < NavigationMovementProfile.BODY_HEIGHT + CLEARANCE) height = Math.min(height, CHEST_HEIGHT);
         return Math.max(LOWEST, height);
     }
 }
