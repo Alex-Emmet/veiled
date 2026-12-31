@@ -1,12 +1,12 @@
 # Navigation surfaces
 
-The client draws accepted routes as a raised guidance line and destinations as horizontal rings. The client uses the target's radius and vertical tolerance to detect arrival. A target keeps its ring while its data is downloading or unavailable. Editor path and marker tools use their existing renderers. Update the client and server together for current guidance payloads. How the route itself is found: [Direction maps](navigation-directions.md).
+The client draws accepted routes as a raised guidance line with arrowheads drifting along it, and destinations as low ring-shaped walls. The client uses the target's radius and vertical tolerance to detect arrival. A target keeps its ring while its data is downloading or unavailable. Editor path and marker tools use their existing renderers. Update the client and server together for current guidance payloads. How the route itself is found: [Direction maps](navigation-directions.md).
 
-The line and ring share the movement boundary's tint, opacity, contrast, animation, and reduced-motion settings. The line uses `textures/misc/movement_path.png`. Photographs and panoramas omit both guidance surfaces. The ring's outer edge follows the target radius. Its band extends up to 0.16 blocks inward and is clamped to half the radius for small targets. The texture repeats in world units around the ring, with a seam at its positive X radius when the circumference contains a partial texture period.
+All guidance uses the movement boundary's tint and reduced-motion setting. The ring also uses its texture, opacity, contrast, and animation. The line is a solid, opaque band 0.11 blocks wide. Photographs and panoramas omit the line, arrowheads, ring, and off-screen arrow. The ring follows the target radius and is as tall as the target's vertical tolerance allows.
 
 ## Guidance line
 
-The line runs 1.2 blocks above the ground (`GuidanceLine.HEIGHT`) along the display route. It drops lower where a ceiling or doorway leaves less room, but stays at least 0.4 blocks up. At a ledge it runs just past the edge, goes straight down, and continues to the landing.
+The line runs one block above the player's head (`GuidanceLine.HEIGHT`) along the display route. Where a ceiling or doorway leaves too little room over the head, it slopes down to 1.2 blocks above the ground, or lower if needed, but stays at least 0.4 blocks up. At a ledge it runs just past the edge, goes straight down, and continues to the landing.
 
 Only the part from the anchor to the next corner moves. Every later leg keeps its place in the world. The last line stays visible while the client straightens a replacement to the same destination. It ends at a blocked step.
 
@@ -24,11 +24,23 @@ The line moves on to the following corner once the player can see it and walk st
 
 ### Hidden area
 
-Nothing renders within 3 blocks of the player's body, and the line fades in up to 4 blocks. When no part of the route beyond that is in sight, as in narrow corridors, the radius shrinks until some of it is, down to 0.75 blocks. The far end fades out over the last quarter of `visibilityDistance`.
+Nothing renders within 3 blocks of the player's body, and the line fades in up to 4 blocks. When no part of the route beyond that is in sight, as in narrow corridors or on the last stretch before the ring takes over, the radius shrinks until some of it is, down to 0.75 blocks. The far end fades out over the last quarter of `visibilityDistance`.
 
 ### Rendering
 
-Each leg is one quad that the vertex shader turns toward the camera. Neighboring legs split their corner along the line where both look equally close, so they neither overlap nor leave a gap. When a leg points away from the camera and its pattern would squash into noise, it becomes a plain band. The classic, temporal, and order-independent transparency pipelines share the shader.
+Each leg is one quad that the vertex shader turns toward the camera. Its round caps grow with its slant, so corners look round from every side. Neighboring legs split their corner along the line where both look equally close, so a fading line does not get brighter there. The classic, temporal, and order-independent transparency pipelines share the shader.
+
+## Trail
+
+`GuidanceTrail` draws up to eight arrowheads that lie on the line and drift toward the destination. Their places follow from the line and the time, so they turn corners with it without a persistent particle simulation. They appear within 12 blocks of the player and stay outside the hidden area. Seen almost end-on, they stretch along the line to stay readable. With Minecraft's particles set to Decreased, half of them remain. Minimal removes them. Reduced motion stops the drift.
+
+## Arrival
+
+`DestinationHandover` fades the line out while the ring fades in. It starts when an unblocked route reaches the destination, less than 12 blocks remain, and the ring is visible from the camera. A ring hidden behind a wall or floor does not replace the line. If the ring becomes obscured, the line comes back.
+
+## Off-screen arrow
+
+`GuidanceArrow` points from the edge of the screen to the next corner after all visible guidance has been out of view for 3 seconds. It leaves once guidance is clearly inside the view, not when it touches the edge, so it does not flicker there. After the handover it points to the ring. It pulses slowly unless reduced motion is on. The arrow clears when guidance ends, the target changes, or the player changes world.
 
 ## Display route
 

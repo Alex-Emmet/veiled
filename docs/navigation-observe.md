@@ -42,7 +42,7 @@ Each scenario writes to `build/navigation-observe/<scenario>/`:
 
 - `report.json`: the full observation.
 - `scene.png`, `first-route.png`, `first-route-first-person.png`, `final.png`: first-person screenshots in input mode. Position mode uses the overview camera except for `first-route-first-person.png`.
-- `downloading.png` and `obstructed.png`: written by scenes that delay the download or block the path.
+- `downloading.png`, `obstructed.png`, and `looking-away.png`: written by scenes that delay the download, block the path, or turn the player away from the line.
 - `frames/frame-00000.png` and onward: frames captured every other observation step during planning and walking. Input mode uses the player's camera. In position mode, a scenario can set a fixed camera. Otherwise the camera follows the player from above and to the south.
 - `observation.mp4`: written by `scripts/navigation-observe-video.sh <scenario>`, which uses `ffmpeg` from `PATH` or `nix shell nixpkgs#ffmpeg`.
 
@@ -84,6 +84,8 @@ Report positions are scene-local. Add `origin` to get world coordinates. The rep
 | `line-ledge` | The line over a three-block drop and on from the landing. |
 | `line-doorway` | The line through a closed door. |
 | `line-interior` | One-block corridors under a two-block ceiling, where the hidden radius shrinks. |
+| `line-upstairs` | A destination on the floor above the start, where the line must stay until the ring is in sight. |
+| `line-look-away` | The off-screen arrow while the player's back is to the line, and how it leaves as they turn around. |
 
 ## Adding a scenario
 
@@ -122,6 +124,7 @@ Scenario builder:
 - `inputWalk()` makes a scenario default to input mode.
 - `obstruct(x1, y1, z1, x2, y2, z2)` places blocks once the route is stable.
 - `delayDownload(ticks)` holds back navigation pieces after the guidance request.
+- `lookAway(ticks)` turns the player's back to the route for `ticks` once the route is stable, then slowly turns them around. The HUD stays visible, so the captures show the off-screen arrow.
 - `camera(position, lookAt)` sets a fixed overview camera in position mode. By default, overview screenshots look down at the scene from the south and frames follow the player.
 - `expect` and `advise` add required and advisory checks on `NavigationObservation`. Helpers include `routeFound`, `endsAtDestination`, `uses`, `everUsed`, `passesNear`, `crosses`, `clearOfSolids`, `length`, `arrived`, `showed`, `endedAs`, `counter`, and `firstRouteTicksOr`.
 

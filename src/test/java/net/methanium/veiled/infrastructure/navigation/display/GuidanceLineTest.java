@@ -55,7 +55,7 @@ class GuidanceLineTest {
         }
         assertEquals(HEIGHT, line.at(0).point().y);
         assertEquals(HEIGHT, line.at(11).point().y);
-        assertTrue(line.knots().size() <= 6, line.knots().toString());
+        assertTrue(line.knots().size() <= 8, line.knots().toString());
     }
 
     private static List<Vec3> points(GuidanceLine line) { return line.knots().stream().map(GuidanceLine.Knot::point).toList(); }

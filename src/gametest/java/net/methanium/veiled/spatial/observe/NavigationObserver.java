@@ -177,6 +177,7 @@ public final class NavigationObserver {
             var target = requestGuidance(server, player, marker, objectId);
             plan(start, target);
             if (scenario.obstacle() != null && observation.routeFound()) obstruct(server, player, target);
+            if (scenario.lookAwayTicks() > 0 && observation.routeFound()) lookAway(target);
             if (scenario.walkRoute() && observation.routeFound()) walk(target);
             screenshots.screenshot("final");
         } finally {
@@ -260,6 +261,19 @@ public final class NavigationObserver {
         }
         observation.rerouted = observation.routes.getLast();
         screenshots.screenshot("obstructed");
+    }
+
+    private void lookAway(GuidanceTarget target) {
+        test.runOnClient(client -> client.gui.hud.toggle());
+        int turning = 2 * SETTLE_TICKS;
+        for (int step = 0; step < scenario.lookAwayTicks() + turning; step++, tick++) {
+            float turn = 180f * Math.min(1, (scenario.lookAwayTicks() + turning - step) / (float) turning);
+            test.runOnClient(client -> client.player.setYRot(scenario.startYaw() + turn));
+            sample(target);
+            if (step == scenario.lookAwayTicks()) screenshots.screenshot("looking-away");
+            if (!screenshots.frame(tick)) test.waitTick();
+        }
+        test.runOnClient(client -> client.gui.hud.toggle());
     }
 
     private void walk(GuidanceTarget target) {

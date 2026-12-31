@@ -24,7 +24,8 @@ public final class NavigationObserveScenarios {
             climbNodeShortLoop("climb-node-short-loop-exact", 9, false),
             similarRoads("similar-roads-normal", PathLink.Preference.NORMAL), similarRoads("similar-roads-strong", PathLink.Preference.STRONG),
             ledge("ledge-down", true), ledge("ledge-up", false), houseShortcut("house-shortcut", false), houseShortcut("house-exit", true),
-            blockedPath(), slowDownload(), unreachable(), lineOpen(), lineStairs(), lineLedge(), lineDoorway(), lineInterior());
+            blockedPath(), slowDownload(), unreachable(), lineOpen(), lineStairs(), lineLedge(), lineDoorway(), lineInterior(),
+            lineUpstairs(), lineLookAway());
     }
 
     /** Selects scenarios by comma-separated names or globs, for example {@code loop-*,multi-level-climb}; {@code all} selects all. */
@@ -375,6 +376,30 @@ public final class NavigationObserveScenarios {
             .point("start", 1.5, 0, 1.5).point("a", 4.5, 0, 1.5).point("b", 4.5, 0, 4.5).point("c", 7.5, 0, 4.5)
             .point("d", 7.5, 0, 7.5).point("e", 10.5, 0, 7.5).point("f", 10.5, 0, 10.5).point("goal", 14.5, 0, 10.5)
             .chain("start", "a", "b", "c", "d", "e", "f", "goal"));
+    }
+
+    /** The goal is right above the start, so the ring is near long before the player can see it. */
+    static NavigationScenario lineUpstairs() {
+        return lineScene(NavigationScene.builder("line-upstairs")
+            .floor(0, 0, 24, 16, 0)
+            .stairs(12, 0, 11, Direction.EAST, 4, 3)
+            .floor(0, 0, 15, 5, 4).floor(16, 0, 24, 16, 4)
+            .point("start", 4.5, 0, 3.5).point("foot", 10.5, 0, 12.5).point("top", 17.5, 4, 12.5)
+            .point("turn", 17.5, 4, 3.5).point("goal", 4.5, 4, 3.5)
+            .chain("start", "foot", "top", "turn", "goal"));
+    }
+
+    /** The player turns their back to the line until the arrow shows, then slowly turns around. */
+    static NavigationScenario lineLookAway() {
+        var scene = NavigationScene.builder("line-look-away")
+            .floor(0, 0, 40, 24, 0, Blocks.GRASS_BLOCK)
+            .point("start", 14.5, 0, 6.5).point("bend", 26.5, 0, 6.5).point("goal", 26.5, 0, 20.5)
+            .chain("start", "bend", "goal")
+            .marker("goal", MarkerKind.LOCATION, 26.5, 0, 20.5, .6, "goal").build();
+        return NavigationScenario.builder(scene)
+            .describe("The off-screen arrow while the player looks away from the line.")
+            .start(14.5, 0, 6.5, -90).to("goal").inputWalk().lookAway(100).expectArrival()
+            .build();
     }
 
     private static NavigationScenario lineScene(NavigationScene.Builder builder) {
