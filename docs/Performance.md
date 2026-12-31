@@ -140,7 +140,7 @@ The map is Pueblo, cloned to `pueblo-baseline` and published twice. Before used 
 | 4 | 14 | 8.64, 82, -62.72 | 62 blocks |
 | 5 | 0 | 28.42, 81, -10.19 | 32 blocks |
 
-Copy `config/veiled/maps/<map>` and the map's `veiled-worlds` entries into `build/navigation-baseline/run/server`, then run from the dev shell. The first command compiles what the probe needs. `weston` must be on the path. Pass `--java` a JDK built against the host's glibc if the pinned one cannot load the graphics driver.
+Copy `config/veiled/maps/<map>`, the map's `veiled-worlds` entries, and the `media` directory if the map has a panorama into `build/navigation-baseline/run/server`, then run from the dev shell. The first command compiles what the probe needs. `weston` must be on the path. Pass `--java` a JDK built against the host's glibc if the pinned one cannot load the graphics driver.
 
 ```bash
 bash ./gradlew classes clientClasses
@@ -174,7 +174,7 @@ The first trace after starting the game takes 10 to 14 ms while Java warms up, a
 | Several players entering `MEETING` together, cold | First route | First draw | Download per player |
 | --- | ---: | ---: | ---: |
 | Before, six players | 3.98 to 26.10 s, house 9 none in 180 s | 4.06 to 26.14 s | 1.0 to 39.3 MiB |
-| After, three players | 0.011 to 0.012 s | 0.26 to 0.45 s | 1.2 MiB, before guidance started |
+| After, six players | 0.020 to 0.027 s | 0.27 to 0.87 s | 1.2 MiB, before guidance started |
 
 | Other measurement | Before | After |
 | --- | --- | --- |
@@ -184,18 +184,39 @@ The first trace after starting the game takes 10 to 14 ms while Java warms up, a
 | New path after leaving the line | New search, one took 0.44 s | Part of the same tick's lookup |
 | Lookup, tracing and obstacle check per tick | | Mean below 0.11 ms, longest 9.6 ms for the first and 3.0 ms after it |
 | Client frame interval, one player | 8.3 ms median, 99th percentile up to 12.9 ms with guidance and 11.8 ms without | 8.3 ms median, 99th percentile up to 10.1 ms with guidance and 9.8 ms without |
-| Client frame interval, several players | 16.6 ms median, 99th percentile up to 19.2 ms (six players) | 16.7 ms median, 99th percentile up to 23.8 ms cold and 18.7 ms warm (three players) |
+| Client frame interval, six players | 16.6 ms median, 99th percentile up to 19.2 ms | 16.7 ms median, 99th percentile up to 32.0 ms cold and 20.0 ms warm with guidance, 19.8 ms cold and 18.2 ms warm without |
 | Server tick, one player, with guidance | Mean 2.7 to 5.7 ms, longest 101 ms | Mean 2.5 to 3.7 ms, longest 12.6 ms |
 | Navigation file | 445,489,490 bytes | 2,901,537 bytes |
 | Publish time | 582 s first, 592 s repeated | 56.1 s first, 53.1 s repeated |
 | Navigation part of publishing | 553 and 563 s | 28.2 and 25.6 s |
 | Match loading, start command to match world | 160 to 196 s | 3.5 to 4.7 s |
 
-Publishing the same map twice gave the same pieces. The three-player run used an earlier build of the new version, which checked the visible line in one go instead of over several ticks.
+Publishing the same map twice gave the same pieces. The six-player results after the change were recorded on 31 December 2026 with commit `acc55030`. All six clients and the server shared one machine that was also in desktop use, so the frame times include that load. The longest single lookup was 23.6 ms, in the first guidance after starting the game. In `RETURN_HOME`, the six players had their first route after 0.001 to 0.008 s and saw the line after 0.06 to 0.52 s. A second match on the same map with the same houses downloaded nothing. On that commit, Pueblo took 59.2 s to publish and 50.2 s to publish again, and its navigation file has 2,991,552 bytes.
 
 On this revision, Pueblo has 318,270 walkable spots and 2.44 million connections in 34 regions. The core data takes 1.07 MB and each direction map about 90 KB. A client with the core data and both of its maps loaded holds about 10 MiB. Every house reached the meeting area except the vault behind an iron door. Iron doors still counted as walls when this was recorded, and count as open now.
 
-Still to record: six players together after the change and a map with authored roads. The machine went offline during the six-player run before the change.
+#### A map with authored roads
+
+`dev` has 84 path points, 96 links, seven houses and 10 destination bindings. It was recorded on the same day and commit, with the maps cloned to `dev-baseline`. There is no measurement from before the change.
+
+| Measurement | One player | Six players |
+| --- | ---: | ---: |
+| First route, first guidance after starting the game | 0.017 s | 0.022 to 0.039 s |
+| First route, later | 0.001 to 0.002 s | 0.001 to 0.002 s |
+| First draw, cold `MEETING` | 0.005 to 0.063 s | 0.09 to 0.18 s |
+| First draw, `RETURN_HOME` | 0.002 to 0.025 s | 0.002 to 0.084 s |
+| Download, first match on the map | 55 KiB | 55 KiB each |
+| Download, next match with another house | 5 to 6 KiB | Not measured |
+| Download, next match with the same house | None | None |
+| Client frame interval with guidance, 99th percentile | Up to 10.6 ms | Up to 22.8 ms cold, 18.5 ms warm |
+| Client frame interval without guidance, 99th percentile | Up to 9.8 ms | Up to 18.6 ms |
+
+| Publishing `dev` | First | Repeated |
+| --- | ---: | ---: |
+| Publish time | 6.7 s | 4.8 s |
+| Navigation part | 2.1 s | 1.2 s |
+
+The navigation file has 101,308 bytes: 41 KB of core data in 4 regions and about 6.5 KB for each of 9 direction maps.
 
 ## Verification
 

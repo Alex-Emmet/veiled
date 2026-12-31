@@ -115,11 +115,19 @@ class DirectionMapTest {
     }
 
     @Test
-    void higherPreferenceLevelsJustifyLongerDetours() {
+    void higherPreferenceLevelsJustifyLongerDetours() throws Exception {
         assertTrue(RoadNetwork.cost(Preference.STRONG) > 0);
-        assertTrue(RoadNetwork.cost(Preference.STRONG) < RoadNetwork.cost(Preference.PREFERRED));
-        assertTrue(RoadNetwork.cost(Preference.PREFERRED) < RoadNetwork.cost(Preference.NORMAL));
-        assertTrue(RoadNetwork.cost(Preference.NORMAL) < 1);
+        assertTrue(takesDetour(Preference.PREFERRED, 4) && !takesDetour(Preference.NORMAL, 4), "A short detour needs a preferred road");
+        assertTrue(takesDetour(Preference.STRONG, 12) && !takesDetour(Preference.PREFERRED, 12), "A long detour needs a strongly preferred road");
+    }
+
+    /** Whether a road that swings this far aside is chosen over a straight normal road. */
+    private static boolean takesDetour(Preference preference, int aside) throws Exception {
+        Vec3 west = new Vec3(9.5, 1, 24), east = new Vec3(38.5, 1, 24);
+        var map = new DirectionScene().house(west.x, west.y, west.z).meeting(east.x, east.y, east.z)
+            .road(Direction.BOTH, Preference.NORMAL, west, east)
+            .road(Direction.BOTH, preference, west, new Vec3(west.x, 1, 24 - aside), new Vec3(east.x, 1, 24 - aside), east).publish();
+        return passes(map.route(west, map.meeting()), spot -> spot.z < 25 - aside);
     }
 
     @Test

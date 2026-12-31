@@ -34,7 +34,7 @@ Set a link's preference in the path editor. Links drawn with one, two or three r
 
 ### Drops
 
-`NavigationMovementProfile.MAXIMUM_DROP` sets the longest drop, currently 8 blocks. It applies to stepping off a ledge and to jumping down. The compiler checks that the fall is clear and that the player can stand on the landing. Changing the constant changes the reach of the landing search, including the neighboring sections it loads. Republish maps afterwards.
+`NavigationMovementProfile.MAXIMUM_DROP` sets the longest drop, currently 8 blocks. It applies to stepping off a ledge and to jumping down. The compiler checks that the fall is clear and that the player can stand on the landing. Changing the constant changes the reach of the landing search, including the neighboring sections it loads. Change the movement profile ID in `MapCompatibility` with it, so maps published with the old limit are rejected, then republish.
 
 ### Houses
 

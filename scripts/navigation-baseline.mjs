@@ -349,8 +349,12 @@ async function run() {
         const players = names.map((_, index) => plan.players[(index + match.start) % rosterSize]);
         write(join(work, 'server/baseline/houses.json'), JSON.stringify(Object.fromEntries(players.map(({ house }, index) => [names[index], house]))));
         const lobby = (await states())[0].dimension;
-        const check = await server.run('veiled match check', /System chat: (.*)/);
-        if (!/ready/i.test(check[1])) throw new Error(check[1]);
+        // The previous match may still be cleaning up.
+        let check;
+        await until('the lobby to be ready', async () => {
+            check = (await server.run('veiled match check', /System chat: (.*)/))[1];
+            return /ready/i.test(check);
+        }, 60_000, 1000).catch(failure => { throw new Error(check ?? failure.message); });
         await reset();
         await server.persist('veiled match start', /Loading the match map/);
         const loading = performance.now();
