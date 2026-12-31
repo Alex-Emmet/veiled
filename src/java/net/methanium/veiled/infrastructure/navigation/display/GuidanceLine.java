@@ -114,9 +114,8 @@ public final class GuidanceLine {
             for (int i = start; i < end; i++) finish += route.segmentVector(i).length();
 
             double rise = to.y - from.y, run = to.subtract(from).horizontalDistance();
-            boolean ledge = Math.abs(rise) > STEP_HEIGHT && run > EPSILON
-                && (jump || route.segments().get(start) == TraversalType.WALK && Math.abs(rise) > run + EPSILON);
-            if (ledge) {
+            // Walks only take single steps, so even a steep one is a flight of stairs.
+            if (jump && Math.abs(rise) > STEP_HEIGHT && run > EPSILON) {
                 // Cross at the upper level, so the line goes over the edge instead of through it.
                 double over = rise < 0 ? edge(from, to, world) : 0;
                 var above = from.lerp(to, over);

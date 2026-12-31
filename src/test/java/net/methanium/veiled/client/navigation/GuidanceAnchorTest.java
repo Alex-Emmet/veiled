@@ -115,13 +115,14 @@ class GuidanceAnchorTest {
 
     @Test void followsTheStepsInsteadOfSkippingTheFootOfAFlight() {
         for (int i = 0; i < 8; i++) blocks.add(new AABB(10 + i * .5, 0, 0, 30, (i + 1) * .5, 8));
-        show(at(3, 4), at(9.6, 4), new Vec3(13.6, 4, 4), new Vec3(28, 4, 4));
+        show(at(3, 4), at(9.5, 4), new Vec3(13, 4, 4), new Vec3(28, 4, 4));
         stand(at(3, 4), .5);
         walk(at(7, 4), FRAME);
         stand(at(7, 4), 1);
         assertEquals(line.knots().get(1).distance(), anchor.aim(), 1e-6);
         stand(at(9.4, 4), 2);
         assertEquals(line.knots().get(2).distance(), anchor.aim(), 1e-6);
+        assertEquals(new Vec3(13, 4 + HEIGHT, 4), line.at(anchor.aim()).point());
     }
 
     @Test void returnsToAPassedCornerOnlyAfterThePlayerTurnsAround() {

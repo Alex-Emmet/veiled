@@ -21,13 +21,11 @@ class GuidanceLineTest {
 
     @Test void runsToTheEdgeAndThenStraightDown() {
         var platform = new AABB(0, 0, 0, 5, 3, 4);
-        for (var drop : List.of(TraversalType.JUMP, TraversalType.WALK)) {
-            var line = GuidanceLine.raise(DisplayRoute.of(new NavigationRoute(
-                List.of(new Vec3(1, 3, 1), new Vec3(5, 3, 1), new Vec3(7, 0, 1), new Vec3(12, 0, 1)),
-                List.of(TraversalType.WALK, drop, TraversalType.WALK))), world(platform));
-            assertEquals(List.of(new Vec3(1, 3 + HEIGHT, 1), new Vec3(5, 3 + HEIGHT, 1), new Vec3(5.25, 3 + HEIGHT, 1),
-                new Vec3(5.25, HEIGHT, 1), new Vec3(7, HEIGHT, 1), new Vec3(12, HEIGHT, 1)), points(line));
-        }
+        var line = GuidanceLine.raise(DisplayRoute.of(new NavigationRoute(
+            List.of(new Vec3(1, 3, 1), new Vec3(5, 3, 1), new Vec3(7, 0, 1), new Vec3(12, 0, 1)),
+            List.of(TraversalType.WALK, TraversalType.JUMP, TraversalType.WALK))), world(platform));
+        assertEquals(List.of(new Vec3(1, 3 + HEIGHT, 1), new Vec3(5, 3 + HEIGHT, 1), new Vec3(5.25, 3 + HEIGHT, 1),
+            new Vec3(5.25, HEIGHT, 1), new Vec3(7, HEIGHT, 1), new Vec3(12, HEIGHT, 1)), points(line));
     }
 
     @Test void landsBetweenConsecutiveJumps() {
