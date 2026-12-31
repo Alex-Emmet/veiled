@@ -94,6 +94,7 @@ public sealed interface MapEditorAction {
             implements PathEdit {}
     record DeletePathPoint(UUID pointId) implements PathEdit {}
     record DeletePathLink(UUID linkId) implements PathEdit {}
+    record SetPathLinkPreference(UUID linkId, PathLink.Preference preference) implements PathEdit {}
     record MovePathPoint(UUID pointId, double x, double y, double z) implements PathEdit {}
     record SplitPathLink(UUID linkId, UUID pointId, UUID firstLinkId, UUID secondLinkId,
                          double x, double y, double z) implements PathEdit {}

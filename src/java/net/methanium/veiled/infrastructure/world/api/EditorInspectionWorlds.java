@@ -31,7 +31,8 @@ public interface EditorInspectionWorlds {
         return CompletableFuture.failedFuture(new UnsupportedOperationException("Sealed editor capture is unavailable"));
     }
     default CompletableFuture<MapCompilationResult> compileEditorNavigation(RuntimeMap runtime, MapDefinition definition,
-            AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor) {
+            AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source, Supplier<CompletableFuture<Void>> sealEditor,
+            java.util.concurrent.Callable<net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology> retainedAcoustics) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException("Navigation capture is unavailable"));
     }
     Optional<MatchPreparationProgress> editorAcousticProgress(AcousticCompilationKey key);

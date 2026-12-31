@@ -5,9 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import net.methanium.veiled.map.authoring.MapEditorAction.PathEdit;
-import net.methanium.veiled.map.authoring.PathCorridorEdit;
 import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathPoint;
 import net.methanium.veiled.map.spatial.NamedLocation;
@@ -161,7 +159,7 @@ public interface PathSourceRepository {
         }
     }
 
-    sealed interface Operation permits Edit, PathCommand, CorridorCommand {
+    sealed interface Operation permits Edit, PathCommand {
         Revision expected();
         UUID operationId();
         UUID actorId();
@@ -180,12 +178,6 @@ public interface PathSourceRepository {
 
     record PathCommand(Revision expected, UUID operationId, UUID actorId, PathEdit action) implements Operation {
         public PathCommand {
-            Operation.validateCommand(expected, operationId, actorId, action);
-        }
-    }
-
-    record CorridorCommand(Revision expected, UUID operationId, UUID actorId, PathCorridorEdit action) implements Operation {
-        public CorridorCommand {
             Operation.validateCommand(expected, operationId, actorId, action);
         }
     }
@@ -239,10 +231,6 @@ public interface PathSourceRepository {
 
         default Optional<AuthoredNavigation.RoutingSettings> routingSettings() {
             return authored(Kind.ROUTING, revision().mapId()).map(AuthoredNavigation.RoutingSettings.class::cast);
-        }
-
-        default NavigationRoutingPolicy routingPolicy() {
-            return routingSettings().map(AuthoredNavigation.RoutingSettings::policy).orElse(NavigationRoutingPolicy.LEGACY_PREFERRED);
         }
 
         default Page<AuthoredNavigation.Row> authored(Kind kind, long after, Allowance allowance) {

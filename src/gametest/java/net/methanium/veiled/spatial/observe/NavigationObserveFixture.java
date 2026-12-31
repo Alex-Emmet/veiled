@@ -1,5 +1,8 @@
 package net.methanium.veiled.spatial.observe;
 
+import java.util.function.Function;
+import net.methanium.veiled.spatial.geometry.AcousticRoomId;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -8,7 +11,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.config.model.GameConfigs;
 import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionSnapshot;
@@ -34,11 +36,9 @@ import net.methanium.veiled.map.model.position.PlayerSlot;
 import net.methanium.veiled.map.model.position.PositionAnchor;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.position.PositionTarget;
-import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
 import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.map.navigation.PathNetworkDefinition;
 import net.methanium.veiled.map.navigation.PathPoint;
-import net.methanium.veiled.map.persistence.AuthoredNavigation;
 import net.methanium.veiled.map.persistence.ImmutableMapPublication;
 import net.methanium.veiled.map.persistence.LegacySourceReader;
 import net.methanium.veiled.map.persistence.PathSourceRepository;
@@ -69,19 +69,13 @@ final class NavigationObserveFixture {
     static final long REVISION = 1;
     static final Runnable CHECKPOINT = () -> {};
 
-    record Prepared(Path root, MapDefinition compiled, MapDefinition lobby, CapturedMapGeometry geometry) {}
+    record Prepared(Path root, MapDefinition compiled, MapDefinition lobby, CapturedMapGeometry geometry, Function<BlockPos, AcousticRoomId> roomAt) {}
     record Mounted(PublicLobbyRuntime runtime, SpatialContextId context, long sequence, Runnable detach) {}
 
     private final NavigationScenario scenario;
-    private final double gateRadius;
-    private final double aboveFeet;
     private final Vec3 origin = Vec3.atLowerCornerOf(ORIGIN);
 
-    NavigationObserveFixture(NavigationScenario scenario, double gateRadius, double aboveFeet) {
-        this.scenario = scenario;
-        this.gateRadius = gateRadius;
-        this.aboveFeet = aboveFeet;
-    }
+    NavigationObserveFixture(NavigationScenario scenario) { this.scenario = scenario; }
 
     Prepared prepare(MinecraftServer server, ServerLevel level) {
         var scene = scenario.scene();
@@ -98,7 +92,8 @@ final class NavigationObserveFixture {
             }
         }
         var root = server.getWorldPath(LevelResource.ROOT).resolve(MAP);
-        return new Prepared(root, compiled, definition(MapKind.LOBBY), new CapturedMapGeometry(compiled, sections));
+        return new Prepared(root, compiled, definition(MapKind.LOBBY), new CapturedMapGeometry(compiled, sections),
+            acoustics(compiled, level)::roomAt);
     }
 
     private MapDefinition definition(MapKind kind) {
@@ -164,9 +159,8 @@ final class NavigationObserveFixture {
             var intent = new PublicationRepository.Intent(UUID.randomUUID(), id("actor"), revision, snapshot, repository.headId(revision.mapId()),
                 PublicationRepository.Policy.CURRENT_DRAFT, Map.of(PublicationRepository.ArtifactKind.NAVIGATION, format));
             repository.begin(intent);
-            boolean strict = scenario.policy() == NavigationRoutingPolicy.AUTHORED_REQUIRED;
-            var compileSource = new NavigationCompileSource(revision, () -> db.repository().pin(revision), false, strict);
-            try (var staged = store.prepare(prepared.geometry(), compileSource, CHECKPOINT)) {
+            var compileSource = new NavigationCompileSource(revision, () -> db.repository().pin(revision), false);
+            try (var staged = store.prepare(prepared.geometry(), compileSource, prepared.roomAt(), CHECKPOINT)) {
                 staged.issues().forEach(issue -> compile.issues.add(String.valueOf(issue)));
                 staged.installPublication(repository, intent, REVISION);
             } catch (IOException | RuntimeException failure) {
@@ -188,64 +182,22 @@ final class NavigationObserveFixture {
         }
     }
 
-    /** Writes the scene's authored network; strict maps also get gates, corridors, and terminal anchors. */
     private PathSourceRepository.Revision seed(PathSourceRepository repository, MapDefinition map) {
         var scene = scenario.scene();
-        boolean strict = scenario.policy() == NavigationRoutingPolicy.AUTHORED_REQUIRED;
-        var base = strict ? repository.createAuthoredMap(id("map"), id("create"), id("actor")) : repository.createMap(id("map"));
+        var base = repository.createMap(id("map"));
         var values = new ArrayList<PathSourceRepository.Value>(LegacySourceReader.destinations(map));
-        var envelope = new AuthoredNavigation.Envelope(.75, 1, aboveFeet);
-        var traversals = Set.of(AuthoredNavigation.Traversal.WALK, AuthoredNavigation.Traversal.JUMP, AuthoredNavigation.Traversal.CLIMB);
         for (var point : scene.points().values()) {
             var at = point.local().add(origin);
             values.add(new PathSourceRepository.Point(new PathPoint(id("point/" + point.name()), at.x, at.y, at.z)));
-            if (strict) values.add(new AuthoredNavigation.Gate(id("gate/" + point.name()), id("point/" + point.name()), gateRadius, 0));
         }
-        for (var link : scene.links()) {
-            var linkId = id("link/" + link.from() + "/" + link.to());
-            var stored = new PathLink(linkId, id("point/" + link.from()), id("point/" + link.to()),
-                link.twoWay() ? PathLink.Direction.BOTH : PathLink.Direction.FORWARD);
-            values.add(new PathSourceRepository.Link(stored));
-            if (!strict) continue;
-            var corridor = id("corridor/" + linkId);
-            values.add(new AuthoredNavigation.Corridor(corridor, new AuthoredNavigation.Owner(AuthoredNavigation.OwnerKind.LINK, linkId),
-                envelope, traversals));
-            if (link.equals(scenario.entry())) {
-                var start = scenario.start().add(origin);
-                var join = scene.points().get(link.from()).local().add(origin);
-                var region = id("entry-region");
-                values.add(new AuthoredNavigation.EntryRegion(region,
-                    new AuthoredNavigation.Position(Math.min(start.x, join.x) - .4, Math.min(start.y, join.y), Math.min(start.z, join.z) - .4),
-                    new AuthoredNavigation.Position(Math.max(start.x, join.x) + .4, Math.max(start.y, join.y) + 2, Math.max(start.z, join.z) + .4)));
-                var first = new AuthoredNavigation.ShapeLocation(stored.fromId(), stored.toId(), 0);
-                var last = new AuthoredNavigation.ShapeLocation(stored.fromId(), stored.toId(), .25);
-                values.add(new AuthoredNavigation.EntryBinding(id("entry-binding"), region, corridor,
-                    AuthoredNavigation.Direction.FORWARD, first, last));
-            }
-            // Two-way links store their endpoints in identity order, so controls must follow the stored direction.
-            var waypoints = new ArrayList<>(link.waypoints());
-            if (!stored.fromId().equals(id("point/" + link.from()))) java.util.Collections.reverse(waypoints);
-            for (int index = 0; index < waypoints.size(); index++) {
-                var at = waypoints.get(index).add(origin);
-                values.add(new AuthoredNavigation.Control(id("control/" + corridor + "/" + index), corridor, index,
-                    new AuthoredNavigation.Position(at.x, at.y, at.z), AuthoredNavigation.ControlRole.WAYPOINT));
-            }
-        }
+        for (var link : scene.links()) values.add(new PathSourceRepository.Link(new PathLink(id("link/" + link.from() + "/" + link.to()),
+            id("point/" + link.from()), id("point/" + link.to()), link.direction(), link.preference())));
         for (var marker : scene.markers().values()) {
             if (marker.approaches().isEmpty()) continue;
             var destination = destinationId(map.kind(), marker);
             values.add(new PathSourceRepository.Policy(destination, PathSourceRepository.Configuration.EXPLICIT));
-            for (var point : marker.approaches()) {
-                var approach = id("approach/" + marker.name() + "/" + point);
-                values.add(new PathSourceRepository.Approach(approach, destination, id("point/" + point)));
-                if (!strict) continue;
-                var corridor = id("corridor/" + approach);
-                var at = marker.local().add(origin);
-                values.add(new AuthoredNavigation.Corridor(corridor,
-                    new AuthoredNavigation.Owner(AuthoredNavigation.OwnerKind.APPROACH, approach), envelope, traversals));
-                values.add(new AuthoredNavigation.Control(id("control/" + corridor), corridor, 0,
-                    new AuthoredNavigation.Position(at.x + .0625, at.y, at.z), AuthoredNavigation.ControlRole.TERMINAL_ANCHOR));
-            }
+            for (var point : marker.approaches()) values.add(new PathSourceRepository.Approach(
+                id("approach/" + marker.name() + "/" + point), destination, id("point/" + point)));
         }
         var edit = new PathSourceRepository.Edit(base, UUID.randomUUID(), id("actor"),
             values.stream().<PathSourceRepository.Change>map(PathSourceRepository.Put::new).toList());
@@ -259,12 +211,9 @@ final class NavigationObserveFixture {
         var level = player.level();
         var definition = prepared.lobby();
         var metadata = transfer.metadata();
-        var release = new LobbyRelease(MAP, LobbyRelease.LEGACY_FORMAT, metadata.movementProfile(), definition,
+        var release = new LobbyRelease(MAP, LobbyRelease.LEGACY_FORMAT, DirectionFile.MOVEMENT_PROFILE, definition,
             List.of(new LobbyRelease.Artifact("navigation.bin", metadata.encodedBytes(), metadata.contentHash())));
-        var bounds = scenario.scene().localBounds().move(origin);
-        var grid = new AcousticGrid((int) Math.floor(bounds.minX) - 1, (int) Math.ceil(bounds.maxX) + 1,
-            (int) Math.floor(bounds.minY), (int) Math.ceil(bounds.maxY) + 2, (int) Math.floor(bounds.minZ) - 1, (int) Math.ceil(bounds.maxZ) + 1);
-        var acoustics = new AcousticRuntime(level, acoustics(definition, level, grid));
+        var acoustics = new AcousticRuntime(level, acoustics(definition, level));
         var runtime = new PublicLobbyRuntime(new PreparedSpatialRuntime(new RuntimeMap(definition, MAP, level, WorldPurpose.PREVIEW),
             acoustics, transfer, definition.spatial()), release, SpatialContextKind.PREVIEW);
         Runnable detach = () -> {};
@@ -284,7 +233,10 @@ final class NavigationObserveFixture {
         }
     }
 
-    private AcousticTopology acoustics(MapDefinition definition, ServerLevel level, AcousticGrid grid) {
+    private AcousticTopology acoustics(MapDefinition definition, ServerLevel level) {
+        var bounds = scenario.scene().localBounds().move(origin);
+        var grid = new AcousticGrid((int) Math.floor(bounds.minX) - 1, (int) Math.ceil(bounds.maxX) + 1,
+            (int) Math.floor(bounds.minY), (int) Math.ceil(bounds.maxY) + 2, (int) Math.floor(bounds.minZ) - 1, (int) Math.ceil(bounds.maxZ) + 1);
         if (scenario.scene().doors().isEmpty())
             return new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid), List.of(), List.of());
 

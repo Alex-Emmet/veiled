@@ -5,17 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import net.methanium.veiled.infrastructure.navigation.display.DisplayRoute;
 import net.methanium.veiled.infrastructure.navigation.display.DisplayTerrain;
 import net.methanium.veiled.infrastructure.navigation.display.GuidanceLine;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.navigation.TraversalType;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -28,7 +25,6 @@ class GuidanceAnchorTest {
     private final List<AABB> blocks = new ArrayList<>(List.of(FLOOR));
     private GuidanceLine line;
     private double progress;
-    private boolean corridorOnly;
 
     @Test void staysPutWithinItsLeashAndIsDraggedJustFarEnoughBeyond() {
         show(at(4, 4), at(40, 4));
@@ -88,6 +84,17 @@ class GuidanceAnchorTest {
         assertEquals(settled, anchor.start());
     }
 
+    @Test void aimsAroundAnObstacleThatTheNewLineAvoids() {
+        show(at(4, 4), at(20, 4));
+        stand(at(4, 4), 1);
+        assertEquals(16, anchor.aim(), 1e-9);
+
+        blocks.add(new AABB(12, 0, 2, 13, 3, 6));
+        show(at(4, 4), at(12, 8), at(20, 4));
+        stand(at(4, 4), .5);
+        assertEquals(at(4, 4).distanceTo(at(12, 8)), anchor.aim(), 1e-6);
+    }
+
     @Test void movesOnOnceTheFollowingCornerIsReachableAndSlidesAlongTheLine() {
         blocks.add(new AABB(10, 0, 0, 11, 3, 10));
         show(at(4, 5), at(10.5, 10.5), at(20, 5));
@@ -115,20 +122,6 @@ class GuidanceAnchorTest {
         assertEquals(line.knots().get(1).distance(), anchor.aim(), 1e-6);
         stand(at(9.4, 4), 2);
         assertEquals(line.knots().get(2).distance(), anchor.aim(), 1e-6);
-    }
-
-    @Test void staysInAnAuthoredCorridorAroundATurn() {
-        corridorOnly = true;
-        show(at(4, 4), at(12, 4), at(12, 30));
-        stand(at(4, 4), .5);
-        walk(at(12, 4), FRAME);
-        stand(at(12, 4), 2);
-        var start = anchor.start();
-        var end = line.at(anchor.aim()).point();
-        assertEquals(30, end.z, 1e-6);
-        assertTrue(12 - start.lerp(end, (7 - start.z) / (end.z - start.z)).x < .6, start.toString());
-        stand(at(12, 4), 1);
-        assertEquals(start, anchor.start());
     }
 
     @Test void returnsToAPassedCornerOnlyAfterThePlayerTurnsAround() {
@@ -190,7 +183,7 @@ class GuidanceAnchorTest {
     private void show(Vec3... corners) { show(new NavigationRoute(List.of(corners))); }
 
     private void show(NavigationRoute route) {
-        line = GuidanceLine.raise(DisplayRoute.of(route), geometry());
+        line = GuidanceLine.raise(DisplayRoute.of(route), new NavigationFixtures.BoxWorld(blocks));
         progress = 0;
         anchor.snap();
     }
@@ -209,19 +202,13 @@ class GuidanceAnchorTest {
 
     private void update(Vec3 position, boolean grounded, double seconds) {
         feet = position;
-        anchor.update(seconds, new GuidanceAnchor.Guide(line, progress, Double.POSITIVE_INFINITY, corridorOnly),
+        anchor.update(seconds, new GuidanceAnchor.Guide(line, progress, Double.POSITIVE_INFINITY),
             new GuidanceAnchor.Pose(position, position.add(0, 1.62, 0), grounded), terrain());
-    }
-
-    private NavigationSeedGeometry geometry() {
-        var chunks = new java.util.HashSet<Long>();
-        for (int x = 0; x < 3; x++) for (int z = 0; z < 3; z++) chunks.add(ChunkPos.pack(x, z));
-        return new NavigationSeedGeometry(new NavigationObstacles(blocks), Set.of(), Set.of(), Set.of(), chunks);
     }
 
     private GuidanceAnchor.Surroundings terrain() {
         var walls = List.copyOf(blocks);
-        var ground = new DisplayTerrain(geometry(), cell -> false, null, List.of());
+        var ground = new DisplayTerrain(new NavigationFixtures.BoxWorld(walls), cell -> false, null, feet -> false);
         return new GuidanceAnchor.Surroundings() {
             @Override public boolean open(Vec3 from, Vec3 to) { return walls.stream().allMatch(wall -> wall.clip(from, to).isEmpty()); }
             @Override public boolean visible(Vec3 from, Vec3 to) { return open(from, to); }

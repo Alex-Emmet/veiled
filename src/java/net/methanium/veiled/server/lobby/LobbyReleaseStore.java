@@ -29,12 +29,10 @@ import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.navigation.storage.PublishedNavigationInput;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.server.lobby.content.HostContentSnapshot;
@@ -222,7 +220,7 @@ public final class LobbyReleaseStore {
     public LobbyRelease previewSnapshot(String id, MapDefinition definition) throws IOException {
         var cancellation = new IoCancellation();
         verifyDefinition(definition, false, null, cancellation);
-        return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
+        return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, DirectionFile.MOVEMENT_PROFILE, definition,
             inventory(definition, false, null, cancellation));
     }
 
@@ -233,7 +231,7 @@ public final class LobbyReleaseStore {
             var cancellation = new IoCancellation();
             boolean pinned = Files.exists(assets.worldRoot().resolve(PackageManifest.PINNED_SOURCE_PATH));
             store.verifyDefinition(definition, pinned, publicationId, cancellation);
-            return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, NavigationGraph.STANDARD_PLAYER, definition,
+            return new LobbyRelease(id, LobbyRelease.LEGACY_FORMAT, DirectionFile.MOVEMENT_PROFILE, definition,
                 store.inventory(definition, false, null, cancellation));
         }
     }
@@ -256,7 +254,7 @@ public final class LobbyReleaseStore {
     private LobbyRelease snapshot(String id, MapDefinition definition, PrimaryLobbyHostContract host,
             HostContentSnapshot content, UUID publicationId, CartographyArchiveRef cartography, IoCancellation cancellation) throws IOException {
         boolean pinned = publicationId != null && Files.exists(worldRoot.resolve(PackageManifest.PINNED_SOURCE_PATH));
-        int navigationFormat = verifyDefinition(definition, pinned, publicationId, cancellation);
+        verifyDefinition(definition, pinned, publicationId, cancellation);
         LobbyArtifactInventory artifacts;
         if (publicationId == null) artifacts = new LobbyArtifactInventory.Inline(inventory(definition, pinned, cartography, cancellation));
         else try (var rows = inventoryCursor(definition, pinned, cartography, cancellation)) {
@@ -266,14 +264,13 @@ public final class LobbyReleaseStore {
         var authoring = templates.revisionPath(definition.worldTemplateId(), definition.artifactRevision());
         var runtime = templates.matchVariants().revisionPath(definition.worldTemplateId(), definition.artifactRevision());
         var requirements = new PublicationContentScanner(content, cancellation, PackageLimits.deployment()).scan(authoring, runtime,
-            NavigationMetadata.compilationSemantics(navigationFormat));
+            DirectionFile.SEMANTICS);
         var target = host.mapCompatibility();
-        var movement = PagedNavigationFile.movement(navigationFormat).id();
         var compatibility = new MapCompatibility(target.minecraftVersion(), MapDefinition.CURRENT_SCHEMA, acousticFormat(definition),
-            navigationFormat, movement, target.veiledBuildFingerprint(), target.registryProfileFingerprint(),
+            DirectionFile.FORMAT_VERSION, DirectionFile.MOVEMENT_PROFILE, target.veiledBuildFingerprint(), target.registryProfileFingerprint(),
             target.requiredStemIds());
         var release = new LobbyRelease(id, publicationId == null ? LobbyRelease.BOUND_PATH_SOURCE_FORMAT : LobbyRelease.FORMAT,
-            movement, definition, artifacts,
+            DirectionFile.MOVEMENT_PROFILE, definition, artifacts,
             compatibility, host.adapterContract(), requirements, publicationId, cartography);
         PrimaryLobbyCompatibility.require(host, content, release, runtimeStem(release));
         return release;
@@ -352,15 +349,15 @@ public final class LobbyReleaseStore {
     }
 
     public String verifyRetained(LobbyRelease release, IoCancellation cancellation) throws IOException {
-        int navigationFormat = verifyDefinition(release.definition(), release.hasPinnedNavigation(), release.publicationId(), cancellation);
+        verifyDefinition(release.definition(), release.hasPinnedNavigation(), release.publicationId(), cancellation);
         if (release.compatibility() != null && release.compatibility().acousticFormat() != acousticFormat(release.definition()))
             throw new LobbyArtifactIntegrityException("Lobby acoustic format differs from its published contract");
-        if (release.compatibility() != null && release.compatibility().navigationFormat() != navigationFormat)
+        if (release.compatibility() != null && release.compatibility().navigationFormat() != DirectionFile.FORMAT_VERSION)
             throw new LobbyArtifactIntegrityException("Lobby navigation format differs from its published contract");
-        if (!release.movementProfile().equals(PagedNavigationFile.movement(navigationFormat).id()))
+        if (!release.movementProfile().equals(DirectionFile.MOVEMENT_PROFILE))
             throw new LobbyArtifactIntegrityException("Lobby navigation movement differs from its published contract");
         if (release.contentRequirements() != null
-                && !release.contentRequirements().navigationSemantics().equals(NavigationMetadata.compilationSemantics(navigationFormat)))
+                && !release.contentRequirements().navigationSemantics().equals(DirectionFile.SEMANTICS))
             throw new LobbyArtifactIntegrityException("Lobby navigation semantics differ from its published contract");
         try (var actual = inventoryCursor(release.definition(), release.hasPinnedNavigation(), release.cartographyArchive(), cancellation);
                 var expected = openInventory(release, cancellation)) {
@@ -386,22 +383,16 @@ public final class LobbyReleaseStore {
     }
 
     public static PublishedNavigationInput publishedNavigation(Path root, NavigationArtifactStore store, MapDefinition map,
-            boolean pinned, UUID publicationId, String movement, IoCancellation cancellation) throws IOException {
-        int format = NavigationArtifactStore.format(store.path(map.worldTemplateId(), map.artifactRevision()));
-        if (pinned) {
-            try {
-                return PackageNavigation.validate(root, map, format, movement, store, cancellation, publicationId);
-            } catch (IOException invalid) {
-                throw new LobbyArtifactIntegrityException("Invalid pinned lobby navigation for publication " + publicationId, invalid);
-            }
+            boolean pinned, UUID publicationId, IoCancellation cancellation) throws IOException {
+        if (!pinned) return null;
+        try {
+            return PackageNavigation.validate(root, map, map.artifactRevision(), store, cancellation, publicationId);
+        } catch (IOException invalid) {
+            throw new LobbyArtifactIntegrityException("Invalid pinned lobby navigation for publication " + publicationId, invalid);
         }
-        if (PagedNavigationFile.stableDestinations(format)) {
-            throw new LobbyReleaseCodec.RepublishingRequired("Lobby navigation format " + format + " requires its exact pinned source");
-        }
-        return null;
     }
 
-    private int verifyDefinition(MapDefinition map, boolean pinned, UUID publicationId, IoCancellation cancellation) throws IOException {
+    private void verifyDefinition(MapDefinition map, boolean pinned, UUID publicationId, IoCancellation cancellation) throws IOException {
         cancellation.check();
         var report = new MapValidationService().validateDefinition(map);
         if (map.schemaVersion() != MapDefinition.CURRENT_SCHEMA || map.kind() != MapKind.LOBBY
@@ -428,12 +419,9 @@ public final class LobbyReleaseStore {
         }
         try {
             var store = acoustics.navigationArtifacts();
-            int format = NavigationArtifactStore.format(store.path(template, revision));
-            var expected = publishedNavigation(worldRoot, store, map, pinned, publicationId, PagedNavigationFile.movement(format).id(), cancellation);
-            if (expected != null) return expected.receipt().compatibility().formatVersion();
-            var navigation = store.validate(template, revision, NavigationValidationInput.from(map), cancellation::check);
+            if (publishedNavigation(worldRoot, store, map, pinned, publicationId, cancellation) != null) return;
+            store.validate(template, revision, NavigationValidationInput.from(map), cancellation::check);
             cancellation.check();
-            return navigation.formatVersion();
         } catch (net.methanium.veiled.server.runtime.VeiledOperationException | net.methanium.veiled.map.validation.MapCompilationException invalid) {
             throw new LobbyArtifactIntegrityException("Lobby navigation destinations are invalid", invalid);
         }

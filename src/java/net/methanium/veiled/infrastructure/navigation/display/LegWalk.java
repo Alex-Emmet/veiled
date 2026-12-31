@@ -1,8 +1,8 @@
 package net.methanium.veiled.infrastructure.navigation.display;
 
-import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.BODY_HEIGHT;
-import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.BODY_WIDTH;
-import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.FOOT_SAMPLE_SPACING;
+import static net.methanium.veiled.spatial.navigation.NavigationMovementProfile.BODY_HEIGHT;
+import static net.methanium.veiled.spatial.navigation.NavigationMovementProfile.BODY_WIDTH;
+import static net.methanium.veiled.spatial.navigation.NavigationMovementProfile.FOOT_SAMPLE_SPACING;
 
 import java.util.Comparator;
 import java.util.List;
@@ -28,8 +28,8 @@ final class LegWalk {
     private final double tolerance;
     private final int strides;
     private final boolean overhangs;
-    private boolean supported;
-    private int taken;
+    private boolean supported, house;
+    private int taken, thresholds;
     private Vec3 feet;
     private State state;
 
@@ -46,20 +46,21 @@ final class LegWalk {
         feet = start.orElse(from);
         supported = start.isPresent();
         overhangs = endsAtDrop && walkability.landings(to.x, to.z, to.y - LEVEL, to.y + LEVEL).isEmpty();
-        state = NavigationBoundaryClearance.allows(terrain.boundary(), from, List.of(to))
-            && NavigationSweep.clearContinuous(from, to, terrain.avoided(), BODY_WIDTH, BODY_HEIGHT) ? State.WALKING : State.BLOCKED;
+        house = terrain.house().test(from);
+        thresholds = house == terrain.house().test(to) ? 0 : 1;
+        state = NavigationBoundaryClearance.allows(terrain.boundary(), from, List.of(to)) ? State.WALKING : State.BLOCKED;
     }
 
     State state() { return state; }
 
     void stride() {
         var expected = from.lerp(to, ++taken / (double) strides);
-        var stride = walkability.stride(feet, expected, from, to);
+        var stride = walkability.stride(feet, expected);
         // Height must follow the leg, so a shortcut cannot cross a trench, a bump or a drop the path avoided.
         if (follows(stride, expected)) supported = true;
         else stride = stepOff(expected);
         if (!follows(stride, expected) || entersOtherDoor(stride.getLast()) || grazes(stride.get(0), stride.get(1))
-                || entersAvoidedArea(stride)) {
+                || crossesHouse(stride.getLast())) {
             state = State.BLOCKED;
             return;
         }
@@ -82,17 +83,15 @@ final class LegWalk {
 
     // Strides are checked at their ends, which misses a corner clipped in between.
     private boolean grazes(Vec3 start, Vec3 end) {
-        return !NavigationSweep.clearContinuous(start, end, terrain.world().collisions(bodyBounds(start).minmax(bodyBounds(end)), from, to),
+        return !NavigationSweep.clearContinuous(start, end, terrain.world().collisions(bodyBounds(start).minmax(bodyBounds(end))),
             BODY_WIDTH, BODY_HEIGHT);
     }
 
-    private boolean entersAvoidedArea(List<Vec3> stride) {
-        var previous = feet;
-        for (var point : stride) {
-            if (!NavigationSweep.clearContinuous(previous, point, terrain.avoided(), BODY_WIDTH, BODY_HEIGHT)) return true;
-            previous = point;
-        }
-        return false;
+    // Only a leg between inside and outside may cross a threshold, and only once.
+    private boolean crossesHouse(Vec3 position) {
+        if (terrain.house().test(position) == house) return false;
+        house = !house;
+        return thresholds-- == 0;
     }
 
     private boolean entersOtherDoor(Vec3 position) {

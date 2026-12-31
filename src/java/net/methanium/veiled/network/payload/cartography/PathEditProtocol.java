@@ -14,7 +14,7 @@ public final class PathEditProtocol {
 
     public record Request(String mapId, long expected, boolean lookupOnly, MapEditorActionPayload edit)
             implements CustomPacketPayload {
-        public static final Type<Request> TYPE = new Type<>(Veiled.id("path_edit_v1"));
+        public static final Type<Request> TYPE = new Type<>(Veiled.id("path_edit_v2"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC = StreamCodec.of(
             (buffer, request) -> {
                 buffer.writeUtf(request.mapId(), MapIds.MAX_LENGTH);

@@ -1,10 +1,4 @@
 package net.methanium.veiled.map.navigation;
 
-public enum NavigationRoutingPolicy {
-    AUTHORED_REQUIRED,
-    LEGACY_PREFERRED;
-
-    public boolean permitsPhysicalFallback() {
-        return this == LEGACY_PREFERRED;
-    }
-}
+/** Stored with older map sources only. Routing always treats roads as a preference. */
+public enum NavigationRoutingPolicy { AUTHORED_REQUIRED, LEGACY_PREFERRED }

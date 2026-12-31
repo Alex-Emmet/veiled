@@ -236,7 +236,7 @@ class CataloguePublicationTest {
         var releases = new java.util.ArrayList<MapRelease>();
         var versions = new java.util.ArrayList<IndexedMapRelease>();
         var key = new MapFamilyKey(UUID.randomUUID(), "operator", "map");
-        var profile = new MapCompatibility("26.3", 1, 1, 12, MapCompatibility.LEGACY_MOVEMENT_PROFILE,
+        var profile = new MapCompatibility("26.3", 1, 1, 12, MapCompatibility.DIRECTION_MAP_MOVEMENT_PROFILE,
             "build", "registry", List.of("minecraft:overworld"));
         for (int i = 1; i <= 35; i++) {
             String id = "release-" + i;
@@ -265,10 +265,6 @@ class CataloguePublicationTest {
             var legacyRecommendation = decodeFamilies(get(client, server.localAddress().getPort(),
                 "/v6/map-families?compatibility=" + capable, null));
             assertEquals(summary, legacyRecommendation);
-            String strict = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible
-                .withNavigationFormat(MapCompatibility.CORRIDOR_ENVELOPE_NAVIGATION_FORMAT)), StandardCharsets.UTF_8);
-            assertEquals(summary, decodeFamilies(get(client, server.localAddress().getPort(),
-                "/v6/map-families?compatibility=" + strict, null)));
             filter = java.net.URLEncoder.encode(StrictJson.GSON.toJson(compatible.withNavigationFormat(100)), StandardCharsets.UTF_8);
             var fallback = decodeFamilies(get(client, server.localAddress().getPort(), "/v6/map-families?compatibility=" + filter, null));
             assertEquals(List.of(versions.getLast()), fallback.getFirst().releases());

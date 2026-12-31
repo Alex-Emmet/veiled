@@ -20,6 +20,7 @@ public final class PathEditorRenderer {
     private static final int CORRIDOR_SECTION = 0xCDB899FF;
     private static final int ENTRY_REGION = 0xE5FFC060;
     private static final int AUTHORED_BOX_LIMIT = 96;
+    private static final double RAIL_SPACING = .12;
 
     private PathEditorRenderer() {}
 
@@ -71,7 +72,8 @@ public final class PathEditorRenderer {
                 int color = segment.compiled() ? COMPILED : road ? SOURCE : DESTINATION;
                 if (selected) color = SELECTED;
                 else if (hovered) color = HOVERED;
-                segment(lines, segment, color, selected || hovered ? 4 : 2);
+                var link = road ? geometry.links().get(entry.id()) : null;
+                segment(lines, segment, color, selected || hovered ? 4 : 2, link == null ? 1 : link.preference().ordinal() + 1);
             }
         };
         geometry.visible(overlay.visible(), draw);
@@ -103,8 +105,16 @@ public final class PathEditorRenderer {
         lines.add(new Line(at.add(0, 0, -.12), at.add(0, 0, .12), color, width));
     }
 
-    private static void segment(List<Line> lines, PathEditorGeometry.Segment segment, int color, float width) {
-        if (!segment.from().equals(segment.to())) lines.add(new Line(segment.from(), segment.to(), color, width));
+    private static void segment(List<Line> lines, PathEditorGeometry.Segment segment, int color, float width, int rails) {
+        if (!segment.from().equals(segment.to())) {
+            var along = segment.to().subtract(segment.from());
+            var side = along.horizontalDistanceSqr() < 1e-6 ? new Vec3(1, 0, 0) : new Vec3(-along.z, 0, along.x).normalize();
+            // Stronger links show as two or three parallel lines.
+            for (int rail = 0; rail < rails; rail++) {
+                var offset = side.scale((rail - (rails - 1) / 2.0) * RAIL_SPACING);
+                lines.add(new Line(segment.from().add(offset), segment.to().add(offset), color, width));
+            }
+        }
         if (segment.terminalEnd()) destination(lines, segment.to(), color, width);
         if (segment.arrow()) {
             var tip = segment.from().lerp(segment.to(), .65);

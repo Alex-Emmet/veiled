@@ -44,12 +44,13 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
         UNDO_CARTOGRAPHY, REDO_CARTOGRAPHY, REDIRECT_REMOVE_PAGE, EDIT_PAGE_WINDOW, PAINT_MAP_TERRAIN,
         PUT_LOCATION, REMOVE_LOCATION, PUT_TRIGGER_VOLUME, REMOVE_TRIGGER_VOLUME, GOTO_ISSUE, RECOVER_SAVE,
         CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK, EDIT_PATH_BINDING,
-        MOVE_PATH_POINT, SPLIT_PATH_LINK, PUT_MAP_WORLD_REGION, REMOVE_MAP_WORLD_REGION, DEPART_PATH_DESTINATION;
+        MOVE_PATH_POINT, SPLIT_PATH_LINK, PUT_MAP_WORLD_REGION, REMOVE_MAP_WORLD_REGION, DEPART_PATH_DESTINATION,
+        SET_PATH_LINK_PREFERENCE;
 
         boolean pathEdit() {
             return switch (this) {
                 case CREATE_PATH_POINT, CONNECT_PATH_POINTS, DELETE_PATH_POINT, DELETE_PATH_LINK, EDIT_PATH_BINDING,
-                    MOVE_PATH_POINT, SPLIT_PATH_LINK, DEPART_PATH_DESTINATION -> true;
+                    MOVE_PATH_POINT, SPLIT_PATH_LINK, DEPART_PATH_DESTINATION, SET_PATH_LINK_PREFERENCE -> true;
                 default -> false;
             };
         }
@@ -150,6 +151,11 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.DeletePathLink value -> {
                 buffer.writeEnum(Kind.DELETE_PATH_LINK);
                 buffer.writeUUID(value.linkId());
+            }
+            case MapEditorAction.SetPathLinkPreference value -> {
+                buffer.writeEnum(Kind.SET_PATH_LINK_PREFERENCE);
+                buffer.writeUUID(value.linkId());
+                PathNetworkViewCodec.writePreference(buffer, value.preference());
             }
             case MapEditorAction.EditPathBinding value -> {
                 buffer.writeEnum(Kind.EDIT_PATH_BINDING);
@@ -312,6 +318,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
                 buffer.readUUID(), buffer.readUUID(), PathNetworkViewCodec.readDirection(buffer));
             case DELETE_PATH_POINT -> new MapEditorAction.DeletePathPoint(buffer.readUUID());
             case DELETE_PATH_LINK -> new MapEditorAction.DeletePathLink(buffer.readUUID());
+            case SET_PATH_LINK_PREFERENCE -> new MapEditorAction.SetPathLinkPreference(
+                buffer.readUUID(), PathNetworkViewCodec.readPreference(buffer));
             case EDIT_PATH_BINDING -> {
                 var object = buffer.readBoolean() ? buffer.readUUID() : null;
                 var unresolved = object == null ? PathNetworkViewCodec.readDestination(buffer) : null;

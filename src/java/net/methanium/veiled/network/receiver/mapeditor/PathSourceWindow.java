@@ -32,11 +32,6 @@ final class PathSourceWindow {
     static Page read(View source, Request request) throws IOException {
         if (source.revision().ordinal() != request.revision()) return Page.failed(request, Status.STALE);
 
-        if ((request.kind() == PathSourceWindowProtocol.Kind.CELL_LINKS || request.kind() == PathSourceWindowProtocol.Kind.INCIDENT)
-                && !source.routingPolicy().permitsPhysicalFallback()) {
-            return new Page(request, Status.READY, request.after(), true, PathSourceRows.encode(List.of()));
-        }
-
         var rows = new ArrayList<PathSourceRows.Change>();
         long after = request.after();
         long through = after;

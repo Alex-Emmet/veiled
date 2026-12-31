@@ -70,7 +70,7 @@ public final class VeiledClient
         net.methanium.veiled.client.item.VeiledItemInputController.register();
         VeiledMenuScreens.register();
         ClientMatchLoading.register();
-        net.methanium.veiled.client.navigation.NavigationGraphReceiver.register();
+        net.methanium.veiled.client.navigation.ClientNavigationService.register();
         ClientCartographyNetworking.register();
         VeiledKeyMappings.register();
         net.methanium.veiled.client.onboarding.ClientOnboarding.register();

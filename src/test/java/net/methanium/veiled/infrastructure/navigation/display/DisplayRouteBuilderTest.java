@@ -4,14 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationObstacles;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationSeedGeometry;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.navigation.TraversalType;
@@ -146,6 +146,14 @@ class DisplayRouteBuilderTest {
         assertEquals(List.of(points.get(0), points.get(1), points.get(3), points.get(10), points.getLast()), corners);
     }
 
+    @Test void aGentlyCurvingRoadKeepsBends() {
+        var points = IntStream.rangeClosed(0, 30).mapToObj(index -> {
+            double angle = Math.toRadians(index * 3);
+            return at(80 * Math.sin(angle), 80 * Math.cos(angle));
+        }).toList();
+        assertTrue(DisplayRouteBuilder.turns(new NavigationRoute(points)).size() >= 6);
+    }
+
     @Test void turnsIgnoreGridStepsAlongADiagonal() {
         var points = new ArrayList<>(List.of(at(2.5, 2.5)));
         for (double step = 0; step < 5; step += .5) {
@@ -166,15 +174,8 @@ class DisplayRouteBuilderTest {
 
         var inside = terrain(FLOOR);
         var bounded = new DisplayTerrain(inside.world(), inside.doors(),
-            NavigationBoundaryClearance.compile(new CircularPlayArea(4.5, 14.5, 7)), List.of());
+            NavigationBoundaryClearance.compile(new CircularPlayArea(4.5, 14.5, 7)), feet -> false);
         assertTrue(build(path(at(4.5, 4.5), at(4.5, 14.5), at(14.5, 14.5)), bounded).route().waypoints().size() > 2);
-    }
-
-    @Test void shortcutCannotGrazeTheCornerOfAnAvoidedAreaBetweenSamples() {
-        var path = path(at(2.5, 2.5), at(2.5, 12.5), at(12.5, 12.5));
-        var area = new AABB(7.81, 0, 7.19, 8, 2, 7.215);
-        var corners = build(path, terrain(Set.of(), List.of(area), 2, FLOOR)).route().waypoints();
-        assertTrue(corners.size() > 2, corners.toString());
     }
 
     @Test void keepsOriginalPointsInUnloadedChunks() {
@@ -220,6 +221,14 @@ class DisplayRouteBuilderTest {
             last = kept.distance(i, 1);
         }
         assertEquals(first.legStart(corners.size() - 1), last, 1e-6);
+    }
+
+    @Test void aKeptLineLeavesAHouseTheNewPathAvoids() {
+        var first = build(AROUND_WALL, terrain(FLOOR, WALL));
+        var bend = first.route().waypoints().get(1);
+        var house = new AABB(bend, bend).inflate(.3, 2, .3);
+        var next = path(at(6.5, 11.5), at(9.5, 10.5), at(14.5, 5.5));
+        assertFalse(build(next, Set.of(), terrain(Set.of(), List.of(house), 2, FLOOR, WALL), first).route().waypoints().contains(bend));
     }
 
     @Test void removingTheWallStraightensTheLine() {
@@ -320,8 +329,8 @@ class DisplayRouteBuilderTest {
     private static DisplayTerrain terrain(Set<BlockPos> doors, List<AABB> avoided, int chunks, AABB... boxes) {
         var loaded = new HashSet<Long>();
         for (int x = 0; x < chunks; x++) for (int z = 0; z < 2; z++) loaded.add(ChunkPos.pack(x, z));
-        var world = new NavigationSeedGeometry(new NavigationObstacles(List.of(boxes)), Set.of(), doors, Set.of(), loaded);
-        return new DisplayTerrain(world, doors::contains, null, avoided);
+        var world = new NavigationFixtures.BoxWorld(List.of(boxes), loaded);
+        return new DisplayTerrain(world, doors::contains, null, feet -> avoided.stream().anyMatch(area -> area.contains(feet)));
     }
 
     private static NavigationRoute overStep(double x, double z) {

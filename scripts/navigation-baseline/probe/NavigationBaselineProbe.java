@@ -43,6 +43,8 @@ public final class NavigationBaselineProbe implements ClientModInitializer {
     private float walkYaw;
     private long lastFrame, started = System.nanoTime();
     private String last = "";
+    private Vec3 lastPosition = Vec3.ZERO;
+    private int teleports;
 
     @Override public void onInitializeClient() {
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
@@ -147,7 +149,10 @@ public final class NavigationBaselineProbe implements ClientModInitializer {
         var target = ClientSpatialState.target();
         var route = route();
         var status = ClientNavigationService.status();
-        var key = (target == null ? null : target.targetId()) + "/" + status + "/" + (route == null ? null : route.generation());
+        var position = client.player.position();
+        if (position.distanceTo(lastPosition) > 4) teleports++;
+        lastPosition = position;
+        var key = teleports + "/" + (target == null ? null : target.targetId()) + "/" + status + "/" + (route == null ? null : route.generation());
         if (key.equals(last)) return;
         last = key;
         var entry = new LinkedHashMap<String, Object>();
@@ -155,7 +160,8 @@ public final class NavigationBaselineProbe implements ClientModInitializer {
         entry.put("target", target == null ? null : target.targetId());
         entry.put("status", status.name());
         entry.put("route", route == null ? null : describe(route));
-        entry.put("position", point(client.player.position()));
+        entry.put("teleports", teleports);
+        entry.put("position", point(position));
         timeline.add(entry);
     }
 
@@ -175,7 +181,6 @@ public final class NavigationBaselineProbe implements ClientModInitializer {
         result.put("status", ClientNavigationService.status().name());
         result.put("route", route == null ? null : describe(route));
         result.put("firstDraws", wall.get(PerformanceStage.NAVIGATION_FIRST_DRAW).count());
-        result.put("rejoinDraws", wall.get(PerformanceStage.NAVIGATION_REJOIN_DRAW).count());
         result.put("walking", walkTicks > 0);
         return result;
     }
@@ -196,9 +201,6 @@ public final class NavigationBaselineProbe implements ClientModInitializer {
         result.put("fragments", fragments);
         result.put("fragmentBytes", fragmentBytes);
         result.put("frames", frames());
-        result.put("request", ClientNavigationService.lastRequestDiagnostics() == null ? null
-            : ClientNavigationService.lastRequestDiagnostics().timing());
-        result.put("diagnostics", String.valueOf(ClientNavigationService.lastRequestDiagnostics()));
         result.put("timeline", List.copyOf(timeline));
         return result;
     }
@@ -236,7 +238,7 @@ public final class NavigationBaselineProbe implements ClientModInitializer {
 
     private static GuidanceRoute route() {
         try {
-            var field = NavigationPathRenderer.class.getDeclaredField("spatialGuidance");
+            var field = NavigationPathRenderer.class.getDeclaredField("guidance");
             field.setAccessible(true);
             return (GuidanceRoute) field.get(null);
         } catch (ReflectiveOperationException failure) {

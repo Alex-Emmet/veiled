@@ -88,9 +88,9 @@ class PathEditorStateTest {
         tool.renderHit(new PathEditorHit.Point(UUID.randomUUID()));
         tool.reconcile(point -> false, link -> false, id -> false);
 
-        assertNull(tool.click(true, false));
+        assertNull(tool.click(true, false, id -> null));
         tool.renderHit(new PathEditorHit.Terrain(new Vec3(2, 7, 3), true));
-        assertInstanceOf(MapEditorAction.CreatePathPoint.class, tool.click(true, false));
+        assertInstanceOf(MapEditorAction.CreatePathPoint.class, tool.click(true, false, id -> null));
     }
 
     @Test
@@ -115,6 +115,22 @@ class PathEditorStateTest {
         assertEquals(link, split.linkId());
         tool.accepted(split, tool.generation());
         assertNull(tool.editHint());
+    }
+
+    @Test
+    void preferenceClicksRaiseALinkAndWrapBackToNormal() {
+        var tool = new PathEditorState();
+        tool.setEnabled(true);
+        tool.setMode(PathEditorTool.Mode.PREFERENCE);
+        var id = UUID.randomUUID();
+
+        for (var current : PathLink.Preference.values()) {
+            var link = new PathLink(id, UUID.randomUUID(), UUID.randomUUID(), PathLink.Direction.FORWARD, current);
+            tool.renderHit(new PathEditorHit.Link(id));
+            assertEquals(new MapEditorAction.SetPathLinkPreference(id, current.next()),
+                tool.click(true, false, ignored -> link));
+        }
+        assertEquals(PathLink.Preference.NORMAL, PathLink.Preference.STRONG.next());
     }
 
     @Test
@@ -183,7 +199,7 @@ class PathEditorStateTest {
 
     private static MapEditorAction click(PathEditorState tool, PathEditorHit hit, boolean attack, boolean pending) {
         tool.renderHit(hit);
-        return tool.click(attack, pending);
+        return tool.click(attack, pending, id -> null);
     }
 
     private static MapEditorView view(UUID session, long revision) {

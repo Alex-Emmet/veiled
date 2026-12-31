@@ -1,13 +1,12 @@
 package net.methanium.veiled.server.lobby;
 
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import com.google.gson.JsonObject;
 import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
 import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 import net.methanium.veiled.map.authoring.MapDraft;
 import net.methanium.veiled.map.cartography.model.CartographyDefinition;
 import net.methanium.veiled.map.cartography.model.MapDrawing;
@@ -87,7 +86,7 @@ final class LobbyReleaseCodecTest {
         var compatibility = new MapCompatibility(prior.minecraftVersion(), MapDefinition.CURRENT_SCHEMA, prior.acousticFormat(), 7,
             prior.movementProfile(), prior.veiledBuildFingerprint(), prior.registryProfileFingerprint(), prior.requiredStemIds());
         var requirements = new LobbyContentRequirements(LobbyContentRequirements.SCHEMA, List.of(), List.of(),
-            "fixture-acoustics", NavigationMetadata.AUTHORED_PATH_SEMANTICS);
+            "fixture-acoustics", DirectionFile.SEMANTICS);
         var release = new LobbyRelease(id, LobbyRelease.BOUND_PATH_SOURCE_FORMAT, legacy.movementProfile(), draft.build(legacy.definition().revision()),
             legacy.artifacts(), compatibility, legacy.primaryAdapterPolicy(), requirements);
         var current = LobbyReleaseCodec.encode(release);
@@ -112,7 +111,7 @@ final class LobbyReleaseCodecTest {
         var contract = historical.getAsJsonObject("compatibility");
         contract.addProperty("mapSchema", 9);
         contract.addProperty("navigationFormat", 4);
-        historical.getAsJsonObject("contentRequirements").addProperty("navigationSemantics", NavigationArtifactCodec.SEMANTICS);
+        historical.getAsJsonObject("contentRequirements").addProperty("navigationSemantics", DirectionFile.SEMANTICS);
         var bytes = historical.toString().getBytes(StandardCharsets.UTF_8);
         var decoded = LobbyReleaseCodec.decode(id, bytes);
         assertArrayEquals(bytes, decoded.bytes());

@@ -51,6 +51,11 @@ final class PathCommands {
                 bytes.writeUTF("delete-link");
                 uuid(bytes, id);
             }
+            case SetPathLinkPreference(var id, var preference) -> {
+                bytes.writeUTF("link-preference");
+                uuid(bytes, id);
+                bytes.writeUTF(preference.name());
+            }
             case EditPathBinding(var object, var unresolved, var mode, var point) -> {
                 bytes.writeUTF("approach");
                 bytes.writeBoolean(object != null);
@@ -92,6 +97,10 @@ final class PathCommands {
             }
             case DeletePathPoint(var id) -> List.of(new Delete(Kind.POINT, id));
             case DeletePathLink(var id) -> List.of(new Delete(Kind.LINK, id));
+            case SetPathLinkPreference(var id, var preference) -> {
+                if (!(current(tx, map, SourceTable.LINK, id) instanceof Link(var link))) throw new SourceEdits.InvalidEdit();
+                yield link.preference() == preference ? List.of() : List.of(new Put(new Link(link.withPreference(preference))));
+            }
             case SplitPathLink(var id, var pointId, var first, var second, var x, var y, var z) -> {
                 if (!(current(tx, map, SourceTable.LINK, id) instanceof Link(var original))) throw new SourceEdits.InvalidEdit();
                 if (authoredSchema && Jdbc.one(tx, "SELECT object_id FROM " + SourceTable.CORRIDOR.current
@@ -101,8 +110,8 @@ final class PathCommands {
                 requireNew(tx, map, first);
                 requireNew(tx, map, second);
                 yield List.of(new Delete(Kind.LINK, id), new Put(new Point(new PathPoint(pointId, x, y, z))),
-                    new Put(new Link(new PathLink(first, original.fromId(), pointId, original.direction()))),
-                    new Put(new Link(new PathLink(second, pointId, original.toId(), original.direction()))));
+                    new Put(new Link(new PathLink(first, original.fromId(), pointId, original.direction(), original.preference()))),
+                    new Put(new Link(new PathLink(second, pointId, original.toId(), original.direction(), original.preference()))));
             }
             case EditPathBinding binding -> approaches(tx, map, binding, allowance);
         };

@@ -1,15 +1,10 @@
 package net.methanium.veiled.spatial.observe;
 
-import static net.methanium.veiled.spatial.observe.NavigationScenario.suffix;
-
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Function;
 import java.util.regex.Pattern;
-import net.methanium.veiled.client.navigation.NavigationRequestDiagnostics.Backend;
-import net.methanium.veiled.client.navigation.NavigationRequestDiagnostics.RestartReason;
-import net.methanium.veiled.infrastructure.navigation.path.RoadTail;
-import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
+import net.methanium.veiled.client.navigation.ClientNavigationService.Status;
+import net.methanium.veiled.map.navigation.PathLink;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.methanium.veiled.spatial.observe.NavigationScene.MarkerKind;
 import net.minecraft.core.Direction;
@@ -17,38 +12,22 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The scenario catalogue. Each factory below builds one scene and returns a scenario for a routing policy; {@link #all()}
- * runs every factory under both policies and names the results {@code <scene>.legacy} and {@code <scene>.strict}.
+ * The scenario catalogue. Each factory below builds one scene, whose name is also the scenario's.
  * Scene coordinates are local: feet height 0 is the ground floor and floor blocks sit at y = -1.
  */
 public final class NavigationObserveScenarios {
-    private static final List<Function<NavigationRoutingPolicy, NavigationScenario>> FACTORIES = List.of(
-        NavigationObserveScenarios::multiLevelClimb,
-        NavigationObserveScenarios::nearbyOpen,
-        NavigationObserveScenarios::nearbyWall,
-        NavigationObserveScenarios::compiledEntry,
-        NavigationObserveScenarios::loopShortArm,
-        NavigationObserveScenarios::loopLockedShortArm,
-        NavigationObserveScenarios::passThroughMarkers,
-        NavigationObserveScenarios::movingPlayer,
-        policy -> climbNodeShortLoop(policy, false, false),
-        policy -> climbNodeShortLoop(policy, true, false),
-        policy -> climbNodeShortLoop(policy, false, true),
-        NavigationObserveScenarios::lineOpen,
-        NavigationObserveScenarios::lineStairs,
-        NavigationObserveScenarios::lineDoorway,
-        NavigationObserveScenarios::lineInterior);
-
     private NavigationObserveScenarios() {}
 
     public static List<NavigationScenario> all() {
-        var scenarios = new ArrayList<NavigationScenario>();
-        for (var factory : FACTORIES) for (var policy : NavigationRoutingPolicy.values()) scenarios.add(factory.apply(policy));
-        scenarios.add(lineLedge(NavigationRoutingPolicy.LEGACY_PREFERRED));
-        return scenarios;
+        return List.of(multiLevelClimb(), nearbyOpen(), nearbyWall(), loopShortArm(), passThroughMarkers(), movingPlayer(),
+            climbNodeShortLoop("climb-node-short-loop", 14, false), climbNodeShortLoop("climb-node-short-loop-moving", 14, true),
+            climbNodeShortLoop("climb-node-short-loop-exact", 9, false),
+            similarRoads("similar-roads-normal", PathLink.Preference.NORMAL), similarRoads("similar-roads-strong", PathLink.Preference.STRONG),
+            ledge("ledge-down", true), ledge("ledge-up", false), houseShortcut("house-shortcut", false), houseShortcut("house-exit", true),
+            blockedPath(), slowDownload(), unreachable(), lineOpen(), lineStairs(), lineLedge(), lineDoorway(), lineInterior());
     }
 
-    /** Selects scenarios by comma-separated names or globs, for example {@code loop-*.legacy,multi-level-climb.*}; {@code all} selects all. */
+    /** Selects scenarios by comma-separated names or globs, for example {@code loop-*,multi-level-climb}; {@code all} selects all. */
     public static List<NavigationScenario> select(String selection) {
         if (selection == null || selection.isBlank()) return List.of();
         var patterns = new ArrayList<Pattern>();
@@ -65,7 +44,7 @@ public final class NavigationObserveScenarios {
     }
 
     /** Ground, a four-step stair to a mezzanine, then a ladder to a lookout two floors up. */
-    static NavigationScenario multiLevelClimb(NavigationRoutingPolicy policy) {
+    static NavigationScenario multiLevelClimb() {
         var scene = NavigationScene.builder("multi-level-climb")
             .floor(0, 0, 20, 12, 0)
             .stairs(4, 0, 2, Direction.EAST, 4, 2)
@@ -79,22 +58,19 @@ public final class NavigationObserveScenarios {
             .point("ladder-top", 18.5, 8, 3.5)
             .point("lookout", 13.5, 8, 1.5)
             .link("ground", "stair-foot")
-            .link("stair-foot", "stair-top", new Vec3(4.5, 1, 3), new Vec3(7.5, 4, 3))
-            .link("stair-top", "ladder-foot", new Vec3(10.5, 4, 3.5),
-                new Vec3(15.5, 4, 4), new Vec3(15.5, 4, 4.5))
-            .link("ladder-foot", "ladder-top", new Vec3(18.5, 4, 5.3), new Vec3(18.5, 7.9, 5.3))
+            .link("stair-foot", "stair-top")
+            .link("stair-top", "ladder-foot")
+            .link("ladder-foot", "ladder-top")
             .link("ladder-top", "lookout")
             .marker("lookout", MarkerKind.LOCATION, 13.5, 8, 1.5, .6, "lookout")
             .build();
-        return NavigationScenario.builder("multi-level-climb." + suffix(policy), scene, policy)
+        return NavigationScenario.builder(scene)
             .describe("Start on an authored node on the ground; the goal is two floors up via stairs and then a ladder.")
-            .start(1.5, 0, 9.5, -90).to("lookout").walkRoute()
-            .expect("route found", NavigationObservation::routeFound)
+            .start(1.5, 0, 9.5, -90).to("lookout").expectArrival()
             .expect("route ends at the lookout", NavigationObservation::endsAtDestination)
             .expect("route climbs the stairs", value -> value.uses("stair-top"))
             .expect("route climbs the ladder", value -> value.uses("ladder-top") && value.route.segments.contains(TraversalType.CLIMB.name()))
             .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
-            .expect("walker arrives", NavigationObservation::arrived)
             .advise("first route within 10 seconds", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 200)
             .build();
     }
@@ -110,59 +86,29 @@ public final class NavigationObserveScenarios {
     }
 
     /** The player stands five blocks from the nearest authored node on open ground. */
-    static NavigationScenario nearbyOpen(NavigationRoutingPolicy policy) {
-        var builder = NavigationScenario.builder("nearby-open." + suffix(policy), corridorNetwork("nearby-open").build(), policy)
+    static NavigationScenario nearbyOpen() {
+        return NavigationScenario.builder(corridorNetwork("nearby-open").build())
             .describe("Start five blocks from the nearest node on open ground; guidance should attach locally and follow the network.")
-            .start(5.5, 0, 6.5, -90).to("far-end").walkRoute();
-        if (!policy.permitsPhysicalFallback()) return expectNoJoin(builder);
-        return builder
-            .expect("route found", NavigationObservation::routeFound)
+            .start(5.5, 0, 6.5, -90).to("far-end").expectArrival()
             .expect("route ends at the destination", NavigationObservation::endsAtDestination)
             .expect("route has no detour", value -> value.length() <= 20)
             .expect("route reaches the nearby node", value -> value.uses("near"))
             .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
-            .expect("walker arrives", NavigationObservation::arrived)
             .expect("local attachment within 2 seconds", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 40)
-            .advise("no physical fallback", value -> value.counter("NAVIGATION_PHYSICAL_FALLBACKS") == 0)
             .build();
     }
 
     /** As {@link #nearbyOpen}, but a wall separates the player from the node; the route must go around through the gap. */
-    static NavigationScenario nearbyWall(NavigationRoutingPolicy policy) {
+    static NavigationScenario nearbyWall() {
         var scene = corridorNetwork("nearby-wall").wall(8, 0, 8, 10, 0, 3).build();
-        var builder = NavigationScenario.builder("nearby-wall." + suffix(policy), scene, policy)
+        return NavigationScenario.builder(scene)
             .describe("Start five blocks from the nearest node with a wall in between; guidance must walk around through the gap.")
-            .start(5.5, 0, 6.5, -90).to("far-end").walkRoute();
-        if (!policy.permitsPhysicalFallback()) return expectNoJoin(builder);
-        return builder
-            .expect("route found", NavigationObservation::routeFound)
+            .start(5.5, 0, 6.5, -90).to("far-end").expectArrival()
             .expect("route ends at the destination", NavigationObservation::endsAtDestination)
             .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
             .expect("route goes through the gap", value -> value.passesNear(8.5, 0, 11.5, 1.5))
             .expect("route is longer than the blocked straight line", value -> value.length() >= 20)
-            .expect("walker arrives", NavigationObservation::arrived)
             .build();
-    }
-
-    static NavigationScenario compiledEntry(NavigationRoutingPolicy policy) {
-        var scene = NavigationScene.builder("compiled-entry")
-            .floor(0, 0, 24, 12, 0)
-            .point("join", 10.5, 0, 6.5)
-            .point("middle", 16.5, 0, 6.5)
-            .point("far", 22.5, 0, 6.5)
-            .oneWay("join", "middle")
-            .oneWay("middle", "far")
-            .marker("goal", MarkerKind.LOCATION, 22.5, 0, 6.5, .6, "far")
-            .build();
-        var builder = NavigationScenario.builder("compiled-entry." + suffix(policy), scene, policy)
-            .describe("Start half a block before a node in a region with an entry binding to the outgoing road.")
-            .start(10, 0, 6.5, -90).to("goal").entry("join", "middle").walkRoute()
-            .expect("route starts at the entry and reaches the goal", value -> value.uses("join") && value.endsAtDestination())
-            .expect("walker arrives", NavigationObservation::arrived);
-        if (!policy.permitsPhysicalFallback()) builder.expect("compiled entry retains destination-policy routing",
-            value -> value.diagnostics.stream().anyMatch(diagnostic -> "ENTRY_JOIN".equals(diagnostic.attachment())
-                && diagnostic.destinationPolicy() && "accepted".equals(diagnostic.outcome())));
-        return builder.build();
     }
 
     private static NavigationScene loop(String name) {
@@ -183,37 +129,20 @@ public final class NavigationObserveScenarios {
     }
 
     /** A loop whose arms to the goal measure 16 and 34 blocks; the short arm has a closed but unlocked door. */
-    static NavigationScenario loopShortArm(NavigationRoutingPolicy policy) {
-        return NavigationScenario.builder("loop-short-arm." + suffix(policy), loop("loop-short-arm"), policy)
+    static NavigationScenario loopShortArm() {
+        return NavigationScenario.builder(loop("loop-short-arm"))
             .describe("Start on a loop node; the goal is reachable by a 16-block arm through a closed door or a 34-block arm.")
-            .start(2.5, 0, 10.5, -90).to("goal").walkRoute()
-            .expect("route found", NavigationObservation::routeFound)
+            .start(2.5, 0, 10.5, -90).to("goal").expectArrival()
             .expect("route ends at the goal", NavigationObservation::endsAtDestination)
             .expect("route takes the short arm", value -> value.uses("short") && !value.uses("long-a") && !value.uses("long-b"))
             .expect("route crosses the door", value -> value.crosses("short-arm"))
             .expect("route is short", value -> value.length() <= 19)
             .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
-            .expect("walker arrives", NavigationObservation::arrived)
-            .build();
-    }
-
-    /** The same loop with the short arm's door locked through the access overlay. */
-    static NavigationScenario loopLockedShortArm(NavigationRoutingPolicy policy) {
-        return NavigationScenario.builder("loop-locked-short-arm." + suffix(policy), loop("loop-locked-short-arm"), policy)
-            .describe("The short arm's door is locked, so guidance must take the 34-block arm.")
-            .start(2.5, 0, 10.5, -90).to("goal").lock("short-arm").walkRoute()
-            .expect("route found", NavigationObservation::routeFound)
-            .expect("route ends at the goal", NavigationObservation::endsAtDestination)
-            .expect("routes avoid the locked door", value -> value.routeFound()
-                && value.routes.stream().noneMatch(route -> route.doorsCrossed.contains("short-arm")))
-            .expect("route takes the long arm", value -> value.uses("long-a") && value.uses("long-b"))
-            .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
-            .expect("walker arrives", NavigationObservation::arrived)
             .build();
     }
 
     /** The hallway reaches a named destination after passing through a house, execution slot, and meeting area. */
-    static NavigationScenario passThroughMarkers(NavigationRoutingPolicy policy) {
+    static NavigationScenario passThroughMarkers() {
         var scene = NavigationScene.builder("pass-through-markers")
             .floor(0, 0, 39, 6, 0)
             .wall(5, 0, 36, 2, 0, 3)
@@ -229,20 +158,17 @@ public final class NavigationObserveScenarios {
             .marker("meeting", MarkerKind.MEETING_AREA, 29.5, 0, 3.5, 1.5, "meeting")
             .marker("goal", MarkerKind.LOCATION, 36.5, 0, 3.5, .6, "goal")
             .build();
-        return NavigationScenario.builder("pass-through-markers." + suffix(policy), scene, policy)
+        return NavigationScenario.builder(scene)
             .describe("A one-wide hallway passes through a house, an execution slot, and a meeting area.")
-            .start(2.5, 0, 3.5, -90).to("goal").walkRoute()
-            .expect("route found", NavigationObservation::routeFound)
-            .expect("route ends at the goal", NavigationObservation::endsAtDestination)
-            .expect("route passes through the house marker", value -> value.uses("house"))
-            .expect("route passes through the execution slot", value -> value.uses("execution"))
-            .expect("route passes through the meeting area", value -> value.uses("meeting"))
-            .expect("walker arrives", NavigationObservation::arrived)
+            .start(2.5, 0, 3.5, -90).to("goal").expectArrival()
+            .expect("route passes through the house marker", value -> value.everUsed("house"))
+            .expect("route passes through the execution slot", value -> value.everUsed("execution"))
+            .expect("route passes through the meeting area", value -> value.everUsed("meeting"))
             .build();
     }
 
-    /** The player walks five blocks while the first route is still being planned. */
-    static NavigationScenario movingPlayer(NavigationRoutingPolicy policy) {
+    /** The player walks five blocks right after guidance starts. */
+    static NavigationScenario movingPlayer() {
         var scene = NavigationScene.builder("moving-player")
             .floor(0, 0, 60, 11, 0)
             .point("p0", 2.5, 0, 4.5)
@@ -253,21 +179,9 @@ public final class NavigationObserveScenarios {
             .chain("p0", "p1", "p2", "p3", "p4")
             .marker("goal", MarkerKind.LOCATION, 58.5, 0, 4.5, .6, "p4")
             .build();
-        var builder = NavigationScenario.builder("moving-player." + suffix(policy), scene, policy)
-            .describe("Start on a node and move five blocks directly away from the only nearby node as guidance plans.")
-            .start(2.5, 0, 4.5, -90).to("goal").moveWhilePlanning(24, new Vec3(2.5, 0, 9.5)).walkRoute();
-        if (!policy.permitsPhysicalFallback()) return builder
-            .expect("motion cannot fall back to physical", NavigationObservation::noPhysicalFallback)
-            .expect("arrives or stops at an unproven origin", value -> value.arrived() || value.endedWithoutLegalJoin())
-            .build();
-        return builder
-            .expect("route found", NavigationObservation::routeFound)
-            .expect("route ends at the goal", NavigationObservation::endsAtDestination)
-            .expect("walker arrives", NavigationObservation::arrived)
-            .expect("no physical fallback", NavigationObservation::noPhysicalFallback)
-            .expect("same continuation reuses the offered tail", NavigationObserveScenarios::reusesOfferedTail)
-            .expect("settled route is authored", value -> value.diagnostics.stream()
-                .anyMatch(diagnostic -> diagnostic.backend() == Backend.AUTHORED && "accepted".equals(diagnostic.outcome())))
+        return NavigationScenario.builder(scene)
+            .describe("Start on a node and move five blocks away from it while the first route is looked up.")
+            .start(2.5, 0, 4.5, -90).to("goal").moveWhilePlanning(24, new Vec3(2.5, 0, 9.5)).expectArrival()
             .build();
     }
 
@@ -275,8 +189,7 @@ public final class NavigationObserveScenarios {
      * The combined case: start off the network on the ground, find a nearby node, climb a stair to a mezzanine, and take the
      * short arm of a loop up a slab onto a dais. The long arm is about twice as long.
      */
-    static NavigationScenario climbNodeShortLoop(NavigationRoutingPolicy policy, boolean moving, boolean exact) {
-        String name = exact ? "climb-node-short-loop-exact" : moving ? "climb-node-short-loop-moving" : "climb-node-short-loop";
+    static NavigationScenario climbNodeShortLoop(String name, double startZ, boolean moving) {
         var scene = NavigationScene.builder(name)
             .floor(0, 0, 24, 16, 0)
             .stairs(4, 0, 8, Direction.EAST, 4, 2)
@@ -290,37 +203,129 @@ public final class NavigationObserveScenarios {
             .point("dais", 22.5, 5, 9)
             .point("long-a", 9.5, 4, 1.5)
             .point("long-b", 22.5, 5, 1.5)
-            .link("node", "junction", new Vec3(4.5, 1, 9), new Vec3(7.5, 4, 9))
+            .link("node", "junction")
             .link("junction", "short")
-            .link("short", "dais", new Vec3(21.5, 4.5, 9))
+            .link("short", "dais")
             .link("junction", "long-a")
-            .link("long-a", "long-b", new Vec3(21.5, 4.5, 1.5))
+            .link("long-a", "long-b")
             .link("long-b", "dais")
             .marker("dais", MarkerKind.LOCATION, 22.5, 5, 9, .6, "dais")
             .build();
-        var builder = NavigationScenario.builder(name + "." + suffix(policy), scene, policy)
-            .describe((exact ? "Start on a node" : "Start five blocks from a node")
-                + ", climb stairs, then take the short arm of a loop up a slab to the goal"
-                + (moving ? ", walking toward the node while guidance plans." : "."))
-            .start(2.5, 0, exact ? 9 : 14, 180).to("dais").corridorAboveFeet(2.5).walkRoute();
-        if (moving) builder.moveWhilePlanning(24, new Vec3(2.5, 0, 11.5));
-        if (!exact && !policy.permitsPhysicalFallback()) return expectNoJoin(builder);
-        builder
-            .expect("route found", NavigationObservation::routeFound)
-            .expect("route ends on the dais", NavigationObservation::endsAtDestination)
+        var builder = NavigationScenario.builder(scene)
+            .describe("Climb stairs, then take the short arm of a loop up a slab to the goal.")
+            .start(2.5, 0, startZ, 180).to("dais").expectArrival()
             .expect("route climbs to the junction", value -> value.uses("junction"))
             .expect("route takes the short arm", value -> value.uses("short") && !value.uses("long-a") && !value.uses("long-b"))
             .expect("route never passes through solid blocks", NavigationObservation::clearOfSolids)
-            .expect("walker arrives", NavigationObservation::arrived)
-            .expect("first route within 3 seconds", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 60);
-        if (moving) builder.expect("no physical fallback", NavigationObservation::noPhysicalFallback)
-            .expect("same continuation reuses the offered tail", NavigationObserveScenarios::reusesOfferedTail);
+            .expect("first route within a second", value -> value.firstRouteTicksOr(Integer.MAX_VALUE) <= 20);
+        if (moving) builder.moveWhilePlanning(24, new Vec3(2.5, 0, 11.5));
         return builder.build();
     }
 
+    /** Two roads around a building, of which the southern one is a little longer. */
+    static NavigationScenario similarRoads(String name, PathLink.Preference south) {
+        boolean preferred = south != PathLink.Preference.NORMAL;
+        var scene = NavigationScene.builder(name)
+            .floor(0, 0, 40, 25, 0)
+            .wall(11, 9, 29, 15, 0, 4)
+            .point("start", 2.5, 0, 12.5).point("goal", 38.5, 0, 12.5)
+            .point("north-a", 8.5, 0, 5.5).point("north-b", 32.5, 0, 5.5)
+            .point("south-a", 8.5, 0, 20.5).point("south-b", 32.5, 0, 20.5)
+            .chain("start", "north-a", "north-b", "goal")
+            .link("start", "south-a").link("south-b", "goal")
+            .link("south-a", "south-b", PathLink.Direction.BOTH, south)
+            .marker("goal", MarkerKind.LOCATION, 38.5, 0, 12.5, .6, "goal")
+            .build();
+        return NavigationScenario.builder(scene)
+            .describe(preferred ? "The longer road is strongly preferred." : "Both roads have the normal preference, so the shorter one wins.")
+            .start(2.5, 0, 12.5, -90).to("goal").expectArrival()
+            .expect("route takes the expected road", value -> value.everUsed(preferred ? "south-a" : "north-a")
+                && !value.everUsed(preferred ? "north-a" : "south-a"))
+            .build();
+    }
+
+    /** A plateau five blocks above the ground, with stairs to one side. */
+    static NavigationScenario ledge(String name, boolean down) {
+        var scene = NavigationScene.builder(name)
+            .floor(0, 0, 28, 14, 0)
+            .fill(0, 0, 0, 10, 4, 14, Blocks.STONE_BRICKS)
+            .stairs(15, 0, 12, Direction.WEST, 5, 2)
+            .marker("top", MarkerKind.LOCATION, 4.5, 5, 3.5, .6)
+            .marker("ground", MarkerKind.LOCATION, 24.5, 0, 3.5, .6)
+            .build();
+        var builder = NavigationScenario.builder(scene).inputWalk();
+        if (down) return builder.describe("From the top, the route drops off the ledge.")
+            .start(4.5, 5, 3.5, -90).to("ground").expectArrival()
+            .expect("route avoids the stairs", value -> value.routes.stream().noneMatch(route ->
+                NavigationObservation.passesNear(route, 13.5, 3, 12, 2)))
+            .build();
+        return builder.describe("From the ground, the route takes the stairs around the ledge.")
+            .start(24.5, 0, 3.5, 90).to("top").expectArrival()
+            .expect("route takes the stairs", value -> value.passesNear(13.5, 3, 12, 2))
+            .build();
+    }
+
+    /** A house between two halves of a street, whose doors make it a shortcut. */
+    static NavigationScenario houseShortcut(String name, boolean inside) {
+        var scene = NavigationScene.builder(name)
+            .floor(0, 0, 24, 16, 0)
+            .wall(12, 0, 12, 13, 0, 4)
+            .wall(9, 2, 15, 8, 0, 4)
+            .clear(10, 0, 3, 14, 2, 7)
+            .door("west", 9, 0, 5, Direction.EAST, false)
+            .door("east", 15, 0, 5, Direction.EAST, false)
+            .marker("house", MarkerKind.HOUSE, 12.5, 0, 5.5, .6)
+            .marker("meeting", MarkerKind.MEETING_AREA, 22.5, 0, 5.5, .6)
+            .build();
+        var builder = NavigationScenario.builder(scene);
+        if (inside) return builder.describe("Start inside someone else's house; the route leaves through the nearest door.")
+            .start(12.5, 0, 5.5, -90).to("meeting").expectArrival()
+            .expect("route leaves through the east door", value -> value.crosses("east") && !value.crosses("west"))
+            .build();
+        return builder.describe("A house between the player and the goal is a shortcut that guidance must not take.")
+            .start(2.5, 0, 5.5, -90).to("meeting").expectArrival()
+            .expect("route avoids the house", value -> value.routes.stream().allMatch(route -> route.doorsCrossed.isEmpty()))
+            .build();
+    }
+
+    /** A wall is built across the road during the match. */
+    static NavigationScenario blockedPath() {
+        return NavigationScenario.builder(corridorNetwork("blocked-path").build())
+            .describe("Stone is placed across the shown route, so guidance takes a small detour.")
+            .start(5.5, 0, 6.5, -90).to("far-end").obstruct(14, 0, 4, 14, 2, 9).expectArrival()
+            .expect("the route changes", value -> value.rerouted != null && value.rerouted.generation != value.route.generation)
+            .expect("the new route is clear", value -> value.rerouted != null && value.rerouted.solidHits.isEmpty()
+                && value.rerouted.endsAtDestination)
+            .build();
+    }
+
+    /** Guidance starts before the map's pieces have arrived. */
+    static NavigationScenario slowDownload() {
+        return NavigationScenario.builder(corridorNetwork("slow-download").build())
+            .describe("The server answers three seconds after guidance starts.")
+            .start(5.5, 0, 6.5, -90).to("far-end").delayDownload(60).expectArrival()
+            .expect("the client says it is downloading", value -> value.showed(Status.LOADING))
+            .expect("route appears once the pieces arrive", value -> value.firstRouteTicksOr(0) >= 60)
+            .build();
+    }
+
+    static NavigationScenario unreachable() {
+        var scene = NavigationScene.builder("unreachable")
+            .floor(0, 0, 10, 8, 0)
+            .floor(22, 0, 30, 8, 0)
+            .marker("island", MarkerKind.LOCATION, 26.5, 0, 4.5, .6)
+            .build();
+        return NavigationScenario.builder(scene)
+            .describe("The goal is on an island without a way to it.")
+            .start(4.5, 0, 4.5, -90).to("island")
+            .expect("publishing warns about it", value -> value.compile.issues.stream().anyMatch(issue -> issue.contains("destination_unreachable")))
+            .expect("the client says there is no way", value -> !value.routeFound() && value.endedAs(Status.UNREACHABLE))
+            .build();
+    }
+
     /** Open ground with a pillar in the way, so the line has one corner to pass. */
-    static NavigationScenario lineOpen(NavigationRoutingPolicy policy) {
-        return lineScene(policy, NavigationScene.builder("line-open")
+    static NavigationScenario lineOpen() {
+        return lineScene(NavigationScene.builder("line-open")
             .floor(0, 0, 40, 24, 0, Blocks.GRASS_BLOCK)
             .wall(18, 0, 21, 10, 0, 4)
             .point("start", 2.5, 0, 6.5).point("bend", 20, 0, 14.5).point("goal", 38.5, 0, 6.5)
@@ -328,30 +333,29 @@ public final class NavigationObserveScenarios {
             .chain("start", "near", "bend", "far", "goal"));
     }
 
-    static NavigationScenario lineStairs(NavigationRoutingPolicy policy) {
-        return lineScene(policy, NavigationScene.builder("line-stairs")
+    static NavigationScenario lineStairs() {
+        return lineScene(NavigationScene.builder("line-stairs")
             .floor(0, 0, 30, 8, 0)
             .fill(14, 0, 0, 30, 3, 8, Blocks.STONE_BRICKS)
             .stairs(10, 0, 3, Direction.EAST, 4, 3)
             .point("start", 2.5, 0, 4.5).point("foot", 8.5, 0, 4.5).point("top", 15.5, 4, 4.5).point("goal", 28.5, 4, 4.5)
-            .link("start", "foot").link("foot", "top", new Vec3(10.5, 1, 4.5), new Vec3(13.5, 4, 4.5)).link("top", "goal"));
+            .link("start", "foot").link("foot", "top").link("top", "goal"));
     }
 
-    /** Legacy only, since a strict corridor cannot include a free drop. */
-    static NavigationScenario lineLedge(NavigationRoutingPolicy policy) {
-        return lineScene(policy, NavigationScene.builder("line-ledge")
+    static NavigationScenario lineLedge() {
+        return lineScene(NavigationScene.builder("line-ledge")
             .floor(0, 0, 32, 12, 0)
             .fill(0, 0, 0, 14, 2, 12, Blocks.STONE_BRICKS)
             .stairs(17, 0, 10, Direction.WEST, 3, 2)
             .point("start", 2.5, 3, 4.5).point("edge", 13.5, 3, 4.5).point("landing", 17.5, 0, 4.5).point("goal", 30.5, 0, 4.5)
             .point("foot", 19.5, 0, 10).point("top", 13.5, 3, 10)
-            .link("start", "edge").oneWay("edge", "landing").link("landing", "goal")
+            .link("start", "edge").link("edge", "landing", PathLink.Direction.FORWARD, PathLink.Preference.NORMAL).link("landing", "goal")
             // Every destination needs a way back up.
-            .link("landing", "foot").link("foot", "top", new Vec3(17.5, 1, 10), new Vec3(15.5, 3, 10)).link("top", "edge"));
+            .link("landing", "foot").link("foot", "top").link("top", "edge"));
     }
 
-    static NavigationScenario lineDoorway(NavigationRoutingPolicy policy) {
-        return lineScene(policy, NavigationScene.builder("line-doorway")
+    static NavigationScenario lineDoorway() {
+        return lineScene(NavigationScene.builder("line-doorway")
             .floor(0, 0, 28, 10, 0)
             .wall(12, 0, 12, 10, 0, 4)
             .door("door", 12, 0, 6, Direction.EAST, false)
@@ -360,8 +364,8 @@ public final class NavigationObserveScenarios {
     }
 
     /** One-block corridors that turn every few blocks under a two-block ceiling. */
-    static NavigationScenario lineInterior(NavigationRoutingPolicy policy) {
-        return lineScene(policy, NavigationScene.builder("line-interior")
+    static NavigationScenario lineInterior() {
+        return lineScene(NavigationScene.builder("line-interior")
             .floor(0, 0, 16, 12, 0)
             .fill(0, 0, 0, 16, 2, 12, Blocks.STONE_BRICKS)
             .clear(1, 0, 1, 4, 1, 1).clear(4, 0, 1, 4, 1, 4).clear(4, 0, 4, 7, 1, 4).clear(7, 0, 4, 7, 1, 7)
@@ -373,28 +377,13 @@ public final class NavigationObserveScenarios {
             .chain("start", "a", "b", "c", "d", "e", "f", "goal"));
     }
 
-    private static NavigationScenario lineScene(NavigationRoutingPolicy policy, NavigationScene.Builder builder) {
+    private static NavigationScenario lineScene(NavigationScene.Builder builder) {
         var start = builder.position("start");
         var goal = builder.position("goal");
         var scene = builder.marker("goal", MarkerKind.LOCATION, goal.x, goal.y, goal.z, .6, "goal").build();
-        return NavigationScenario.builder(scene.name() + "." + suffix(policy), scene, policy)
+        return NavigationScenario.builder(scene)
             .describe("First-person captures of the guidance line.")
-            .start(start.x, start.y, start.z, -90).to("goal").inputWalk().walkRoute()
-            .expect("route found", NavigationObservation::routeFound)
-            .expect("walker arrives", NavigationObservation::arrived)
+            .start(start.x, start.y, start.z, -90).to("goal").inputWalk().expectArrival()
             .build();
-    }
-
-    private static NavigationScenario expectNoJoin(NavigationScenario.Builder builder) {
-        return builder.expect("strict rejects an origin without an entry proof", NavigationObservation::noLegalJoin)
-            .expect("no physical fallback", NavigationObservation::noPhysicalFallback)
-            .build();
-    }
-
-    private static boolean reusesOfferedTail(NavigationObservation observation) {
-        var restarts = observation.diagnostics.stream()
-            .filter(diagnostic -> diagnostic.restart() == RestartReason.ORIGIN_MOVED_ATTACHMENT_ONLY)
-            .toList();
-        return restarts.isEmpty() || restarts.stream().anyMatch(diagnostic -> diagnostic.tail() == RoadTail.Use.REUSED);
     }
 }

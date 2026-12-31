@@ -40,7 +40,7 @@ public final class H2PathSourceRepository implements PathSourceRepository {
             var replay = SourceEdits.Receipts.replay(connection, command.key());
             if (replay != null) return replay.committed().orElseThrow();
             insertMap(connection, mapId);
-            return SourceEdits.write(connection, command, 1, true).committed().orElseThrow();
+            return SourceEdits.write(connection, command, 1, database.sourceSchemaVersion()).committed().orElseThrow();
         }));
     }
 
@@ -203,7 +203,7 @@ public final class H2PathSourceRepository implements PathSourceRepository {
         return Jdbc.sourceCall(() -> {
             Connection connection = database.acquire(false);
             try {
-                return commitEdit(connection, command, maxChanges, database.sourceSchemaVersion() >= 2);
+                return commitEdit(connection, command, maxChanges, database.sourceSchemaVersion());
             } finally {
                 database.release(false);
             }
@@ -212,12 +212,12 @@ public final class H2PathSourceRepository implements PathSourceRepository {
 
     static Attempt commitEdit(Connection connection, SourceEdits.Command command, int maxChanges) throws SQLException {
         int version = Jdbc.one(connection, "SELECT schema_version FROM veiled_schema", row -> row.getInt(1));
-        return commitEdit(connection, command, maxChanges, version >= 2);
+        return commitEdit(connection, command, maxChanges, version);
     }
 
-    private static Attempt commitEdit(Connection connection, SourceEdits.Command command, int maxChanges, boolean authoredSchema)
+    private static Attempt commitEdit(Connection connection, SourceEdits.Command command, int maxChanges, int schema)
             throws SQLException {
-        var settlement = H2Transactions.settle(connection, tx -> SourceEdits.write(tx, command, maxChanges, authoredSchema));
+        var settlement = H2Transactions.settle(connection, tx -> SourceEdits.write(tx, command, maxChanges, schema));
         if (settlement.uncertainty() != null) return new Uncertain(command.edit().operationId(), settlement.uncertainty());
         return new Confirmed(settlement.outcome(), settlement.cleanupFailure());
     }

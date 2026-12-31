@@ -2,7 +2,7 @@ package net.methanium.veiled.server;
 
 import static net.methanium.veiled.network.payload.cartography.CartographyManifestPayload.PREVIEW;
 
-import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceAddress;
 import net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol;
 import net.methanium.veiled.game.session.state.*;
 
@@ -30,16 +30,16 @@ public final class SpatialAssetRequests {
         this.session = session; this.lobbyCartography = lobbyCartography;
     }
 
-    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
-        if (!spatialContexts.matches(player, new net.methanium.veiled.spatial.SpatialContextId(context), sequence)) return;
-        if (previews.requestNavigation(player, context, sequence, hash, page)) return;
+    public void requestNavigation(ServerPlayer player, NavigationPieceAddress address) {
+        if (!spatialContexts.matches(player, new SpatialContextId(address.context()), address.sequence())) return;
+        if (previews.requestNavigation(player, address)) return;
         var lobby = publicLobby.readyLobby().orElse(null);
-        if (lobby != null && lobby.prepared().acoustics().contextId().value().equals(context)) {
-            lobby.requestNavigation(player, context, sequence, hash, page);
+        if (lobby != null && lobby.prepared().acoustics().contextId().value().equals(address.context())) {
+            lobby.requestNavigation(player, address);
             return;
         }
         var host = matchHost(player);
-        if (host != null) host.requestNavigationGraph(player, context, sequence, hash, page);
+        if (host != null) host.requestNavigation(player, address);
     }
     public void requestLiveMapPage(ServerPlayer player, LiveMapPagesProtocol.Request request) {
         if (PREVIEW.equals(request.scope().context())) {

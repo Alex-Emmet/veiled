@@ -92,12 +92,9 @@ class PublicationCheckpointTest {
                 var committer = new MapRevisionCommitter(worlds, acoustics, transactions, storage, Runnable::run,
                     (reservation, id) -> java.util.concurrent.CompletableFuture.completedFuture(false), reached -> { if (reached == checkpoint) throw new IllegalStateException("interrupted at " + reached); });
                 var next = MapFixtures.map("village", 2);
-                var spawn = next.daySpawn();
-                var node = new net.methanium.veiled.spatial.navigation.page.NavigationNode(0,
-                    new net.minecraft.world.phys.Vec3(spawn.x(), spawn.y(), spawn.z()));
-                var published = async ? new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology, new net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph(2,
-                    net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph.STANDARD_PLAYER,
-                    java.util.List.of(node), java.util.List.of(java.util.List.of()), java.util.List.of())) : new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology);
+                var published = async ? new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology,
+                    net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures.stage(acoustics.navigationArtifacts(), next))
+                    : new net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult(topology);
                 if (async) assertThrows(RuntimeException.class,
                     () -> MapRevisionCommitter.requireComplete(committer.commitPublishedAsync(null, next, published, testMetadata(next, () -> maps.save(next))).join()));
                 else assertThrows(RuntimeException.class,

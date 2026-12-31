@@ -20,7 +20,6 @@ import net.methanium.veiled.map.publication.PublicationProgress;
 import net.methanium.veiled.map.publication.PublicationRecoveryEvidence;
 import net.methanium.veiled.map.publication.PublicationRepository;
 import net.methanium.veiled.map.publication.PublicationRequirements;
-import net.methanium.veiled.map.publication.PublishedMapArtifacts;
 import net.methanium.veiled.map.runtime.RuntimeMap;
 
 import net.methanium.veiled.Veiled;
@@ -342,11 +341,6 @@ public final class MapRevisionCommitter {
         }
     }
 
-    public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitPublishedAsync(RuntimeMap runtime, MapDefinition definition,
-            PublishedMapArtifacts artifacts, MetadataCommit mapCommit) {
-        return commitPublishedAsync(runtime, definition, new MapCompilationResult(artifacts.acoustics(), artifacts.navigation()), mapCommit);
-    }
-
     public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitDraftAsync(RuntimeMap runtime, MapDefinition definition, MetadataCommit mapCommit) {
         return commitDraftAsync(runtime, definition, mapCommit, net.methanium.veiled.map.publication.PublicationProgress.NONE);
     }
@@ -362,8 +356,7 @@ public final class MapRevisionCommitter {
     }
 
     public boolean hasReadableNavigation(MapDefinition definition) {
-        return acoustics.navigationArtifacts().hasSupportedFormat(definition.worldTemplateId(), definition.artifactRevision(),
-            definition.paths().hasAuthoredIntent());
+        return acoustics.navigationArtifacts().hasSupportedFormat(definition.worldTemplateId(), definition.artifactRevision());
     }
 
     public java.util.concurrent.CompletableFuture<net.methanium.veiled.map.publication.PublicationOutcome> commitMetadataAsync(MapDefinition definition, MapDefinition previous,
@@ -480,14 +473,9 @@ public final class MapRevisionCommitter {
             return worlds.submitArtifact(net.methanium.veiled.debug.performance.PerformanceStage.NAVIGATION_ARTIFACT_WRITE, () -> {
                 try (var span = trace.enter(Stage.NAVIGATION_PUBLICATION, queued, Stage.ACOUSTIC_PUBLICATION, Stage.NAVIGATION_COMPILE)) {
                     var navigation = acoustics.navigationArtifacts();
-                    var staged = products.stagedNavigation();
-                    long bytes = staged.isPresent()
-                        ? navigation.save(definition.worldTemplateId(), definition.artifactRevision(), staged.orElseThrow())
-                        : navigation.save(definition.worldTemplateId(), definition.artifactRevision(), products.navigation().orElseThrow());
-                    var verified = staged.isPresent() ? staged.orElseThrow().metadata()
-                        : navigation.validate(definition.worldTemplateId(), definition.artifactRevision(),
-                            NavigationValidationInput.from(definition), new IoCancellation()::check);
-                    navigationReceipt.set(verified);
+                    var staged = products.stagedNavigation().orElseThrow();
+                    long bytes = navigation.save(definition.worldTemplateId(), definition.artifactRevision(), staged);
+                    navigationReceipt.set(staged.metadata());
                     net.methanium.veiled.debug.performance.PerformanceRegistry.shared.navigationArtifactBytes(definition.id(), definition.revision(), bytes);
                     span.complete(1, bytes);
                     return null;

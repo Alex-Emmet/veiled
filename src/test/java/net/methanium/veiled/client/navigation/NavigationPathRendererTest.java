@@ -14,7 +14,7 @@ final class NavigationPathRendererTest {
         var before = registry.snapshot().wall();
         var drawWait = PerformanceStage.NAVIGATION_ROUTE_DRAW_WAIT;
         long acceptedAt = System.nanoTime();
-        NavigationPathRenderer.trackFirstDraw(2, 3, acceptedAt - 5_000_000, acceptedAt, stage);
+        NavigationPathRenderer.trackFirstDraw(2, 3, acceptedAt - 5_000_000, acceptedAt);
         NavigationPathRenderer.routeDrawn(1, 3);
         NavigationPathRenderer.routeDrawn(2, 2);
         assertEquals(before.get(stage).count(), registry.snapshot().wall().get(stage).count());

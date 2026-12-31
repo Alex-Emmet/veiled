@@ -28,7 +28,7 @@ import net.methanium.veiled.client.presentation.GuidanceAppearance;
 import net.methanium.veiled.config.model.BoundaryPresentationSettings;
 import net.methanium.veiled.infrastructure.navigation.display.DisplayTerrain;
 import net.methanium.veiled.infrastructure.navigation.display.GuidanceLine;
-import net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile;
+import net.methanium.veiled.spatial.navigation.NavigationMovementProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.DynamicGpuDataStorage;
@@ -135,7 +135,7 @@ public final class NavigationSurfaceRenderer {
             @Override
             public void onResourceManagerReload(ResourceManager manager) {
                 Minecraft.getInstance().execute(() -> {
-                    NavigationGraphReceiver.reloadSettings();
+                    ClientNavigationService.reloadSettings();
                     resources++;
                     prepared = List.of();
                 });
@@ -204,14 +204,14 @@ public final class NavigationSurfaceRenderer {
         var live = new ClientDisplayTerrain(level);
         long now = System.nanoTime();
         anchor.update(updatedAt == 0 ? 0 : Math.min((now - updatedAt) / 1e9, .25),
-            new GuidanceAnchor.Guide(display.raised().line(), display.progress(), display.blocked(), accepted.authored()),
+            new GuidanceAnchor.Guide(display.raised().line(), display.progress(), display.blocked()),
             new GuidanceAnchor.Pose(feet, feet.add(0, player.getEyeHeight(), 0),
                 player.onGround() || player.onClimbable() || player.isInWater() || player.getAbilities().flying),
-            new Surroundings(player, live, live.checks(display.raised().boundary())));
+            new Surroundings(player, live, live.checks(display.raised().boundary(), display.raised().field())));
         updatedAt = now;
 
         var camera = context.levelState().cameraRenderState;
-        double visibility = NavigationGraphReceiver.settings().visibilityDistance();
+        double visibility = ClientNavigationService.settings().visibilityDistance();
         var legs = legs(display.raised().line(), display.blocked(), feet, visibility);
         var draws = new ArrayList<Draw>();
         boolean inRange = false;

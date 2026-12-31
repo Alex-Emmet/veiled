@@ -1,7 +1,7 @@
 package net.methanium.veiled.infrastructure.navigation.display;
 
-import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.BODY_HEIGHT;
-import static net.methanium.veiled.spatial.navigation.page.NavigationMovementProfile.BODY_WIDTH;
+import static net.methanium.veiled.spatial.navigation.NavigationMovementProfile.BODY_HEIGHT;
+import static net.methanium.veiled.spatial.navigation.NavigationMovementProfile.BODY_WIDTH;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -33,7 +33,7 @@ public final class DisplayRouteBuilder {
     private static final double STEP_HEIGHT = .6;
     private static final double DOOR_SAMPLE_SPACING = .25;
     private static final int TIGHTEN_PASSES = 3;
-    // Strict paths follow a half-block grid, so a diagonal wavers this far around its straight line.
+    // Paths follow a half-block grid, so a diagonal wavers this far around its straight line.
     private static final double GRID_NOISE = .5;
 
     /** Waypoints joined by checked shortcuts, or by one unchecked original leg when the tolerance is zero. */
@@ -315,6 +315,9 @@ public final class DisplayRouteBuilder {
             var end = pairs.get(i);
             var from = i == 1 ? join.point() : shown.get(start.shown());
             var to = shown.get(end.shown());
+            // A kept corner must not lie in a house that its counterpart on the new path avoids.
+            if (terrain.house().test(from) != terrain.house().test(corners.get(start.next()))
+                    || terrain.house().test(to) != terrain.house().test(corners.get(end.next()))) return i;
             boolean single = CornerAlignment.single(start, end);
             if (single && from.distanceToSqr(corners.get(start.next())) < 1e-12 && to.equals(corners.get(end.next()))) continue;
 
@@ -325,14 +328,15 @@ public final class DisplayRouteBuilder {
                         || !to.equals(corners.get(end.next()))) return i;
                 var bounds = LegWalk.bodyBounds(from).minmax(LegWalk.bodyBounds(to));
                 if (!terrain.world().loaded(bounds) || !NavigationBoundaryClearance.allows(terrain.boundary(), from, List.of(to))
-                        || !NavigationSweep.clearContinuous(from, to, terrain.avoided(), BODY_WIDTH, BODY_HEIGHT)
-                        || !NavigationSweep.clearContinuous(from, to, terrain.world().collisions(bounds, from, to), BODY_WIDTH, BODY_HEIGHT)) return i;
+                        || !NavigationSweep.clearContinuous(from, to, terrain.world().collisions(bounds), BODY_WIDTH, BODY_HEIGHT)) return i;
                 continue;
             }
             if (legs.stream().anyMatch(section -> section.tolerance() == 0)) return i;
             if (!single && i == 1 && !clear(corners.getFirst(), from, DisplayTerrain.WALK_TOLERANCE, false)) return i;
             for (int leg = start.shown(); leg < end.shown(); leg++) {
                 to = shown.get(leg + 1);
+                // The new path has a required corner wherever it enters or leaves a house, so it stays on one side here.
+                if (!single && terrain.house().test(from) != terrain.house().test(to)) return i;
                 double tolerance = single ? legs.getFirst().tolerance()
                     : Math.abs(to.y - from.y) <= LegWalk.LEVEL ? LegWalk.LEVEL : DisplayTerrain.WALK_TOLERANCE;
                 boolean endsAtDrop = leg + 1 == end.shown() && dropAfter(draft.route(), end.next())

@@ -29,7 +29,7 @@ public final class ClientSpatialState {
         ClientPortalPolicyState.contextChanged();
         if (context.context().isPresent()) {
             scope = ClientFeatureLifecycles.newScope();
-            scope.own("NavigationGraphReceiver", NavigationGraphReceiver::clear);
+            scope.own("ClientNavigationService", ClientNavigationService::clear);
         }
         sequence = next.contextSequence();
         guidance.clear();

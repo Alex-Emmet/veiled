@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.acoustic.compilation;
 
 import net.methanium.veiled.infrastructure.world.preparation.PreparationTrace;
 import net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -117,14 +118,15 @@ public final class AcousticCompilationCoordinator {
     public Handle submitOwned(AcousticCompilationKey key, ServerLevel level, MapDefinition map, PreparationTrace trace,
             NavigationCompileSource source, AcousticSnapshotCapture.Columns columns,
             java.util.function.Supplier<CompletableFuture<Void>> beforeCompile) {
-        return submitOwned(key, level, map, trace, source, columns, beforeCompile, true);
+        return submitOwned(key, level, map, trace, source, columns, beforeCompile, null);
     }
 
     public Handle submitOwned(AcousticCompilationKey key, ServerLevel level, MapDefinition map, PreparationTrace trace,
             NavigationCompileSource source, AcousticSnapshotCapture.Columns columns,
-            java.util.function.Supplier<CompletableFuture<Void>> beforeCompile, boolean buildAcoustics) {
+            java.util.function.Supplier<CompletableFuture<Void>> beforeCompile,
+            java.util.concurrent.Callable<AcousticTopology> retainedAcoustics) {
         boolean publication = key.purpose() == AcousticCompilationKey.Purpose.PUBLICATION;
-        if (!buildAcoustics && (!publication || source == null || !source.hasAuthoredIntent()))
+        if (retainedAcoustics != null && (!publication || source == null || !source.hasAuthoredIntent()))
             throw new IllegalArgumentException("Navigation-only compilation requires a pinned publication source");
         return submitOwned(key, () -> new AcousticCompilationJob(level, map, worker, publication
             ? net.methanium.veiled.map.publication.PublicationProfile.forKind(map.kind()).navigationMode(navigationMode)
@@ -136,7 +138,7 @@ public final class AcousticCompilationCoordinator {
             .partitions(partitions)
             .trace(trace)
             .stageNavigation(staging, source)
-            .stageAcoustics(acousticStaging, buildAcoustics)
+            .stageAcoustics(acousticStaging, retainedAcoustics)
             .validateForPublication(publication));
     }
 

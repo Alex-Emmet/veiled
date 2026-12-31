@@ -9,7 +9,7 @@ import java.util.UUID;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
 import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArtifactException;
-import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.InvalidNavigationArtifactException;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
 import net.methanium.veiled.infrastructure.world.template.TemplateManifest;

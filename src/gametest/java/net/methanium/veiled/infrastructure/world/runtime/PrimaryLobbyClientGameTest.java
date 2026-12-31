@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.world.runtime;
 
+import net.methanium.veiled.fixtures.NavigationFloors;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,8 +27,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
@@ -512,17 +511,15 @@ public final class PrimaryLobbyClientGameTest implements FabricClientGameTest {
         templates.publish(RELEASE, 1, dimension, "minecraft:overworld");
         templates.matchVariants().publish(RELEASE, 1, dimension, "minecraft:overworld");
         var grid = new AcousticGrid(6, 10, 248, 251, 6, 10);
-        var graph = new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER,
-            List.of(new NavigationNode(0, new Vec3(SPAWN.x(), SPAWN.y(), SPAWN.z()))), List.of(List.of()), List.of());
         var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid), List.of(), List.of())
             .requiringNavigation().requiringMatchTemplate();
         var acoustics = new AcousticArtifactStore(worldRoot.resolve("acoustics"));
-        acoustics.navigationArtifacts().save(RELEASE, 1, graph);
-        acoustics.save(RELEASE, 1, topology);
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, RELEASE, "Primary lobby", RELEASE,
             new CircularPlayArea(8, 8, 2), new VerticalPlayBounds(248, 251), SPAWN, List.of(), List.of(),
             GameConfigs.standard(), 1, null, null, 1, MapKind.LOBBY,
             new SpatialMetadata(List.of(new NamedLocation("arrival", "veiled.tutorial.status.active", SPAWN)), List.of()));
+        acoustics.navigationArtifacts().save(RELEASE, 1, NavigationFloors.stage(acoustics.navigationArtifacts(), map));
+        acoustics.save(RELEASE, 1, topology);
         new LobbyReleaseStore(storage.resolve("lobby-releases"), worldRoot, templates, acoustics, new SpatialArtifactPins())
             .seal(RELEASE, map, host, content);
     }

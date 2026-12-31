@@ -1,5 +1,6 @@
 package net.methanium.veiled.map.packageio;
 
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import net.methanium.veiled.hosting.catalogue.archive.PackageArchive;
 import net.methanium.veiled.hosting.catalogue.archive.PackageLimits;
 import net.methanium.veiled.hosting.catalogue.archive.PackageManifest;
@@ -29,11 +30,8 @@ import java.util.function.Consumer;
 import net.methanium.veiled.hosting.catalogue.*;
 import net.methanium.veiled.infrastructure.navigation.geometry.*;
 import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
 import net.methanium.veiled.infrastructure.navigation.runtime.*;
 import net.methanium.veiled.infrastructure.navigation.storage.*;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.network.codec.cartography.CartographyCodec;
 import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 import net.methanium.veiled.map.cartography.model.CartographyReadLease;
@@ -62,9 +60,8 @@ final class MapPackageValidator {
         if (!release.compatibility().canLoadOn(expected)) throw new IOException("Incompatible host profile");
         PackageManifest manifest = PackageArchive.validate(root, release, limits, cancellation::requested);
         if (!MapDefinition.supportsInstalledSchema(expected.mapSchema()) || !PagedAcousticFile.supports(expected.acousticFormat())
-                || !PagedNavigationFile.supports(expected.navigationFormat())
-                    && expected.navigationFormat() != NavigationArtifactCodec.FORMAT_VERSION
-                || !expected.movementProfile().equals(PagedNavigationFile.movement(expected.navigationFormat()).id()))
+                || expected.navigationFormat() != DirectionFile.FORMAT_VERSION
+                || !expected.movementProfile().equals(DirectionFile.MOVEMENT_PROFILE))
             throw new IOException("Unsupported artifact contract");
         try {
             Path metadata = PackagePaths.resolve(root, manifest.definitionPath());
@@ -106,15 +103,9 @@ final class MapPackageValidator {
             var navigationStore = acoustics.navigationArtifacts();
             PublishedNavigationInput pinned = null;
             if (manifest.hasPinnedNavigation()) {
-                pinned = PackageNavigation.validate(root, map, manifest.encodedNavigationRevision(), release.compatibility().navigationFormat(),
-                    release.compatibility().movementProfile(), navigationStore, cancellation);
+                pinned = PackageNavigation.validate(root, map, manifest.encodedNavigationRevision(), navigationStore, cancellation, null);
             } else {
-                var navigation = navigationStore.validate(template, artifactRevision, NavigationValidationInput.from(map), cancellation::check);
-                if (navigation.formatVersion() != release.compatibility().navigationFormat()) {
-                    throw new IOException("Navigation format differs from the published package contract");
-                }
-                if (!navigation.movementProfile().equals(release.compatibility().movementProfile()))
-                    throw new IOException("Incompatible movement profile");
+                navigationStore.validate(template, artifactRevision, NavigationValidationInput.from(map), cancellation::check);
             }
             if ((manifest.preview() == null) != (map.cartography() == null)) throw new IOException("Map cartography preview is missing or unexpected");
             if (manifest.preview() != null) {
