@@ -37,7 +37,6 @@ import net.methanium.veiled.infrastructure.acoustic.compilation.AcousticSectionS
 import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
@@ -162,10 +161,8 @@ public final class PublicationRestartGameTests {
             var recovered = maps.require("recovery_probe");
             if (!recovered.paths().equals(definition(2).paths()))
                 throw new AssertionError("Recovered map lost its authored paths");
-            var navigation = artifacts.navigationArtifacts().validate(recovered.worldTemplateId(), 2,
+            artifacts.navigationArtifacts().validate(recovered.worldTemplateId(), 2,
                 NavigationValidationInput.from(recovered), () -> {});
-            if (navigation.formatVersion() != PagedNavigationFile.SHARDED_ROUTED_FORMAT)
-                throw new AssertionError("Recovered wrong navigation format");
         }
         ServerLevel restored = backend.cloneWorld(new WorldSource.Template("recovery_probe", revision), "restored");
         if (Files.exists(root.resolve("probe/runtime/source"))) throw new AssertionError("Interrupted runtime was not reclaimed");
@@ -331,7 +328,7 @@ public final class PublicationRestartGameTests {
     private static net.methanium.veiled.infrastructure.navigation.storage.StagedNavigationArtifact stagedNavigation(
             AcousticArtifactStore artifacts, MapDefinition definition) {
         try {
-            return artifacts.navigationArtifacts().prepare(navigationGeometry(definition), () -> {});
+            return artifacts.navigationArtifacts().prepare(navigationGeometry(definition), null, pos -> null, () -> {});
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }

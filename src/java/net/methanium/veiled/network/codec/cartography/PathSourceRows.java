@@ -93,6 +93,7 @@ public final class PathSourceRows {
                         out.writeUUID(link.fromId());
                         out.writeUUID(link.toId());
                         PathNetworkViewCodec.writeDirection(out, link.direction());
+                        PathNetworkViewCodec.writePreference(out, link.preference());
                     }
                     case Policy row -> {
                         PathNetworkViewCodec.writeDestination(out, row.destination());
@@ -133,7 +134,8 @@ public final class PathSourceRows {
                 if (tag > 12) throw new IllegalArgumentException("Unknown path source row");
                 Row row = switch (tag & 7) {
                     case 1 -> new Point(new PathPoint(in.readUUID(), in.readDouble(), in.readDouble(), in.readDouble()));
-                    case 2 -> new Link(new PathLink(in.readUUID(), in.readUUID(), in.readUUID(), PathNetworkViewCodec.readDirection(in)));
+                    case 2 -> new Link(new PathLink(in.readUUID(), in.readUUID(), in.readUUID(),
+                        PathNetworkViewCodec.readDirection(in), PathNetworkViewCodec.readPreference(in)));
                     case 3 -> new Policy(PathNetworkViewCodec.readDestination(in), in.readBoolean() ? in.readUUID() : null);
                     case 4 -> new Approval(in.readBoolean() ? in.readUUID().toString()
                         : PathNetworkViewCodec.readDestination(in).digest(), in.readUUID());

@@ -1,21 +1,22 @@
 package net.methanium.veiled.spatial.observe;
 
-import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import net.methanium.veiled.client.navigation.ClientNavigationService;
 import net.methanium.veiled.client.navigation.GuidanceRoute;
 import net.methanium.veiled.client.navigation.NavigationPathRenderer;
 import net.methanium.veiled.client.navigation.NavigationSurfaceRenderer;
+import net.methanium.veiled.infrastructure.navigation.display.DisplayRoute;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.phys.Vec3;
 
 /**
- * Hook point for planner state. Each probe samples the client once per observed tick; changed values land in the report
- * timeline. Probes read internals reflectively and tolerate missing members, so planner refactors degrade a probe to
+ * Hook point for navigation state. Each probe samples the client once per observed tick; changed values land in the report
+ * timeline. Probes read internals reflectively and tolerate missing members, so refactors degrade a probe to
  * {@code null} instead of breaking the harness.
  */
 public final class NavigationObserveProbes {
@@ -25,11 +26,11 @@ public final class NavigationObserveProbes {
         Object sample(Minecraft client);
     }
 
-    private static final List<Probe> probes = new CopyOnWriteArrayList<>(List.of(clientState(), diagnostics()));
+    private static final List<Probe> probes = new CopyOnWriteArrayList<>(List.of(clientState(), surface()));
 
     private NavigationObserveProbes() {}
 
-    /** Adds a probe for every later scenario, for example one that reads new per-request planner diagnostics. */
+    /** Adds a probe for every later scenario. */
     public static void register(Probe probe) { probes.add(probe); }
 
     static Map<String, Object> sample(Minecraft client) {
@@ -44,76 +45,46 @@ public final class NavigationObserveProbes {
         return values;
     }
 
-    static GuidanceRoute guidance() { return (GuidanceRoute) field(NavigationPathRenderer.class, "spatialGuidance"); }
+    static GuidanceRoute guidance() { return (GuidanceRoute) field(NavigationPathRenderer.class, "guidance"); }
 
-    static Object connector() { return field(NavigationPathRenderer.class, "connector"); }
-
-    static Object paged() { return field(ClientNavigationService.class, "paged"); }
-
-    /** The plan still searching, or the plan that produced the accepted route. */
-    static Object plan() {
-        var paged = paged();
-        var pending = field(paged, "pending");
-        var plan = field(pending, "plan");
-        return plan != null ? plan : field(field(paged, "accepted"), "producer");
+    /** The finished corner-to-corner route for the current guidance, or null while it is being built. */
+    static NavigationRoute displayRoute() {
+        return field(field(NavigationPathRenderer.class, "display"), "route") instanceof DisplayRoute display ? display.route() : null;
     }
+
+    /** Where the moving leg starts and where it joins the fixed line, for every change of the guidance line. */
+    static GuidanceLineState line() {
+        var anchor = field(NavigationSurfaceRenderer.class, "anchor");
+        return field(anchor, "line") == null ? null : new GuidanceLineState((Vec3) call(anchor, "start"),
+            (double) call(anchor, "aim"), (double) call(anchor, "hidden"));
+    }
+
+    record GuidanceLineState(Vec3 start, double aim, double hidden) {}
 
     private static Probe clientState() {
         return new Probe() {
             @Override public String name() { return "client"; }
             @Override public Object sample(Minecraft client) {
-                var paged = paged();
+                var route = field(field(ClientNavigationService.class, "guidance"), "route");
+                var downloads = field(ClientNavigationService.class, "downloads");
                 var values = new LinkedHashMap<String, Object>();
-                values.put("status", String.valueOf(ClientNavigationService.status()));
-                if (paged == null) return values;
-                values.put("routingPolicy", text(field(paged, "routingPolicy")));
-                values.put("preference", text(field(paged, "preference")));
-                values.put("terminal", text(field(paged, "terminal")));
-                values.put("replanning", field(paged, "replanning"));
-                values.put("roadRetryAt", field(paged, "roadRetryAt"));
-                var pending = field(paged, "pending");
-                values.put("pending", pending != null);
-                values.put("pendingPhysical", call(field(pending, "plan"), "physical"));
-                var accepted = field(paged, "accepted");
-                values.put("accepted", accepted != null);
-                values.put("acceptedPhysical", call(field(accepted, "producer"), "physical"));
-                values.put("guidedCursor", field(field(field(paged, "presentation"), "guided"), "cursor") != null);
-                values.put("connector", connector() != null);
+                values.put("status", ClientNavigationService.status().name());
+                values.put("route", text(call(route, "status")));
+                values.put("revision", call(route, "revision"));
+                values.put("blockedSegment", call(route, "blockedSegment"));
+                values.put("pieces", call(downloads, "revision"));
+                values.put("complete", call(downloads, "complete"));
+                values.put("failing", call(downloads, "failing"));
                 return values;
             }
         };
     }
 
-    /** Calls any zero-argument method whose name mentions diagnostics on the live navigation objects. */
-    private static Probe diagnostics() {
+    private static Probe surface() {
         return new Probe() {
-            @Override public String name() { return "diagnostics"; }
-            @Override public Object sample(Minecraft client) {
-                var values = new LinkedHashMap<String, Object>();
-                discover(values, "service", ClientNavigationService.class);
-                discover(values, "paged", paged());
-                discover(values, "plan", plan());
-                discover(values, "surface", NavigationSurfaceRenderer.class);
-                return values;
-            }
+            @Override public String name() { return "surface"; }
+            @Override public Object sample(Minecraft client) { return text(NavigationSurfaceRenderer.diagnostics()); }
         };
-    }
-
-    private static void discover(Map<String, Object> values, String prefix, Object owner) {
-        if (owner == null) return;
-        boolean statics = owner instanceof Class<?>;
-        var type = statics ? (Class<?>) owner : owner.getClass();
-        for (Method method : type.getDeclaredMethods()) {
-            if (method.getParameterCount() != 0 || method.getReturnType() == void.class
-                    || Modifier.isStatic(method.getModifiers()) != statics
-                    || !method.getName().toLowerCase(Locale.ROOT).contains("diagnostic")) continue;
-            try {
-                method.setAccessible(true);
-                values.put(prefix + "." + method.getName(), text(method.invoke(statics ? null : owner)));
-            } catch (ReflectiveOperationException | RuntimeException failure) {
-                values.put(prefix + "." + method.getName(), "unavailable: " + failure);
-            }
-        }
     }
 
     static String text(Object value) { return value == null ? null : String.valueOf(value); }

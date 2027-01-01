@@ -18,6 +18,8 @@ final class BoundaryMaterial {
     static final float NEAR_DISTANCE = 0.75f, OUTER_FAR_DISTANCE = 5.5f, LOCAL_FAR_DISTANCE = 3.5f;
     // Vertex color alpha carries each wall's far distance as a fraction of this scale.
     static final float FAR_DISTANCE_SCALE = 8.0f;
+    // The destination ring shows early enough to replace the guidance line before the line's hidden area reaches it.
+    static final float DESTINATION_FAR_DISTANCE = FAR_DISTANCE_SCALE;
     private static final Identifier SHADER = Veiled.id("core/movement_boundary");
     private static final BindGroupLayout BOUNDARY_INFO = BindGroupLayout.builder()
         .withUniform("BoundaryInfo", UniformType.UNIFORM_BUFFER).build();

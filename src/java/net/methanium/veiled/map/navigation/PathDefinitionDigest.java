@@ -23,7 +23,7 @@ public final class PathDefinitionDigest {
             putId(record.clear(), link.id());
             putId(record, link.fromId());
             putId(record, link.toId());
-            record.put((byte) (link.direction() == PathLink.Direction.BOTH ? 2 : 1));
+            record.put((byte) link.tag());
             hash.update(record.flip());
         }
         if (!network.destinationBindings().isEmpty()) {

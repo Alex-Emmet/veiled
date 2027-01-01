@@ -395,7 +395,7 @@ public final class ClientMapEditorState {
                 || incoming.pathSource().repositoryRevision() < view.pathSource().repositoryRevision()
                 || incoming.pathSource().revision() == view.pathSource().revision()
                     && incoming.pathSource().repositoryRevision() == view.pathSource().repositoryRevision()
-                    && !incoming.pathSource().equals(view.pathSource()))) return;
+                    && !incoming.pathSource().sameSource(view.pathSource()))) return;
         if (newSession) {
             clearCartography();
             validation.clear();

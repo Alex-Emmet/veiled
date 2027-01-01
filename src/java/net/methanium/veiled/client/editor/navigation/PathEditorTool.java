@@ -2,6 +2,7 @@ package net.methanium.veiled.client.editor.navigation;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.Objects;
 import java.util.UUID;
@@ -39,7 +40,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
 public final class PathEditorTool {
-    public enum Mode { LINK, MOVE, SPLIT }
+    public enum Mode { LINK, MOVE, SPLIT, PREFERENCE }
 
     record Overlay(PathEditorGeometry geometry, ClientPathPreview compiled, Vec3 source, UUID splitLink, PathEditorHit hit, Vec3 previewEnd, Predicate<AABB> visible) {}
     private record Pending(EditorOperationTracker.Ticket ticket, MapEditorActionPayload payload, long generation, long retryAt) {}
@@ -306,8 +307,15 @@ public final class PathEditorTool {
             case PathEditorHit.Terrain terrain -> terrain.supported() ? "create_point" : "invalid_placement";
             case PathEditorHit.Miss ignored -> state.source() == null ? idle : "cancel_link";
         };
+        var link = state.hit() instanceof PathEditorHit.Link hovered ? sourceGeometry.links().get(hovered.id()) : null;
+        var preference = link == null ? PathLink.Preference.NORMAL : link.preference();
         return Component.translatable("hud.veiled.map_editor.paths." + (editPending() ? "pending" : key),
-            client.options.keyAttack.getTranslatedKeyMessage(), client.options.keyUse.getTranslatedKeyMessage());
+            client.options.keyAttack.getTranslatedKeyMessage(), client.options.keyUse.getTranslatedKeyMessage(),
+            preferenceName(preference), preferenceName(preference.next()));
+    }
+
+    private static Component preferenceName(PathLink.Preference preference) {
+        return Component.translatable("hud.veiled.map_editor.paths.preference." + preference.name().toLowerCase(Locale.ROOT));
     }
 
     static void click(Minecraft client, boolean attack) {
@@ -332,7 +340,7 @@ public final class PathEditorTool {
             return;
         }
 
-        var action = state.click(attack, editPending() || view.saving());
+        var action = state.click(attack, editPending() || view.saving(), sourceGeometry.links()::get);
         if (action != null) submit(action);
     }
 

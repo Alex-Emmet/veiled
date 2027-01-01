@@ -5,12 +5,11 @@ import static net.methanium.veiled.map.publication.PublicationRepository.*;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.compilation.MapCompilationResult;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticValidationReceipt;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
 import net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity;
@@ -64,13 +63,19 @@ public final class ImmutableMapPublication {
         repository.reuse(intent, reuse.reused(), reuse.previousPublication());
     }
 
-    void installRuntimePreparation() throws Exception {
+    /** The rooms of the previous publication, for products that are rebuilt while the acoustics are reused. */
+    public AcousticTopology openRetainedAcoustics() throws IOException, SQLException {
         if (!(reuse.products().get(ArtifactKind.ACOUSTIC) instanceof PublicationPlanner.ProductDecision.Reuse retained)
                 || retained.product() == null) {
-            throw new IOException("Runtime preparation requires verified retained acoustics");
+            throw new IOException("Publication has no verified retained acoustics");
         }
-        try (var lease = repository.leasePublication(retained.previousPublication());
-                var topology = AcousticArtifactStore.loadPublication(lease, retained.product(), new IoCancellation())) {
+        try (var lease = repository.leasePublication(retained.previousPublication())) {
+            return AcousticArtifactStore.loadPublication(lease, retained.product(), new IoCancellation());
+        }
+    }
+
+    void installRuntimePreparation() throws Exception {
+        try (var topology = openRetainedAcoustics()) {
             RuntimePreparationPublication.install(repository, intent, definition, topology);
         }
     }
@@ -110,16 +115,14 @@ public final class ImmutableMapPublication {
             UUID operation, UUID actor, Digest worldSnapshot, Compatibility worldContract) throws IOException, SQLException {
         var navigation = NavigationValidationInput.from(definition);
         return begin(repository, source, definition, operation, actor, worldSnapshot, worldContract, navigation.hasPaths(),
-            NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.SHARDED_ROUTED_FORMAT,
-                NavigationGraph.STANDARD_PLAYER, navigation));
+            NavigationValidationReceipt.publicationCompatibility(navigation));
     }
 
     public static ImmutableMapPublication begin(PublicationRepository repository, Revision source, MapDefinition definition,
             UUID operation, UUID actor, Digest worldSnapshot, Compatibility worldContract, PinnedNavigationIdentity navigation)
             throws IOException, SQLException {
-        int format = navigation.formatVersion();
         return begin(repository, source, definition, operation, actor, worldSnapshot, worldContract, navigation.hasAuthoredIntent(),
-            NavigationValidationReceipt.publicationCompatibility(format, PagedNavigationFile.movement(format).id(), navigation));
+            NavigationValidationReceipt.publicationCompatibility(navigation));
     }
 
     private static ImmutableMapPublication begin(PublicationRepository repository, Revision source, MapDefinition definition,

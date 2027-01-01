@@ -75,9 +75,7 @@ public final class RuntimeDiagnostics {
             + ", editor=" + worlds.editorLeases() + ", preview=" + worlds.previewLeases() + ", lobby=" + worlds.lobbyLeases()
             + ", preparation=" + worlds.preparationLeases());
         lines.add("acoustic jobs=" + worlds.acousticJobs() + ", cache=" + worlds.acousticCache());
-        var navigation = worlds.navigation();
-        lines.add("navigation encoded bytes=" + navigation.encodedBytes() + ", graph units=" + navigation.graphUnits()
-            + ", scratch units=" + navigation.temporaryUnits() + ", pending artifact loads=" + worlds.pendingArtifactLoads());
+        lines.add("pending artifact loads=" + worlds.pendingArtifactLoads());
         lines.add("backend active=" + backend.activeRuntimes() + ", preparing=" + backend.preparingRuntimes()
             + ", snapshots=" + backend.sourceSnapshots() + ", registered-runtime-levels="
              + backend.registeredRuntimeLevels() + ", released-awaiting-gc=" + backend.releasedAwaitingCollection());

@@ -20,6 +20,12 @@ public record PathSourceRef(long revision, long points, long links, long binding
 
     public boolean windowed() { return repositoryRevision >= 0; }
 
+    /** Publishing advances only the published revision, so it doesn't make this another source. */
+    public boolean sameSource(PathSourceRef other) {
+        return revision == other.revision && points == other.points && links == other.links && bindings == other.bindings
+            && repositoryRevision == other.repositoryRevision;
+    }
+
     public boolean empty() { return !windowed() && points == 0 && links == 0 && bindings == 0; }
 
     public boolean matches(PathNetworkDefinition source) {

@@ -5,22 +5,24 @@ import static net.methanium.veiled.spatial.observe.NavigationObserveFixture.MAP;
 import static net.methanium.veiled.spatial.observe.NavigationObserveFixture.ORIGIN;
 import static net.methanium.veiled.spatial.observe.NavigationObserveFixture.REVISION;
 
+import net.methanium.veiled.client.navigation.ClientNavigationService.Status;
+import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
+import java.util.concurrent.CountDownLatch;
+import net.minecraft.world.level.block.Blocks;
+import net.fabricmc.loader.api.FabricLoader;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import com.google.gson.GsonBuilder;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.methanium.veiled.TestServerProperties;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.hud.ClientUiState;
@@ -32,18 +34,15 @@ import net.methanium.veiled.debug.performance.PerformanceCounter;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceSnapshot;
 import net.methanium.veiled.debug.performance.PerformanceStage;
-import net.methanium.veiled.infrastructure.navigation.path.AuthoredJourneyCursor;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.PublishedNavigationInput;
 import net.methanium.veiled.infrastructure.persistence.h2.H2SourceDatabase;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
 import net.methanium.veiled.map.model.MapKind;
-import net.methanium.veiled.map.navigation.NavigationRoutingPolicy;
-import net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.spatial.GuidanceTarget;
+import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.observe.NavigationObserveFixture.Mounted;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -58,16 +57,12 @@ public final class NavigationObserver {
     private static final int WALK_LIMIT_TICKS = 2400;
     private static final double WALK_SPEED = .22;
 
-    private record ClientRoute(long generation, String target, List<Vec3> waypoints, List<String> segments,
-            Vec3 player, Object connector, Object physical) {}
+    private record ClientRoute(long generation, String target, List<Vec3> waypoints, List<String> segments, Vec3 player) {}
 
     private final ClientGameTestContext test;
     private final NavigationScenario scenario;
     private final Path output;
     private final boolean inputWalking;
-    private final double gateRadius = Double.parseDouble(
-        System.getenv().getOrDefault("VEILED_NAVIGATION_OBSERVE_GATE_RADIUS", ".375"));
-    private final double aboveFeet;
     private final NavigationObservation observation = new NavigationObservation();
     private final Vec3 origin = Vec3.atLowerCornerOf(ORIGIN);
     private long requestedAt;
@@ -75,19 +70,18 @@ public final class NavigationObserver {
     private final NavigationObserveCapture screenshots;
     private final NavigationObserveFixture fixture;
     private MapKind compiledKind = MapKind.LOBBY;
-    private long primingRequest = -1;
+    private final CountDownLatch download = new CountDownLatch(1);
     private int tick;
+    private int markedRoutes, markedDisplays;
 
     private NavigationObserver(ClientGameTestContext test, NavigationScenario scenario, Path output, boolean capture) {
         this.test = test;
         this.scenario = scenario;
         this.output = output;
         var walkingMode = System.getenv("VEILED_NAVIGATION_OBSERVE_WALK");
-        inputWalking = walkingMode == null ? !scenario.policy().permitsPhysicalFallback() || scenario.movementTicks() > 0
+        inputWalking = walkingMode == null ? scenario.movementTicks() > 0 || scenario.inputWalk()
             : "input".equals(walkingMode);
-        aboveFeet = Double.parseDouble(System.getenv().getOrDefault("VEILED_NAVIGATION_OBSERVE_ABOVE_FEET",
-            Double.toString(scenario.corridorAboveFeet())));
-        fixture = new NavigationObserveFixture(scenario, gateRadius, aboveFeet);
+        fixture = new NavigationObserveFixture(scenario);
         screenshots = new NavigationObserveCapture(test, scenario.scene(), scenario.camera(), output, capture, inputWalking, observation);
     }
 
@@ -100,8 +94,13 @@ public final class NavigationObserver {
         describe();
         try {
             reset(output);
+            // Every scenario downloads its map, as a player does who has never seen it.
+            FileTreeOps.deleteTree(FabricLoader.getInstance().getGameDir().resolve("cache/veiled/navigation-pieces"));
             try (var world = test.worldBuilder().createServer(TestServerProperties.ephemeralPort()); var connection = world.connect()) {
                 test.waitFor(client -> client.player != null && client.gui.screen() == null && ClientRoomState.view() != null);
+                var transparency = System.getenv("VEILED_NAVIGATION_OBSERVE_TRANSPARENCY");
+                if (transparency != null) test.runOnClient(client ->
+                    client.options.improvedTransparency().set(transparency.equals("improved")));
                 var player = test.computeOnClient(client -> client.player.getUUID());
                 var prepared = world.computeOnServer(server -> fixture.prepare(server, server.getPlayerList().getPlayer(player).level()));
                 compiledKind = prepared.compiled().kind();
@@ -115,19 +114,19 @@ public final class NavigationObserver {
                     } finally {
                         observation.compile.compileMs = (System.nanoTime() - started) / 1e6;
                     }
-                    try (var source = store.loadPublishedSource(MAP, REVISION, expected, CHECKPOINT, null)) {
-                        observation.compile.format = Integer.toString(source.metadata().formatVersion());
+                    try (var source = store.loadPublishedSource(MAP, REVISION, expected, CHECKPOINT, null, closed -> {})) {
+                        observation.compile.format = Integer.toString(DirectionFile.FORMAT_VERSION);
                         observation.compile.encodedBytes = source.metadata().encodedBytes();
-                        var data = new NavigationTransferData(source, worker, new NavigationAccounting());
+                        var data = new NavigationTransferData(source, worker);
+                        if (scenario.downloadDelayTicks() > 0) worker.submit(() -> {
+                            download.await();
+                            return null;
+                        });
                         var mounted = world.computeOnServer(server -> fixture.mount(server, player, prepared, data));
-                        try (var traces = new NavigationTraceCapture()) {
-                            try {
-                                drive(world, player, mounted, data, traces);
-                            } finally {
-                                observation.traces.addAll(traces.drain());
-                                NavigationTraceCapture.resolveBackends(observation.routes, observation.traces);
-                            }
+                        try {
+                            drive(world, player, mounted);
                         } finally {
+                            download.countDown();
                             screenshots.restoreCamera();
                             world.runOnServer(server -> NavigationObserveFixture.unmount(server, player, mounted));
                         }
@@ -147,11 +146,7 @@ public final class NavigationObserver {
     private void describe() {
         observation.scenario = scenario.name();
         observation.description = scenario.description();
-        observation.policy = scenario.policy().name();
         observation.walkingMode = inputWalking ? "input" : "positions";
-        observation.gateRadius = gateRadius;
-        observation.corridorAboveFeet = aboveFeet;
-        observation.warmAssets = "1".equals(System.getenv("VEILED_NAVIGATION_OBSERVE_WARM"));
         observation.origin = new int[] {ORIGIN.getX(), ORIGIN.getY(), ORIGIN.getZ()};
         observation.start = array(scenario.start());
         var marker = scenario.scene().markers().get(scenario.destination());
@@ -161,21 +156,11 @@ public final class NavigationObserver {
         scenario.scene().points().values().forEach(point -> observation.authoredPoints.put(point.name(), array(point.local())));
     }
 
-    private void drive(TestServerContext server, UUID player, Mounted mounted, NavigationTransferData data, NavigationTraceCapture traces) {
+    private void drive(TestServerContext server, UUID player, Mounted mounted) {
         var start = scenario.start().add(origin);
         test.waitFor(client -> ClientSpatialState.context() != null && ClientSpatialState.context().id().equals(mounted.context())
             && client.player.position().distanceTo(start) < .3 && client.player.onGround()
-            && NavigationObserveProbes.paged() != null, scenario.firstRouteTimeoutTicks());
-        observation.manifestPolicy = NavigationObserveProbes.text(test.computeOnClient(client ->
-            NavigationObserveProbes.field(NavigationObserveProbes.paged(), "routingPolicy")));
-        if (!scenario.policy().name().equals(observation.manifestPolicy))
-            throw new AssertionError("Expected navigation policy " + scenario.policy() + ", got " + observation.manifestPolicy);
-        if (!scenario.lockedDoors().isEmpty()) {
-            var blocked = new HashSet<BlockPos>();
-            for (var door : scenario.lockedDoors()) scenario.scene().doors().get(door).forEach(pos -> blocked.add(ORIGIN.offset(pos)));
-            server.runOnServer(value -> ServerPlayNetworking.send(value.getPlayerList().getPlayer(player), new NavigationAccessPayload(
-                mounted.context().value(), mounted.sequence(), data.hash(), 1000, true, Set.of(), 0, 1, Set.copyOf(blocked))));
-        }
+            && NavigationObserveProbes.field(ClientNavigationService.class, "downloads") != null, scenario.firstRouteTimeoutTicks());
         test.runOnClient(client -> {
             client.player.setYRot(scenario.startYaw());
             client.player.setXRot(20);
@@ -185,32 +170,14 @@ public final class NavigationObserver {
         screenshots.screenshot("scene");
         var marker = scenario.scene().markers().get(scenario.destination());
         var objectId = fixture.destinationId(compiledKind, marker);
-        if (observation.warmAssets) {
-            var priming = requestGuidance(server, player, marker, objectId);
-            test.waitFor(client -> {
-                var guidance = NavigationObserveProbes.guidance();
-                return priming.equals(ClientSpatialState.target()) && guidance != null && priming.equals(guidance.target())
-                    && !guidance.route().waypoints().isEmpty();
-            }, scenario.firstRouteTimeoutTicks());
-            primingRequest = test.computeOnClient(client -> {
-                var diagnostics = ClientNavigationService.lastRequestDiagnostics();
-                return diagnostics == null ? -1 : diagnostics.request();
-            });
-            server.runOnServer(value -> {
-                var contexts = ServerRuntime.get(value).spatialContexts();
-                contexts.clearGuidance(value.getPlayerList().getPlayer(player), priming);
-                contexts.publish(value);
-            });
-            test.waitFor(client -> ClientSpatialState.target() == null && NavigationObserveProbes.guidance() == null);
-        }
-        traces.drain();
-
         var before = PerformanceRegistry.shared.snapshot();
         try {
             requestedAt = System.nanoTime();
             requestedTick = test.computeOnClient(client -> client.gui.hud.getGuiTicks());
             var target = requestGuidance(server, player, marker, objectId);
             plan(start, target);
+            if (scenario.obstacle() != null && observation.routeFound()) obstruct(server, player, target);
+            if (scenario.lookAwayTicks() > 0 && observation.routeFound()) lookAway(target);
             if (scenario.walkRoute() && observation.routeFound()) walk(target);
             screenshots.screenshot("final");
         } finally {
@@ -236,8 +203,12 @@ public final class NavigationObserver {
         double movementLength = polylineLength(script);
         NavigationObservation.Route previous = null;
         int settledAt = -1;
-        int noJoinAt = -1;
+        int unreachableAt = -1;
         for (tick = 0; tick < scenario.firstRouteTimeoutTicks(); tick++) {
+            if (tick == scenario.downloadDelayTicks()) {
+                if (tick > 0) screenshots.screenshot("downloading");
+                download.countDown();
+            }
             if (script.size() > 1 && tick <= scenario.movementTicks()) {
                 var next = along(script, movementLength * tick / Math.max(1, scenario.movementTicks()));
                 if (inputWalking) steer(next);
@@ -256,25 +227,53 @@ public final class NavigationObserver {
                 screenshots.firstPerson("first-route-first-person");
             }
             screenshots.frame(tick);
-            if (current == null && tick >= scenario.movementTicks() && "NO_LEGAL_JOIN".equals(observation.timeline.getLast().status)) {
-                if (noJoinAt < 0) noJoinAt = tick;
-                else if (tick - noJoinAt >= SETTLE_TICKS) break;
-            } else noJoinAt = -1;
+            if (current == null && tick >= scenario.movementTicks() && "UNREACHABLE".equals(observation.timeline.getLast().status)) {
+                if (unreachableAt < 0) unreachableAt = tick;
+                else if (tick - unreachableAt >= SETTLE_TICKS) break;
+            } else unreachableAt = -1;
             if (route == null || tick < scenario.movementTicks()) settledAt = -1;
             else if (settledAt < 0 || current != previous) settledAt = tick;
             else if (tick - settledAt >= SETTLE_TICKS) {
                 observation.route = current;
-                if (selectionSettled()) break;
+                break;
             }
             previous = current;
             test.waitTick();
         }
     }
 
-    private boolean selectionSettled() {
-        if (scenario.policy() == NavigationRoutingPolicy.AUTHORED_REQUIRED) return true;
-        var last = observation.diagnostics.isEmpty() ? null : observation.diagnostics.getLast().selection();
-        return last == null || last.optimality() != net.methanium.veiled.infrastructure.navigation.path.PathJourneyPlanner.Optimality.UNPROVEN;
+    private void obstruct(TestServerContext server, UUID player, GuidanceTarget target) {
+        var obstacle = scenario.obstacle();
+        server.runOnServer(value -> {
+            var level = value.getPlayerList().getPlayer(player).level();
+            // What was shown so far has to be judged by the blocks it was shown for.
+            markGeometry(level);
+            // The lobby refuses ordinary block changes, so these go to the chunk directly.
+            for (var pos : BlockPos.betweenClosed(ORIGIN.offset(obstacle.from()), ORIGIN.offset(obstacle.to()))) {
+                level.getChunkAt(pos).setBlockState(pos, Blocks.STONE_BRICKS.defaultBlockState());
+                level.getChunkSource().blockChanged(pos);
+            }
+        });
+        for (int step = 0; step < 2 * SETTLE_TICKS; step++, tick++) {
+            sample(target);
+            screenshots.frame(tick);
+            test.waitTick();
+        }
+        observation.rerouted = observation.routes.getLast();
+        screenshots.screenshot("obstructed");
+    }
+
+    private void lookAway(GuidanceTarget target) {
+        test.runOnClient(client -> client.gui.hud.toggle());
+        int turning = 2 * SETTLE_TICKS;
+        for (int step = 0; step < scenario.lookAwayTicks() + turning; step++, tick++) {
+            float turn = 180f * Math.min(1, (scenario.lookAwayTicks() + turning - step) / (float) turning);
+            test.runOnClient(client -> client.player.setYRot(scenario.startYaw() + turn));
+            sample(target);
+            if (step == scenario.lookAwayTicks()) screenshots.screenshot("looking-away");
+            if (!screenshots.frame(tick)) test.waitTick();
+        }
+        test.runOnClient(client -> client.gui.hud.toggle());
     }
 
     private void walk(GuidanceTarget target) {
@@ -285,15 +284,10 @@ public final class NavigationObserver {
         double travelled = 0;
         int idle = 0;
         Vec3 lastPosition = null;
-        boolean strict = scenario.policy() == NavigationRoutingPolicy.AUTHORED_REQUIRED;
         int startTick = test.computeOnClient(client -> client.gui.hud.getGuiTicks());
         for (int step = 0; step < WALK_LIMIT_TICKS; step++, tick++) {
             var current = test.computeOnClient(client -> client.player.position());
-            if (target.destination().contains(current.x, current.y, current.z) && (!strict || test.computeOnClient(client -> {
-                var diagnostics = ClientNavigationService.lastRequestDiagnostics();
-                return diagnostics != null && diagnostics.request() != primingRequest && diagnostics.outcome().equals("arrived");
-            }))) {
-                if (strict) sample(target);
+            if (target.destination().contains(current.x, current.y, current.z)) {
                 walk.arrived = true;
                 walk.stopReason = "arrived";
                 break;
@@ -319,8 +313,9 @@ public final class NavigationObserver {
                 lastPosition = current;
                 double progress = project(path, current);
                 var next = along(path, progress + .38);
-                if (next.y - current.y > .15 && next.subtract(current).horizontalDistanceSqr() < .0144)
-                    next = along(path, progress + .75);
+                // Part of the way ahead can be the riser of a step, so look past it.
+                for (double ahead = .5; ahead <= 1.25 && next.y - current.y > .15
+                    && next.subtract(current).horizontalDistanceSqr() < .35 * .35; ahead += .125) next = along(path, progress + ahead);
                 steer(next);
                 if (!screenshots.frame(tick)) test.waitTick();
                 continue;
@@ -370,6 +365,8 @@ public final class NavigationObserver {
         test.getInput().releaseKey(options -> options.keyUse);
     }
 
+    private record ObservedRoute(NavigationObservation.Sample sample, ClientRoute route, NavigationRoute display) {}
+
     /** Records the client's state for this tick and returns its route for the requested destination, if any. */
     private ClientRoute sample(GuidanceTarget target) {
         var state = test.computeOnClient(client -> {
@@ -377,10 +374,7 @@ public final class NavigationObserver {
             var route = guidance == null || !target.equals(guidance.target()) || !target.equals(ClientSpatialState.target())
                 || guidance.route().waypoints().isEmpty() ? null : new ClientRoute(guidance.generation(),
                 guidance.target().targetId(), guidance.route().waypoints(),
-                guidance.route().segments().stream().map(Enum::name).toList(), client.player.position(),
-                NavigationObserveProbes.connector(),
-                guidance.authoredProgress() ? Boolean.FALSE : NavigationObserveProbes.call(NavigationObserveProbes.field(NavigationObserveProbes.field(
-                    NavigationObserveProbes.paged(), "accepted"), "producer"), "physical"));
+                guidance.route().segments().stream().map(Enum::name).toList(), client.player.position());
             var sample = new NavigationObservation.Sample();
             sample.tick = tick;
             sample.position = array(client.player.position().subtract(origin));
@@ -398,31 +392,27 @@ public final class NavigationObserver {
             }
             sample.generation = guidance == null ? -1 : guidance.generation();
             sample.probes = NavigationObserveProbes.sample(client);
-            var presentation = NavigationObserveProbes.field(NavigationObserveProbes.paged(), "presentation");
-            var guided = NavigationObserveProbes.field(presentation, "guided");
-            if (NavigationObserveProbes.field(guided, "cursor") instanceof AuthoredJourneyCursor cursor) {
-                sample.probes.put("strictProgress", Map.of(
-                    "nextGate", cursor.nextGateOrdinal(),
-                    "segment", cursor.sourceSegment(),
-                    "tracedFeet", cursor.tracedFeet().subtract(origin).toString()));
+            sample.status = ClientNavigationService.status().name();
+            var line = NavigationObserveProbes.line();
+            if (line != null) {
+                sample.lineStart = line.start() == null ? null : array(line.start().subtract(origin));
+                sample.lineAim = line.aim();
+                sample.hiddenRadius = line.hidden();
             }
-            sample.status = sample.probes.get("client") instanceof Map<?, ?> values ? String.valueOf(values.get("status")) : null;
-            var diagnostics = ClientNavigationService.lastRequestDiagnostics();
-            if (diagnostics != null && diagnostics.request() != primingRequest) {
-                observation.diagnostics.add(diagnostics);
-                if (diagnostics.selection() != null && diagnostics.selection().minimumNanos() != null && observation.firstMinimumMs == null) {
-                    observation.firstMinimumTicks = client.gui.hud.getGuiTicks() - requestedTick;
-                    observation.firstMinimumMs = (System.nanoTime() - requestedAt) / 1e6;
-                }
-            }
-            return Map.entry(sample, java.util.Optional.ofNullable(route));
+            return new ObservedRoute(sample, route, route == null ? null : NavigationObserveProbes.displayRoute());
         });
-        var sample = state.getKey();
+        var sample = state.sample();
+        // Until a detour is found, the line ends in front of the obstacle.
+        if (state.display() != null && !Status.REROUTING.name().equals(sample.status) && !Status.BLOCKED.name().equals(sample.status))
+            recordDisplay(state.display());
         var timeline = observation.timeline;
         if (timeline.isEmpty() || timeline.getLast().generation != sample.generation
+                || !java.util.Arrays.equals(timeline.getLast().lineStart, sample.lineStart)
+                || !Objects.equals(timeline.getLast().lineAim, sample.lineAim)
+                || !Objects.equals(timeline.getLast().hiddenRadius, sample.hiddenRadius)
                 || sample.screen != null || !Objects.equals(timeline.getLast().status, sample.status) || !timeline.getLast().probes.equals(sample.probes))
             timeline.add(sample);
-        var route = state.getValue().orElse(null);
+        var route = state.route();
         if (route == null) return null;
         var last = observation.routes.isEmpty() ? null : observation.routes.getLast();
         var waypoints = route.waypoints().stream().map(point -> array(point.subtract(origin))).toList();
@@ -430,6 +420,18 @@ public final class NavigationObserver {
                 || !sameWaypoints(last.waypoints, waypoints))
             observation.routes.add(describe(route, waypoints, target));
         return route;
+    }
+
+    private void recordDisplay(NavigationRoute display) {
+        var waypoints = display.waypoints().stream().map(point -> array(point.subtract(origin))).toList();
+        if (!observation.displayRoutes.isEmpty() && sameWaypoints(observation.displayRoutes.getLast().waypoints, waypoints)) return;
+        var value = new NavigationObservation.Route();
+        value.tick = tick;
+        value.waypoints = new ArrayList<>(waypoints);
+        value.segments = display.segments().stream().map(Enum::name).toList();
+        value.length = polylineLength(display.waypoints());
+        value.end = waypoints.getLast();
+        observation.displayRoutes.add(value);
     }
 
     private NavigationObservation.Route describe(ClientRoute route, List<double[]> local, GuidanceTarget target) {
@@ -443,36 +445,34 @@ public final class NavigationObserver {
         for (var point : scenario.scene().points().values())
             if (distanceToPolyline(route.waypoints(), point.local().add(origin)) < .75) value.points.add(point.name());
         var first = route.waypoints().getFirst();
-        String backend = Boolean.TRUE.equals(route.physical()) ? "physical" : route.physical() == null ? "unknown" : "authored";
-        if (route.connector() != null) {
-            value.attachment = backend + "/connector";
-            var connector = new LinkedHashMap<String, Object>();
-            var from = (Vec3) NavigationObserveProbes.field(route.connector(), "from");
-            var passage = NavigationObserveProbes.field(route.connector(), "passage");
-            connector.put("from", from == null ? null : array(from.subtract(origin)));
-            if (passage instanceof List<?> points) connector.put("passage", points.stream()
-                .map(point -> array(((Vec3) point).subtract(origin))).toList());
-            value.connector = connector;
-        } else if (first.distanceTo(route.player()) < .05) value.attachment = backend + "/exact";
-        else value.attachment = backend + "/offset %.2f".formatted(first.distanceTo(route.player()));
+        value.startOffset = first.distanceTo(route.player());
         var end = route.waypoints().getLast();
         value.end = array(end.subtract(origin));
         value.endsAtDestination = target.destination().contains(end.x, end.y, end.z);
         return value;
     }
 
-    /** Marks solid intersections and door crossings on every recorded route, using the server's blocks. */
+    /** Marks solid intersections and door crossings on the routes recorded since the last call, using the server's blocks. */
     private void markGeometry(ServerLevel level) {
+        markGeometry(level, observation.routes.subList(markedRoutes, observation.routes.size()), List.of(new Vec3(0, .9, 0), new Vec3(0, 1.6, 0)));
+        // Display legs also probe the body's corners at head height, above any stair they climb.
+        markGeometry(level, observation.displayRoutes.subList(markedDisplays, observation.displayRoutes.size()), List.of(new Vec3(0, .9, 0), new Vec3(0, 1.6, 0),
+            new Vec3(.29, 1.6, .29), new Vec3(.29, 1.6, -.29), new Vec3(-.29, 1.6, .29), new Vec3(-.29, 1.6, -.29)));
+        markedRoutes = observation.routes.size();
+        markedDisplays = observation.displayRoutes.size();
+    }
+
+    private void markGeometry(ServerLevel level, List<NavigationObservation.Route> routes, List<Vec3> probes) {
         var doors = scenario.scene().doors();
-        for (var route : observation.routes) {
+        for (var route : routes) {
             var points = route.waypoints.stream().map(point -> new Vec3(point[0], point[1], point[2]).add(origin)).toList();
             double length = polylineLength(points);
             int steps = Math.max(1, (int) Math.ceil(length / .2));
             var hits = new LinkedHashMap<BlockPos, Vec3>();
             for (int step = 0; step <= steps; step++) {
                 var feet = along(points, length * step / steps);
-                for (double lift : new double[] {.9, 1.6}) {
-                    var probe = feet.add(0, lift, 0);
+                for (var offset : probes) {
+                    var probe = feet.add(offset);
                     var block = BlockPos.containing(probe);
                     for (var door : doors.entrySet())
                         if (door.getValue().contains(block.subtract(ORIGIN))) route.doorsCrossed.add(door.getKey());
@@ -531,7 +531,7 @@ public final class NavigationObserver {
 
     private static void reset(Path directory) throws IOException {
         Files.createDirectories(directory);
-        for (var name : List.of("report.json", "scene.png", "first-route.png", "first-route-first-person.png",
+        for (var name : List.of("report.json", "scene.png", "first-route.png", "first-route-first-person.png", "downloading.png", "obstructed.png",
                 "final.png", "observation.mp4")) {
             Files.deleteIfExists(directory.resolve(name));
         }

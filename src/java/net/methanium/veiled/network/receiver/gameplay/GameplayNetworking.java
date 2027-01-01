@@ -15,8 +15,8 @@ import net.methanium.veiled.network.payload.gameplay.feedback.ActionResultPayloa
 import net.methanium.veiled.network.payload.gameplay.meeting.NominatePayload;
 import net.methanium.veiled.network.payload.gameplay.meeting.ToggleHandPayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.KnockDoorPayload;
-import net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload;
-import net.methanium.veiled.network.payload.gameplay.spatial.NavigationReadFailurePayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceRequestPayload;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceFailurePayload;
 import net.methanium.veiled.network.payload.gameplay.spatial.PortalProjectionPayload;
 import net.methanium.veiled.network.payload.match.CallEarlyEndPayload;
 import net.methanium.veiled.network.view.spatial.NavigationReadFailureKind;
@@ -54,13 +54,11 @@ public final class GameplayNetworking {
             net.methanium.veiled.network.payload.gameplay.spatial.PortalInteractionSnapshotPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.spatial.NavigationManifestPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload.TYPE,
-            net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphFragmentPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(NavigationReadFailurePayload.TYPE, NavigationReadFailurePayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload.TYPE,
-            net.methanium.veiled.network.payload.gameplay.spatial.NavigationAccessPayload.CODEC);
-        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload.TYPE,
-            net.methanium.veiled.network.payload.gameplay.spatial.NavigationGraphRequestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceFragmentPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceFragmentPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(NavigationPieceFailurePayload.TYPE, NavigationPieceFailurePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceRequestPayload.TYPE,
+            net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceRequestPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.MatchClientLoadingPayload.TYPE,
             net.methanium.veiled.network.payload.match.MatchClientLoadingPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.MatchPortalLoadingPayload.TYPE,
@@ -73,8 +71,6 @@ public final class GameplayNetworking {
             net.methanium.veiled.network.payload.match.PublicMatchViewPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload.TYPE,
             net.methanium.veiled.network.payload.match.PrivatePlayerViewPayload.CODEC);
-        PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload.TYPE,
-            net.methanium.veiled.network.payload.gameplay.spatial.NavigationRoutePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(net.methanium.veiled.network.payload.gameplay.spatial.VoiceGainSnapshotPayload.TYPE,
             net.methanium.veiled.network.payload.gameplay.spatial.VoiceGainSnapshotPayload.CODEC);
         PayloadTypeRegistry
@@ -140,18 +136,15 @@ public final class GameplayNetworking {
             if (manager.participantNetwork().admit(context.server(), context.player(), BROADCAST))
                 manager.matchPortals().knockOnMatchDoor(context.player(), payload.position());
         });
-        ServerPlayNetworking.registerGlobalReceiver(NavigationGraphRequestPayload.TYPE, (payload, context) -> {
+        ServerPlayNetworking.registerGlobalReceiver(NavigationPieceRequestPayload.TYPE, (payload, context) -> {
             var manager = ServerRuntime.get(context.server());
             var network = manager.participantNetwork();
-            var address = payload.address();
-            // Background page reads never raise the gameplay busy screen; a refusal names the request so the client retries it.
+            // Background reads never raise the gameplay busy screen; a refusal names the request so the client retries it.
             switch (network.tryAdmit(context.server(), context.player(), NAVIGATION)) {
-                case AdmissionDecision.Admitted _ -> manager.spatialAssets().requestNavigationGraph(context.player(), payload.matchId(),
-                    payload.contextSequence(), payload.hash(), address);
+                case AdmissionDecision.Admitted _ -> manager.spatialAssets().requestNavigation(context.player(), payload.address());
                 case AdmissionDecision.Deferred _ -> {
-                    if (NavigationReadFailurePayload.addressable(address) && network.admitRefusal(context.server(), context.player()))
-                        ServerPlayNetworking.send(context.player(), new NavigationReadFailurePayload(payload.matchId(),
-                            payload.contextSequence(), payload.hash(), address, NavigationReadFailureKind.BUSY));
+                    if (network.admitRefusal(context.server(), context.player()))
+                        ServerPlayNetworking.send(context.player(), new NavigationPieceFailurePayload(payload.address(), NavigationReadFailureKind.BUSY));
                 }
                 case AdmissionDecision.ObsoleteConnection _ -> {}
             }

@@ -33,9 +33,11 @@ public final class H2SourceDatabase implements AutoCloseable {
     private static final String RUNTIME_PREPARATION_SCHEMA = "/veiled-persistence/publication-v2.sql";
     private static final String OPTICAL_PUBLICATION_SCHEMA = "/veiled-persistence/publication-v3.sql";
     private static final String REVISION_AGE_SCHEMA = "/veiled-persistence/source-v4.sql";
-    static final int SCHEMA_VERSION = 5;
+    private static final String LINK_PREFERENCE_SCHEMA = "/veiled-persistence/source-v6.sql";
+    static final int LINK_PREFERENCE_VERSION = 6;
+    static final int SCHEMA_VERSION = LINK_PREFERENCE_VERSION;
     private static final Pattern COLUMN_SELECTIVITY =
-        Pattern.compile("(?m)^(    \"[A-Z0-9_]+\" [A-Z0-9 (),]+) SELECTIVITY [0-9]+(?= NOT NULL|,?$)");
+        Pattern.compile("(?m)^(    \"[A-Z0-9_]+\" [A-Z0-9 (),']+) SELECTIVITY [0-9]+(?= NOT NULL|,?$)");
     private static final String METADATA_SQL = """
         CREATE TABLE veiled_schema (
             schema_version INT PRIMARY KEY CHECK (schema_version = 1),
@@ -349,6 +351,7 @@ public final class H2SourceDatabase implements AutoCloseable {
         if (version >= 3) ddl.addAll(schemaResource(RUNTIME_PREPARATION_SCHEMA));
         if (version >= 4) ddl.addAll(schemaResource(REVISION_AGE_SCHEMA));
         if (version >= 5) ddl.addAll(schemaResource(OPTICAL_PUBLICATION_SCHEMA));
+        if (version >= 6) ddl.addAll(schemaResource(LINK_PREFERENCE_SCHEMA));
         return hash(String.join(";\n", ddl) + "\nLink coverage tile shifts " + SourceLinkCells.partition());
     }
 
@@ -366,7 +369,16 @@ public final class H2SourceDatabase implements AutoCloseable {
         if (from < 3 && to >= 3) upgradePublicationSchema(connection);
         if (from < 4 && to >= 4) upgradeRevisionAgeSchema(connection);
         if (from < 5 && to >= 5) upgradeOpticalPublicationSchema(connection);
+        if (from < 6 && to >= 6) upgradeLinkPreferenceSchema(connection);
         Jdbc.update(connection, "UPDATE veiled_schema SET schema_digest = ?", schemaDigest(connection));
+    }
+
+    private static void upgradeLinkPreferenceSchema(Connection connection) throws IOException, SQLException {
+        try (var statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE veiled_schema DROP CONSTRAINT source_schema_version");
+            Jdbc.update(connection, "UPDATE veiled_schema SET schema_version = 6, migration_digest = ?", migrationDigest(6));
+            for (String ddl : schemaResource(LINK_PREFERENCE_SCHEMA)) statement.execute(ddl);
+        }
     }
 
     private static void upgradeOpticalPublicationSchema(Connection connection) throws IOException, SQLException {
@@ -434,6 +446,7 @@ public final class H2SourceDatabase implements AutoCloseable {
             if (sourceSchemaVersion >= 3) upgradePublicationSchema(reference);
             if (sourceSchemaVersion >= 4) upgradeRevisionAgeSchema(reference);
             if (sourceSchemaVersion >= 5) upgradeOpticalPublicationSchema(reference);
+            if (sourceSchemaVersion >= 6) upgradeLinkPreferenceSchema(reference);
             var actual = read(connection -> H2SchemaFingerprint.read(connection, scope));
             if (!actual.matches(H2SchemaFingerprint.read(reference, scope)))
                 throw new SQLException("Native migration predecessor differs from the registered source structure");

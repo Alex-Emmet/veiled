@@ -1,6 +1,10 @@
 package net.methanium.veiled.spatial.navigation;
 
 public final class NavigationFragmentLayout {
+    public static final int MAX_TABLE_BYTES = 8 << 20;
+    /** Leaves room for pieces that deflate can't shrink. */
+    public static final int MAX_PIECE_BYTES = (16 << 20) + (1 << 16);
+
     private NavigationFragmentLayout() {}
 
     public static long count(long length, int fragmentBytes) {

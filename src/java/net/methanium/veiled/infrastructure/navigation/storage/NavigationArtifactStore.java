@@ -1,36 +1,32 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
-import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
-import net.methanium.veiled.infrastructure.world.storage.ArtifactPaths;
-import net.methanium.veiled.infrastructure.world.storage.IoCancellation;
-
-import java.nio.file.*;
-import java.nio.channels.FileChannel;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
-import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
-import net.methanium.veiled.map.navigation.PathNetworkDefinition;
-import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
-import net.methanium.veiled.infrastructure.navigation.page.RoadWitnessSpool;
-import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
-import net.methanium.veiled.map.model.position.PositionRegion;
-import net.methanium.veiled.map.persistence.PathSourceRepository.View;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
+import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
+import net.methanium.veiled.infrastructure.navigation.compilation.WalkGraphCompiler;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionCompiler;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
+import net.methanium.veiled.infrastructure.navigation.direction.WalkGraph;
+import net.methanium.veiled.infrastructure.world.storage.ArtifactPaths;
+import net.methanium.veiled.infrastructure.world.storage.DurableFiles;
+import net.methanium.veiled.map.model.MapDefinition;
+import net.methanium.veiled.map.persistence.LegacySourceReader;
+import net.methanium.veiled.map.publication.PublicationRepository.Receipt;
+import net.methanium.veiled.spatial.geometry.AcousticRoomId;
+import net.methanium.veiled.spatial.navigation.InvalidNavigationArtifactException;
+import net.minecraft.core.BlockPos;
 
 public final class NavigationArtifactStore {
     private final Path root;
     private final boolean readOnly;
-    private final NavigationAccounting accounting = new NavigationAccounting();
     public NavigationArtifactStore(Path root) { this(root, false); }
     private NavigationArtifactStore(Path root, boolean readOnly) { this.root = root; this.readOnly = readOnly; }
     public static NavigationArtifactStore readOnly(Path root) { return new NavigationArtifactStore(root, true); }
@@ -48,183 +44,50 @@ public final class NavigationArtifactStore {
         }
     }
     public boolean hasRevisions(String template) { return !revisions(template).isEmpty(); }
-    public boolean hasSupportedFormat(String template, long revision, boolean requiresPaths) {
-        try {
-            int format = format(path(template, revision));
-            return !requiresPaths || PagedNavigationFile.supportsPaths(format);
-        } catch (IOException unreadable) {
-            return false;
-        }
+
+    public boolean hasSupportedFormat(String template, long revision) {
+        try { return format(path(template, revision)) == DirectionFile.FORMAT_VERSION; }
+        catch (IOException unreadable) { return false; }
     }
 
+    /** The navigation format number, or 0 for a file this version cannot read. */
     public static int format(Path path) throws IOException {
         try (var file = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-            return format(file);
+            return DirectionFile.format(file);
         }
     }
 
-    public static void requireEncodedIdentity(Path path, long revision, int expectedFormat, Runnable checkpoint) throws IOException {
-        checkpoint.run();
-        int actualFormat = format(path);
-        if (actualFormat != expectedFormat) {
-            throw new InvalidNavigationArtifactException("Navigation format differs from the publication receipt");
-        }
-        long encodedRevision;
-        if (actualFormat == NavigationArtifactCodec.FORMAT_VERSION) {
-            try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-                encodedRevision = NavigationArtifactCodec.encodedRevision(input);
-            }
-        } else {
-            try (var artifact = PagedNavigationFile.open(path, checkpoint)) {
-                encodedRevision = artifact.revision();
-            }
-        }
-        if (encodedRevision != revision) throw new InvalidNavigationArtifactException("Navigation revision mismatch");
-    }
-
-    private static int format(FileChannel file) throws IOException {
-        var stream = java.nio.channels.Channels.newInputStream(file);
-        try (var input = new java.io.BufferedInputStream(new java.io.FilterInputStream(stream) {
-            @Override public void close() {}
-        })) {
-            input.mark(8);
-            int paged = PagedNavigationFile.detectFormat(input);
-            if (paged != 0) return paged;
-            input.reset();
-            if (NavigationArtifactCodec.hasCurrentHeader(input)) return NavigationArtifactCodec.FORMAT_VERSION;
-        } catch (java.io.EOFException | java.util.zip.ZipException malformed) {
-            throw new InvalidNavigationArtifactException("Unreadable navigation format. Republish the map.", malformed);
-        } finally {
-            file.position(0);
-        }
-        throw new InvalidNavigationArtifactException("Unsupported navigation format. Republish the map.");
-    }
-
-    public LoadedNavigationArtifact loadArtifact(String template, long revision) throws IOException {
-        return loadArtifact(template, revision, accounting, () -> {});
-    }
-
-    public LoadedNavigationArtifact loadArtifact(String template, long revision, IoCancellation cancellation) throws IOException {
-        return loadArtifact(template, revision, accounting, cancellation::check);
-    }
-
-    private LoadedNavigationArtifact loadArtifact(String template, long revision, NavigationAccounting accounting,
-            Runnable checkpoint) throws IOException {
-        try (var file = FileChannel.open(path(template, revision))) {
-            return decode(file, revision, accounting, checkpoint);
+    public static void requireEncodedRevision(Path path, long revision) throws IOException {
+        try (var file = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            if (DirectionFile.open(file).header().revision() != revision) throw new InvalidNavigationArtifactException("Navigation revision mismatch");
         }
     }
 
-    private static LoadedNavigationArtifact decode(FileChannel file, long revision, NavigationAccounting accounting,
-            Runnable checkpoint) throws IOException {
-        try (var encoded = NavigationBytes.read(file, accounting, checkpoint)) {
-            var artifact = NavigationArtifactCodec.decode(encoded, false, accounting, NavigationArtifactCodec.DEFAULT_POLICY, checkpoint);
-            if (artifact.graph().revision() != revision) {
-                artifact.close();
-                throw new InvalidNavigationArtifactException("Navigation revision mismatch");
-            }
-            return artifact;
-        }
-    }
-
-    public NavigationSourceLease loadSource(String template, long revision, List<PositionRegion> destinations,
-            NavigationAccounting accounting, Runnable checkpoint, AutoCloseable packagePin) throws IOException {
-        return loadSource(template, revision, new NavigationValidationInput(destinations, PathNetworkDefinition.EMPTY),
-            accounting, checkpoint, packagePin);
-    }
-
-    public NavigationSourceLease loadSource(String template, long revision, NavigationValidationInput input,
-            NavigationAccounting accounting, Runnable checkpoint, AutoCloseable packagePin) throws IOException {
-        return loadSource(template, revision, input, accounting, checkpoint, packagePin, NavigationArtifactStore::retireSource);
-    }
-
-    public NavigationSourceLease loadSource(String template, long revision, NavigationValidationInput input,
-            NavigationAccounting accounting, Runnable checkpoint, AutoCloseable packagePin,
-            java.util.function.Consumer<AutoCloseable> retire) throws IOException {
-        return openSource(template, revision, packagePin, retire, file -> {
-            int format = format(file);
-            if (PagedNavigationFile.stableDestinations(format))
-                throw new InvalidNavigationArtifactException("Stable navigation destinations require their pinned source receipt");
-            if (format != PagedNavigationFile.SHARDED_ROUTED_FORMAT
-                    && !input.boundary().equals(net.methanium.veiled.position.boundary.BoundaryGeometryContract.V1))
-                throw new InvalidNavigationArtifactException("Historical navigation has no boundary compilation fingerprint");
-            NavigationMetadata metadata;
-            PagedNavigationFile paged = null;
-            if (PagedNavigationFile.supports(format)) {
-                paged = PagedNavigationFile.open(file, checkpoint);
-                if (paged.revision() != revision) throw new InvalidNavigationArtifactException("Navigation revision mismatch");
-                paged.validate(input.destinations(), Path.of(System.getProperty("java.io.tmpdir")), checkpoint);
-                paged.validatePaths(input, checkpoint);
-                metadata = new NavigationMetadata(paged.revision(), format, paged.identity().movementProfile(),
-                    hash(file, checkpoint), file.size(), List.of());
-            } else {
-                if (input.hasPaths()) throw new InvalidNavigationArtifactException("Legacy navigation cannot contain authored paths");
-                try (var artifact = decode(file, revision, accounting, checkpoint)) {
-                    artifact.validateDestinations(input.destinations(), checkpoint);
-                    var graph = artifact.graph();
-                    metadata = new NavigationMetadata(graph.revision(), format, graph.movementProfile(),
-                        artifact.hash(), artifact.length(), graph.portals());
-                }
-            }
-            checkpoint.run();
-            return new FileNavigationSource(file, metadata, NavigationValidationReceipt.forSource(metadata, input), paged, packagePin);
-        });
+    public NavigationSourceLease loadSource(String template, long revision, NavigationValidationInput input, Runnable checkpoint,
+            AutoCloseable packagePin, Consumer<AutoCloseable> retire) throws IOException {
+        return openSource(template, revision, PinnedNavigationIdentity.legacy(input), null, checkpoint, packagePin, retire);
     }
 
     public NavigationSourceLease loadPublishedSource(String template, long revision, PublishedNavigationInput expected,
-            Runnable checkpoint, AutoCloseable packagePin) throws IOException {
-        return loadPublishedSource(template, revision, expected, checkpoint, packagePin, NavigationArtifactStore::retireSource);
+            Runnable checkpoint, AutoCloseable packagePin, Consumer<AutoCloseable> retire) throws IOException {
+        return openSource(template, revision, expected.identity(), expected.receipt(), checkpoint, packagePin, retire);
     }
 
-    public NavigationSourceLease loadPublishedSource(String template, long revision, PublishedNavigationInput expected,
-            Runnable checkpoint, AutoCloseable packagePin, java.util.function.Consumer<AutoCloseable> retire) throws IOException {
-        return openSource(template, revision, packagePin, retire, file -> {
-            var blob = expected.receipt().blob();
-            long size = file.size();
-            if (size != blob.byteLength()) {
-                throw new InvalidNavigationArtifactException("Published navigation bytes differ from their receipt");
-            }
-            String hash = hash(file, checkpoint);
-            if (!hash.equals(blob.digest().hex())) {
-                throw new InvalidNavigationArtifactException("Published navigation bytes differ from their receipt");
-            }
-            var paged = PagedNavigationFile.open(file, checkpoint);
-            int format = paged.identity().formatVersion();
-            if (MapCompatibility.authoredProofFormat(format) && !PagedNavigationFile.corridorEnvelopes(format))
-                throw new InvalidNavigationArtifactException("Obsolete corridor proof navigation requires republication");
-            if (paged.revision() != revision || !PagedNavigationFile.shardedPaths(format)
-                    || format != expected.receipt().compatibility().formatVersion()) {
-                throw new InvalidNavigationArtifactException("Published navigation format or artifact revision differs from its receipt");
-            }
-
-            var scratch = Path.of(System.getProperty("java.io.tmpdir"));
-            var identity = expected.identity();
-            if ((PagedNavigationFile.corridorEnvelopes(format) || PagedNavigationFile.indexedDestinationPolicies(format))
-                    && (identity.formatVersion() != format
-                        || !expected.receipt().compatibility().equals(NavigationValidationReceipt.publicationCompatibility(
-                            format, paged.identity().movementProfile(), identity)))) {
-                throw new InvalidNavigationArtifactException("Published corridor navigation receipt differs from its pinned source");
-            }
-            expected.source().read(checkpoint, pinned -> {
-                paged.validate(pinned, scratch, checkpoint);
-                paged.validatePaths(pinned, identity.pathDigest(), identity.compilationFingerprint(), scratch, checkpoint);
-            });
-            var metadata = new NavigationMetadata(revision, format, paged.identity().movementProfile(), hash, size, List.of());
-            return new FileNavigationSource(file, metadata, NavigationValidationReceipt.forSource(metadata, identity), paged, packagePin);
-        });
-    }
-
-    @FunctionalInterface
-    private interface SourceRead {
-        NavigationSourceLease open(FileChannel file) throws IOException;
-    }
-
-    private NavigationSourceLease openSource(String template, long revision, AutoCloseable pin,
-            java.util.function.Consumer<AutoCloseable> retire, SourceRead read) throws IOException {
+    private NavigationSourceLease openSource(String template, long revision, PinnedNavigationIdentity identity, Receipt receipt,
+            Runnable checkpoint, AutoCloseable pin, Consumer<AutoCloseable> retire) throws IOException {
         FileChannel file = null;
         try {
             file = FileChannel.open(path(template, revision), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
-            return read.open(file);
+            var metadata = new NavigationMetadata(revision, hash(file, checkpoint), file.size());
+            if (receipt != null && (metadata.encodedBytes() != receipt.blob().byteLength()
+                    || !metadata.contentHash().equals(receipt.blob().digest().hex())))
+                throw new InvalidNavigationArtifactException("Published navigation bytes differ from their receipt");
+            var directions = DirectionFile.open(file);
+            if (!directions.header().equals(new DirectionFile.Header(revision, identity.pathDigest(), identity.destinationDigest(),
+                    identity.compilationFingerprint())))
+                throw new InvalidNavigationArtifactException("Navigation was compiled from a different map source. Republish the map.");
+            directions.verify(checkpoint);
+            return new FileNavigationSource(file, metadata, new NavigationValidationReceipt(metadata.contentHash(), identity), directions, pin);
         } catch (IOException | RuntimeException | Error failure) {
             retire.accept(new NavigationSourceDisposal(file, pin));
             throw failure;
@@ -236,184 +99,50 @@ public final class NavigationArtifactStore {
             "Rejected navigation source", CompletableFuture.completedFuture(null), source);
     }
 
-    public NavigationMetadata validate(String template, long revision, List<PositionRegion> destinations, Runnable checkpoint)
-            throws IOException {
-        return validate(template, revision, new NavigationValidationInput(destinations, PathNetworkDefinition.EMPTY), checkpoint);
-    }
-
     public NavigationMetadata validate(String template, long revision, NavigationValidationInput input, Runnable checkpoint)
             throws IOException {
-        try (var source = loadSource(template, revision, input, accounting, checkpoint, null)) {
+        try (var source = loadSource(template, revision, input, checkpoint, null, NavigationArtifactStore::retireSource)) {
             return source.metadata();
         }
     }
 
-    public StagedShardedPhysicalNavigation prepareShardedPhysical(CapturedMapGeometry geometry, Runnable checkpoint)
+    public NavigationMetadata validatePublished(String template, long revision, PublishedNavigationInput input, Runnable checkpoint)
             throws IOException {
-        return StagedShardedPhysicalNavigation.prepare(stagingDirectory(), geometry, checkpoint);
+        try (var source = loadPublishedSource(template, revision, input, checkpoint, null, NavigationArtifactStore::retireSource)) {
+            return source.metadata();
+        }
     }
 
-    private Path stagingDirectory() throws IOException {
+    /** Compiles on the calling thread. {@link WalkGraphCompiler} can spread the first half over several workers instead. */
+    public StagedNavigationArtifact prepare(CapturedMapGeometry geometry, NavigationCompileSource source,
+            Function<BlockPos, AcousticRoomId> roomAt, Runnable checkpoint) throws IOException {
+        return seal(geometry.definition(), WalkGraphCompiler.compile(geometry, Runnable::run, 1, checkpoint).join(), source, roomAt, checkpoint);
+    }
+
+    /** @param source the pinned path source, or null to use the paths stored with the map */
+    public StagedNavigationArtifact seal(MapDefinition map, WalkGraph graph, NavigationCompileSource source,
+            Function<BlockPos, AcousticRoomId> roomAt, Runnable checkpoint) throws IOException {
         requireWritable();
+        PinnedNavigationIdentity identity;
+        DirectionCompiler.Compiled compiled;
+        try (var view = source == null ? new LegacySourceReader(map, LegacySourceReader.identity("map/" + map.id())) : source.open()) {
+            identity = source == null || source.legacyIdentity() ? PinnedNavigationIdentity.legacy(NavigationValidationInput.from(map))
+                : PinnedNavigationIdentity.capture(view, map, checkpoint);
+            compiled = DirectionCompiler.compile(graph, map, view, roomAt, checkpoint);
+        }
+
         var staging = root.resolve(".staging");
         DurableFiles.createDirectories(staging);
-        return staging;
-    }
-
-    public StagedNavigationArtifact prepare(CapturedMapGeometry geometry, Runnable checkpoint) throws IOException {
-        return prepareStaged(geometry, null, checkpoint);
-    }
-
-    public StagedNavigationArtifact prepare(CapturedMapGeometry geometry, NavigationCompileSource source, Runnable checkpoint)
-            throws IOException {
-        if (source == null) return prepare(geometry, checkpoint);
-
-        StagedNavigationArtifact staged = null;
-        try (var indexed = indexSource(geometry, source, checkpoint)) {
-            staged = prepareStaged(geometry, indexed, checkpoint);
-            return staged;
-        } catch (IOException | RuntimeException | Error failure) {
-            if (staged != null) ResourceCleanup.closeAfterFailure(staged, failure);
-            throw failure;
-        }
-    }
-
-    public IndexedSource indexSource(CapturedMapGeometry geometry, NavigationCompileSource source, Runnable checkpoint)
-            throws IOException {
-        checkpoint.run();
-        var staging = stagingDirectory();
-        var pinned = source.open();
-        try {
-            boolean strict = !pinned.routingPolicy().permitsPhysicalFallback();
-            if (strict && source.legacyIdentity())
-                throw new InvalidNavigationArtifactException("Authored-required navigation needs a native pinned source");
-            int format = source.legacyIdentity() ? PagedNavigationFile.SHARDED_ROUTED_FORMAT
-                : PinnedNavigationIdentity.compilationFormat(pinned);
-            var identity = source.legacyIdentity() ? null : PinnedNavigationIdentity.capture(pinned, geometry.definition(), format, checkpoint);
-            var anchors = PinnedSamplingAnchors.open(staging, pinned, geometry.definition(), checkpoint);
-            return new IndexedSource(geometry, pinned, anchors, identity, format);
-        } catch (IOException | RuntimeException | Error failure) {
-            ResourceCleanup.closeAfterFailure(pinned, failure);
-            throw failure;
-        }
-    }
-
-    public CompletableFuture<StagedShardedPhysicalNavigation> preparePhysical(IndexedSource indexed, Executor cpu, Executor io,
-            Runnable checkpoint) {
-        return preparePhysical(indexed, cpu, io, checkpoint, null);
-    }
-
-    public CompletableFuture<StagedShardedPhysicalNavigation> preparePhysical(IndexedSource indexed, Executor cpu, Executor io,
-            Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
-        return preparePhysical(indexed.geometry, indexed, cpu, io, checkpoint, cleanupAdmission, null, null);
-    }
-
-    public CompletableFuture<StagedShardedPhysicalNavigation> preparePhysical(CapturedMapGeometry geometry, IndexedSource indexed,
-            Executor cpu, Executor io, Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission,
-            net.methanium.veiled.infrastructure.world.worker.VeiledWorkerScheduler.PartitionWindow partitions,
-            net.methanium.veiled.infrastructure.world.preparation.PreparationTrace trace) {
-        try {
-            checkpoint.run();
-            return StagedShardedPhysicalNavigation.prepareAsync(stagingDirectory(), geometry,
-                indexed == null ? null : indexed.anchors, compilationFormat(indexed), cpu, io, checkpoint, cleanupAdmission, partitions, trace);
-        } catch (IOException | RuntimeException failure) {
-            return CompletableFuture.failedFuture(failure);
-        }
-    }
-
-    public RoadWitnessSpool compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
-            Runnable checkpoint) throws IOException {
-        return physical.compileWitnesses(indexed.pinned, checkpoint);
-    }
-
-    public CompletableFuture<RoadWitnessSpool> compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
-            Executor cpu, Executor io, Runnable checkpoint) {
-        return compileWitnesses(indexed, physical, cpu, io, checkpoint, null);
-    }
-
-    public CompletableFuture<RoadWitnessSpool> compileWitnesses(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
-            Executor cpu, Executor io, Runnable checkpoint, java.util.function.Consumer<AutoCloseable> cleanupAdmission) {
-        return physical.compileWitnesses(indexed.pinned, cpu, io, checkpoint, cleanupAdmission);
-    }
-
-    public StagedNavigationArtifact sealIndexed(IndexedSource indexed, StagedShardedPhysicalNavigation physical,
-            RoadWitnessSpool witnesses, Runnable checkpoint) throws IOException {
-        return seal(stagingDirectory(), indexed, physical, witnesses, checkpoint);
-    }
-
-    public StagedNavigationArtifact sealPrepared(StagedShardedPhysicalNavigation physical, Runnable checkpoint) throws IOException {
-        return seal(stagingDirectory(), null, physical, null, checkpoint);
-    }
-
-    private StagedNavigationArtifact prepareStaged(CapturedMapGeometry geometry, IndexedSource indexed, Runnable checkpoint)
-            throws IOException {
-        var staging = stagingDirectory();
-        StagedNavigationArtifact sealed = null;
-        try (var physical = StagedShardedPhysicalNavigation.prepare(staging, geometry,
-                indexed == null ? null : indexed.anchors, compilationFormat(indexed), checkpoint)) {
-            try (var witnesses = MapCompatibility.authoredProofFormat(compilationFormat(indexed))
-                    ? compileWitnesses(indexed, physical, checkpoint) : null) {
-                sealed = seal(staging, indexed, physical, witnesses, checkpoint);
-            }
-            return sealed;
-        } catch (IOException | RuntimeException | Error failure) {
-            if (sealed != null) ResourceCleanup.closeAfterFailure(sealed, failure);
-            throw failure;
-        }
-    }
-
-    private static int compilationFormat(IndexedSource indexed) {
-        return indexed == null ? PagedNavigationFile.SHARDED_ROUTED_FORMAT : indexed.format;
-    }
-
-    private StagedNavigationArtifact seal(Path staging, IndexedSource indexed, StagedShardedPhysicalNavigation physical,
-            RoadWitnessSpool witnesses, Runnable checkpoint) throws IOException {
         var path = Files.createTempFile(staging, "navigation-", ".bin");
-        try {
-            return physical.seal(path, indexed == null ? null : indexed.pinned,
-                indexed == null ? null : indexed.identity, witnesses, checkpoint);
-        } catch (Throwable failure) {
-            try { Files.deleteIfExists(path); }
-            catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+        try (var file = FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            compiled.write(file, new DirectionFile.Header(map.artifactRevision(), identity.pathDigest(), identity.destinationDigest(),
+                identity.compilationFingerprint()));
+            file.force(true);
+            return new StagedNavigationArtifact(path, new NavigationMetadata(map.artifactRevision(), hash(file, checkpoint), file.size()),
+                identity, compiled.issues(), compiled.roads());
+        } catch (IOException | RuntimeException | Error failure) {
+            ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(path), failure);
             throw failure;
-        }
-    }
-
-    public static final class IndexedSource implements AutoCloseable {
-        private final CapturedMapGeometry geometry;
-        private final View pinned;
-        private final PinnedSamplingAnchors anchors;
-        private final PinnedNavigationIdentity identity;
-        private final int format;
-        private boolean anchorsClosed, pinClosed;
-
-        private IndexedSource(CapturedMapGeometry geometry, View pinned, PinnedSamplingAnchors anchors, PinnedNavigationIdentity identity,
-                int format) {
-            this.geometry = geometry;
-            this.pinned = pinned;
-            this.anchors = anchors;
-            this.identity = identity;
-            this.format = format;
-        }
-
-        @Override public synchronized void close() throws IOException {
-            try {
-                if (!anchorsClosed) {
-                    anchors.close();
-                    anchorsClosed = true;
-                }
-            } catch (IOException | RuntimeException | Error failure) {
-                ResourceCleanup.closeAfterFailure(this::closePin, failure);
-                throw failure;
-            }
-            closePin();
-        }
-
-        private void closePin() {
-            if (!pinClosed) {
-                pinned.close();
-                pinClosed = true;
-            }
         }
     }
 
@@ -443,21 +172,6 @@ public final class NavigationArtifactStore {
         }
     }
 
-    public long save(String template, long revision, NavigationGraph graph) {
-        requireWritable();
-        if (graph.revision() != revision) throw new IllegalArgumentException("Navigation revision mismatch");
-        Path target = path(template, revision), staging = target.resolveSibling(target.getFileName() + ".tmp");
-        try {
-            byte[] bytes = NavigationArtifactCodec.encode(graph);
-            net.methanium.veiled.infrastructure.world.storage.DurableFiles.createDirectories(target.getParent());
-            Files.write(staging, bytes);
-            net.methanium.veiled.infrastructure.world.storage.DurableFiles.replace(staging, target);
-            return bytes.length;
-        } catch (IOException failure) {
-            try { Files.deleteIfExists(staging); } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
-            throw new IllegalStateException("Could not publish navigation", failure);
-        }
-    }
     public void delete(String template, long revision) {
         requireWritable();
         try { Files.deleteIfExists(path(template, revision)); }

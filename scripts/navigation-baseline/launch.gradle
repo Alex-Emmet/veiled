@@ -1,0 +1,37 @@
+// Apply with --init-script scripts/navigation-baseline/launch.gradle.
+// Packages the probe and writes the server and client launch commands without starting them.
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    if (!project.extensions.findByName('loom')) return
+    def output = project.layout.buildDirectory.dir('navigation-baseline')
+
+    def compile = project.tasks.register('compileNavigationBaselineProbe', JavaCompile) {
+        dependsOn 'classes', 'clientClasses'
+        source project.file('scripts/navigation-baseline/probe')
+        include '**/*.java'
+        classpath = project.sourceSets.client.output + project.sourceSets.client.compileClasspath
+        destinationDirectory = output.map { it.dir('classes') }
+        options.release = 25
+    }
+    def probe = project.tasks.register('navigationBaselineProbe', Jar) {
+        from compile.flatMap { it.destinationDirectory }
+        from(project.file('scripts/navigation-baseline/probe')) { include '*.json' }
+        archiveFileName = 'navigation-baseline-probe.jar'
+        destinationDirectory = output
+    }
+
+    ['runServer', 'runClient'].each { name ->
+        project.tasks.named(name) { task ->
+            dependsOn probe
+            doFirst {
+                def command = [java: task.javaLauncher.get().executablePath.asFile.absolutePath,
+                    jvm: task.allJvmArgs + task.jvmArgumentProviders.collectMany { it.asArguments().toList() },
+                    main: task.mainClass.get(), args: (task.args ?: []) + task.argumentProviders.collectMany { it.asArguments().toList() },
+                    libraries: task.environment['LD_LIBRARY_PATH']?.toString() ?: '']
+                output.get().file("${name}.json").asFile.text = groovy.json.JsonOutput.toJson(command)
+                throw new StopExecutionException('Wrote the launch command')
+            }
+        }
+    }
+    project.tasks.named('installVeiledShaderpack') { enabled = false }
+}

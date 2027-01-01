@@ -1,14 +1,11 @@
 package net.methanium.veiled.infrastructure.navigation.runtime;
 
-public record NavigationSettings(int maxVisitedNodes, double visibilityDistance) {
+/** @param visibilityDistance how many blocks of the route are drawn */
+public record NavigationSettings(double visibilityDistance) {
     public NavigationSettings {
-        if (maxVisitedNodes < 1 || maxVisitedNodes > 100_000
-                || !Double.isFinite(visibilityDistance) || visibilityDistance <= 0 || visibilityDistance > 128) {
+        if (!Double.isFinite(visibilityDistance) || visibilityDistance <= 0 || visibilityDistance > 128)
             throw new IllegalArgumentException("Invalid navigation settings");
-        }
     }
 
-    public static NavigationSettings defaults() {
-        return new NavigationSettings(12_000, 12);
-    }
+    public static NavigationSettings defaults() { return new NavigationSettings(40); }
 }

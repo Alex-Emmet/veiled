@@ -9,7 +9,7 @@ import java.nio.file.AccessDeniedException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import net.methanium.veiled.infrastructure.acoustic.geometry.InvalidAcousticArtifactException;
-import net.methanium.veiled.spatial.navigation.format.InvalidNavigationArtifactException;
+import net.methanium.veiled.spatial.navigation.InvalidNavigationArtifactException;
 import org.junit.jupiter.api.Test;
 
 class LobbyPreparationFailurePolicyTest {

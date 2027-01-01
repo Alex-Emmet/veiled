@@ -79,19 +79,14 @@ class PackageArchiveTest {
         assertThrows(IOException.class, () -> PackageArchive.validate(staging, release, PackageLimits.DEFAULT));
     }
 
-    @Test void routingHintsRequireThePinnedStreamedProfile() throws IOException {
-        for (int format : List.of(10, 11)) assertPinnedProfile(format);
-    }
-
-    private void assertPinnedProfile(int format) throws IOException {
-        var compiled = compatibility.withNavigationFormat(format);
+    @Test void pinnedNavigationRequiresTheStreamedFormat() throws IOException {
         var inventory = new PackageManifest.Inventory(1, 1, PackageHashes.sha256(new byte[1]), 1);
         var manifest = new PackageManifest(PackageManifest.FORMAT_V3, "map", 4, 3, "map", "payload/maps/map/map.json",
-            PackageManifest.PINNED_READINESS, compiled, List.of(), null, null, inventory);
+            PackageManifest.PINNED_READINESS, compatibility, List.of(), null, null, inventory);
         assertTrue(VersionedCatalogueJson.decodePackage(VersionedCatalogueJson.packageJson(manifest)).hasPinnedNavigation());
         assertThrows(IllegalArgumentException.class,
-            () -> new PackageManifest(PackageManifest.FORMAT_V3, "map", 4, 3, "map", "payload/maps/map/map.json",
-                PackageManifest.READINESS, compiled, List.of(), null, null, inventory));
+            () -> new PackageManifest(PackageManifest.FORMAT_V2, "map", 4, 3, "map", "payload/maps/map/map.json",
+                PackageManifest.PINNED_READINESS, compatibility, List.of(), null, null, inventory));
     }
 
     @Test void streamedExtractionMetersDeclaredExpansionAndRejectsCancelledOrCorruptArchives() throws Exception {

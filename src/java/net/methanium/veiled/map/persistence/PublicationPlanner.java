@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
 import net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity;
 import net.methanium.veiled.infrastructure.world.compilation.RuntimePreparationPublication;
@@ -96,11 +95,6 @@ public final class PublicationPlanner {
             if (!sameSource && !navigationRequired) return Optional.empty();
             var binding = MapSaveTransaction.acousticBinding(candidate, previous.intent().id(), source.ordinal(),
                 new PublicationRequirements(true, navigationRequired, true));
-            var previousNavigation = previous.artifacts().get(ArtifactKind.NAVIGATION);
-            int navigationFormat = sameSource && previousNavigation != null
-                    && navigation.formatVersion() == PagedNavigationFile.FORMAT_VERSION
-                    && PagedNavigationFile.stableDestinations(previousNavigation.compatibility().formatVersion())
-                ? previousNavigation.compatibility().formatVersion() : navigation.formatVersion();
             var previousWorld = previous.artifacts().get(ArtifactKind.MATCH_TEMPLATE);
             var sealedWorld = PublishedWorldSnapshot.sealedCompatibility(candidate.worldTemplateId(), candidate.artifactRevision(), world);
             boolean sealed = previousWorld != null && previousWorld.blob().mediaKind().equals(PublishedWorldSnapshot.MEDIA_KIND)
@@ -109,8 +103,7 @@ public final class PublicationPlanner {
                 : PublishedWorldSnapshot.compatibility(candidate.worldTemplateId(), candidate.artifactRevision(), world);
             var artifacts = MapPublicationArtifacts.forMap(candidate, worldContract,
                 AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, binding), navigationRequired,
-                NavigationValidationReceipt.publicationCompatibility(navigationFormat,
-                    PagedNavigationFile.movement(navigationFormat).id(), navigation),
+                NavigationValidationReceipt.publicationCompatibility(navigation),
                 ImmutableMapPublication.preparationSnapshot(repository, candidate, world));
             artifacts.requestAuthoredOptical(repository, candidate, world);
 
@@ -135,8 +128,7 @@ public final class PublicationPlanner {
                 var decision = decide(expected, needed || requested, previous.intent().id(), previousReceipt, products.get(kind));
                 if (decision instanceof ProductDecision.Rebuild) {
                     boolean canRebuild = needed && candidate.kind() == MapKind.MATCH && switch (kind) {
-                        case NAVIGATION -> navigationFormat == navigation.formatVersion();
-                        case RUNTIME_PREP -> products.containsKey(ArtifactKind.ACOUSTIC)
+                        case NAVIGATION, RUNTIME_PREP -> products.containsKey(ArtifactKind.ACOUSTIC)
                             && AcousticArtifactStore.supportsPagedPublication(products.get(ArtifactKind.ACOUSTIC).receipt());
                         default -> false;
                     };

@@ -15,7 +15,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
 
 public final class AcousticStartupGameTests {
-    @GameTest(maxTicks = 50000)
+    @GameTest(environment = "veiled-gametest:isolated_acoustic_startup", maxTicks = 50000)
     public void unresolvedPreparationTimesOutAndReleasesItsRuntimeAndTickets(GameTestHelper helper) {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         String id = "timeout_" + UUID.randomUUID().toString().replace("-", "");
@@ -74,7 +74,7 @@ public final class AcousticStartupGameTests {
             }));
     }
 
-    @GameTest(maxTicks = 50000)
+    @GameTest(environment = "veiled-gametest:isolated_acoustic_startup", maxTicks = 50000)
     public void invalidHouseRejectsSessionAndReleasesFailedMatchClone(GameTestHelper helper) {
         var manager = ServerRuntime.get(helper.getLevel().getServer());
         String id = "invalid_acoustic_" + UUID.randomUUID().toString().replace("-", "");

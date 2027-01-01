@@ -1,0 +1,14 @@
+{
+	"schemaVersion": 1,
+	"id": "veiled-navigation-baseline",
+	"version": "1.0.0",
+	"name": "Veiled navigation baseline probe",
+	"environment": "*",
+	"mixins": ["veiled-navigation-baseline.mixins.json"],
+	"entrypoints": {
+		"client": ["net.methanium.veiled.baseline.NavigationBaselineProbe"]
+	},
+	"depends": {
+		"veiled": "*"
+	}
+}

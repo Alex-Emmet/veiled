@@ -45,18 +45,8 @@ public final class NavigationObserveClientGameTest implements FabricClientGameTe
             row.put("advisories", advisories);
             row.put("firstRouteTicks", observation.firstRouteTicks);
             row.put("firstRouteMs", observation.firstRouteMs);
-            row.put("firstMinimumTicks", observation.firstMinimumTicks);
-            row.put("firstMinimumMs", observation.firstMinimumMs);
             row.put("length", observation.routeFound() ? observation.route.length : null);
             row.put("points", observation.routeFound() ? observation.route.points : null);
-            row.put("attachment", observation.attachment());
-            row.put("diagnosticAttachments", observation.diagnostics.stream().map(value -> value.attachment())
-                .filter(java.util.Objects::nonNull).distinct().toList());
-            row.put("tail", observation.diagnostics.stream().map(value -> value.tail())
-                .filter(java.util.Objects::nonNull).distinct().toList());
-            row.put("physicalFallback", observation.diagnostics.stream().map(value -> value.physicalFallback())
-                .filter(java.util.Objects::nonNull).distinct().toList());
-            row.put("transferRetries", observation.counter("NAVIGATION_PAGE_TRANSFER_RETRIES"));
             row.put("arrived", observation.walk.arrived);
             summary.put(scenario.name(), row);
             if (!failed.isEmpty() && (assertExpectations || !observation.failures.isEmpty()))

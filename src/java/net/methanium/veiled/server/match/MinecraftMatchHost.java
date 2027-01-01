@@ -9,7 +9,7 @@ import net.methanium.veiled.network.payload.photography.PhotographResultPayload;
 import net.methanium.veiled.server.lifecycle.PendingPortalPreparation;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.debug.performance.PerformanceTimer;
-import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceAddress;
 import net.methanium.veiled.server.item.inventory.*;
 import net.methanium.veiled.server.item.physical.*;
 
@@ -222,8 +222,8 @@ public final class MinecraftMatchHost implements MatchHost {
         return java.util.Set.copyOf(delivered);
     }
 
-    public void requestNavigationGraph(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
-        if (navigation != null) navigation.request(player, context, sequence, hash, page);
+    public void requestNavigation(ServerPlayer player, NavigationPieceAddress address) {
+        if (navigation != null) navigation.request(player, address);
     }
 
     public void requestCartography(ServerPlayer player, net.methanium.veiled.network.payload.spatial.LiveMapPagesProtocol.Request request) {

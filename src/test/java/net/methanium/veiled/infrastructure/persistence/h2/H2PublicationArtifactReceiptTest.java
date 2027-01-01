@@ -27,8 +27,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.PagedAcousticFile;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticValidationReceipt;
 import net.methanium.veiled.infrastructure.navigation.compilation.CapturedMapGeometry;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationReceipt;
@@ -141,22 +139,21 @@ final class H2PublicationArtifactReceiptTest {
             new AcousticBounds(0, 16, 0, 12, 0, 16), 0, 0, true, false);
         Path stagedAcoustics = acoustics.stagePaged(binding, descriptor, Collections.emptyIterator(), cancellation);
         try (var db = H2SourceDatabase.create(Files.createDirectory(directory.resolve("db")), 2);
-                var stagedNavigation = navigation.prepare(geometry, () -> {})) {
+                var stagedNavigation = navigation.prepare(geometry, null, pos -> null, () -> {})) {
             var source = db.repository().createMap(id(1));
             var intent = new Intent(binding.publicationId(), id(2), source, PublicationReceiptBinding.digest("world"), Optional.empty(),
                 Policy.CURRENT_DRAFT, Map.of(
                     ArtifactKind.ACOUSTIC, AcousticArtifactStore.publicationCompatibility(PagedAcousticFile.FORMAT_VERSION, binding),
                     ArtifactKind.MAP_DEFINITION, MapDefinitionPublication.compatibility(map),
-                    ArtifactKind.NAVIGATION, NavigationValidationReceipt.publicationCompatibility(PagedNavigationFile.SHARDED_ROUTED_FORMAT,
-                        NavigationGraph.STANDARD_PLAYER, input)));
+                    ArtifactKind.NAVIGATION, NavigationValidationReceipt.publicationCompatibility(input)));
             var repo = db.publications();
             repo.begin(intent);
             assertThrows(IOException.class, () -> acoustics.installPublication(repo, intent,
                 Files.writeString(directory.resolve("wrong.bin"), "not acoustic"), binding, cancellation));
             acoustics.installPublication(repo, intent, stagedAcoustics, binding, cancellation);
             assertThrows(IllegalArgumentException.class,
-                () -> stagedNavigation.installPublication(repo, intent, map.artifactRevision() + 1, input));
-            stagedNavigation.installPublication(repo, intent, map.artifactRevision(), input);
+                () -> stagedNavigation.installPublication(repo, intent, map.artifactRevision() + 1));
+            stagedNavigation.installPublication(repo, intent, map.artifactRevision());
             MapDefinitionPublication.install(repo, intent, map);
             assertEquals(State.COMMITTED, confirmed(repo.publish(intent)).state());
 
@@ -165,7 +162,7 @@ final class H2PublicationArtifactReceiptTest {
             var acousticBlob = published.manifest().artifacts().get(ArtifactKind.ACOUSTIC).blob();
             assertEquals(net.methanium.veiled.hosting.catalogue.archive.PackageHashes.sha256(stagedAcoustics), acousticBlob.digest().hex());
             var navigationBlob = published.manifest().artifacts().get(ArtifactKind.NAVIGATION).blob();
-            assertEquals(stagedNavigation.receipt().contentHash(), navigationBlob.digest().hex());
+            assertEquals(stagedNavigation.metadata().contentHash(), navigationBlob.digest().hex());
             var definitionBlob = published.manifest().artifacts().get(ArtifactKind.MAP_DEFINITION).blob();
             var decoded = directory.resolve("published-map.json");
             try (var stream = repo.open(definitionBlob)) {
@@ -197,7 +194,7 @@ final class H2PublicationArtifactReceiptTest {
                 var storage = new MapStorageCoordinator();
                 var artifacts = new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Publication-test-artifacts", 8);
                 var paged = PagedAcousticFile.open(encoded, map.worldTemplateId(), map.artifactRevision(), cancellation::check);
-                var navigation = new NavigationArtifactStore(directory.resolve("navigation")).prepare(captured, cancellation::check)) {
+                var navigation = new NavigationArtifactStore(directory.resolve("navigation")).prepare(captured, null, pos -> null, cancellation::check)) {
             var source = db.repository().createMap(id(1));
             var repo = db.publications();
             var previous = H2PublicationRepositoryTest.intent(12, source, null, Policy.CURRENT_DRAFT);
@@ -319,7 +316,7 @@ final class H2PublicationArtifactReceiptTest {
                 assertTrue(PublicationPlanner.plan(repo, source, candidate.withArtifactRevision(candidate.revision()), navigation).isEmpty());
                 var changed = new net.methanium.veiled.infrastructure.navigation.storage.PinnedNavigationIdentity(navigation.pathDigest(),
                     navigation.destinationDigest(), PublicationReceiptBinding.digest("changed boundary").hex(),
-                    navigation.hasAuthoredIntent(), navigation.formatVersion());
+                    navigation.hasAuthoredIntent());
                 assertTrue(PublicationPlanner.plan(repo, source, candidate, changed).isEmpty());
             }
         }

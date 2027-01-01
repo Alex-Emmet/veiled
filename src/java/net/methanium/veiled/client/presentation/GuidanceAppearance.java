@@ -18,6 +18,12 @@ public final class GuidanceAppearance {
         return settings.reducedMotion() ? 0 : (float) (animationSeconds * settings.textureMotion() % 1);
     }
 
+    /** GLSL's smoothstep, for fades that have to match the guidance shaders. */
+    public static double smoothstep(double from, double to, double value) {
+        double x = Math.clamp((value - from) / (to - from), 0, 1);
+        return x * x * (3 - 2 * x);
+    }
+
     public static void prepareTexture() {
         if (textureLoaded) return;
         // The texture manager reloads this registered mipmapped texture with client resources.

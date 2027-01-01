@@ -308,6 +308,7 @@ public final class MapEditorService {
             case MapEditorAction.DepartPathDestination value -> paths.depart(admin, value);
             case MapEditorAction.DeletePathPoint value -> paths.deletePoint(admin, value);
             case MapEditorAction.DeletePathLink value -> paths.deleteLink(admin, value);
+            case MapEditorAction.SetPathLinkPreference value -> paths.setPreference(admin, value);
             case MapEditorAction.MovePathPoint value -> paths.move(admin, value);
             case MapEditorAction.SplitPathLink value -> paths.split(admin, value);
             case MapEditorAction.EditPathBinding value -> paths.editBinding(admin, value);

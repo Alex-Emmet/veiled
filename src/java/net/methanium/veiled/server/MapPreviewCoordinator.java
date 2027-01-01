@@ -10,7 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.command.CommandAccess;
 import net.methanium.veiled.debug.performance.PerformanceStage;
-import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceAddress;
 import net.methanium.veiled.infrastructure.world.SelectedMapSource;
 import net.methanium.veiled.infrastructure.world.api.RuntimeCreation;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -392,11 +392,11 @@ public final class MapPreviewCoordinator {
         return () -> current.remove(player.getUUID(), preview);
     }
 
-    boolean requestNavigation(ServerPlayer player, UUID context, long sequence, String hash, NavigationTransferAddress page) {
+    boolean requestNavigation(ServerPlayer player, NavigationPieceAddress address) {
         var preview = current.get(player.getUUID());
         if (preview == null || preview.player != player || preview.phase != Phase.ADMITTED
-                || preview.compiled == null || !preview.context.value().equals(context)) return false;
-        preview.compiled.requestNavigation(player, context, sequence, hash, page);
+                || preview.compiled == null || !preview.context.value().equals(address.context())) return false;
+        preview.compiled.requestNavigation(player, address);
         return true;
     }
 

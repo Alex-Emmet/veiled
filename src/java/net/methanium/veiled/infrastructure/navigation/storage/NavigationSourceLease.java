@@ -1,13 +1,11 @@
 package net.methanium.veiled.infrastructure.navigation.storage;
 
-import java.io.IOException;
-import net.methanium.veiled.infrastructure.navigation.page.PagedNavigationFile;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 
 public interface NavigationSourceLease extends AutoCloseable {
     NavigationMetadata metadata();
     NavigationValidationReceipt validationReceipt();
-    default PagedNavigationFile pagedFile() { return null; }
+    DirectionFile directions();
     NavigationSourceLease retain();
-    byte[] read(long offset, int length) throws IOException;
     @Override void close();
 }

@@ -61,12 +61,16 @@ public final class BoundaryRenderer {
         return ((FabricRenderState) state).getData(FRAME);
     }
 
+    static BoundaryRenderFrame destination(LevelRenderState state) {
+        return ((FabricRenderState) state).getData(DESTINATION);
+    }
+
     public static boolean destinationPrepared() { return GUIDANCE.prepared != null; }
 
     // Runs before the frame's render passes open: uploads a changed mesh, writes the frame's uniforms and reserves indices.
     public static void prepare(LevelRenderState state) {
         MOVEMENT.prepare(frame(state));
-        GUIDANCE.prepare(((FabricRenderState) state).getData(DESTINATION));
+        GUIDANCE.prepare(destination(state));
     }
 
     private void prepare(BoundaryRenderFrame frame) {
@@ -84,7 +88,7 @@ public final class BoundaryRenderer {
                 var data = mesh.vertices();
                 for (int i = 0; i < data.length; i += BoundaryMeshCache.FLOATS_PER_VERTEX) builder.addVertex(data[i], data[i + 1], data[i + 2])
                     .setUv(data[i + 3], data[i + 4]).setColor(prepared.fadeFromFeet() ? 1f : data[i + 6], 1f, 1f,
-                        data[i + 5] / BoundaryMaterial.FAR_DISTANCE_SCALE);
+                        (guidance ? BoundaryMaterial.DESTINATION_FAR_DISTANCE : data[i + 5]) / BoundaryMaterial.FAR_DISTANCE_SCALE);
                 try (var built = builder.buildOrThrow()) {
                     vertices = RenderSystem.getDevice().createBuffer(() -> "Veiled boundary vertices", GpuBuffer.USAGE_VERTEX, built.vertexBuffer());
                 }
@@ -94,6 +98,7 @@ public final class BoundaryRenderer {
         if (info == null) info = new MappableRingBuffer(() -> "Veiled boundary info", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, INFO_SIZE);
         info.rotate();
         var presentation = prepared.presentation();
+        boolean clearCenter = prepared.firstPerson() && !guidance;
         try (var view = info.currentBuffer().map(false, true)) {
             int tint = presentation.tintRgb();
             // The main target's viewport starts at its origin; the symmetric mask is independent of the fragment Y convention.
@@ -102,8 +107,8 @@ public final class BoundaryRenderer {
                 .putVec4(0, 0, prepared.viewportWidth(), prepared.viewportHeight())
                 .putVec4(prepared.bodyMinX(), prepared.bodyMinY(), prepared.bodyMinZ(), BoundaryMaterial.NEAR_DISTANCE)
                 .putVec4(prepared.bodyMaxX(), prepared.bodyMaxY(), prepared.bodyMaxZ(), BoundaryMaterial.FAR_DISTANCE_SCALE)
-                // A third-person camera frames the body at the center, so the clear center would hide the nearby wall
-                .putVec4(prepared.firstPerson() ? (float) presentation.innerRadius() : -1, prepared.firstPerson() ? (float) presentation.outerRadius() : 0,
+                // The clear center would hide a destination the player looks at, or the wall by the body in third person
+                .putVec4(clearCenter ? (float) presentation.innerRadius() : -1, clearCenter ? (float) presentation.outerRadius() : 0,
                     guidance ? 1 : 0, (float) presentation.contrast());
         }
         RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * mesh.quads());

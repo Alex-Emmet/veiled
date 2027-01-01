@@ -1,6 +1,6 @@
 package net.methanium.veiled.server.lobby;
 
-import net.methanium.veiled.spatial.navigation.NavigationTransferAddress;
+import net.methanium.veiled.network.payload.gameplay.spatial.NavigationPieceAddress;
 import net.methanium.veiled.infrastructure.world.preparation.PreparedSpatialRuntime;
 
 import java.util.*;
@@ -18,8 +18,6 @@ import net.methanium.veiled.infrastructure.world.*;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PublicLobbyRuntime {
-    private static final net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot NAVIGATION_ACCESS =
-        new net.methanium.veiled.infrastructure.navigation.runtime.NavigationAccessSnapshot(0, true, Set.of());
     private final PreparedSpatialRuntime prepared;
     private final LobbyRelease release;
     private final Map<UUID, ServerPlayer> occupants = new HashMap<>();
@@ -79,7 +77,7 @@ public final class PublicLobbyRuntime {
     public void cancelCartography(ServerPlayer player, LiveMapPagesProtocol.Cancel cancel) {
         if (contains(player)) cartography.cancel(player, cancel);
     }
-    public void requestNavigation(ServerPlayer player, UUID id, long sequence, String hash, NavigationTransferAddress page) { navigation.request(player, id, sequence, hash, page); }
+    public void requestNavigation(ServerPlayer player, NavigationPieceAddress address) { navigation.request(player, address); }
     public void selectLocation(ServerPlayer player, String id) {
         if (!contains(player)) throw new IllegalArgumentException("Not a lobby occupant");
         var location = release.definition().spatial().locations().stream().filter(value -> value.id().equals(id)).findFirst()
@@ -111,7 +109,7 @@ public final class PublicLobbyRuntime {
             }
         }
         prepared.acoustics().tick(occupants.values(), AcousticMode.DAY);
-        navigation.tick(occupants.values(), player -> NAVIGATION_ACCESS);
+        navigation.tick(occupants.values(), player -> List.of());
         cartography.tick(occupants.values());
         occupants.values().forEach(destinations::publish);
     }

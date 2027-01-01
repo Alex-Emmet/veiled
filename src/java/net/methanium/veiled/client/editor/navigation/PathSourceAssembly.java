@@ -33,7 +33,7 @@ final class PathSourceAssembly {
     PathSourceAssembly(PathSourceRef target, PathNetworkDefinition base) {
         this.target = target;
         delta = base != null;
-        if (target.points() > MAX_STAGED_BYTES / 41 || target.links() > MAX_STAGED_BYTES / 50
+        if (target.points() > MAX_STAGED_BYTES / 41 || target.links() > MAX_STAGED_BYTES / 51
                 || target.bindings() > MAX_STAGED_BYTES / 49) throw new BudgetExceeded();
 
         if (base == null) return;
@@ -74,7 +74,7 @@ final class PathSourceAssembly {
     }
 
     private void validateBudget() {
-        long residentBytes = 41L * points.size() + 50L * links.size() + 50L * (approvals + policies.size());
+        long residentBytes = 41L * points.size() + 51L * links.size() + 50L * (approvals + policies.size());
         if (residentBytes > MAX_STAGED_BYTES) throw new BudgetExceeded();
     }
 

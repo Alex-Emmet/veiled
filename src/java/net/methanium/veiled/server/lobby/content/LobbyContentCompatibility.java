@@ -1,7 +1,5 @@
 package net.methanium.veiled.server.lobby.content;
 
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactCodec;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationMetadata;
 
 import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
 
@@ -35,30 +33,9 @@ public final class LobbyContentCompatibility {
         if (!required.acousticSemantics().equals(host.acousticSemantics())) {
             problems.add(new LobbyContentIssue(ACOUSTIC_SEMANTICS, required.acousticSemantics()));
         }
-        if (!supportsNavigation(host.navigationSemantics(), required.navigationSemantics())) {
+        if (!required.navigationSemantics().equals(host.navigationSemantics())) {
             problems.add(new LobbyContentIssue(NAVIGATION_SEMANTICS, required.navigationSemantics()));
         }
         return List.copyOf(problems);
-    }
-
-    private static boolean supportsNavigation(String host, String required) {
-        if (host.equals(required)) return true;
-        return switch (host) {
-            case NavigationMetadata.INDEXED_CORRIDOR_ENVELOPE_SEMANTICS ->
-                required.equals(NavigationMetadata.ALL_APPROACHES_SEMANTICS)
-                    || supportsNavigation(NavigationMetadata.CORRIDOR_ENVELOPE_SEMANTICS, required);
-            case NavigationMetadata.ALL_APPROACHES_SEMANTICS ->
-                supportsNavigation(NavigationMetadata.STABLE_DESTINATION_SEMANTICS, required);
-            case NavigationMetadata.CORRIDOR_ENVELOPE_SEMANTICS ->
-                supportsNavigation(NavigationMetadata.STABLE_DESTINATION_SEMANTICS, required);
-            case NavigationMetadata.STABLE_DESTINATION_SEMANTICS ->
-                supportsNavigation(NavigationMetadata.SHARDED_ROUTED_SEMANTICS, required);
-            case NavigationMetadata.SHARDED_ROUTED_SEMANTICS ->
-                supportsNavigation(NavigationMetadata.ROUTED_OVERLAY_SEMANTICS, required);
-            case NavigationMetadata.ROUTED_OVERLAY_SEMANTICS ->
-                required.equals(NavigationMetadata.AUTHORED_PATH_SEMANTICS) || required.equals(NavigationArtifactCodec.SEMANTICS);
-            case NavigationMetadata.AUTHORED_PATH_SEMANTICS -> required.equals(NavigationArtifactCodec.SEMANTICS);
-            default -> false;
-        };
     }
 }

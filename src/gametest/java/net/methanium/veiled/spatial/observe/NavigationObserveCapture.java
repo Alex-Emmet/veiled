@@ -36,7 +36,14 @@ final class NavigationObserveCapture {
     }
 
     void startCamera() {
-        if (!capture || inputWalking) return;
+        if (!capture) return;
+        // Captures show the world only: no chat, toasts, or crosshair.
+        test.runOnClient(client -> {
+            hudWasHidden = client.gui.hud.isHidden();
+            if (!hudWasHidden) client.gui.hud.toggle();
+            client.gui.toastManager().clear();
+        });
+        if (inputWalking) return;
         var bounds = scene.localBounds();
         double span = Math.max(bounds.getXsize(), bounds.getZsize());
         var look = (view == null ? bounds.getCenter() : view.lookAt()).add(origin);
@@ -47,18 +54,14 @@ final class NavigationObserveCapture {
             var stand = new ArmorStand(client.level, position.x, position.y, position.z);
             aim(stand, position, look);
             stand.setInvisible(true);
-            hudWasHidden = client.gui.hud.isHidden();
             camera = stand;
             client.setCameraEntity(stand);
-            // Captures show the world only: no chat, toasts, crosshair, or held item.
-            if (!hudWasHidden) client.gui.hud.toggle();
-            client.gui.toastManager().clear();
         });
         test.waitTicks(20);
     }
 
     void restoreCamera() {
-        if (camera == null) return;
+        if (!capture) return;
         test.runOnClient(client -> {
             if (client.gui.hud.isHidden() != hudWasHidden) client.gui.hud.toggle();
             client.setCameraEntity(client.player);

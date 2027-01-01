@@ -26,17 +26,17 @@ class NavigationConfigurationTest {
         var path = Files.writeString(directory.resolve("navigation.json"), legacy);
         var warnings = new ArrayList<List<String>>();
 
-        assertEquals(new NavigationSettings(700, 14.5), ConfigStore.loadNavigationSettings(path, warnings::add));
-        assertEquals(List.of(List.of("searchRadius", "verticalRange", "recheckTicks", "retryTicks")), warnings);
+        assertEquals(new NavigationSettings(14.5), ConfigStore.loadNavigationSettings(path, warnings::add));
+        assertEquals(List.of(List.of("searchRadius", "verticalRange", "recheckTicks", "retryTicks", "maxVisitedNodes")), warnings);
         assertEquals(legacy, Files.readString(path));
     }
 
     @Test
     void acceptsQuotedVisibilityDistanceFromExistingFiles() throws Exception {
         var path = Files.writeString(directory.resolve("navigation.json"), """
-            {"maxVisitedNodes":700,"visibilityDistance":"14.5"}
+            {"visibilityDistance":"14.5"}
             """);
-        assertEquals(new NavigationSettings(700, 14.5), ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
+        assertEquals(new NavigationSettings(14.5), ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
     }
 
     @Test
@@ -45,21 +45,19 @@ class NavigationConfigurationTest {
         var defaults = NavigationSettings.defaults();
         assertEquals(defaults, ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
         var json = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
-        assertEquals(Set.of("maxVisitedNodes", "visibilityDistance"), json.keySet());
+        assertEquals(Set.of("visibilityDistance"), json.keySet());
         assertEquals(defaults, ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
 
-        Files.writeString(path, "{\"maxVisitedNodes\":100000}");
-        assertEquals(new NavigationSettings(100_000, defaults.visibilityDistance()),
-            ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
-        Files.writeString(path, "{\"maxVisitedNodes\":1,\"visibilityDistance\":128}");
-        assertEquals(new NavigationSettings(1, 128), ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
+        Files.writeString(path, "{}");
+        assertEquals(defaults, ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
+        Files.writeString(path, "{\"visibilityDistance\":128}");
+        assertEquals(new NavigationSettings(128), ConfigStore.loadNavigationSettings(path, keys -> fail(keys.toString())));
     }
 
     @Test
     void invalidActiveValuesAreRejected() throws Exception {
         var path = directory.resolve("navigation.json");
-        var invalidMembers = List.of("\"maxVisitedNodes\":0", "\"maxVisitedNodes\":100001", "\"maxVisitedNodes\":3.5",
-            "\"maxVisitedNodes\":\"700\"", "\"maxVisitedNodes\":null", "\"visibilityDistance\":0",
+        var invalidMembers = List.of("\"visibilityDistance\":0",
             "\"visibilityDistance\":128.1", "\"visibilityDistance\":1e999", "\"visibilityDistance\":false");
         for (String member : invalidMembers) {
             Files.writeString(path, "{" + member + "}");

@@ -1,5 +1,6 @@
 package net.methanium.veiled.infrastructure.world.preparation;
 
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;
@@ -13,8 +14,6 @@ import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
 import net.methanium.veiled.infrastructure.acoustic.geometry.PublishedAcousticGeometry;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.world.WorldPurpose;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.geometry.CircularPlayArea;
@@ -80,12 +79,11 @@ class ArtifactResidencyTest {
         var topology = new AcousticTopology(grid,
             NightRoomIndexBuilder.buildAll(grid, new PublishedAcousticGeometry(grid, List.of())), List.of(), List.of());
         store.save("map", 1, topology);
-        store.navigationArtifacts().save("map", 1, new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER,
-            List.of(new NavigationNode(0, Vec3.ZERO)), List.of(List.of()), List.of()));
 
         var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "map", "Map", "map",
             new CircularPlayArea(0, 0, 1), new PositionRegion(0, 0, 0, 0, 0, 1), List.of(), List.of(),
             GameConfigs.standard(), 1);
+        store.navigationArtifacts().save("map", 1, NavigationFixtures.stage(store.navigationArtifacts(), map));
         var firstRuntime = new RuntimeMap(map, "first", null, WorldPurpose.MATCH);
         var secondRuntime = new RuntimeMap(map, "second", null, WorldPurpose.MATCH);
         var tasks = new ArrayDeque<Runnable>();
@@ -102,7 +100,6 @@ class ArtifactResidencyTest {
             }
         };
         var residency = new RuntimeArtifactResidency(0, (template, revision) -> false, store, submitter, null, Runnable::run, ignored -> null);
-        var before = residency.navigationUsage();
         try {
             var first = new MatchChunkPreparation(null, null);
             var second = new MatchChunkPreparation(null, null);
@@ -122,24 +119,20 @@ class ArtifactResidencyTest {
                 residency.releasePreparation(second);
                 residency.releaseRuntime(secondRuntime.runtimeId());
                 residency.invalidate("map", 1);
-                assertEquals(before, residency.navigationUsage());
-                assertEquals(send.metadata().encodedBytes(), send.read(0, attached.navigation().length()).length);
+                assertEquals(send.directions().table().pieces().getFirst().storedBytes(), send.directions().read(0).length);
             }
-            assertEquals(before, residency.navigationUsage());
 
             var abandoned = new MatchChunkPreparation(null, null);
             var result = residency.load(firstRuntime, abandoned);
             residency.releasePreparation(abandoned);
             tasks.remove().run();
             assertTrue(result.isCancelled());
-            assertEquals(before, residency.navigationUsage());
 
             var failedBeforeAttach = new MatchChunkPreparation(null, null);
             var decoded = residency.load(firstRuntime, failedBeforeAttach);
             tasks.remove().run();
             assertNotNull(decoded.join().source());
             residency.releasePreparation(failedBeforeAttach);
-            assertEquals(before, residency.navigationUsage());
         } finally {
             residency.clear();
         }

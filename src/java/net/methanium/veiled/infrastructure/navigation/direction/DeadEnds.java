@@ -1,0 +1,67 @@
+package net.methanium.veiled.infrastructure.navigation.direction;
+
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Comparator;
+import java.util.List;
+import net.minecraft.world.phys.Vec3;
+
+/** Finds places a player can drop into but not leave towards a destination. */
+final class DeadEnds {
+    record DeadEnd(Vec3 entry, int spots) {}
+
+    private DeadEnds() {}
+
+    /** Every spot that can be reached by moving forward from one of the starts. */
+    static BitSet reachable(WalkGraph graph, Iterable<Integer> starts, Runnable checkpoint) {
+        var reached = new BitSet(graph.size());
+        var open = new IntArrayList();
+        for (int start : starts) if (!reached.get(start)) {
+            reached.set(start);
+            open.add(start);
+        }
+        for (int visited = 0; !open.isEmpty(); visited++) {
+            if ((visited & 4095) == 0) checkpoint.run();
+            int spot = open.removeLast();
+            for (int arc = graph.firstArc[spot]; arc < graph.firstArc[spot + 1]; arc++) {
+                int target = graph.targets[arc];
+                if (reached.get(target)) continue;
+                reached.set(target);
+                open.add(target);
+            }
+        }
+        return reached;
+    }
+
+    /** @param trapped spots a player can reach, but that miss a way to some destination */
+    static List<DeadEnd> find(WalkGraph graph, BitSet reachable, BitSet trapped) {
+        var parents = new int[graph.size()];
+        for (int spot = 0; spot < parents.length; spot++) parents[spot] = spot;
+        for (int spot = trapped.nextSetBit(0); spot >= 0; spot = trapped.nextSetBit(spot + 1)) {
+            for (int arc = graph.firstArc[spot]; arc < graph.firstArc[spot + 1]; arc++)
+                if (trapped.get(graph.targets[arc])) parents[root(parents, spot)] = root(parents, graph.targets[arc]);
+        }
+        var sizes = new int[graph.size()];
+        for (int spot = trapped.nextSetBit(0); spot >= 0; spot = trapped.nextSetBit(spot + 1)) sizes[root(parents, spot)]++;
+
+        var found = new ArrayList<DeadEnd>();
+        for (int spot = reachable.nextSetBit(0); spot >= 0; spot = reachable.nextSetBit(spot + 1)) {
+            if (trapped.get(spot)) continue;
+            for (int arc = graph.firstArc[spot]; arc < graph.firstArc[spot + 1]; arc++) {
+                int target = graph.targets[arc];
+                int group = trapped.get(target) ? root(parents, target) : -1;
+                if (group < 0 || sizes[group] == 0) continue;
+                found.add(new DeadEnd(graph.position(target), sizes[group]));
+                sizes[group] = 0;
+            }
+        }
+        found.sort(Comparator.comparingInt(DeadEnd::spots).reversed());
+        return found;
+    }
+
+    private static int root(int[] parents, int spot) {
+        while (parents[spot] != spot) spot = parents[spot] = parents[parents[spot]];
+        return spot;
+    }
+}

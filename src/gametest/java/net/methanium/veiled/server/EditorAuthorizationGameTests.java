@@ -1,5 +1,8 @@
 package net.methanium.veiled.server;
 
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
+import net.methanium.veiled.fixtures.NavigationFloors;
 import com.mojang.authlib.GameProfile;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
@@ -25,10 +28,7 @@ import net.methanium.veiled.game.session.state.AcousticSessionFixture;
 import net.methanium.veiled.game.session.error.GameRuleException;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticRuntime;
 import net.methanium.veiled.infrastructure.acoustic.runtime.AcousticSearchMode;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationTransferData;
-import net.methanium.veiled.infrastructure.navigation.storage.NavigationAccounting;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationSourceLease;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
@@ -306,7 +306,7 @@ public final class EditorAuthorizationGameTests {
                         acoustics = AcousticRuntime.forLobby(world.level(), AcousticSessionFixture.emptyTopology(),
                             AcousticSearchMode.SYNCHRONOUS_INDEXED, Runnable::run, voice, (VoiceContributionSink) arguments[3]);
                         return new PreparedSpatialRuntime(world, acoustics,
-                            new NavigationTransferData(navigation, navigationWorker, new NavigationAccounting()), map.spatial());
+                            new NavigationTransferData(navigation, navigationWorker), map.spatial());
                     });
                     case "cancelPreparation" -> {
                         cancellations++;
@@ -329,19 +329,16 @@ public final class EditorAuthorizationGameTests {
         List<ActionResultPayload> feedback() { return EditorAuthorizationGameTests.feedback(connection); }
 
         void compileNavigation() {
-            var spawn = map.daySpawn();
-            var graph = new NavigationGraph(1, NavigationGraph.STANDARD_PLAYER,
-                List.of(new NavigationNode(0, new Vec3(spawn.x(), spawn.y(), spawn.z()))), List.of(List.of()), List.of());
             try {
                 var store = new NavigationArtifactStore(Files.createTempDirectory("veiled-preview-navigation-"));
-                store.save(map.id(), 1, graph);
-                navigation = store.loadSource(map.id(), 1, List.of(), new NavigationAccounting(), () -> {}, null);
+                store.save(map.id(), map.artifactRevision(), NavigationFloors.stage(store, map));
+                navigation = store.loadSource(map.id(), map.artifactRevision(), NavigationValidationInput.from(map), () -> {}, null, closed -> {});
             } catch (IOException failure) {
                 throw new IllegalStateException("Cannot create preview fixture navigation", failure);
             }
             navigationWorker = new WorldIoExecutor("preview-test-navigation", 2);
             var metadata = navigation.metadata();
-            compiledRelease = new LobbyRelease(map.id(), LobbyRelease.LEGACY_FORMAT, graph.movementProfile(), map,
+            compiledRelease = new LobbyRelease(map.id(), LobbyRelease.LEGACY_FORMAT, DirectionFile.MOVEMENT_PROFILE, map,
                 List.of(new LobbyRelease.Artifact("navigation.bin", metadata.encodedBytes(), metadata.contentHash())));
         }
 

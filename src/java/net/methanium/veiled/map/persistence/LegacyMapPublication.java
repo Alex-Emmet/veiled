@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.Optional;
 import java.util.UUID;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import net.methanium.veiled.hosting.catalogue.archive.PackageHashes;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
 import net.methanium.veiled.infrastructure.navigation.storage.NavigationValidationInput;
@@ -49,7 +50,7 @@ public final class LegacyMapPublication {
             var worldDigest = new Digest(PackageHashes.sha256(snapshot));
             var worldContract = PublishedWorldSnapshot.compatibility(template, revision, worldDigest);
             var navContract = nav == null ? null
-                : NavigationValidationReceipt.publicationCompatibility(nav.formatVersion(), nav.movementProfile(), navInput);
+                : NavigationValidationReceipt.publicationCompatibility(navInput);
             var artifacts = MapPublicationArtifacts.forMap(definition, worldContract,
                 AcousticArtifactStore.publicationCompatibility(acoustic.format(), binding), navRequired, navContract, null);
             var intent = new Intent(operation, actor, source, worldDigest, Optional.empty(), Policy.HISTORICAL,
@@ -67,7 +68,7 @@ public final class LegacyMapPublication {
                         new Blob(new Digest(nav.contentHash()), nav.encodedBytes(), "application/vnd.veiled.navigation"),
                         intent.compatibility(ArtifactKind.NAVIGATION),
                         net.methanium.veiled.map.publication.PublicationReceiptBinding.digest(
-                            nav.compilationSemantics(), Long.toString(revision))));
+                            DirectionFile.SEMANTICS, Long.toString(revision))));
                 }
                 var attempt = repository.publish(intent);
                 if (attempt instanceof Uncertain uncertain) {

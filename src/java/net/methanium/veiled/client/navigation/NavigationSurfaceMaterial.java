@@ -17,10 +17,9 @@ final class NavigationSurfaceMaterial {
         .withVertexShader(Veiled.id("core/navigation_surface"))
         .withFragmentShader(Veiled.id("core/navigation_surface"))
         .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
-        .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
         .withBindGroupLayout(INFO)
         .withCull(false)
-        .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX)
+        .withVertexBinding(0, DefaultVertexFormat.POSITION)
         .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
         .buildSnippet();
 

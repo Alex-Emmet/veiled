@@ -1,18 +1,22 @@
 package net.methanium.veiled.server.lobby.bootstrap;
 
-import com.google.gson.JsonObject;
+import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopologyCodec;
+import net.methanium.veiled.server.lobby.codec.LobbyReleaseContentCodec;
+import net.methanium.veiled.hosting.catalogue.release.LobbyContentRequirements;
+import net.methanium.veiled.hosting.catalogue.release.MapCompatibility;
+import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
+import net.methanium.veiled.server.lobby.PrimaryLobbyHostContract;
+import net.methanium.veiled.server.lobby.LobbyRelease;
+import net.methanium.veiled.infrastructure.navigation.storage.NavigationFixtures;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import net.methanium.veiled.config.model.GameConfigs;
-import net.methanium.veiled.hosting.catalogue.json.StrictJson;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticGrid;
 import net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology;
 import net.methanium.veiled.infrastructure.acoustic.geometry.NightRoomIndexBuilder;
 import net.methanium.veiled.infrastructure.acoustic.storage.AcousticArtifactStore;
-import net.methanium.veiled.infrastructure.navigation.graph.NavigationGraph;
-import net.methanium.veiled.spatial.navigation.page.NavigationNode;
 import net.methanium.veiled.infrastructure.world.SpatialArtifactPins;
 import net.methanium.veiled.infrastructure.world.template.WorldTemplateStore;
 import net.methanium.veiled.map.model.MapDefinition;
@@ -22,12 +26,15 @@ import net.methanium.veiled.map.model.geometry.VerticalPlayBounds;
 import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.spatial.SpatialMetadata;
 import net.methanium.veiled.server.lobby.LobbyReleaseStore;
-import net.minecraft.world.phys.Vec3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 record PrimaryLobbyFixture(Path save, Path worlds, LobbyReleaseStore releases, SpatialArtifactPins pins) {
+    static final PrimaryLobbyHostContract HOST = new PrimaryLobbyHostContract("minecraft263-primary-overworld-v1",
+        new MapCompatibility("26.3", MapDefinition.CURRENT_SCHEMA, AcousticTopologyCodec.FORMAT_VERSION, DirectionFile.FORMAT_VERSION,
+            DirectionFile.MOVEMENT_PROFILE, "build", "registries", List.of("minecraft:overworld")), "minecraft:overworld", -64, 384);
+
     static PrimaryLobbyFixture enrolled(Path directory) throws IOException {
         var fixture = create(directory);
         PrimaryLobbyOwnership.enrollOffline(fixture.save(), fixture.save());
@@ -44,10 +51,6 @@ record PrimaryLobbyFixture(Path save, Path worlds, LobbyReleaseStore releases, S
         var acoustics = new AcousticArtifactStore(worlds.resolve("acoustics"));
         var pins = new SpatialArtifactPins();
         var releases = new LobbyReleaseStore(directory.resolve("releases"), worlds, templates, acoustics, pins);
-        JsonObject historicalDefaults;
-        try (var input = PrimaryLobbyFixture.class.getResourceAsStream("/lobby/releases/format1-map9-tagged-prices.json")) {
-            historicalDefaults = StrictJson.parse(input.readAllBytes()).getAsJsonObject("definition").getAsJsonObject("gameDefaults");
-        }
         for (int revision = 1; revision <= 2; revision++) {
             String release = revision == 1 ? "first" : "second";
             Path authoring = directory.resolve(release).resolve("authoring");
@@ -56,28 +59,22 @@ record PrimaryLobbyFixture(Path save, Path worlds, LobbyReleaseStore releases, S
             write(runtime.resolve("region/r.0.0.mca"), release);
             templates.publish("lobby", revision, authoring, "minecraft:overworld");
             templates.matchVariants().publish("lobby", revision, runtime, "minecraft:overworld");
-            var graph = new NavigationGraph(revision, NavigationGraph.STANDARD_PLAYER,
-                List.of(new NavigationNode(0, new Vec3(.5, 1, .5))), List.of(List.of()), List.of());
             var grid = new AcousticGrid(-2, 2, 0, 3, -2, 2);
             var topology = new AcousticTopology(grid, NightRoomIndexBuilder.buildAll(grid), List.of(), List.of())
                 .requiringNavigation().requiringMatchTemplate();
-            acoustics.navigationArtifacts().save("lobby", revision, graph);
             acoustics.save("lobby", revision, topology);
             var map = new MapDefinition(MapDefinition.CURRENT_SCHEMA, "lobby", "Lobby", "lobby",
                 new CircularPlayArea(0, 0, 2), new VerticalPlayBounds(-3, 4),
                 new PositionRegion(.5, 1, .5, 0, 0, .1), List.of(), List.of(),
                 GameConfigs.standard(), revision, null, null, revision, MapKind.LOBBY, SpatialMetadata.EMPTY);
+            acoustics.navigationArtifacts().save("lobby", revision, NavigationFixtures.stage(acoustics.navigationArtifacts(), map));
             var snapshot = releases.previewSnapshot(release, map);
-            var manifest = net.methanium.veiled.map.persistence.MapJson.create().toJsonTree(snapshot).getAsJsonObject();
-            manifest.remove("inventory");
-            manifest.add("artifacts", StrictJson.GSON.toJsonTree(snapshot.artifacts()));
-            var legacyDefinition = manifest.getAsJsonObject("definition");
-            legacyDefinition.addProperty("schemaVersion", MapDefinition.HISTORICAL_SCHEMA);
-            legacyDefinition.add("gameDefaults", historicalDefaults);
-            legacyDefinition.remove("paths");
+            var sealed = new LobbyRelease(release, LobbyRelease.BOUND_PATH_SOURCE_FORMAT, DirectionFile.MOVEMENT_PROFILE, map, snapshot.artifacts(),
+                HOST.mapCompatibility(), HOST.adapterContract(), new LobbyContentRequirements(LobbyContentRequirements.SCHEMA, List.of(), List.of(),
+                    "acoustic-test-v1", DirectionFile.SEMANTICS));
             Path target = directory.resolve("releases").resolve(release + ".json");
             Files.createDirectories(target.getParent());
-            Files.writeString(target, manifest.toString());
+            Files.write(target, LobbyReleaseContentCodec.write(sealed));
         }
         return open(directory);
     }

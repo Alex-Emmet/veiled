@@ -3,13 +3,15 @@
 
 layout(std140) uniform NavigationInfo {
     vec4 NavigationTint;
-    // Texture repeats per distance unit, phase, contrast, distance cutoff.
-    vec4 Pattern;
-    // Player position relative to the section origin, clipped route-distance start.
-    vec4 PlayerAndProgress;
-    // Clipped route-distance end and connector displacement.
-    vec4 RouteEnd;
-    vec4 TextureTangent;
+    // Player's feet relative to the leg start, hidden radius.
+    vec4 PlayerAndRadius;
+    // Leg direction times length, line distance from the player to the leg start.
+    vec4 Leg;
+    // Where drawing starts in blocks from the leg start, half width, player height, visibility distance.
+    vec4 Range;
+    // Sides of the joins that belong to this leg.
+    vec4 StartJoin;
+    vec4 EndJoin;
 };
 
 #endif

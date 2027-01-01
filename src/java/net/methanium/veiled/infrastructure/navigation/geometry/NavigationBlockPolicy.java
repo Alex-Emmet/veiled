@@ -1,13 +1,5 @@
 package net.methanium.veiled.infrastructure.navigation.geometry;
 
-import net.methanium.veiled.infrastructure.navigation.geometry.*;
-import net.methanium.veiled.infrastructure.navigation.compilation.*;
-import net.methanium.veiled.infrastructure.navigation.graph.*;
-import net.methanium.veiled.infrastructure.navigation.search.*;
-import net.methanium.veiled.infrastructure.navigation.runtime.*;
-import net.methanium.veiled.infrastructure.navigation.storage.*;
-
-
 import net.methanium.veiled.block.VeiledBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
@@ -39,7 +31,7 @@ public final class NavigationBlockPolicy {
         if (state.getBlock() instanceof TrapDoorBlock) return Kind.TRAPDOOR;
         if (!state.getFluidState().isEmpty() || NavigationHazards.isHazard(state)) return Kind.HAZARD;
         if (state.getBlock() instanceof CarpetBlock) return Kind.CARPET;
-        if (state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()) return Kind.DOOR;
+        if (state.getBlock() instanceof DoorBlock) return Kind.DOOR;
         if (state.getCollisionShape(world, pos, CollisionContext.empty()).isEmpty()) return Kind.AIR;
         return Kind.SOLID;
     }

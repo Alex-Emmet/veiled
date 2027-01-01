@@ -348,7 +348,7 @@ public final class MinecraftWorldHost implements WorldHost {
         return new WorldHostDiagnostics(leases.size(), counts.getOrDefault(WorldPurpose.MATCH, 0),
             counts.getOrDefault(WorldPurpose.EDIT, 0), counts.getOrDefault(WorldPurpose.PREVIEW, 0), preparations.count(),
             backend.diagnostics(), acoustics.jobCount(), acoustics.cacheCount(), counts.getOrDefault(WorldPurpose.LOBBY, 0),
-            artifactResidency.status(), artifactResidency.loadCount(), artifactResidency.navigationUsage(), retirements.statuses());
+            artifactResidency.status(), artifactResidency.loadCount(), retirements.statuses());
     }
 
     @Override
@@ -536,8 +536,9 @@ public final class MinecraftWorldHost implements WorldHost {
     @Override
     public CompletableFuture<MapCompilationResult> compileEditorNavigation(RuntimeMap runtime, MapDefinition definition,
             AcousticCompilationKey key, PreparationTrace trace, NavigationCompileSource source,
-            java.util.function.Supplier<CompletableFuture<Void>> sealEditor) {
-        return inspections.compile(runtime, definition, key, trace, source, sealEditor, false);
+            java.util.function.Supplier<CompletableFuture<Void>> sealEditor,
+            java.util.concurrent.Callable<net.methanium.veiled.infrastructure.acoustic.geometry.AcousticTopology> retainedAcoustics) {
+        return inspections.compile(runtime, definition, key, trace, source, sealEditor, retainedAcoustics);
     }
 
     @Override

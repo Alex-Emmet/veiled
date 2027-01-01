@@ -36,9 +36,8 @@ shift $((OPTIND - 1))
 
 source_file=src/gametest/java/net/methanium/veiled/spatial/observe/NavigationObserveScenarios.java
 if [ "$list" = 1 ]; then
-    rg -o 'builder\("[a-z0-9-]+\." \+ suffix|String name = [^;]+' "$source_file" \
-        | rg -o '"[a-z0-9-]+' | tr -d '"' | sort -u \
-        | while IFS= read -r name; do printf '%s.legacy\n%s.strict\n' "$name" "$name"; done
+    rg -o '(NavigationScene\.builder|corridorNetwork|loop|climbNodeShortLoop|similarRoads|ledge|houseShortcut)\("[a-z0-9-]+' "$source_file" \
+        | rg -o '"[a-z0-9-]+' | tr -d '"' | sort -u
     exit 0
 fi
 
@@ -47,7 +46,7 @@ report_root="${VEILED_NAVIGATION_OBSERVE_DIR:-$veiled_root/build/navigation-obse
 [[ "$report_root" = /* ]] || report_root="$veiled_root/$report_root"
 export VEILED_NAVIGATION_OBSERVE_DIR="$report_root"
 
-command=(nix develop -c ./gradlew runClientGameTest
+command=(nix develop -c bash ./gradlew runClientGameTest
     -PclientGameTestClasses=net.methanium.veiled.spatial.observe.NavigationObserveClientGameTest --console=plain)
 weston_pid=
 runtime_dir=

@@ -560,7 +560,7 @@ final class EditorCheckpointPublication {
             save.runtime.runtimeId(), request.capture().documentRevision(), request.capture().contentRevision());
         if (save.immutablePublication != null && save.immutablePublication.reusesArtifacts()) {
             return worlds.compileEditorNavigation(save.runtime, save.immutablePublication.compilationDefinition(), key,
-                save.trace, source, sealEditor);
+                save.trace, source, sealEditor, save.immutablePublication::openRetainedAcoustics);
         }
         return sealEditor == null
             ? worlds.compileEditorAcoustics(save.runtime, request.definition(), key, save.trace, source)

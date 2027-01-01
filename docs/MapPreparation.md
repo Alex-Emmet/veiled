@@ -2,11 +2,11 @@
 
 Geometry-changing editor saves compile and validate acoustics and navigation before publishing a revision. New geometry revisions have editor and marker-free match templates, a map definition, and binary acoustic and navigation artifacts. Draft saves retain their editor template without requiring compiled geometry. Existing published revisions keep their acoustic gameplay semantics and gain client guidance when republished.
 
-Republish maps with navigation format 6 in the current editor to regenerate their navigation. Formats 8 through 13 index intermediate positions of each directed road. At a matching physical position, guidance can start partway along a road in its permitted direction. Off-road starts use nearby marker batches. Republish older artifacts with seat terminals to compile approaches to the meeting area and keep seat guidance local. Formats 9 through 13 preserve separate approach policies for map objects that share a region. Formats 10 through 13 can store shortest remaining road costs and preferred passages for destinations on bounded road networks. Formats 11 through 13 store a directed physical routing estimate in a 4 KiB summary.
+Republish every map and lobby release from an earlier build to compile its [direction maps](navigation-directions.md). Navigation files in earlier formats are not read. A legacy binding that matches several objects needs an explicit destination assignment before publication.
 
-Native H2 publication writes navigation format 13 with movement profile `standing-player-0.6x1.8-v6`. The compiler can now discover directed jump landings across gaps beyond ordinary walking reach. It checks collision and landing support before recording a passage. Historical format 8 through 12 artifacts keep their v5 movement profile and remain readable. Preserve the earlier publication and receipt for rollback to a build that predates format 13. A legacy binding that matches several objects needs an explicit destination assignment before publication.
+Navigation compiles after the acoustic rooms because it needs to know which spots are inside a house. Publication can finish with warnings about unreachable destinations and dead ends.
 
-Update server and clients together. Navigation request and fragment messages use protocol v8 to identify the current transfer attempt and report page-read failures. A late reply from an older attempt is ignored.
+Update server and clients together.
 
 Metadata-only saves require evidence that the exported world contents and gameplay geometry are unchanged. The editor currently takes a fresh snapshot because it cannot track all persistent entity data and scheduled world state. Acoustic section capture can still reuse unchanged geometry.
 
@@ -93,4 +93,4 @@ During active matches, format 2 portal projections advertise bounded windows der
 
 `artifactRetentionBytes` in the world configuration bounds optional artifact retention. Its default is zero, so operators can measure their maps before enabling retention. Active preparations, runtimes, and queued navigation transfers hold independent leases. Eviction and invalidation do not release another consumer's lease. This is a retention budget, not a hard limit on resident memory or decoding allocations.
 
-Artifact diagnostics separate exact encoded bytes from estimated decoded bytes. The estimate charges grid and room-index primitive payloads, then estimates navigation nodes, edges, portals, and object overhead. A bundle charges its shared navigation graph once. Compilation caches, pending decoded loads, runtime geometry copies, and pathfinding scratch allocations remain outside this optional-retention budget. The diagnostics report compilation-cache entries and pending artifact reads separately.
+Artifact diagnostics separate exact encoded bytes from estimated decoded bytes. The estimate charges grid and room-index primitive payloads. Navigation stays on disk apart from its table. Compilation caches, pending decoded loads, and runtime geometry copies remain outside this optional-retention budget. The diagnostics report compilation-cache entries and pending artifact reads separately.

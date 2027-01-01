@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.editor.navigation;
 
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import net.methanium.veiled.map.authoring.MapEditorAction;
 import net.methanium.veiled.map.navigation.PathLink;
@@ -48,11 +49,11 @@ final class PathEditorState {
         generation++;
     }
 
-    MapEditorAction click(boolean attack, boolean pending) {
+    MapEditorAction click(boolean attack, boolean pending, Function<UUID, PathLink> links) {
         if (!enabled) return null;
         if (mode != PathEditorTool.Mode.LINK) {
             if (!attack) setMode(PathEditorTool.Mode.LINK);
-            else if (!pending) return editClick();
+            else if (!pending) return editClick(links);
             return null;
         }
         if (pending || hit == null) return null;
@@ -92,7 +93,7 @@ final class PathEditorState {
             && (attack && hit instanceof PathEditorHit.Approach || !attack && hit instanceof PathEditorHit.Destination);
     }
 
-    private MapEditorAction editClick() {
+    private MapEditorAction editClick(Function<UUID, PathLink> links) {
         if (placing()) {
             if (!(hit instanceof PathEditorHit.Terrain terrain) || !terrain.supported()) return null;
 
@@ -101,6 +102,10 @@ final class PathEditorState {
                 return new MapEditorAction.MovePathPoint(source.id(), feet.x(), feet.y(), feet.z());
             return new MapEditorAction.SplitPathLink(splitLink, UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), feet.x(), feet.y(), feet.z());
+        }
+        if (mode == PathEditorTool.Mode.PREFERENCE) {
+            var link = hit instanceof PathEditorHit.Link hovered ? links.apply(hovered.id()) : null;
+            return link == null ? null : new MapEditorAction.SetPathLinkPreference(link.id(), link.preference().next());
         }
         if (mode == PathEditorTool.Mode.MOVE && hit instanceof PathEditorHit.Point point) {
             source = point;
@@ -119,6 +124,7 @@ final class PathEditorState {
 
             return mode == PathEditorTool.Mode.MOVE ? "move_place" : "split_place";
         }
+        if (mode == PathEditorTool.Mode.PREFERENCE) return hit instanceof PathEditorHit.Link ? "preference_change" : "preference_aim";
         return mode == PathEditorTool.Mode.MOVE
             ? (hit instanceof PathEditorHit.Point ? "move_select" : "move_aim")
             : (hit instanceof PathEditorHit.Link ? "split_select" : "split_aim");

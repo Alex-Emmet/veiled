@@ -1,5 +1,6 @@
 package net.methanium.veiled.spatial.observe;
 
+import net.methanium.veiled.map.navigation.PathLink;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -26,8 +27,7 @@ public record NavigationScene(String name, List<Placement> blocks, Map<String, P
 
     public record Placement(BlockPos local, BlockState state) {}
     public record Point(String name, Vec3 local) {}
-    /** Waypoints are optional corridor controls for AUTHORED_REQUIRED; LEGACY_PREFERRED ignores them. */
-    public record Link(String from, String to, boolean twoWay, List<Vec3> waypoints) {}
+    public record Link(String from, String to, PathLink.Direction direction, PathLink.Preference preference) {}
     /** Approaches bind the marker to named points explicitly; an empty list leaves the binding automatic. */
     public record Marker(String name, MarkerKind kind, Vec3 local, double radius, List<String> approaches) {}
 
@@ -120,7 +120,7 @@ public record NavigationScene(String name, List<Placement> blocks, Map<String, P
             return this;
         }
 
-        /** A two-block oak door; {@code id} names it so a scenario can lock it through the navigation access overlay. */
+        /** A two-block oak door; {@code id} names it in the report. */
         public Builder door(String id, int x, int y, int z, Direction facing, boolean open) {
             var lower = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing).setValue(DoorBlock.OPEN, open);
             var pos = new BlockPos(x, y, z);
@@ -135,13 +135,13 @@ public record NavigationScene(String name, List<Placement> blocks, Map<String, P
             return this;
         }
 
-        public Builder link(String from, String to, Vec3... waypoints) { return link(from, to, true, waypoints); }
+        public Vec3 position(String point) { return points.get(point).local(); }
 
-        public Builder oneWay(String from, String to, Vec3... waypoints) { return link(from, to, false, waypoints); }
+        public Builder link(String from, String to) { return link(from, to, PathLink.Direction.BOTH, PathLink.Preference.NORMAL); }
 
-        private Builder link(String from, String to, boolean twoWay, Vec3... waypoints) {
+        public Builder link(String from, String to, PathLink.Direction direction, PathLink.Preference preference) {
             if (!points.containsKey(from) || !points.containsKey(to)) throw new IllegalArgumentException("Unknown link point " + from + "-" + to);
-            links.add(new Link(from, to, twoWay, List.of(waypoints)));
+            links.add(new Link(from, to, direction, preference));
             return this;
         }
 
