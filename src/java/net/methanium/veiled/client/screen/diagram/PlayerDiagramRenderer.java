@@ -59,46 +59,13 @@ public final class PlayerDiagramRenderer {
     /** How one seat looks. Empty seats have none. */
     private record SeatLook(Identifier chair, boolean alive, int color, int nameColor) {}
 
-<<<<<<< Updated upstream
-    private List<DiagramMarker> markers(PlayerGameView view, DiagramPlayer occupant,
-            DiagramInteractionSnapshot interaction, UUID hovered) {
-        if (markerView != view || !java.util.Objects.equals(markerInteraction, interaction)
-                || !java.util.Objects.equals(markerHover, hovered)) {
-            markerCache.clear();
-            markerView = view;
-            markerInteraction = interaction;
-            markerHover = hovered;
-        }
-        var markers = markerCache.get(occupant.player().id());
-        if (markers == null) {
-            markers = PlayerDiagramMarkerResolver.resolve(view, occupant, interaction, hovered);
-            markerCache.put(occupant.player().id(), markers);
-        }
-        return markers;
-    }
-
-    private List<DiagramMarker> publicMarkers(net.methanium.veiled.network.view.gameplay.publicview.PublicMatchView view, UUID player) {
-        if (markerView != view) {
-            markerCache.clear();
-            markerView = view;
-        }
-        return markerCache.computeIfAbsent(player, id -> PlayerDiagramMarkerResolver.resolvePublic(view, id));
-    }
-
-    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView table) {
-        if (!viewport.equals(cachedViewport) || cachedLayout == null
+    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView table, UiRect board) {
+        if (!viewport.equals(cachedViewport) || cachedLayout == null || !java.util.Objects.equals(board, cachedBoard)
                 || cachedLayout.seats().size() != table.seatCount()
                 || cachedLayout.executionSlots().size() != table.executionSlotCount()) {
             cachedLayout = PlayerDiagramLayout.calculate(viewport, table.seatCount(), table.executionSlotCount());
-=======
-    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView table, int selfSeat, UiRect board) {
-        if (!viewport.equals(cachedViewport) || cachedLayout == null || cachedSelfSeat != selfSeat || !java.util.Objects.equals(board, cachedBoard)
-                || cachedLayout.seats().size() != table.seatCount()
-                || cachedLayout.executionSlots().size() != table.executionSlotCount()) {
-            cachedLayout = PlayerDiagramLayout.calculate(viewport, table.seatCount(), table.executionSlotCount(), selfSeat);
             if (board != null) cachedLayout = cachedLayout.withBoard(board);
             cachedBoard = board;
->>>>>>> Stashed changes
             cachedViewport = viewport;
         }
         return cachedLayout;
@@ -108,11 +75,7 @@ public final class PlayerDiagramRenderer {
     public void extract(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramViewport viewport,
             DiagramInteractionSnapshot interaction, UUID picked, UiRect board, double mouseX, double mouseY) {
         var self = view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElse(null);
-<<<<<<< Updated upstream
-        DiagramLayout layout = layout(viewport, view.tableLayout());
-=======
-        DiagramLayout layout = layout(viewport, view.tableLayout(), self == null ? -1 : self.seatIndex(), board);
->>>>>>> Stashed changes
+        DiagramLayout layout = layout(viewport, view.tableLayout(), board);
         PlayerDiagramModel model = ClientDiagramModels.participant(view);
         if (self != null && self.seatIndex() >= 0 && self.seatIndex() < layout.seats().size()) {
             var bounds = node(layout, layout.seats().get(self.seatIndex()));
@@ -320,11 +283,7 @@ public final class PlayerDiagramRenderer {
             observerEntries = grimoire == null ? Map.of() : grimoire.entries().stream()
                 .collect(java.util.stream.Collectors.toMap(GrimoireEntry::player, entry -> entry));
         }
-<<<<<<< Updated upstream
-        var layout = layout(viewport, view.tableLayout());
-=======
-        var layout = layout(viewport, view.tableLayout(), -1, null);
->>>>>>> Stashed changes
+        var layout = layout(viewport, view.tableLayout(), null);
         var model = ClientDiagramModels.observer(view);
         if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
             lastFrame = new PlayerDiagramFrame(layout, model);

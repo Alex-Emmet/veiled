@@ -72,10 +72,6 @@ public final class PlayerDiagramLayout {
         return (int) Math.max(0, dx * (table.width() / 2.0 - DiagramTableRenderer.RIM_WIDTH) - 4);
     }
 
-<<<<<<< Updated upstream
-    // Matches the map for every viewer: the first and last seats flank the execution slots, and the order runs clockwise.
-    static DiagramLayout calculate(DiagramViewport viewport, int seatCount, int executionSlotCount) {
-=======
     /** The point where a ray from the table's center, clockwise from the top, meets the rim. */
     static DiagramPoint rim(UiRect table, double angle, int inset) {
         double dx = Math.sin(angle), dy = -Math.cos(angle);
@@ -85,9 +81,8 @@ public final class PlayerDiagramLayout {
         return new DiagramPoint((table.left() + table.right()) / 2.0 + dx * reach, (table.top() + table.bottom()) / 2.0 + dy * reach);
     }
 
-    // A negative self seat keeps seat zero first after the execution gap.
-    static DiagramLayout calculate(DiagramViewport viewport, int seatCount, int executionSlotCount, int selfSeat) {
->>>>>>> Stashed changes
+    // Matches the map for every viewer: the first and last seats flank the execution slots, and the order runs clockwise.
+    static DiagramLayout calculate(DiagramViewport viewport, int seatCount, int executionSlotCount) {
         var ring = ring(viewport);
         double slotRow = executionSlotCount == 0 ? 0 : executionSlotCount * SLOT_SIZE + (executionSlotCount - 1) * SLOT_GAP;
         double slotScale = slotRow == 0 ? 1 : Math.min(1, ring.radiusX() * 1.4 / slotRow);
