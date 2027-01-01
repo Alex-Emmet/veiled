@@ -99,7 +99,7 @@ public final class BoundaryRenderer {
                 var builder = new BufferBuilder(bytes, PrimitiveTopology.QUADS, format);
                 var data = mesh.vertices();
                 for (int i = 0; i < data.length; i += BoundaryMeshCache.FLOATS_PER_VERTEX) builder.addVertex(data[i], data[i + 1], data[i + 2])
-                    .setUv(data[i + 3], data[i + 4]).setColor(((int) data[i + 6] | (prepared.fadeFromFeet() ? 1 : 0)) / 255f, data[i + 7], data[i + 8],
+                    .setUv(data[i + 3], data[i + 4]).setColor(prepared.fadeFromFeet() ? 1 : data[i + 6], data[i + 7], data[i + 8],
                         (guidance ? BoundaryMaterial.DESTINATION_FAR_DISTANCE : data[i + 5]) / BoundaryMaterial.FAR_DISTANCE_SCALE);
                 try (var built = builder.buildOrThrow()) {
                     vertices = RenderSystem.getDevice().createBuffer(() -> "Veiled boundary vertices", GpuBuffer.USAGE_VERTEX, built.vertexBuffer());

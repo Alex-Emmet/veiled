@@ -1,13 +1,10 @@
 #ifndef VEILED_BOUNDARY_MASK_GLSL
 #define VEILED_BOUNDARY_MASK_GLSL
 
-// Mirrors BoundaryFold.
-const int BOUNDARY_CREASE = 2, BOUNDARY_FOLD = 4;
-const float CREASE_WIDTH = 0.35, FOLD_WIDTH = 1.0;
-
-// Brightest where the wall touches the terrain, and gone at the edge of the geometry that carries it.
-float veiledCreaseGlow(float blocks, float width) {
-    return 0.5 * exp(-blocks / 0.1) * (1.0 - smoothstep(0.5 * width, width, blocks));
+// The pattern's strength along the fold, from the flat wall to the end of the fold. Level at both ends, so neither shows.
+float veiledFoldFade(float fraction) {
+    float left = 1.0 - clamp(fraction, 0.0, 1.0);
+    return left * left * left * (left * (left * 6.0 - 15.0) + 10.0);
 }
 
 // Zero at the screen center, rising toward the edges. Normalized axes fit the clear center to the viewport's aspect.

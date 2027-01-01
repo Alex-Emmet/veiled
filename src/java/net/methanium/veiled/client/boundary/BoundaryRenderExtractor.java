@@ -47,7 +47,8 @@ final class BoundaryRenderExtractor {
         // Proximity follows the physical body, never the camera, so a third-person camera cannot reveal a distant wall.
         var body = player.getBoundingBox();
         var view = meshes.view(plan, ClientBoundaryTransfer.renderIndex(plan), presentation.textureScale(),
-            body, Math.max(BoundaryMaterial.OUTER_FAR_DISTANCE, lineReach), context.level(), BoundaryMaterial.OUTER_FAR_DISTANCE, line, false);
+            body, Math.max(BoundaryMaterial.OUTER_FAR_DISTANCE, lineReach), context.level(), BoundaryMaterial.OUTER_FAR_DISTANCE, line, false,
+            context.levelState().cameraRenderState.pos);
         return view == null ? null : frame(context, purpose, installed.update().contextId(), installed.update().boundaryRevision(),
             view, body, false, false);
     }
@@ -100,7 +101,8 @@ final class BoundaryRenderExtractor {
             destinationIndex = BoundaryGeometryContract.V2.equals(contract) ? BoundaryRenderIndex.build(destinationPlan) : null;
         }
         var view = destinations.view(destinationPlan, destinationIndex, presentation.textureScale(), body, extent,
-            level, BoundaryMaterial.DESTINATION_FAR_DISTANCE, line, true);
+            level, BoundaryMaterial.DESTINATION_FAR_DISTANCE, line, true,
+            context.levelState().cameraRenderState.pos);
         return view == null ? null : frame(context, purpose, target.contextId(), target.targetRevision(), view, body, meeting,
             gap > BoundaryMaterial.DESTINATION_FAR_DISTANCE);
     }

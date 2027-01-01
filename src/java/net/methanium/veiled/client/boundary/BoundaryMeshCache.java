@@ -1,6 +1,7 @@
 package net.methanium.veiled.client.boundary;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
@@ -14,6 +15,7 @@ import net.methanium.veiled.position.boundary.BoundaryGeometryContract;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 // Wall quads keyed by the accepted plan, texture scale and visible vertical window; rebuilt during extraction, never while drawing.
 final class BoundaryMeshCache {
@@ -22,8 +24,8 @@ final class BoundaryMeshCache {
         new ArrayBlockingQueue<>(1), Thread.ofVirtual().name("veiled-boundary-window-", 0).factory());
     static final int FLOATS_PER_VERTEX = 9, FLOATS_PER_QUAD = 4 * FLOATS_PER_VERTEX;
 
-    // Never mutated after construction. Each vertex has an origin-relative position, UV, far distance, flags and the offset
-    // from its crease. Flag bit 0 fades upward from the feet; the others are BoundaryFold's.
+    // Never mutated after construction. Each vertex has an origin-relative position, UV, far distance, whether it fades
+    // upward from the feet, and how far its pattern has faded along the fold and how strong it is there.
     record Mesh(double originX, double originY, double originZ, float[] vertices) {
         int quads() { return vertices.length / FLOATS_PER_QUAD; }
     }
@@ -42,12 +44,13 @@ final class BoundaryMeshCache {
     private double low, high;
     private BoundaryFold.Surface fold = BoundaryFold.Surface.EMPTY;
     private List<AABB> foldRegions = List.of();
+    private BitSet foldSides = new BitSet();
     private ClientLevel level;
     private Mesh mesh;
 
     // The window follows the body so an unbounded wall stays finite; UVs stay anchored to world coordinates.
     View view(CompiledMovementPlan plan, BoundaryRenderIndex index, double worldUnitsPerRepeat, AABB body, double extent,
-            ClientLevel level, double foldExtent, List<BoundaryCrossings.Segment> line, boolean ring) {
+            ClientLevel level, double foldExtent, List<BoundaryCrossings.Segment> line, boolean ring, Vec3 camera) {
         if (BoundaryGeometryContract.V2.equals(plan.contract()) && index == null) return null;
         if (level != this.level || plan != this.plan || index != this.index || worldUnitsPerRepeat != scale) {
             clear();
@@ -79,12 +82,14 @@ final class BoundaryMeshCache {
         boolean moved = mesh == null || low != this.low || high != this.high;
         var crossings = BoundaryCrossings.find(walls, line, low, high, ring);
         var regions = foldRegions(body, foldExtent, crossings);
+        var sides = foldSides(walls, regions, camera);
         // Doors and other changed blocks move the fold with them.
-        if (moved || !regions.equals(foldRegions) || !fold.matches(level)) {
+        if (moved || !regions.equals(foldRegions) || !sides.equals(foldSides) || !fold.matches(level)) {
             double originX = Math.floor(x), originZ = Math.floor(z);
-            fold = BoundaryFold.build(level, walls, regions, Math.max(low, minY), Math.min(high, maxY), worldUnitsPerRepeat, originX, low, originZ);
+            fold = BoundaryFold.build(level, walls, sides, regions, low, high, worldUnitsPerRepeat, originX, low, originZ);
             foldRegions = regions;
-            mesh = build(walls, fold.vertices(), low, high, originX, originZ);
+            foldSides = sides;
+            mesh = new Mesh(originX, low, originZ, fold.vertices());
         }
         this.low = low;
         this.high = high;
@@ -97,6 +102,23 @@ final class BoundaryMeshCache {
         regions.add(blocks(body.inflate(extent)));
         for (var crossing : crossings) regions.add(blocks(AABB.ofSize(crossing.point(), 5, 8, 5)));
         return List.copyOf(regions);
+    }
+
+    // Walls fold toward the camera. Those without a fold keep a clear bit, so passing them rebuilds nothing.
+    private static BitSet foldSides(List<BoundaryContour.Wall> walls, List<AABB> regions, Vec3 camera) {
+        var sides = new BitSet(walls.size());
+        for (int i = 0; i < walls.size(); i++) {
+            var wall = walls.get(i);
+            double side = (wall.bx() - wall.ax()) * (camera.z - wall.az()) - (wall.bz() - wall.az()) * (camera.x - wall.ax());
+            if (side <= 0) continue;
+            for (var region : regions) {
+                if (Math.max(wall.ax(), wall.bx()) < region.minX - 1 || Math.min(wall.ax(), wall.bx()) > region.maxX + 2
+                    || Math.max(wall.az(), wall.bz()) < region.minZ - 1 || Math.min(wall.az(), wall.bz()) > region.maxZ + 2) continue;
+                sides.set(i);
+                break;
+            }
+        }
+        return sides;
     }
 
     private static AABB blocks(AABB box) {
@@ -139,6 +161,7 @@ final class BoundaryMeshCache {
         walls = List.of();
         fold = BoundaryFold.Surface.EMPTY;
         foldRegions = List.of();
+        foldSides = new BitSet();
         mesh = null;
     }
 
@@ -152,21 +175,4 @@ final class BoundaryMeshCache {
     private static double snapDown(double value) { return Math.floor(value / WINDOW_STEP) * WINDOW_STEP; }
 
     private static double snapUp(double value) { return Math.ceil(value / WINDOW_STEP) * WINDOW_STEP; }
-
-    private Mesh build(List<BoundaryContour.Wall> walls, float[] fold, double low, double high, double originX, double originZ) {
-        // Subtract in double precision near the walls, so the floats stay small.
-        float top = (float) (high - low);
-        float vLow = BoundaryContour.verticalUv(low, 0, scale), vHigh = BoundaryContour.verticalUv(high, 0, scale);
-        var vertices = new float[walls.size() * FLOATS_PER_QUAD + fold.length];
-        int index = 0;
-        for (var wall : walls) {
-            float ax = (float) (wall.ax() - originX), az = (float) (wall.az() - originZ);
-            float bx = (float) (wall.bx() - originX), bz = (float) (wall.bz() - originZ);
-            float far = wall.farDistance(), flags = wall.heightFade();
-            for (float value : new float[] {ax, 0, az, wall.u0(), vLow, far, flags, 0, 0, bx, 0, bz, wall.u1(), vLow, far, flags, 0, 0,
-                    bx, top, bz, wall.u1(), vHigh, far, flags, 0, 0, ax, top, az, wall.u0(), vHigh, far, flags, 0, 0}) vertices[index++] = value;
-        }
-        System.arraycopy(fold, 0, vertices, index, fold.length);
-        return new Mesh(originX, low, originZ, vertices);
-    }
 }
