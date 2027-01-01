@@ -170,6 +170,10 @@ public final class WalkabilityEvaluator {
             var fall = stepOff(from, to, horizontal);
             if (fall.isPresent()) return fall;
         }
+        // From shallow water, only a short climb onto higher dry ground can use the jump arc.
+        if (world.wading(from) && (Math.max(Math.abs(to.x - from.x), Math.abs(to.z - from.z)) > SAMPLE_SPACING
+                || heightDelta <= 0 || heightDelta > WADING_RISE || world.wading(to)))
+            return java.util.Optional.empty();
         double airtime = jumpAirtime(horizontal, heightDelta);
         double initialY = jumpLaunch(airtime, heightDelta);
         if (initialY >= -EPSILON && initialY <= JUMP_LAUNCH_LIMIT) {

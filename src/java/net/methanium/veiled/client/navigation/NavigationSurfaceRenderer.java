@@ -228,13 +228,12 @@ public final class NavigationSurfaceRenderer {
         var destination = ClientSpatialState.target().destination();
         double remaining = display.raised().line().knots().getLast().distance() - display.progress();
         var end = display.raised().line().knots().getLast().ground();
-        if (Double.isFinite(display.blocked()) || !destination.contains(end.x, end.y, end.z))
-            remaining = Double.POSITIVE_INFINITY;
+        if (!destination.contains(end.x, end.y, end.z)) remaining = Double.POSITIVE_INFINITY;
         handover.update(elapsed, remaining,
             () -> DestinationRingView.of(context.levelState(), player));
         double opacity = 1 - handover.progress();
         anchor.update(elapsed,
-            new GuidanceAnchor.Guide(display.raised().line(), display.progress(), display.blocked()),
+            new GuidanceAnchor.Guide(display.raised().line(), display.progress()),
             new GuidanceAnchor.Pose(feet, feet.add(0, player.getEyeHeight(), 0),
                 player.onGround() || player.onClimbable() || player.isInWater() || player.getAbilities().flying),
             new Surroundings(player, live, live.checks(display.raised().boundary(), display.raised().field())));
@@ -242,7 +241,7 @@ public final class NavigationSurfaceRenderer {
 
         var camera = context.levelState().cameraRenderState;
         double visibility = ClientNavigationService.settings().visibilityDistance();
-        var legs = legs(display.raised().line(), display.blocked(), feet, visibility);
+        var legs = legs(display.raised().line(), feet, visibility);
         lookFor(legs, elapsed, feet, visibility, opacity,
             new Vec3(destination.anchor().x(), destination.anchor().y() + .5, destination.anchor().z()), camera,
             point -> level.clip(new ClipContext(camera.pos, point, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player))
@@ -306,9 +305,9 @@ public final class NavigationSurfaceRenderer {
     }
 
     /** The moving leg from the anchor, then the fixed line from where it joins. */
-    private static List<Leg> legs(GuidanceLine line, double limit, Vec3 feet, double visibility) {
+    private static List<Leg> legs(GuidanceLine line, Vec3 feet, double visibility) {
         var legs = new ArrayList<Leg>();
-        var join = line.at(Math.min(anchor.aim(), limit));
+        var join = line.at(anchor.aim());
         var start = anchor.start();
         double travelled;
         if (start == null) travelled = join.point().distanceTo(feet);
@@ -321,9 +320,8 @@ public final class NavigationSurfaceRenderer {
         }
 
         var from = join;
-        for (int i = line.after(join.distance()); from.distance() < limit && travelled < visibility; i++) {
+        for (int i = line.after(join.distance()); travelled < visibility; i++) {
             var to = line.knots().get(i);
-            if (to.distance() > limit) to = line.at(limit);
             double length = from.point().distanceTo(to.point());
             if (length > SHORTEST_LEG)
                 legs.add(new Leg(from.point(), to.point(), from.along(), travelled, Double.NEGATIVE_INFINITY));

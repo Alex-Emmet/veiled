@@ -19,7 +19,6 @@ public final class NavigationPathRenderer {
     private static long anchorRevision;
     private static int routeSegment;
     private static double routeFraction;
-    private static int blockedSegment = -1;
     private static Raised display;
     private static Display shown;
     private static final AtomicReference<FirstDraw> firstDraw = new AtomicReference<>();
@@ -27,8 +26,8 @@ public final class NavigationPathRenderer {
     /** {@code displayed} is false while the previous corners stand in for this route's. */
     record Accepted(long context, long generation, boolean displayed, boolean arrived) {}
     record Raised(DisplayRoute route, GuidanceLine line, CompiledMovementPlan boundary, WalkField field) {}
-    /** The corner-to-corner route with the player's distance along it and the distance at which it is blocked. */
-    record Display(Raised raised, double progress, double blocked) {}
+    /** The corner-to-corner route with the player's distance along it. */
+    record Display(Raised raised, double progress) {}
     private record FirstDraw(long context, long generation, long started, long acceptedAt) {}
 
     private NavigationPathRenderer() {}
@@ -45,7 +44,6 @@ public final class NavigationPathRenderer {
         acceptedLevel = Minecraft.getInstance().level;
         routeSegment = 0;
         routeFraction = 0;
-        blockedSegment = -1;
     }
 
     static void progress(int segmentIndex, double fraction) {
@@ -60,12 +58,9 @@ public final class NavigationPathRenderer {
     static void snapAnchor() { anchorRevision++; }
 
     static Display display() {
-        if (display != null) shown = new Display(display, display.route().distance(routeSegment, routeFraction),
-            blockedSegment < 0 ? Double.POSITIVE_INFINITY : display.route().distance(blockedSegment, 0));
+        if (display != null) shown = new Display(display, display.route().distance(routeSegment, routeFraction));
         return shown;
     }
-
-    static void clipAt(int segment) { blockedSegment = segment; }
 
     static void trackFirstDraw(long context, long generation, long started, long acceptedAt) {
         firstDraw.set(new FirstDraw(context, generation, started, acceptedAt));

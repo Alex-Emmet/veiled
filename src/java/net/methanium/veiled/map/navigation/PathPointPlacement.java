@@ -59,7 +59,8 @@ public final class PathPointPlacement {
         if (level.getBlockCollisions(null, body).iterator().hasNext()) return false;
         for (var pos : BlockPos.betweenClosed(from, to)) {
             var state = level.getBlockState(pos);
-            if (NavigationBlockPolicy.classify(level, pos, state) == NavigationBlockPolicy.Kind.HAZARD) return false;
+            if (!state.getFluidState().isEmpty()
+                    || NavigationBlockPolicy.classify(level, pos, state) == NavigationBlockPolicy.Kind.HAZARD) return false;
         }
         for (var shape : level.getBlockCollisions(null, support)) {
             double top = shape.max(net.minecraft.core.Direction.Axis.Y);

@@ -203,7 +203,7 @@ class GuidanceAnchorTest {
 
     private void update(Vec3 position, boolean grounded, double seconds) {
         feet = position;
-        anchor.update(seconds, new GuidanceAnchor.Guide(line, progress, Double.POSITIVE_INFINITY),
+        anchor.update(seconds, new GuidanceAnchor.Guide(line, progress),
             new GuidanceAnchor.Pose(position, position.add(0, 1.62, 0), grounded), terrain());
     }
 

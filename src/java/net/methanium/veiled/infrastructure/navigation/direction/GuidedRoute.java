@@ -11,7 +11,6 @@ import net.methanium.veiled.infrastructure.navigation.direction.WalkField.Connec
 import net.methanium.veiled.infrastructure.navigation.direction.WalkField.Spot;
 import net.methanium.veiled.infrastructure.navigation.display.DisplayTerrain;
 import net.methanium.veiled.infrastructure.navigation.display.NavigationRouteProgress;
-import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
 import net.methanium.veiled.infrastructure.navigation.geometry.WalkabilityEvaluator;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.methanium.veiled.spatial.navigation.TraversalType;
@@ -19,11 +18,11 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The stretch of a route a player sees. It is looked up from stored directions, grows as the player walks,
- * and is led around blocks that changed since the map was published.
+ * The stretch of a route a player sees. It is looked up from stored directions, and grows as the player walks.
+ * A map keeps its blocks while it is played, so the published directions need no checks.
  */
 public final class GuidedRoute {
-    public enum Status { NO_START, UNREACHABLE, FOLLOWING, LOADING, REROUTING, BLOCKED }
+    public enum Status { NO_START, UNREACHABLE, FOLLOWING, LOADING }
 
     /** How much more than the visible length is traced, so the route grows in few, large pieces. */
     private static final double SPARE_LENGTH = 24;
@@ -31,10 +30,6 @@ public final class GuidedRoute {
     private static final double SHOWN_STRAY_DISTANCE = 1;
     private static final double AT_SPOT = .4;
     private static final int LOOKUP_INTERVAL = 10;
-    private static final int RETRY_INTERVAL = 100;
-    private static final int DETOUR_LEAD = 12;
-    private static final int DETOUR_SPOTS_PER_UPDATE = 48;
-    private static final int CHECKS_PER_UPDATE = 16;
 
     private final WalkField field;
     private final DirectionMap directions;
@@ -45,10 +40,7 @@ public final class GuidedRoute {
     private int[] waypoints = {};
     private final NavigationRouteProgress progress = new NavigationRouteProgress();
     private Status status = Status.NO_START;
-    private LocalDetour detour;
-    private int blockedSpot = -1, checkedUntil, checkedFrom = -1;
-    private boolean unchecked = true;
-    private int updates, lookupAt, retryAt;
+    private int updates, lookupAt;
     private long revision;
 
     /** @param length how much of the route is drawn */
@@ -63,21 +55,10 @@ public final class GuidedRoute {
     public NavigationRouteProgress progress() { return progress; }
     /** Changes with every new route. */
     public long revision() { return revision; }
-    /** The first segment that is blocked, or -1. */
-    public int blockedSegment() { return blockedSpot < 0 ? -1 : waypoints[blockedSpot]; }
     public Set<Vec3> kept() { return trace == null ? Set.of() : trace.kept(); }
 
-    /** The world changed near the route, so it has to be checked again. */
-    public void recheck() {
-        unchecked = true;
-        retryAt = 0;
-    }
-
     /** More data arrived. */
-    public void dataArrived() {
-        lookupAt = 0;
-        retryAt = 0;
-    }
+    public void dataArrived() { lookupAt = 0; }
 
     /**
      * @param airborne keeps the current route, because a player in the air has no spot yet
@@ -92,19 +73,7 @@ public final class GuidedRoute {
             if (updates < lookupAt) return;
             lookUp(feet, terrain);
         } else extend(feet, terrain);
-        if (trace == null) return;
-
-        if (blockedSpot >= 0 && currentSpot() > blockedSpot) {
-            // The player got past the obstacle on their own.
-            detour = null;
-            unchecked = true;
-        }
-        if (detour != null) advanceDetour(feet, terrain);
-        else if (unchecked || blockedSpot < 0 && currentSpot() > checkedFrom) check(terrain);
-        else if (status == Status.BLOCKED && updates >= retryAt) {
-            startDetour(terrain);
-            status = Status.BLOCKED;
-        }
+        if (trace != null) status = trace.end() == RouteTrace.End.MISSING_REGION && remaining() < length ? Status.LOADING : Status.FOLLOWING;
     }
 
     private boolean strayed(Vec3 feet, NavigationRoute shown) {
@@ -116,18 +85,26 @@ public final class GuidedRoute {
         lookupAt = updates + LOOKUP_INTERVAL;
         var spots = field.around(feet);
         Spot start = null;
+        boolean unreachable = false, missing = false;
         for (var spot : spots) {
-            if (!directions.leads(spot)) continue;
+            boolean leads = directions.leads(spot);
+            boolean loaded = directions.loaded(spot.region());
+            if (!leads && (loaded ? unreachable : missing)) continue;
             if ((spot.ladder() && spot.position().distanceTo(feet) <= AT_SPOT) || terrain.walkable(feet, spot.position())
                     || spot.position().equals(feet)) {
-                start = spot;
-                break;
+                if (leads) {
+                    start = spot;
+                    break;
+                }
+                if (loaded) unreachable = true;
+                else missing = true;
             }
         }
         if (start == null) {
-            boolean unreachable = spots.stream().anyMatch(spot -> directions.loaded(spot.region()));
-            // Someone standing on a fence keeps the line they had.
-            if (unreachable || trace == null) discard(unreachable ? Status.UNREACHABLE : Status.NO_START);
+            // Someone standing where no spot can be walked to, such as on a fence, keeps the line they had.
+            if (missing) {
+                if (trace == null) discard(Status.LOADING);
+            } else if (unreachable || trace == null) discard(unreachable ? Status.UNREACHABLE : Status.NO_START);
             return;
         }
         accept(RouteTrace.follow(field, directions, start, length + SPARE_LENGTH), feet, terrain);
@@ -139,18 +116,11 @@ public final class GuidedRoute {
         route = NavigationRoute.EMPTY;
         waypoints = new int[] {};
         progress.reset();
-        detour = null;
-        blockedSpot = -1;
         status = reason;
     }
 
     private void accept(RouteTrace next, Vec3 feet, DisplayTerrain terrain) {
         trace = next;
-        detour = null;
-        blockedSpot = -1;
-        unchecked = true;
-        checkedUntil = 0;
-
         var evaluator = new WalkabilityEvaluator(terrain.world(), BODY_WIDTH, BODY_HEIGHT);
         var points = new ArrayList<Vec3>();
         var segments = new ArrayList<TraversalType>();
@@ -162,8 +132,7 @@ public final class GuidedRoute {
             var traversal = next.traversals().get(index);
             var stored = RouteTrace.passage(from.position(), target.position(), traversal);
             // A jump, fall or climb can have more than one way through, so draw the one that is clear.
-            var shown = traversal == TraversalType.WALK ? stored
-                : passage(terrain, evaluator, from, new Connection(target, traversal)).orElse(stored);
+            var shown = passage(terrain, evaluator, from, new Connection(target, traversal)).orElse(stored);
             for (var point : shown) {
                 if (point.equals(points.getLast())) continue;
                 points.add(point);
@@ -183,13 +152,19 @@ public final class GuidedRoute {
         return spot;
     }
 
-    private void extend(Vec3 feet, DisplayTerrain terrain) {
-        if (trace.end() == RouteTrace.End.ARRIVED || trace.end() == RouteTrace.End.UNREACHABLE || detour != null || blockedSpot >= 0) return;
-        int current = currentSpot();
+    /** The length of the trace ahead of the player. */
+    private double remaining() {
         double remaining = 0;
-        for (int spot = current; spot + 1 < trace.spots().size() && remaining < length; spot++)
+        for (int spot = currentSpot(); spot + 1 < trace.spots().size(); spot++)
             remaining += trace.spots().get(spot).position().distanceTo(trace.spots().get(spot + 1).position());
+        return remaining;
+    }
+
+    private void extend(Vec3 feet, DisplayTerrain terrain) {
+        if (trace.end() == RouteTrace.End.ARRIVED || trace.end() == RouteTrace.End.UNREACHABLE) return;
+        double remaining = remaining();
         if (remaining >= length) return;
+        int current = currentSpot();
         var last = trace.spots().getLast();
         if (trace.end() == RouteTrace.End.MISSING_REGION && !directions.loaded(last.region())) return;
         if (trace.end() == RouteTrace.End.MISSING_REGION && directions.leads(last) && directions.at(last) != DirectionSearch.GOAL
@@ -203,81 +178,13 @@ public final class GuidedRoute {
         accept(new RouteTrace(spots, traversals, tail.end()), feet, terrain);
     }
 
-    private void check(DisplayTerrain terrain) {
-        int current = currentSpot();
-        if (unchecked) checkedUntil = current;
-        checkedFrom = current;
-        unchecked = false;
-        blockedSpot = -1;
-        status = Status.FOLLOWING;
-        WalkabilityEvaluator evaluator = null;
-        double travelled = 0;
-        int checks = 0;
-        for (int spot = current; spot < trace.traversals().size() && travelled < length; spot++) {
-            var from = trace.spots().get(spot);
-            var connection = new Connection(trace.spots().get(spot + 1), trace.traversals().get(spot));
-            travelled += from.position().distanceTo(connection.target().position());
-            if (spot < checkedUntil) continue;
-            if (checks++ == CHECKS_PER_UPDATE) {
-                // The next update goes on from here.
-                checkedFrom = -1;
-                return;
-            }
-            if (evaluator == null) evaluator = new WalkabilityEvaluator(terrain.world(), BODY_WIDTH, BODY_HEIGHT);
-            if (!clear(terrain, evaluator, from, connection)) {
-                blockedSpot = spot;
-                startDetour(terrain);
-                return;
-            }
-            checkedUntil = spot + 1;
-        }
-        if (travelled < length && trace.end() == RouteTrace.End.MISSING_REGION) status = Status.LOADING;
-    }
-
-    private void startDetour(DisplayTerrain terrain) {
-        var evaluator = new WalkabilityEvaluator(terrain.world(), BODY_WIDTH, BODY_HEIGHT);
-        detour = new LocalDetour(field, trace, Math.clamp(blockedSpot - DETOUR_LEAD, currentSpot(), blockedSpot), blockedSpot,
-            (from, connection) -> clear(terrain, evaluator, from, connection));
-        status = Status.REROUTING;
-    }
-
-    private void advanceDetour(Vec3 feet, DisplayTerrain terrain) {
-        if (unchecked) {
-            // The search may have relied on blocks that have changed since.
-            detour = null;
-            return;
-        }
-        detour.advance(DETOUR_SPOTS_PER_UPDATE);
-        if (detour.state() == LocalDetour.State.SEARCHING) return;
-        var finished = detour;
-        detour = null;
-        if (finished.state() == LocalDetour.State.FAILED) {
-            status = Status.BLOCKED;
-            retryAt = updates + RETRY_INTERVAL;
-            return;
-        }
-        int current = currentSpot();
-        if (current > finished.start()) {
-            unchecked = true;
-            return;
-        }
-        var joined = finished.result();
-        accept(new RouteTrace(joined.spots().subList(current, joined.spots().size()),
-            joined.traversals().subList(current, joined.traversals().size()), joined.end()), feet, terrain);
-    }
-
-    private static boolean clear(DisplayTerrain terrain, WalkabilityEvaluator evaluator, Spot from, Connection connection) {
-        return passage(terrain, evaluator, from, connection)
-            .filter(points -> NavigationBoundaryClearance.allows(terrain.boundary(), from.position(), points)).isPresent();
-    }
-
-    /** The way through a published connection, or empty if it is blocked now. Terrain outside the loaded chunks counts as unchanged. */
+    /** The way through a published connection, or empty to draw its stored shape. */
     private static Optional<List<Vec3>> passage(DisplayTerrain terrain, WalkabilityEvaluator evaluator, Spot from, Connection connection) {
         Vec3 start = from.position(), end = connection.target().position();
         if (!terrain.world().loaded(new AABB(start, end).inflate(1, 0, 1).expandTowards(0, BODY_HEIGHT, 0)))
-            return Optional.of(RouteTrace.passage(start, end, connection.traversal()));
+            return Optional.empty();
         return switch (connection.traversal()) {
-            case WALK -> evaluator.level(start, end) ? Optional.of(List.of(end)) : evaluator.walk(start, end);
+            case WALK -> Optional.empty();
             case CLIMB -> evaluator.climb(start, end);
             case JUMP -> evaluator.jump(start, end);
         };

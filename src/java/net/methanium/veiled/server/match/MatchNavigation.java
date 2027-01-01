@@ -72,14 +72,17 @@ public final class MatchNavigation {
         }
     }
 
-    /** The meeting area first, then the player's own house. */
+    /** The meeting area first, then the player's own house, then the execution slots, which leave little time for a download. */
     private List<Integer> preloads(ServerPlayer player) {
         var maps = new ArrayList<Integer>();
         var meeting = host.runtimeDefinition().meetingArea();
-        if (meeting != null) maps.add(data.table().find(meetingId(meeting), DestinationKey.of(meeting)));
+        if (meeting != null) maps.add(data.table().findExact(meetingId(meeting), DestinationKey.of(meeting)));
         var participant = session.findPlayer(player.getUUID());
         var house = participant == null ? null : session.slot(participant).house();
-        if (house != null) maps.add(data.table().find(homeId(participant, house), DestinationKey.of(house)));
+        if (house != null) maps.add(data.table().findExact(homeId(participant, house), DestinationKey.of(house)));
+        var executions = session.map().executionPositions();
+        for (int index = 0; index < session.meeting().executionSlotCount(); index++)
+            maps.add(data.table().findExact(executionId(index, executions.get(index)), DestinationKey.of(executions.get(index))));
         return maps.stream().filter(map -> map >= 0).distinct().toList();
     }
 
@@ -101,7 +104,7 @@ public final class MatchNavigation {
         if (assignment.kind() == PositionKind.EXECUTION_SLOT) {
             var execution = session.map().executionPositions();
             for (int i = 0; i < execution.size(); i++) {
-                if (execution.get(i) == region) return destinationId("execution/" + i, region);
+                if (execution.get(i) == region) return executionId(i, region);
             }
         }
         return null;
@@ -113,6 +116,10 @@ public final class MatchNavigation {
 
     private UUID homeId(GamePlayer player, PositionRegion region) {
         return region.objectId() != null ? region.objectId() : destinationId("home/" + player.seatIndex(), region);
+    }
+
+    private UUID executionId(int index, PositionRegion region) {
+        return region.objectId() != null ? region.objectId() : destinationId("execution/" + index, region);
     }
 
     private UUID destinationId(String key, PositionRegion region) {

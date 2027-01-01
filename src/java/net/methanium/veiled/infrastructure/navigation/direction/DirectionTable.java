@@ -16,7 +16,6 @@ import net.minecraft.network.VarInt;
 public record DirectionTable(List<Destination> destinations, List<Piece> pieces) {
     /** The map number of the pieces that hold walkable spots. Direction maps count from zero. */
     public static final int CORE = -1;
-    static final int MAX_DESTINATIONS = 4096;
     private static final int PIECE_BYTES = 37;
 
     public record Destination(UUID id, DestinationKey key) {}
@@ -31,9 +30,18 @@ public record DirectionTable(List<Destination> destinations, List<Piece> pieces)
 
     /** The direction map for a guidance target, or -1 if the map was published without that destination. */
     public int find(UUID id, DestinationKey key) {
-        for (int index = 0; index < destinations.size(); index++)
-            if (id != null && destinations.get(index).id().equals(id) && destinations.get(index).key().equals(key)) return index;
+        int exact = findExact(id, key);
+        if (exact >= 0) return exact;
         for (int index = 0; index < destinations.size(); index++) if (destinations.get(index).key().equals(key)) return index;
+        return -1;
+    }
+
+    /** Finds the named destination without substituting a different one at the same position. */
+    public int findExact(UUID id, DestinationKey key) {
+        for (int index = 0; index < destinations.size(); index++) {
+            var destination = destinations.get(index);
+            if (destination.id().equals(id) && destination.key().equals(key)) return index;
+        }
         return -1;
     }
 
@@ -77,7 +85,7 @@ public record DirectionTable(List<Destination> destinations, List<Piece> pieces)
 
     private static DirectionTable decode(ByteBuf input) {
         if (input.readByte() != RegionCodec.VERSION) throw new IllegalArgumentException("Unknown direction table version");
-        var destinations = new Destination[count(input, 48, MAX_DESTINATIONS)];
+        var destinations = new Destination[count(input, 48, NavigationFragmentLayout.MAX_DESTINATIONS)];
         var hash = new byte[32];
         for (int index = 0; index < destinations.length; index++) {
             var id = new UUID(input.readLong(), input.readLong());

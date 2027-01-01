@@ -55,11 +55,12 @@ final class ParallelMapCompilation {
             return outcome;
         });
 
+        int slots = partitions == null ? 1 : partitions.slots();
         // Walkable spots only need the blocks. The search for directions also needs to know the house rooms.
         long walkStarted = System.nanoTime();
         var walk = !buildsNavigation ? CompletableFuture.completedFuture(new Outcome<WalkGraph>(null, null, 0, 0))
             : trace.await(Stage.NAVIGATION_PHYSICAL, Stage.CAPTURE, () -> WalkGraphCompiler.compile(new CapturedMapGeometry(definition, sections),
-                worker, partitions == null ? 1 : partitions.slots(), this::checkpoint)).handle((graph, failure) -> {
+                worker, slots, this::checkpoint)).handle((graph, failure) -> {
                     if (failure == null) trace.compiled(1);
                     return new Outcome<>(graph, unwrap(failure), 0, System.nanoTime() - walkStarted);
                 });
@@ -74,7 +75,8 @@ final class ParallelMapCompilation {
                     var topology = buildsAcoustics ? rooms.value().topology() : retainedAcoustics.call();
                     try {
                         var product = MapCompilationResult.compileNavigation(mode,
-                            () -> navigationStore.seal(definition, graph.value(), source, topology::roomOnWorker, this::checkpoint));
+                            () -> navigationStore.seal(definition, graph.value(), source, topology::roomOnWorker,
+                                worker, slots, this::checkpoint));
                         if (product.optionalFailure().isEmpty()) span.complete(1, product.staged().orElseThrow().encodedBytes());
                         return product;
                     } finally {

@@ -1,6 +1,5 @@
 package net.methanium.veiled.mixin.client;
 
-import net.methanium.veiled.client.navigation.ClientNavigationService;
 import net.methanium.veiled.client.voice.VeiledSpatialVoice;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -18,7 +17,6 @@ public abstract class ClientBlockGeometryMixin {
                                             CallbackInfoReturnable<BlockState> ci) {
         if (ci.getReturnValue() != null && !ci.getReturnValue().equals(state)
                 && ((LevelChunk) (Object) this).getLevel() instanceof ClientLevel level) {
-            ClientNavigationService.geometryChanged(level, pos);
             VeiledSpatialVoice.geometryChanged(level, pos);
         }
     }

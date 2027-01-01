@@ -5,10 +5,8 @@ import static net.methanium.veiled.spatial.observe.NavigationObserveFixture.MAP;
 import static net.methanium.veiled.spatial.observe.NavigationObserveFixture.ORIGIN;
 import static net.methanium.veiled.spatial.observe.NavigationObserveFixture.REVISION;
 
-import net.methanium.veiled.client.navigation.ClientNavigationService.Status;
 import net.methanium.veiled.infrastructure.world.storage.FileTreeOps;
 import java.util.concurrent.CountDownLatch;
-import net.minecraft.world.level.block.Blocks;
 import net.fabricmc.loader.api.FabricLoader;
 import net.methanium.veiled.infrastructure.navigation.direction.DirectionFile;
 import com.google.gson.GsonBuilder;
@@ -176,7 +174,6 @@ public final class NavigationObserver {
             requestedTick = test.computeOnClient(client -> client.gui.hud.getGuiTicks());
             var target = requestGuidance(server, player, marker, objectId);
             plan(start, target);
-            if (scenario.obstacle() != null && observation.routeFound()) obstruct(server, player, target);
             if (scenario.lookAwayTicks() > 0 && observation.routeFound()) lookAway(target);
             if (scenario.walkRoute() && observation.routeFound()) walk(target);
             screenshots.screenshot("final");
@@ -240,27 +237,6 @@ public final class NavigationObserver {
             previous = current;
             test.waitTick();
         }
-    }
-
-    private void obstruct(TestServerContext server, UUID player, GuidanceTarget target) {
-        var obstacle = scenario.obstacle();
-        server.runOnServer(value -> {
-            var level = value.getPlayerList().getPlayer(player).level();
-            // What was shown so far has to be judged by the blocks it was shown for.
-            markGeometry(level);
-            // The lobby refuses ordinary block changes, so these go to the chunk directly.
-            for (var pos : BlockPos.betweenClosed(ORIGIN.offset(obstacle.from()), ORIGIN.offset(obstacle.to()))) {
-                level.getChunkAt(pos).setBlockState(pos, Blocks.STONE_BRICKS.defaultBlockState());
-                level.getChunkSource().blockChanged(pos);
-            }
-        });
-        for (int step = 0; step < 2 * SETTLE_TICKS; step++, tick++) {
-            sample(target);
-            screenshots.frame(tick);
-            test.waitTick();
-        }
-        observation.rerouted = observation.routes.getLast();
-        screenshots.screenshot("obstructed");
     }
 
     private void lookAway(GuidanceTarget target) {
@@ -402,9 +378,7 @@ public final class NavigationObserver {
             return new ObservedRoute(sample, route, route == null ? null : NavigationObserveProbes.displayRoute());
         });
         var sample = state.sample();
-        // Until a detour is found, the line ends in front of the obstacle.
-        if (state.display() != null && !Status.REROUTING.name().equals(sample.status) && !Status.BLOCKED.name().equals(sample.status))
-            recordDisplay(state.display());
+        if (state.display() != null) recordDisplay(state.display());
         var timeline = observation.timeline;
         if (timeline.isEmpty() || timeline.getLast().generation != sample.generation
                 || !java.util.Arrays.equals(timeline.getLast().lineStart, sample.lineStart)
@@ -531,7 +505,7 @@ public final class NavigationObserver {
 
     private static void reset(Path directory) throws IOException {
         Files.createDirectories(directory);
-        for (var name : List.of("report.json", "scene.png", "first-route.png", "first-route-first-person.png", "downloading.png", "obstructed.png",
+        for (var name : List.of("report.json", "scene.png", "first-route.png", "first-route-first-person.png", "downloading.png",
                 "final.png", "observation.mp4")) {
             Files.deleteIfExists(directory.resolve(name));
         }

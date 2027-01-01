@@ -12,10 +12,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Phaser;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Function;
+import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 import net.methanium.veiled.infrastructure.navigation.compilation.NavigationCompilationException;
 import net.methanium.veiled.infrastructure.navigation.direction.DirectionSearch.Goal;
 import net.methanium.veiled.infrastructure.navigation.direction.DirectionTable.Piece;
+import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
 import net.methanium.veiled.map.model.MapDefinition;
 import net.methanium.veiled.map.model.MapKind;
 import net.methanium.veiled.map.model.position.PositionRegion;
@@ -32,7 +41,11 @@ import net.methanium.veiled.map.validation.MapCompilationException;
 import net.methanium.veiled.map.validation.PathBindingValidation;
 import net.methanium.veiled.map.validation.PathIssueSubject;
 import net.methanium.veiled.map.validation.ValidationIssue;
+import net.methanium.veiled.position.boundary.BoundaryCompiler;
+import net.methanium.veiled.position.boundary.MovementBoundaryComposition;
 import net.methanium.veiled.spatial.geometry.AcousticRoomId;
+import net.methanium.veiled.spatial.navigation.NavigationFragmentLayout;
+import net.methanium.veiled.spatial.navigation.NavigationMovementProfile;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -53,6 +66,7 @@ public final class DirectionCompiler {
     }
 
     private record Region(long key, int first, int end) {}
+    private record Directions(BitSet unreachable, List<Piece> pieces, List<byte[]> bytes) {}
 
     private final WalkGraph graph;
     private final MapDefinition map;
@@ -71,21 +85,22 @@ public final class DirectionCompiler {
         houses = new int[graph.size()];
     }
 
+    /** @param slots how many threads may search at the same time, including the calling one */
     public static Compiled compile(WalkGraph graph, MapDefinition map, View source, Function<BlockPos, AcousticRoomId> roomAt,
-            Runnable checkpoint) throws IOException {
+            Executor worker, int slots, Runnable checkpoint) throws IOException {
         var broken = PathBindingValidation.issues(map);
         if (!broken.isEmpty()) throw new MapCompilationException(broken);
-        return new DirectionCompiler(graph, map, roomAt, checkpoint).compile(source);
+        return new DirectionCompiler(graph, map, roomAt, checkpoint).compile(source, worker, slots);
     }
 
-    private Compiled compile(View source) throws IOException {
+    private Compiled compile(View source, Executor worker, int slots) throws IOException {
         for (var slot : map.playerSlots()) {
             var room = slot.house() == null ? null : room(position(slot.house()));
             if (room != null) houseRooms.putIfAbsent(room, houseRooms.size() + 1);
         }
         for (int spot = 0; spot < houses.length; spot++) {
             if ((spot & 4095) == 0) checkpoint.run();
-            houses[spot] = houseRooms.getOrDefault(room(graph.position(spot)), 0);
+            houses[spot] = house(graph.position(spot));
         }
 
         var destinations = new ArrayList<Destination>();
@@ -100,7 +115,7 @@ public final class DirectionCompiler {
         }
         var roads = roads(source, entrances);
         if (issues.stream().anyMatch(issue -> issue.severity() == IssueSeverity.ERROR)) throw new MapCompilationException(reported());
-        if (destinations.size() > DirectionTable.MAX_DESTINATIONS)
+        if (destinations.size() > NavigationFragmentLayout.MAX_DESTINATIONS)
             throw new NavigationCompilationException("Too many navigation destinations");
 
         var pieces = new ArrayList<Piece>();
@@ -113,18 +128,58 @@ public final class DirectionCompiler {
 
         var search = new DirectionSearch(graph, roads.costs(), houses);
         var unreachable = new ArrayList<BitSet>();
-        for (int index = 0; index < destinations.size(); index++) {
-            var directions = search.directions(goals.get(index), house(destinations.get(index).target()), checkpoint);
-            var missing = new BitSet(directions.length);
-            for (int spot = 0; spot < directions.length; spot++) if (directions[spot] == DirectionSearch.UNREACHABLE) missing.set(spot);
-            unreachable.add(missing);
-            for (var region : regions) add(pieces, bytes, index, region, Arrays.copyOfRange(directions, region.first(), region.end()));
+        // Look up rooms here, so only the searches are shared between threads.
+        var destinationHouses = destinations.stream().mapToInt(destination -> house(position(destination.target()))).toArray();
+        var meetingExits = meetingExits();
+        for (var found : each(destinations.size(), worker, slots, index -> {
+            var directions = search.directions(goals.get(index), destinationHouses[index],
+                destinations.get(index).destinationKind() == DestinationKind.EXECUTION ? meetingExits : null, checkpoint);
+            var result = new Directions(new BitSet(directions.length), new ArrayList<>(), new ArrayList<>());
+            for (int spot = 0; spot < directions.length; spot++) if (directions[spot] == DirectionSearch.UNREACHABLE) result.unreachable().set(spot);
+            for (var region : regions)
+                add(result.pieces(), result.bytes(), index, region, Arrays.copyOfRange(directions, region.first(), region.end()));
+            return result;
+        })) {
+            unreachable.add(found.unreachable());
+            pieces.addAll(found.pieces());
+            bytes.addAll(found.bytes());
         }
         warnAboutDeadEnds(destinations, goals, unreachable);
 
         var table = new DirectionTable(destinations.stream()
             .map(destination -> new DirectionTable.Destination(destination.id(), DestinationKey.of(destination.target()))).toList(), pieces);
         return new Compiled(table, List.copyOf(bytes), roads.roads(), reported());
+    }
+
+    /** The calling thread works too, so this finishes even if every worker is busy. Returns once no worker is left inside. */
+    private static <T> List<T> each(int count, Executor worker, int slots, IntFunction<T> work) {
+        var results = new AtomicReferenceArray<T>(count);
+        var next = new AtomicInteger();
+        var failure = new AtomicReference<Throwable>();
+        Runnable share = () -> {
+            try {
+                for (int index; (index = next.getAndIncrement()) < count; ) results.set(index, work.apply(index));
+            } catch (Throwable thrown) {
+                failure.compareAndSet(null, thrown);
+                next.set(count);
+            }
+        };
+        var active = new Phaser(1);
+        try {
+            for (int helper = 1; helper < Math.min(slots, count); helper++) worker.execute(() -> {
+                active.register();
+                try { share.run(); }
+                finally { active.arriveAndDeregister(); }
+            });
+        } catch (RejectedExecutionException busy) {
+            // The threads that were admitted share the work.
+        }
+        share.run();
+        active.arriveAndAwaitAdvance();
+
+        if (failure.get() instanceof Error error) throw error;
+        if (failure.get() instanceof RuntimeException exception) throw exception;
+        return IntStream.range(0, count).mapToObj(results::get).toList();
     }
 
     private void add(List<Piece> pieces, List<byte[]> bytes, int map, Region region, byte[] raw) {
@@ -153,7 +208,35 @@ public final class DirectionCompiler {
         return room == null ? roomAt.apply(BlockPos.containing(feet.add(0, 1, 0))) : room;
     }
 
-    private int house(PositionRegion target) { return houseRooms.getOrDefault(room(position(target)), 0); }
+    /** Water on the floor of a house is a room of its own, so the cell above counts too. */
+    private int house(Vec3 feet) {
+        int house = houseRooms.getOrDefault(roomAt.apply(BlockPos.containing(feet)), 0);
+        return house != 0 ? house : houseRooms.getOrDefault(roomAt.apply(BlockPos.containing(feet.add(0, 1, 0))), 0);
+    }
+
+    /** Connections that end outside the meeting area after touching it. A player who has been inside can no longer leave. */
+    private BitSet meetingExits() {
+        if (map.meetingArea() == null) return null;
+        var region = map.meetingArea().horizontalRegion();
+        var area = BoundaryCompiler.forContract(map.boundaryContract()).compile(MovementBoundaryComposition.meetingVolume(region));
+        var exits = new BitSet(graph.arcs());
+        for (int spot = 0; spot < graph.size(); spot++) {
+            if ((spot & 4095) == 0) checkpoint.run();
+            var from = graph.position(spot);
+            if (Math.hypot(from.x - region.x(), from.z - region.z()) > region.radius() + NavigationMovementProfile.JUMP_REACH) continue;
+            for (int arc = graph.firstArc[spot]; arc < graph.firstArc[spot + 1]; arc++) {
+                var to = graph.position(graph.targets[arc]);
+                if (area.contains(NavigationBoundaryClearance.body(to.x, to.z))) continue;
+                // A jump past the edge can cut through the area between two spots outside it.
+                int samples = Math.max(1, (int) Math.ceil(to.subtract(from).horizontalDistance() / NavigationMovementProfile.SWEEP_SAMPLE_SPACING));
+                for (int sample = 0; sample < samples && !exits.get(arc); sample++) {
+                    var point = from.lerp(to, sample / (double) samples);
+                    if (area.contains(NavigationBoundaryClearance.body(point.x, point.z))) exits.set(arc);
+                }
+            }
+        }
+        return exits;
+    }
 
     private RoadNetwork roads(View source, Map<UUID, Integer> entrances) throws IOException {
         var roads = new RoadNetwork(graph, houses, checkpoint);
@@ -194,7 +277,7 @@ public final class DirectionCompiler {
     /** Spots inside the arrival area. A house is entered before the route ends, unless its marker has no standing room inside. An area without a spot is reached from the spots beside it. */
     private List<Goal> goals(PositionRegion target) {
         var center = position(target);
-        int house = house(target);
+        int house = house(center);
         var inside = new ArrayList<Goal>();
         var outside = new ArrayList<Goal>();
         var beside = new ArrayList<Goal>();

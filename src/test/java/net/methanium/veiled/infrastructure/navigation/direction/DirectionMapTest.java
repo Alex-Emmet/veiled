@@ -223,39 +223,8 @@ class DirectionMapTest {
 
     private static GuidedRoute settle(GuidedRoute route, DirectionScene scene, WalkField field, Vec3 feet) {
         var terrain = scene.terrain(field);
-        route.recheck();
         for (int update = 0; update < 200; update++) route.update(feet, false, terrain, null);
         return route;
-    }
-
-    @Test
-    void aBlockPlacedDuringTheMatchIsWalkedAround() throws Exception {
-        var scene = new DirectionScene().meeting(38.5, 1, 24.5);
-        var map = scene.publish();
-        var feet = new Vec3(20.5, 1, 24.5);
-        var route = settle(map.guide(map.meeting(), 16), scene, map.field(), feet);
-        assertEquals(GuidedRoute.Status.FOLLOWING, route.status());
-
-        scene.fill(26, 1, 22, 26, 3, 27, STONE);
-        settle(route, scene, map.field(), feet);
-        assertEquals(GuidedRoute.Status.FOLLOWING, route.status());
-        assertTrue(route.route().waypoints().stream().noneMatch(point -> point.x > 25.7 && point.x < 27.3 && point.z > 21.7 && point.z < 28.3));
-        assertTrue(route.route().waypoints().stream().anyMatch(point -> point.x > 28));
-
-        scene.fill(24, 1, 0, 24, 3, 47, STONE);
-        settle(route, scene, map.field(), feet);
-        assertEquals(GuidedRoute.Status.BLOCKED, route.status());
-    }
-
-    @Test
-    void aDetourNeverLeadsUpALedge() throws Exception {
-        var scene = platform(3, false);
-        var map = scene.publish();
-        var feet = new Vec3(20.5, 1, 23.5);
-        var route = settle(map.guide(map.house(0), 24), scene, map.field(), feet);
-        assertEquals(GuidedRoute.Status.FOLLOWING, route.status());
-        scene.fill(22, 1, 22, 23, 4, 24, AIR);
-        assertEquals(GuidedRoute.Status.BLOCKED, settle(route, scene, map.field(), feet).status());
     }
 
     @Test

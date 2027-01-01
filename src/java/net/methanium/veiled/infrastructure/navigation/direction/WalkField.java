@@ -90,17 +90,6 @@ public final class WalkField {
         return other < region.firstOther[from.index() + 1] ? other(from, region, other) : null;
     }
 
-    /** Every connection that starts at this spot and ends in a loaded region. */
-    public void connections(Spot from, Consumer<Connection> visit) {
-        var region = regions.get(from.region());
-        if (region == null) return;
-        int count = WalkGraph.STEP_COUNT + region.firstOther[from.index() + 1] - region.firstOther[from.index()];
-        for (int code = 0; code < count; code++) {
-            var connection = follow(from, (byte) code);
-            if (connection != null) visit.accept(connection);
-        }
-    }
-
     private Spot neighbor(Spot from, int height, int step) {
         int x = from.cellX() + WalkGraph.STEPS[step][0], z = from.cellZ() + WalkGraph.STEPS[step][1];
         long key = regionOf(x, z);

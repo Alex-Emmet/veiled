@@ -1,6 +1,5 @@
 package net.methanium.veiled.client.navigation;
 
-import java.util.Objects;
 import java.util.Set;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
@@ -11,7 +10,6 @@ import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.methanium.veiled.spatial.GuidanceTarget;
 import net.methanium.veiled.spatial.navigation.NavigationRoute;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -57,12 +55,8 @@ final class ClientDisplayRoute {
         NavigationPathRenderer.display(shown);
     }
 
-    /** The straightened route on screen, or null if it no longer belongs to the current one. */
-    NavigationRoute shown() { return shown == null || !Objects.equals(request, shownFor) ? null : shown.route().route(); }
-
-    void geometryChanged(ClientLevel level, BlockPos pos) {
-        stale |= request != null && request.level() == level && terrain.changed(pos);
-    }
+    /** The straightened route on screen, which stays there while its replacement is built, or null. */
+    NavigationRoute shown() { return visible ? shown.route().route() : null; }
 
     void chunkChanged(ClientLevel level, ChunkPos pos) {
         stale |= request != null && request.level() == level && terrain.covers(pos);

@@ -24,7 +24,7 @@ public final class NavigationObserveScenarios {
             climbNodeShortLoop("climb-node-short-loop-exact", 9, false),
             similarRoads("similar-roads-normal", PathLink.Preference.NORMAL), similarRoads("similar-roads-strong", PathLink.Preference.STRONG),
             ledge("ledge-down", true), ledge("ledge-up", false), houseShortcut("house-shortcut", false), houseShortcut("house-exit", true),
-            blockedPath(), slowDownload(), unreachable(), lineOpen(), lineStairs(), lineLedge(), lineDoorway(), lineInterior(),
+            slowDownload(), unreachable(), lineOpen(), lineStairs(), lineLedge(), lineDoorway(), lineInterior(),
             lineUpstairs(), lineLookAway());
     }
 
@@ -286,17 +286,6 @@ public final class NavigationObserveScenarios {
         return builder.describe("A house between the player and the goal is a shortcut that guidance must not take.")
             .start(2.5, 0, 5.5, -90).to("meeting").expectArrival()
             .expect("route avoids the house", value -> value.routes.stream().allMatch(route -> route.doorsCrossed.isEmpty()))
-            .build();
-    }
-
-    /** A wall is built across the road during the match. */
-    static NavigationScenario blockedPath() {
-        return NavigationScenario.builder(corridorNetwork("blocked-path").build())
-            .describe("Stone is placed across the shown route, so guidance takes a small detour.")
-            .start(5.5, 0, 6.5, -90).to("far-end").obstruct(14, 0, 4, 14, 2, 9).expectArrival()
-            .expect("the route changes", value -> value.rerouted != null && value.rerouted.generation != value.route.generation)
-            .expect("the new route is clear", value -> value.rerouted != null && value.rerouted.solidHits.isEmpty()
-                && value.rerouted.endsAtDestination)
             .build();
     }
 

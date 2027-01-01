@@ -42,7 +42,7 @@ Each scenario writes to `build/navigation-observe/<scenario>/`:
 
 - `report.json`: the full observation.
 - `scene.png`, `first-route.png`, `first-route-first-person.png`, `final.png`: first-person screenshots in input mode. Position mode uses the overview camera except for `first-route-first-person.png`.
-- `downloading.png`, `obstructed.png`, and `looking-away.png`: written by scenes that delay the download, block the path, or turn the player away from the line.
+- `downloading.png` and `looking-away.png`: written by scenes that delay the download or turn the player away from the line.
 - `frames/frame-00000.png` and onward: frames captured every other observation step during planning and walking. Input mode uses the player's camera. In position mode, a scenario can set a fixed camera. Otherwise the camera follows the player from above and to the south.
 - `observation.mp4`: written by `scripts/navigation-observe-video.sh <scenario>`, which uses `ffmpeg` from `PATH` or `nix shell nixpkgs#ffmpeg`.
 
@@ -52,7 +52,7 @@ Report positions are scene-local. Add `origin` to get world coordinates. The rep
 
 - `compile`: artifact format, size, combined compile and publish time, validation issues, and any compile failure.
 - `firstRouteTicks` and `firstRouteMs`: client ticks and wall time from submitting guidance to the first route observed in the renderer. The `NAVIGATION_FIRST_DRAW` stage records the renderer's first draw separately.
-- `firstRoute`, `route`, `rerouted`, and `routes`: the first route, the route that stayed stable after planning, the first one after an obstacle was placed, and the distinct route snapshots. Each has its waypoints, segment traversals, length, the authored points it passes within 0.75 blocks, `startOffset` from the player, and samples of solid intersections or door crossings along its waypoints. A route covers the traced stretch, so it may end before the destination.
+- `firstRoute`, `route`, and `routes`: the first route, the route that stayed stable after planning, and the distinct route snapshots. Each has its waypoints, segment traversals, length, the authored points it passes within 0.75 blocks, `startOffset` from the player, and samples of solid intersections or door crossings along its waypoints. A route covers the traced stretch, so it may end before the destination.
 - `displayRoutes`: the distinct corner-to-corner display routes, with solid intersections sampled at the body's center and at its corners at head height. Scenarios that find a route require at least one, without intersections.
 - `timeline`: a sample when the status, route generation, guidance line, or a probe value changes, or when a screen covers the view. The observer records the screen in `screen` and closes it. For the Veiled error screen, the report includes the selected error's summary. `lineStart`, `lineAim`, and `hiddenRadius` give the start of the moving leg, how far along the display route it ends, and the current hidden radius.
 - `counters` and `stages`: changes in `NAVIGATION_*` performance counters and wall-time stages during the observation.
@@ -76,7 +76,6 @@ Report positions are scene-local. Add `origin` to get world coordinates. The rep
 | `ledge-down`, `ledge-up` | From the top the route drops five blocks. From the bottom it takes the stairs. |
 | `house-shortcut` | A house would be the shorter way. The route goes around it. |
 | `house-exit` | The player starts inside someone else's house and is guided out. |
-| `blocked-path` | A wall is placed across the visible line. The route changes and stays clear of it. |
 | `slow-download` | Pieces are held back. The client reports the download and shows the route once they arrive. |
 | `unreachable` | The destination cannot be reached. Publishing warns and the client reports that no route is available. |
 | `line-open` | First-person guidance line on open ground with one corner to pass. |
@@ -122,7 +121,6 @@ Scenario builder:
 - `moveWhilePlanning(ticks, points...)` gives the player a path to follow over `ticks` right after the guidance request. Input mode steers toward the scheduled positions using Minecraft movement.
 - `walkRoute()` follows the route and responds to rerouting. Position mode uses 0.22-block increments, and input mode uses Minecraft movement and collision. Arrival requires reaching the guidance target's position region. `expectArrival()` does the same and requires the player to arrive.
 - `inputWalk()` makes a scenario default to input mode.
-- `obstruct(x1, y1, z1, x2, y2, z2)` places blocks once the route is stable.
 - `delayDownload(ticks)` holds back navigation pieces after the guidance request.
 - `lookAway(ticks)` turns the player's back to the route for `ticks` once the route is stable, then slowly turns them around. The HUD stays visible, so the captures show the off-screen arrow.
 - `camera(position, lookAt)` sets a fixed overview camera in position mode. By default, overview screenshots look down at the scene from the south and frames follow the player.

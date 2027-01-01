@@ -18,12 +18,10 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  */
 public record NavigationManifestPayload(UUID context, long sequence, String dimension, long revision, String hash, int length,
         List<Integer> preloads) implements CustomPacketPayload {
-    private static final int MAX_PRELOADS = 8;
-
     public NavigationManifestPayload {
         preloads = List.copyOf(preloads);
         if (sequence < 0 || revision < 0 || !hash.matches("[0-9a-f]{64}") || length < 1 || length > NavigationFragmentLayout.MAX_TABLE_BYTES
-                || preloads.size() > MAX_PRELOADS || preloads.stream().anyMatch(map -> map < 0))
+                || preloads.size() > NavigationFragmentLayout.MAX_DESTINATIONS || preloads.stream().anyMatch(map -> map < 0))
             throw new IllegalArgumentException("Invalid navigation manifest");
     }
 
@@ -43,7 +41,7 @@ public record NavigationManifestPayload(UUID context, long sequence, String dime
 
     private static List<Integer> preloads(RegistryFriendlyByteBuf input) {
         int count = input.readVarInt();
-        if (count < 0 || count > MAX_PRELOADS) throw new IllegalArgumentException("Invalid navigation manifest");
+        if (count < 0 || count > NavigationFragmentLayout.MAX_DESTINATIONS) throw new IllegalArgumentException("Invalid navigation manifest");
         var maps = new ArrayList<Integer>(count);
         for (int index = 0; index < count; index++) maps.add(input.readVarInt());
         return maps;

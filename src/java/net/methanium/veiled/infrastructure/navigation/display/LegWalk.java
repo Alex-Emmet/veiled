@@ -28,8 +28,9 @@ final class LegWalk {
     private final double tolerance;
     private final int strides;
     private final boolean overhangs;
-    private boolean supported, house;
-    private int taken, thresholds;
+    private final int destinationSurroundings;
+    private boolean supported;
+    private int taken, surroundings;
     private Vec3 feet;
     private State state;
 
@@ -46,8 +47,8 @@ final class LegWalk {
         feet = start.orElse(from);
         supported = start.isPresent();
         overhangs = endsAtDrop && walkability.landings(to.x, to.z, to.y - LEVEL, to.y + LEVEL).isEmpty();
-        house = terrain.house().test(from);
-        thresholds = house == terrain.house().test(to) ? 0 : 1;
+        surroundings = terrain.surroundings(from);
+        destinationSurroundings = terrain.surroundings(to);
         state = NavigationBoundaryClearance.allows(terrain.boundary(), from, List.of(to)) ? State.WALKING : State.BLOCKED;
     }
 
@@ -60,12 +61,12 @@ final class LegWalk {
         if (follows(stride, expected)) supported = true;
         else stride = stepOff(expected);
         if (!follows(stride, expected) || entersOtherDoor(stride.getLast()) || grazes(stride.get(0), stride.get(1))
-                || crossesHouse(stride.getLast())) {
+                || crossesThreshold(stride.getLast())) {
             state = State.BLOCKED;
             return;
         }
         feet = stride.getLast();
-        if (taken == strides) state = State.CLEAR;
+        if (taken == strides) state = surroundings == destinationSurroundings ? State.CLEAR : State.BLOCKED;
     }
 
     private boolean follows(List<Vec3> stride, Vec3 expected) {
@@ -87,11 +88,13 @@ final class LegWalk {
             BODY_WIDTH, BODY_HEIGHT);
     }
 
-    // Only a leg between inside and outside may cross a threshold, and only once.
-    private boolean crossesHouse(Vec3 position) {
-        if (terrain.house().test(position) == house) return false;
-        house = !house;
-        return thresholds-- == 0;
+    // Only a leg between inside and outside, or between water and dry ground, may cross a threshold, and only once.
+    private boolean crossesThreshold(Vec3 position) {
+        int next = terrain.surroundings(position);
+        if (next == surroundings) return false;
+        if (surroundings == destinationSurroundings || next != destinationSurroundings) return true;
+        surroundings = next;
+        return false;
     }
 
     private boolean entersOtherDoor(Vec3 position) {

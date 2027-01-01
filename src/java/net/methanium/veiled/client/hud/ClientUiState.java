@@ -304,8 +304,6 @@ public final class ClientUiState {
         String guidance = switch (ClientNavigationService.status()) {
             case NONE -> null;
             case LOADING -> "loading";
-            case REROUTING -> "rerouting";
-            case BLOCKED -> "blocked";
             case UNREACHABLE -> "no_route";
             case UNAVAILABLE -> "unavailable";
             case ASCEND -> "ascend";
