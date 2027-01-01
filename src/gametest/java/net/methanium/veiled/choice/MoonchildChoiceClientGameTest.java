@@ -86,8 +86,7 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
                     int seat = view.players().stream().filter(player -> player.id().equals(target)).findFirst().orElseThrow().seatIndex();
                     var table = view.tableLayout();
                     var point = DiagramGameTestAccess.seatCenter(InventoryGameTestAccess.diagram(screen),
-                        table.seatCount(), table.executionSlotCount(),
-                        view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElseThrow().seatIndex(), seat);
+                        table.seatCount(), table.executionSlotCount(), seat);
                     if (!screen.mouseClicked(click(point[0], point[1]), false))
                         throw new AssertionError("Target click did not reach the player diagram");
                     clickButton(screen, "gui.veiled.confirm");

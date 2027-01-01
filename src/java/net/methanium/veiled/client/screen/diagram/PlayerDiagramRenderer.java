@@ -52,7 +52,6 @@ public final class PlayerDiagramRenderer {
     public static void resourcesChanged() { TABLE.close(); }
     private PlayerDiagramFrame lastFrame;
     private DiagramViewport cachedViewport;
-    private int cachedSelfSeat;
     private DiagramLayout cachedLayout;
     private PlayerGameView cachedKnowledgeView;
     private net.methanium.veiled.network.view.reference.BookReferenceView cachedBook;
@@ -87,13 +86,12 @@ public final class PlayerDiagramRenderer {
         return markerCache.computeIfAbsent(player, id -> PlayerDiagramMarkerResolver.resolvePublic(view, id));
     }
 
-    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView table, int selfSeat) {
-        if (!viewport.equals(cachedViewport) || cachedLayout == null || cachedSelfSeat != selfSeat
+    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView table) {
+        if (!viewport.equals(cachedViewport) || cachedLayout == null
                 || cachedLayout.seats().size() != table.seatCount()
                 || cachedLayout.executionSlots().size() != table.executionSlotCount()) {
-            cachedLayout = PlayerDiagramLayout.calculate(viewport, table.seatCount(), table.executionSlotCount(), selfSeat);
+            cachedLayout = PlayerDiagramLayout.calculate(viewport, table.seatCount(), table.executionSlotCount());
             cachedViewport = viewport;
-            cachedSelfSeat = selfSeat;
         }
         return cachedLayout;
     }
@@ -101,7 +99,7 @@ public final class PlayerDiagramRenderer {
     public void extract(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramViewport viewport,
             DiagramInteractionSnapshot interaction, double mouseX, double mouseY) {
         var self = view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElse(null);
-        DiagramLayout layout = layout(viewport, view.tableLayout(), self == null ? -1 : self.seatIndex());
+        DiagramLayout layout = layout(viewport, view.tableLayout());
         PlayerDiagramModel model = ClientDiagramModels.participant(view);
         TABLE.extract(graphics, layout.table());
         if (self != null && self.seatIndex() >= 0 && self.seatIndex() < layout.seats().size()) {
@@ -260,7 +258,7 @@ public final class PlayerDiagramRenderer {
             observerEntries = grimoire == null ? Map.of() : grimoire.entries().stream()
                 .collect(java.util.stream.Collectors.toMap(GrimoireEntry::player, entry -> entry));
         }
-        var layout = layout(viewport, view.tableLayout(), -1);
+        var layout = layout(viewport, view.tableLayout());
         var model = ClientDiagramModels.observer(view);
         if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
             lastFrame = new PlayerDiagramFrame(layout, model);

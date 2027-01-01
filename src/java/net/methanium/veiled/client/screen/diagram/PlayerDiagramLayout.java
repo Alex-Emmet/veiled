@@ -1,7 +1,6 @@
 package net.methanium.veiled.client.screen.diagram;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import net.methanium.veiled.client.screen.widgets.UiRect;
 
@@ -74,31 +73,15 @@ public final class PlayerDiagramLayout {
         return (int) Math.max(0, dx * (table.width() / 2.0 - DiagramTableRenderer.RIM_WIDTH) - 4);
     }
 
-    // A negative self seat keeps seat zero first after the execution gap.
-    static DiagramLayout calculate(DiagramViewport viewport, int seatCount, int executionSlotCount, int selfSeat) {
+    // Matches the map for every viewer: the first and last seats flank the execution slots, and the order runs clockwise.
+    static DiagramLayout calculate(DiagramViewport viewport, int seatCount, int executionSlotCount) {
         var ring = ring(viewport);
         double slotRow = executionSlotCount == 0 ? 0 : executionSlotCount * SLOT_SIZE + (executionSlotCount - 1) * SLOT_GAP;
         double slotScale = slotRow == 0 ? 1 : Math.min(1, ring.radiusX() * 1.4 / slotRow);
         double gap = slotRow == 0 ? 0 : ring.angleAt(Math.max(MIN_LABEL_WIDTH, slotRow * slotScale) / 2 + 20);
 
         var seats = new ArrayList<DiagramPoint>(seatCount);
-        double pitch;
-        if (selfSeat < 0 || selfSeat >= seatCount || executionSlotCount == 0) {
-            double start = executionSlotCount == 0 ? selfSeat < 0 ? 0 : Math.PI : gap;
-            double sweep = 2 * Math.PI - 2 * gap;
-            int steps = executionSlotCount == 0 ? seatCount : seatCount - 1;
-            pitch = arc(ring, start, sweep, seatCount, steps, 0, seats);
-            if (executionSlotCount == 0 && selfSeat >= 0) Collections.rotate(seats, selfSeat);
-        } else {
-            // The viewer sits at the bottom. Everyone else continues clockwise up the left side, across the gap and down the right.
-            int left = seatCount / 2, right = seatCount - 1 - left;
-            var ordered = new ArrayList<DiagramPoint>(seatCount);
-            ordered.add(ring.at(Math.PI));
-            pitch = arc(ring, Math.PI, Math.PI - gap, left, left, 1, ordered);
-            if (right > 0) pitch = Math.min(pitch, arc(ring, gap, Math.PI - gap, right, right, 0, ordered));
-            Collections.rotate(ordered, selfSeat);
-            seats.addAll(ordered);
-        }
+        double pitch = arc(ring, gap, 2 * Math.PI - 2 * gap, seatCount, executionSlotCount == 0 ? seatCount : seatCount - 1, seats);
 
         double scale = Math.min(1, pitch / UNLABELLED_PITCH);
         var slots = new ArrayList<DiagramPoint>(executionSlotCount);
@@ -111,7 +94,7 @@ public final class PlayerDiagramLayout {
     }
 
     // Adds evenly spaced points along the ellipse and returns their spacing.
-    private static double arc(Ring ring, double start, double sweep, int count, int steps, int first, List<DiagramPoint> points) {
+    private static double arc(Ring ring, double start, double sweep, int count, int steps, List<DiagramPoint> points) {
         if (count == 0) return Double.MAX_VALUE;
         var distance = new double[ARC_SAMPLES + 1];
         var previous = ring.at(start);
@@ -123,7 +106,7 @@ public final class PlayerDiagramLayout {
 
         double spacing = steps == 0 ? Double.MAX_VALUE : distance[ARC_SAMPLES] / steps;
         for (int i = 0, sample = 0; i < count; i++) {
-            double target = steps == 0 ? distance[ARC_SAMPLES] / 2 : spacing * (i + first);
+            double target = steps == 0 ? distance[ARC_SAMPLES] / 2 : spacing * i;
             while (sample < ARC_SAMPLES && distance[sample] < target - 1.0e-6) sample++;
             points.add(ring.at(start + sweep * sample / ARC_SAMPLES));
         }
