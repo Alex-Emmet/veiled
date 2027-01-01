@@ -26,8 +26,13 @@ final class DiagramTableRenderer {
     private DynamicTexture texture;
     private GuiTextureLease lease;
     private int width, height;
+    private final java.util.Map<RimArc, java.util.List<RimSpan>> arcs = new java.util.HashMap<>();
 
-    void extract(GuiGraphicsExtractor graphics, UiRect table) {
+    /** A lit stretch of the rim, clockwise between two angles from the top. */
+    record RimArc(double from, double to, int light, int shade) {}
+    private record RimSpan(int left, int right, int y, int color) {}
+
+    void extract(GuiGraphicsExtractor graphics, UiRect table, java.util.List<RimArc> lit) {
         if (table.width() < 40 || table.height() < 24) return;
         if (texture == null || width != table.width() || height != table.height()) paint(table.width(), table.height());
 
@@ -36,6 +41,10 @@ final class DiagramTableRenderer {
         graphics.guiRenderState.addGuiElement(new MapTileRenderer.TextureState(texture, new MapPoint(table.left(), table.top()),
             new MapPoint(table.right(), bottom), null, new Matrix3x2f(graphics.pose()), graphics.scissorStack.peek(),
             new ScreenRectangle(table.left(), table.top(), table.width(), bottom - table.top())));
+
+        if (arcs.size() > 32) arcs.clear();
+        for (var arc : lit) for (var span : arcs.computeIfAbsent(arc, this::spans))
+            graphics.fill(table.left() + span.left(), table.top() + span.y(), table.left() + span.right(), table.top() + span.y() + 1, span.color());
 
         // Marks carved into the rim point clockwise.
         int centerX = (table.left() + table.right()) / 2, centerY = (table.top() + table.bottom()) / 2;
@@ -47,6 +56,22 @@ final class DiagramTableRenderer {
             mark(graphics, table.right() - 4 + side, centerY + offset + tip);
         }
     }
+    private java.util.List<RimSpan> spans(RimArc arc) {
+        var spans = new java.util.ArrayList<RimSpan>();
+        double sweep = turn(arc.to() - arc.from());
+        for (int y = 0; y < height; y++) for (int x = 0, start = 0, last = 0; x <= width; x++) {
+            boolean lit = x < width && inside(x, y, width, height, 1) && !inside(x, y, width, height, 5)
+                && turn(Math.atan2(x + 0.5 - width / 2.0, height / 2.0 - y - 0.5) - arc.from()) <= sweep;
+            int color = !lit ? 0 : inside(x, y, width, height, 3) ? arc.shade() : arc.light();
+            if (color == last) continue;
+            if (last != 0) spans.add(new RimSpan(start, x, y, last));
+            start = x;
+            last = color;
+        }
+        return java.util.List.copyOf(spans);
+    }
+    private static double turn(double angle) { return (angle % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI); }
+
     private static void mark(GuiGraphicsExtractor graphics, int x, int y) { graphics.fill(x, y, x + 1, y + 1, MARK); }
 
     private void paint(int nextWidth, int nextHeight) {
@@ -110,5 +135,6 @@ final class DiagramTableRenderer {
         if (lease != null) lease.release();
         texture = null;
         lease = null;
+        arcs.clear();
     }
 }

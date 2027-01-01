@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -34,21 +33,17 @@ final class ClientTargetEligibilityTest {
         var publicSpec = new TargetSpec(net.methanium.veiled.game.mechanics.ability.target.TargetInputKind.PLAYER,
             1, 1, true, true, TargetLifeView.PUBLIC);
         var publicResult = ClientTargetEligibility.evaluate(view,
-            snapshot(publicSpec), player(other, false));
+            publicSpec, false, player(other, false));
         assertEquals(ClientTargetBlock.PUBLICLY_DEAD, publicResult.block());
 
         var authoritativeSpec = new TargetSpec(net.methanium.veiled.game.mechanics.ability.target.TargetInputKind.PLAYER,
             1, 1, true, true, TargetLifeView.AUTHORITATIVE);
         var authoritativeResult = ClientTargetEligibility.evaluate(view,
-            snapshot(authoritativeSpec), player(other, false));
+            authoritativeSpec, false, player(other, false));
         assertEquals(ClientTargetBlock.PUBLICLY_DEAD, authoritativeResult.block());
 
         assertTrue(ClientTargetEligibility.evaluate(view,
-            snapshot(authoritativeSpec), player(self, false)).selectable());
-    }
-
-    private static DiagramInteractionSnapshot snapshot(TargetSpec spec) {
-        return new DiagramInteractionSnapshot(true, false, false, spec, Set.of(), null, null);
+            authoritativeSpec, false, player(self, false)).selectable());
     }
 
     private static PlayerPublicView player(UUID id, boolean alive) {

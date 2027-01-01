@@ -10,7 +10,6 @@ import net.minecraft.resources.Identifier;
 
 /** A wooden tile for one action: icon, name and where it stands. */
 final class ActionCard extends ActionButton {
-    static final int STATUS_TOP = 31;
     private static final int CREAM = 0xFFF3E3C3, USED = 0xFFA08A6C;
     private final Identifier icon;
     private final Component status;
@@ -31,6 +30,8 @@ final class ActionCard extends ActionButton {
         String full = text.getString();
         return font.width(full) <= width ? full : font.plainSubstrByWidth(full, width - font.width("…")) + "…";
     }
+    /** Lower cards move their rows up rather than lose one. */
+    static int statusTop(int height) { return Math.max(25, height - 12); }
     /** Where the status starts, including the face in front of it. */
     int statusLeft(Font font) {
         return getX() + (getWidth() - font.width(fit(font, status, getWidth() - 6 - faceWidth)) - faceWidth) / 2;
@@ -45,13 +46,11 @@ final class ActionCard extends ActionButton {
         graphics.fill(left + 2, top + 2, right - 1, bottom - 1, open ? 0xFF573A1E : pointed ? 0xFF4C311A : bright ? 0xFF402814 : 0xFF20120A);
         if (bright) graphics.fill(left + 2, bottom - 3, right - 2, bottom - 1, 0xFF1C0F06);
 
-        // Lower cards move their rows up rather than lose one.
-        int squeeze = 43 - getHeight();
-        graphics.blit(RenderPipelines.GUI_TEXTURED, icon, left + getWidth() / 2 - 6, top + Math.max(2, 5 - squeeze), 0, 0, 12, 12, 12, 12, bright ? 0xFFFFFFFF : 0x66FFFFFF);
+        graphics.blit(RenderPipelines.GUI_TEXTURED, icon, left + getWidth() / 2 - 9, top + Math.max(1, getHeight() - 38) - 3, 0, 0, 18, 18, 18, 18, bright ? 0xFFFFFFFF : 0x66FFFFFF);
         var font = Minecraft.getInstance().font;
         String name = fit(font, getMessage(), getWidth() - 6);
-        graphics.text(font, name, left + (getWidth() - font.width(name)) / 2, top + 21 - squeeze, bright ? CREAM : USED, true);
-        graphics.text(font, fit(font, status, getWidth() - 6 - faceWidth), statusLeft(font) + faceWidth, top + STATUS_TOP - squeeze, bright ? color : USED, true);
+        graphics.text(font, name, left + (getWidth() - font.width(name)) / 2, top + Math.max(15, getHeight() - 22), bright ? CREAM : USED, true);
+        graphics.text(font, fit(font, status, getWidth() - 6 - faceWidth), statusLeft(font) + faceWidth, top + statusTop(getHeight()), bright ? color : USED, true);
         if (!ticked) return;
         int[] rows = {3, 4, 5, 4, 3, 2, 1};
         for (int i = 0; i < rows.length; i++) {

@@ -92,11 +92,18 @@ public final class VeiledScreen
         );
     }
 
+    /** True while the nominee and the viewer's hand lie on the table. */
+    public boolean showsMeeting() {
+        var view = ClientGameState.view();
+        return view != null && tablePanel.meeting() && MeetingPanel.voting(view);
+    }
+
     @Override
     protected void extractVeiledBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         var view = ClientGameState.view();
         if (view != null) {
-            diagram.extract(graphics, minecraft, view, screenLayout().diagram(), interaction.snapshot(), mouseX, mouseY);
+            diagram.extract(graphics, minecraft, view, screenLayout().diagram(), interaction.snapshot(), tablePanel.picked(),
+                showsMeeting() ? MeetingPanel.board(screenLayout().rows()) : null, mouseX, mouseY);
             var viewport = screenLayout().diagram();
             var seating = new UiRect(viewport.left(), viewport.top(), viewport.right(), viewport.bottom());
             UiRect book = !pickingRecipient() && popup.definition(menu) == null
@@ -191,8 +198,7 @@ public final class VeiledScreen
     @Override public void actionRejected(String action) { interaction.actionRejected(action); rebuildWidgets(); }
 
     private VeiledScreenLayout screenLayout() {
-        var view = ClientGameState.view();
-        return VeiledScreenLayout.calculate(width, height, view == null ? 0 : view.tableLayout().seatCount());
+        return VeiledScreenLayout.calculate(width, height);
     }
 
     @Override
@@ -265,7 +271,9 @@ public final class VeiledScreen
             }
             selectedPopupAction = null;
         }
-        if (diagramInput.click(event, screenLayout().isDiagramInteractionPoint(event.x(), event.y()) && getChildAt(event.x(), event.y()).isEmpty(), tablePanel::resetRoles, this::rebuildWidgets)) return true;
+        boolean onSeats = screenLayout().isDiagramInteractionPoint(event.x(), event.y()) && getChildAt(event.x(), event.y()).isEmpty();
+        if (diagramInput.click(event, onSeats, tablePanel::resetRoles, this::rebuildWidgets)) return true;
+        if (onSeats && event.button() == InputConstants.MOUSE_BUTTON_LEFT && tablePanel.pick(diagram.playerIdAt(event.x(), event.y()))) return true;
         return super.mouseClicked(event, doubleClick);
     }
 
@@ -404,14 +412,14 @@ public final class VeiledScreen
         net.methanium.veiled.client.onboarding.ClientOnboarding.actionControlsVisible(interaction, tablePanel.guidanceTopics(),
             tablePanel.visibleAbility(), tablePanel.visiblePrompt(), tablePanel.limitedHandles());
         var view = ClientGameState.view();
-        if (view != null) net.methanium.veiled.client.hud.VeiledHud.renderTableStatus(graphics, view);
+        if (view != null) net.methanium.veiled.client.hud.VeiledHud.renderTableStatus(graphics, view, showsMeeting());
         renderSummary(graphics);
         if (view != null) {
             // A button's own tooltip runs off the screen when the description is long.
             if (getChildAt(mouseX, mouseY).orElse(null) instanceof ActionButton button && button.details() != null)
                 graphics.setTooltipForNextFrame(font, font.split(button.details(), 230),
                     net.minecraft.client.gui.screens.inventory.tooltip.DefaultTooltipPositioner.INSTANCE, mouseX, mouseY, true);
-            var notes = diagram.notes(view, interaction.snapshot(), mouseX, mouseY);
+            var notes = showsMeeting() ? null : diagram.notes(view, interaction.snapshot(), mouseX, mouseY);
             if (tablePanel.render(graphics, mouseX, mouseY, diagram, notes))
                 graphics.setTooltipForNextFrame(font, notes.lines().stream().map(Component::getVisualOrderText).toList(),
                     (screenWidth, screenHeight, x, y, tooltipWidth, tooltipHeight) -> besideTable(new org.joml.Vector2i(
@@ -447,20 +455,11 @@ public final class VeiledScreen
         GuiGraphicsExtractor graphics
     ) {
         var view = ClientGameState.view();
-        if (view == null) return;
+        if (view == null || view.alive()) return;
         int statusY = height - 32;
-        if (!view.alive()) {
-            graphics.text(font, ClientText.count(view.deadYesVotesRemaining(), "screen.veiled.ghost_votes_remaining"),
-                12, statusY - font.lineHeight - 3, 0xFFAAAAAA, false);
-        }
-        graphics.text(
-            font,
-            Component.translatable(view.alive() ? "status.veiled.alive" : "status.veiled.dead"),
-            12,
-            statusY,
-            view.alive() ? 0xFF55FF55 : 0xFFFF5555,
-            false
-        );
+        graphics.text(font, ClientText.count(view.deadYesVotesRemaining(), "screen.veiled.ghost_votes_remaining"),
+            12, statusY - font.lineHeight - 3, 0xFFAAAAAA, false);
+        graphics.text(font, Component.translatable("status.veiled.dead"), 12, statusY, 0xFFFF5555, false);
     }
 
 }

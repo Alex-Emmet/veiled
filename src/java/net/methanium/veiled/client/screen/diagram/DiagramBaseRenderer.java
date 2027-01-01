@@ -17,7 +17,8 @@ final class DiagramBaseRenderer {
     }
 
     void face(GuiGraphicsExtractor graphics, Minecraft minecraft, UUID player, boolean alive, UiRect bounds, int color) {
-        PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, player), bounds.left(), bounds.top(), bounds.width(),
-            alive ? color : color & 0xFF000000 | 0x8C8C96);
+        PlayerFaceExtractor.extractRenderState(graphics, skins.skin(minecraft, player), bounds.left(), bounds.top(), bounds.width(), color);
+        // Dead players turn pale. Darkening means unavailable.
+        if (!alive) graphics.fill(bounds.left(), bounds.top(), bounds.right(), bounds.bottom(), (color >>> 25) << 24 | 0xB0BCCE);
     }
 }

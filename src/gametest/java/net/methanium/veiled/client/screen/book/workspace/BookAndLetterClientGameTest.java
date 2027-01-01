@@ -34,9 +34,6 @@ public final class BookAndLetterClientGameTest implements FabricClientGameTest {
     private static void assertTranslatedRolePagination(net.minecraft.client.Minecraft client,
             net.methanium.veiled.network.view.reference.BookReferenceView reference) {
         var original = net.minecraft.locale.Language.getInstance();
-        for (var marker : BookScreenTestAccess.cartographerMarkers()) {
-            if (client.getResourceManager().getResource(marker).isEmpty()) throw new AssertionError("Missing " + marker);
-        }
         try {
             for (String locale : List.of("en_us", "de_de")) {
                 net.minecraft.locale.Language.inject(net.minecraft.client.resources.language.ClientLanguage.loadFrom(

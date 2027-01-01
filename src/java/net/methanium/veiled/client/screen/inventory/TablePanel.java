@@ -45,6 +45,9 @@ final class TablePanel {
     private int rolePages = 1;
     private String roleSearch = "";
     private boolean followActiveAction;
+    private java.util.UUID picked;
+    private boolean meeting;
+    private boolean built;
 
     TablePanel(VeiledScreen screen, DiagramInteractionController interaction) {
         this.screen = screen;
@@ -58,12 +61,26 @@ final class TablePanel {
     java.util.Set<java.util.UUID> limitedHandles() {
         return limitedTooltips.stream().map(LimitedTooltip::action).collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
+    /** A player clicked before any card. */
+    java.util.UUID picked() { return picked; }
+    boolean meeting() { return meeting; }
     void followActiveAction() { followActiveAction = true; }
 
     void build(net.methanium.veiled.network.view.gameplay.PlayerGameView view) {
         var layout = screen.tableLayout();
         var area = layout.actions();
         List<ActionBarEntry> entries = actionBarEntries(view);
+        if (layout.rows() != null && !built) openSingle(entries);
+        built = true;
+        if (interaction.active() || layout.rows() == null || entries.stream().noneMatch(TablePanel::takesPlayer)
+            || view.players().stream().noneMatch(player -> player.id().equals(picked))) picked = null;
+        meeting = layout.rows() != null && MeetingPanel.voting(view) && !interaction.pendingSubmission()
+            && entries.stream().noneMatch(ActionBarEntry::interactive);
+        if (meeting) {
+            interaction.cancel();
+            return;
+        }
+
         if (interaction.rolePickerOpen() || interaction.directionPickerOpen()) {
             // A window too short for the table keeps the picker beside the seats.
             if (layout.compact()) area = new UiRect(screen.width - 158, 8, screen.width - 8, Math.max(40, layout.diagram().bottom() - 4));
@@ -75,6 +92,46 @@ final class TablePanel {
             if (!entries.isEmpty() || interaction.active()) addSelectorButton(area);
         } else if (interaction.active()) buildChoice(area, entries);
         else buildEntries(area, view, entries);
+    }
+
+    private static boolean takesPlayer(ActionBarEntry entry) {
+        return entry.interactive() && entry.visualState() != ActionBarVisualState.PASSED && switch (entry.targetSpec().kind()) {
+            case PLAYER, PLAYER_LIST, PLAYER_ROLE_GUESS, PLAYER_DIRECTION, GUESS_LIST -> true;
+            case NONE, ROLE, TEXT -> false;
+        };
+    }
+
+    /** The only action is already open when the table appears. Closing it keeps it closed. */
+    private void openSingle(List<ActionBarEntry> entries) {
+        if (interaction.active()) return;
+        var open = entries.stream().filter(ActionBarEntry::interactive)
+            .filter(entry -> entry.targetSpec().kind() != TargetInputKind.TEXT)
+            .filter(entry -> entry.visualState() != ActionBarVisualState.PASSED)
+            .filter(entry -> ActionButtonGroup.from(entry, interaction, false).buttons().stream().anyMatch(ActionButtonSpec::enabled))
+            .toList();
+        if (open.size() != 1 || open.getFirst() instanceof EarlyEndActionBarEntry) return;
+        begin(open.getFirst());
+    }
+
+    private void begin(ActionBarEntry entry) {
+        resetRoles();
+        switch (entry) {
+            case AbilityActionBarEntry ability -> interaction.activate(ability.ability(), false);
+            case PromptActionBarEntry prompt -> interaction.activate(prompt.prompt(), false);
+            case NominationActionBarEntry nomination -> interaction.activateNomination(nomination.targetSpec());
+            case EarlyEndActionBarEntry ignored -> { return; }
+        }
+        followActiveAction = true;
+    }
+
+    /** Picks a player before an action, or lets go of them again. */
+    boolean pick(java.util.UUID player) {
+        var view = ClientGameState.view();
+        if (player == null || view == null || interaction.active() || screen.tableLayout().rows() == null
+            || actionBarEntries(view).stream().noneMatch(TablePanel::takesPlayer)) return false;
+        picked = player.equals(picked) ? null : player;
+        screen.rebuildTableWidgets();
+        return true;
     }
 
     private static UiRect column(UiRect area, int maximum) {
@@ -101,7 +158,7 @@ final class TablePanel {
         var controls = new ArrayList<Control>();
         boolean confirms = false;
         if (entry != null && entry.interactive()) {
-            boolean direct = opensFirst(entry);
+            boolean direct = entry.targetSpec().kind() == TargetInputKind.NONE || entry.targetSpec().kind() == TargetInputKind.ROLE;
             for (var spec : ActionButtonGroup.from(entry, interaction, true).buttons()) {
                 if (spec.operation() == ActionButtonOperation.CONFIRM || spec.operation() == ActionButtonOperation.USE && (!direct || entry.visualState() == ActionBarVisualState.SELECTED)
                     || spec.operation() == ActionButtonOperation.CHARGE && entry.visualState() == ActionBarVisualState.SELECTED) continue;
@@ -216,6 +273,12 @@ final class TablePanel {
             var status = status(active);
             for (int i = 0; i < status.size(); i++) detail(rows, 2 + 13 * i, status.get(i).text(), status.get(i).color());
             buttons(active, rows.row(rows.foot(), TableRows.FOOT_HEIGHT), rows.foot(), TableRows.FOOT_HEIGHT, 60);
+        } else if (picked != null) {
+            title(picked.equals(view.selfId()) ? Component.translatable("gui.veiled.table.about_self")
+                : Component.translatable("gui.veiled.table.about", ClientText.playerName(view, picked)), rows.row(rows.title(), 9), rows.title());
+            boolean alive = view.players().stream().anyMatch(player -> player.id().equals(picked) && player.alive());
+            detail(rows, 2, Component.translatable(alive ? "status.veiled.alive" : "status.veiled.dead"), SOFT);
+            detail(rows, 15, Component.translatable("gui.veiled.table.about_hint"), SOFT);
         } else {
             long open = entries.stream().filter(entry -> entry.interactive() && (entry.visualState() == ActionBarVisualState.UNRESOLVED
                 || entry.visualState() == ActionBarVisualState.BLOCKING_PROMPT)).count();
@@ -227,7 +290,7 @@ final class TablePanel {
             else if (allSaved(view, entries))
                 detail(rows, 2, Component.translatable("gui.veiled.table.all_saved"), CHOSEN);
             if (entries.stream().anyMatch(entry -> entry.interactive() && entry.targetSpec().kind() != TargetInputKind.NONE)) detail(rows, details.isEmpty() ? 2 : 15, Component.translatable(open == 0 && entries.stream().anyMatch(entry -> entry.interactive() && entry.visualState() == ActionBarVisualState.SELECTED)
-                ? "gui.veiled.table.pick_to_change" : "gui.veiled.table.pick_card"), SOFT);
+                ? "gui.veiled.table.pick_to_change" : entries.stream().anyMatch(TablePanel::takesPlayer) ? "gui.veiled.table.pick_card" : "gui.veiled.table.pick_skipped"), SOFT);
         }
 
         // A card keeps its place when it is saved, skipped or used up.
@@ -256,7 +319,10 @@ final class TablePanel {
                 screen.addTableWidget(card);
             }
         }
-        if (pages > 1 && !choosing) pager(rows.row(rows.foot(), TableRows.FOOT_HEIGHT), rows.foot() - 1, actionPage, pages, next -> actionPage = next);
+        if (picked != null) screen.addTableWidget(Button.builder(Component.translatable("gui.veiled.table.close"), ignored -> pick(picked))
+            .bounds(pages > 1 ? rows.center() - 62 : rows.center() - 30, rows.foot(), 60, TableRows.FOOT_HEIGHT).build());
+        if (picked != null && pages > 1) pager(new UiRect(rows.center() + 2, rows.foot(), rows.center() + 78, rows.foot() + 16), rows.foot() - 1, actionPage, pages, next -> actionPage = next);
+        else if (pages > 1 && !choosing) pager(rows.row(rows.foot(), TableRows.FOOT_HEIGHT), rows.foot() - 1, actionPage, pages, next -> actionPage = next);
     }
 
     // A choice can be open without being available, for example while the match is paused.
@@ -269,22 +335,29 @@ final class TablePanel {
     private void card(ActionBarEntry entry, UiRect bounds, net.methanium.veiled.network.view.gameplay.PlayerGameView view) {
         boolean active = isActiveEntry(entry);
         var group = ActionButtonGroup.from(entry, interaction, active).buttons();
-        boolean enabled = !interaction.pendingSubmission() && (active || group.stream().anyMatch(ActionButtonSpec::enabled));
+        final boolean enabled = !interaction.pendingSubmission() && (active || group.stream().anyMatch(ActionButtonSpec::enabled));
         var target = entry instanceof AbilityActionBarEntry ability ? ability.ability().selectedTarget()
             : entry instanceof PromptActionBarEntry prompt && prompt.prompt().progress() != null ? prompt.prompt().progress().acceptedTarget() : null;
-        boolean saved = entry.visualState() == ActionBarVisualState.SELECTED, drafting = active && interaction.snapshot().draft();
+        var chosen = target == null ? List.<java.util.UUID>of() : target.toDomain().explicitPlayers();
+        boolean fullList = (entry.targetSpec().kind() == TargetInputKind.PLAYER_LIST || entry.targetSpec().kind() == TargetInputKind.GUESS_LIST)
+            && chosen.size() >= entry.targetSpec().maximumPlayers();
+        boolean picking = picked != null && takesPlayer(entry), possible = !picking
+            || enabled && interaction.canChoose(entry.targetSpec(), entry instanceof NominationActionBarEntry, picked);
+        boolean saved = !picking && entry.visualState() == ActionBarVisualState.SELECTED, drafting = active && interaction.snapshot().draft();
         Component status;
         int color = SOFT;
         List<java.util.UUID> players = List.of();
-        if (drafting) {
+        if (picking) {
+            status = possible ? pickStatus(entry, view, chosen, fullList) : Component.translatable("gui.veiled.card.pick.impossible");
+            color = AMBER;
+        } else if (drafting) {
             status = draft(view);
             color = AMBER;
             players = interaction.snapshot().orderedPlayers();
         } else if (saved) {
             status = target == null ? Component.translatable("gui.veiled.table.saved") : chosen(view, target);
             color = CHOSEN;
-            if (target != null) players = target.players().isEmpty() ? target.guesses().stream().map(
-                net.methanium.veiled.game.mechanics.ability.target.PlayerRoleGuess::player).toList() : target.players();
+            players = chosen;
         } else if (entry.visualState() == ActionBarVisualState.PASSED) status = Component.translatable("gui.veiled.decision.passed");
         else if (!enabled) status = Component.translatable(entry instanceof AbilityActionBarEntry ability && ability.ability().usesRemaining() == 0
             ? "gui.veiled.card.used" : "gui.veiled.card.unavailable");
@@ -317,12 +390,14 @@ final class TablePanel {
                 Component.translatable("role.veiled." + role + ".name"));
         }
         var spec = new ActionButtonSpec(ActionButtonOperation.USE, entry instanceof EarlyEndActionBarEntry
-            ? Component.translatable("gui.veiled.card.show_of_hands") : entry.name(), enabled, null);
-        var card = screen.addTableWidget(new ActionCard(bounds, spec, icon, status, color, active, saved && !drafting, face, ignored -> open(entry, active)));
+            ? Component.translatable("gui.veiled.card.show_of_hands") : entry.name(), enabled && possible, null);
+        var card = screen.addTableWidget(new ActionCard(bounds, spec, icon, status, color, active, saved && !drafting, face, ignored -> {
+            if (picking) choose(entry); else open(entry, active);
+        }));
         // While choosing, a tooltip would cover the seats.
         if (!interaction.active()) card.details(entry.visualState() == ActionBarVisualState.PASSED && enabled ? actionTooltip(entry).copy().append("\n")
             .append(Component.translatable("gui.veiled.card.skipped_help").withStyle(net.minecraft.ChatFormatting.YELLOW)) : actionTooltip(entry));
-        if (face > 0) faces.add(new CardFace(players.getFirst(), card.statusLeft(screen.tableFont()), bounds.top() + ActionCard.STATUS_TOP - (43 - bounds.height())));
+        if (face > 0) faces.add(new CardFace(players.getFirst(), card.statusLeft(screen.tableFont()), bounds.top() + ActionCard.statusTop(bounds.height())));
 
         for (var option : group) guidanceTopics.addAll(controlTopics(entry, option));
         visibleAbility |= entry instanceof AbilityActionBarEntry && entry.interactive();
@@ -330,6 +405,25 @@ final class TablePanel {
         var limited = limitedHandle(entry, spec);
         if (limited != null) limitedTooltips.add(new LimitedTooltip(card, limited));
         actionBarSlots.add(new ActionBarSlot(entry, bounds));
+    }
+
+    /** What a click on this card would do with the picked player. */
+    private Component pickStatus(ActionBarEntry entry, net.methanium.veiled.network.view.gameplay.PlayerGameView view, List<java.util.UUID> chosen, boolean fullList) {
+        var kind = entry.targetSpec().kind();
+        boolean guess = kind == TargetInputKind.PLAYER_ROLE_GUESS || kind == TargetInputKind.GUESS_LIST;
+        boolean replaces = chosen.size() == 1 && entry.targetSpec().maximumPlayers() == 1;
+        if (fullList) return Component.translatable("gui.veiled.card.pick.restart", ClientText.playerName(view, picked));
+        if (chosen.contains(picked)) return Component.translatable("gui.veiled.card.pick.keep", ClientText.playerName(view, picked));
+        return Component.translatable("gui.veiled.card.pick." + (replaces ? "replace" : guess ? "guess" : "choose"),
+            ClientText.playerName(view, replaces ? chosen.getFirst() : picked));
+    }
+
+    private void choose(ActionBarEntry entry) {
+        var player = picked;
+        if (player == null || interaction.pendingSubmission()) return;
+        begin(entry);
+        interaction.choose(player);
+        screen.rebuildTableWidgets();
     }
 
     private static net.minecraft.resources.Identifier badge(String id) {
@@ -347,9 +441,7 @@ final class TablePanel {
         boolean usable = ActionButtonGroup.from(entry, interaction, false).buttons().getFirst().enabled();
         if (usable && !opensFirst(entry)) { operate(entry, ActionButtonOperation.USE); return; }
         // Charged and seatless actions open without acting, so their buttons can be read first.
-        resetRoles();
-        if (entry instanceof AbilityActionBarEntry ability) interaction.activate(ability.ability(), false);
-        else if (entry instanceof PromptActionBarEntry prompt) interaction.activate(prompt.prompt(), false);
+        begin(entry);
         screen.rebuildTableWidgets();
     }
 
@@ -808,6 +900,10 @@ final class TablePanel {
         if (rows == null) return notes != null;
 
         var view = ClientGameState.view();
+        if (screen.showsMeeting()) {
+            MeetingPanel.extract(graphics, screen.tableMinecraft(), rows, view, diagram);
+            return notes != null;
+        }
         for (var face : faces) {
             boolean alive = view == null || view.players().stream().noneMatch(player -> player.id().equals(face.player()) && !player.alive());
             diagram.extractFace(graphics, screen.tableMinecraft(), face.player(), alive, face.x(), face.y(), 8);
@@ -820,7 +916,7 @@ final class TablePanel {
         return renderNotes(graphics, diagram, notes, rows);
     }
 
-    /** Three lines: who it is and what a click does, the neighbours, and what is true about them now. */
+    /** Two lines: who it is and what a click does, and what is true about them now. The rim shows the neighbours. */
     private boolean renderNotes(GuiGraphicsExtractor graphics, PlayerDiagramRenderer diagram, PlayerDiagramRenderer.Notes notes, TableRows rows) {
         var font = screen.tableFont();
         var hint = hint(notes);
@@ -833,13 +929,12 @@ final class TablePanel {
         graphics.text(font, name, x + 11, y, notes.selected() && !interaction.snapshot().draft() ? CHOSEN : CREAM, true);
         graphics.text(font, suffix, x + 11 + font.width(name), y, hint != null ? AMBER : SOFT, true);
 
-        if (notes.neighbours() != null) new Line(notes.neighbours(), rows.row(y + 11, 9), y + 11, SOFT, false, true).extract(graphics, font);
         var facts = notes.reason() != null ? List.of(notes.reason()) : notes.details();
         if (facts.isEmpty()) return false;
         var fact = facts.getFirst();
-        var row = rows.row(y + 21, 9);
+        var row = rows.row(y + 14, 9);
         boolean fits = facts.size() == 1 && font.width(fact) <= row.width();
-        new Line(fits ? fact : Component.translatable("gui.veiled.table.several_facts"), row, y + 21, notes.reason() != null ? SOFT : CREAM, false, true).extract(graphics, font);
+        new Line(fits ? fact : Component.translatable("gui.veiled.table.several_facts"), row, y + 14, notes.reason() != null ? SOFT : CREAM, false, true).extract(graphics, font);
         return !fits || notes.reason() != null && !notes.details().isEmpty();
     }
 

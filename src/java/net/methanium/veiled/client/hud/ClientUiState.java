@@ -179,7 +179,10 @@ public final class ClientUiState {
     public static void tick(Minecraft minecraft) {
         tickNotices();
         // The table already shows the pending decision this notice asks the player to open.
-        if (minecraft.gui.screen() instanceof VeiledScreen) NOTICES.invalidateGroup("decision");
+        if (minecraft.gui.screen() instanceof VeiledScreen table) {
+            NOTICES.invalidateGroup("decision");
+            if (table.showsMeeting()) NOTICES.invalidateGroup("nomination");
+        }
         updateActionBar(minecraft);
     }
 
@@ -355,7 +358,7 @@ public final class ClientUiState {
     /** The action bar text while the seating table covers its usual place. */
     public static Component tableMessage() { return tableMessage; }
 
-    private static String formatDuration(long ticks) {
+    public static String formatDuration(long ticks) {
         long second = net.methanium.veiled.config.model.VeiledTicks.SECOND;
         long seconds = ticks / second, remainder = ticks % second;
         long tenths = (remainder * 10 + second - 1) / second;
@@ -363,19 +366,27 @@ public final class ClientUiState {
         return tenths == 0 ? Long.toString(seconds) : seconds + "." + tenths;
     }
 
+    /** The viewer's hand, or the vote it became. */
+    public record OwnVote(boolean yes, boolean locked, boolean turn) {}
+    public static OwnVote ownVote(PlayerGameView view) {
+        var locked = view.vote().lockedIntent();
+        boolean yes = locked == null ? view.players().stream().anyMatch(player -> player.id().equals(view.selfId())
+                && player.handState() == net.methanium.veiled.game.mechanics.meeting.HandState.UP)
+            : locked == net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent.YES;
+        return new OwnVote(yes, locked != null, locked == null && isMyVoteTurn(view));
+    }
+
     private static Component voteMessage(PlayerGameView view) {
         var nominee = view.players().stream().filter(player -> player.id().equals(view.meeting().currentNominee()))
             .findFirst().orElseThrow();
-        var self = view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElseThrow();
-        var locked = view.vote().lockedIntent();
-        boolean yes = locked == null ? self.handState() == net.methanium.veiled.game.mechanics.meeting.HandState.UP
-            : locked == net.methanium.veiled.game.mechanics.meeting.voting.state.VoteIntent.YES;
+        var vote = ownVote(view);
+        boolean yes = vote.yes();
         Component intent = Component.translatable(yes ? "hud.veiled.vote.yes" : "hud.veiled.vote.no")
             .withStyle(yes ? net.minecraft.ChatFormatting.GREEN : net.minecraft.ChatFormatting.RED);
-        if (locked != null) return Component.translatable("hud.veiled.vote.after", intent, nominee.name());
+        if (vote.locked()) return Component.translatable("hud.veiled.vote.after", intent, nominee.name());
         Component key = net.methanium.veiled.client.VeiledKeyMappings.TOGGLE_HAND.getTranslatedKeyMessage();
         Component action = Component.translatable(yes ? "hud.veiled.vote.lower" : "hud.veiled.vote.raise");
-        return isMyVoteTurn(view)
+        return vote.turn()
             ? Component.translatable("hud.veiled.vote.during", formatDuration(voteRemainingTicks()), intent, nominee.name(), key, action)
             : Component.translatable("hud.veiled.vote.before", intent, nominee.name(), key, action);
     }

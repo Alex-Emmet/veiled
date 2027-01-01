@@ -42,9 +42,9 @@ class LunaticDiagramProjectionTest {
         NightAdmissionTestAccess.lockAllAndSnapshot(session);
         var view = new PlayerViewService().build(session, session.players().get(1).id());
         var diagramPlayer = PlayerDiagramModel.from(view).players().stream().filter(value -> value.player().id().equals(target.id())).findFirst().orElseThrow();
-        var badges = DiagramBadge.resolve(view, diagramPlayer, DiagramInteractionSnapshot.inactive(), List.of());
+        var badges = DiagramBadge.resolve(view, diagramPlayer, DiagramInteractionSnapshot.inactive());
         assertEquals(1, badges.stream().filter(value -> value == DiagramBadge.LUNATIC_KILL).count());
-        assertTrue(badges.contains(DiagramBadge.IMP_KILL));
+        assertEquals(List.of(DiagramBadge.IMP_KILL.texture()), SeatAction.of(view, target.id(), DiagramInteractionSnapshot.inactive()).stream().map(SeatAction::icon).toList());
         assertEquals(2, LunaticDiagramProjection.choicesForTarget(view, target.id()).size());
         var tooltip = PlayerDiagramTooltip.model(view, diagramPlayer);
         assertTrue(tooltip.knowledge().stream().anyMatch(section -> section.lines().size() == 2));

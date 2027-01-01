@@ -125,8 +125,10 @@ public final class DiagramInteractionController {
             players.addAll(pendingData.players());
             pendingData.guesses().stream().map(PlayerRoleGuess::player).forEach(players::add);
         }
+        UUID handle = source instanceof InteractionSource.Prompt prompt ? prompt.promptId() : activeAbilityId();
         return new DiagramInteractionSnapshot(true, source instanceof InteractionSource.Nomination,
-            pendingSubmission(), readOnlyPrompt, targetSpec, Set.copyOf(players), rolePlayer, presentationId, List.copyOf(players), abilityId, !players.isEmpty() && !readOnlyPrompt && !saved());
+            pendingSubmission(), readOnlyPrompt, targetSpec, Set.copyOf(players), rolePlayer, presentationId, List.copyOf(players), abilityId, handle,
+            !players.isEmpty() && !readOnlyPrompt && !saved());
     }
 
     public void useAbility(AbilityView ability) {
@@ -214,6 +216,21 @@ public final class DiagramInteractionController {
             }
             case NONE, TEXT -> { }
         }
+    }
+    /** True when an action could take this player as its next target. */
+    public boolean canChoose(TargetSpec spec, boolean nomination, UUID playerId) {
+        return view != null && view.players().stream().anyMatch(player -> player.id().equals(playerId)
+            && ClientTargetEligibility.evaluate(view, spec, nomination, player).selectable());
+    }
+    /** Starts the open action with a player picked beforehand. A full list begins again with them. */
+    public void choose(UUID playerId) {
+        if (!acceptsInput() || !playerAllowed(playerId)) return;
+        if ((targetSpec.kind() == TargetInputKind.PLAYER_LIST || targetSpec.kind() == TargetInputKind.GUESS_LIST)
+                && selectedCount() >= targetSpec.maximumPlayers()) {
+            selectedPlayers.clear();
+            guesses.clear();
+        }
+        if (!snapshot().selected(playerId)) clickPlayer(playerId);
     }
     public void chooseRole(String roleId) {
         if (!rolePickerOpen || pendingSubmission() || !roleAllowed(roleId)) return;
@@ -435,9 +452,7 @@ public final class DiagramInteractionController {
     }
 
     private boolean playerAllowed(UUID playerId) {
-        if (view == null) return true;
-        return view.players().stream().filter(player -> player.id().equals(playerId)).findFirst()
-            .map(player -> ClientTargetEligibility.evaluate(view, snapshot(), player).selectable()).orElse(false);
+        return view == null || canChoose(targetSpec, source instanceof InteractionSource.Nomination, playerId);
     }
 
     private boolean roleAllowed(String roleId) {

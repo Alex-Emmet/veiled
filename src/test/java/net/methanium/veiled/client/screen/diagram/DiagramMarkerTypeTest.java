@@ -22,12 +22,6 @@ final class DiagramMarkerTypeTest {
     }
 
     @Test
-    void nominationCandidatePreviewDoesNotFade() {
-        assertFalse(DiagramMarkerType.fromPresentationId(
-            ActionPresentationRegistry.NOMINATION_CANDIDATE).fadePreview());
-    }
-
-    @Test
     void moonchildUsesTheSameMarkerTypeForItsPresentation() {
         assertSame(DiagramMarkerType.MOONCHILD_CHOICE,
             DiagramMarkerType.fromPresentationId(ActionPresentationRegistry.MOONCHILD_CHOICE));

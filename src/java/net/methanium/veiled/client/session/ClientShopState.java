@@ -104,6 +104,7 @@ public final class ClientShopState {
         if (view != null && !view.matchId().equals(next.matchId())) clear();
         if (view != null && view.matchId().equals(next.matchId()) && next.revision() < revision) return false;
         boolean changed = view == null || view.available() != next.available() || view.coins() != next.coins() || view.day() != next.day()
+            || view.mutationsAllowed() != next.mutationsAllowed()
             || !view.offers().equals(next.offers()) || !view.pendingOrders().equals(next.pendingOrders());
         view = next;
         revision = next.revision();

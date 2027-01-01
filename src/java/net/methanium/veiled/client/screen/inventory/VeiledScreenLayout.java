@@ -10,9 +10,9 @@ record VeiledScreenLayout(UiRect bookAndLettersButton, DiagramViewport diagram, 
     private static final int BOOK_BUTTON_WIDTH = 48;
     private static final int BOOK_BUTTON_HEIGHT = 32;
 
-    static VeiledScreenLayout calculate(int width, int height, int seatCount) {
+    static VeiledScreenLayout calculate(int width, int height) {
         var viewport = new DiagramViewport(0, MARGIN, width, Math.max(MARGIN + 1, HotbarLayout.chromeTop(height)));
-        var table = PlayerDiagramLayout.table(viewport, seatCount);
+        var table = PlayerDiagramLayout.table(viewport);
         var content = PlayerDiagramLayout.tableContent(table);
         boolean compact = content.width() < 120 || content.height() < 58;
         var actions = compact ? new UiRect(MARGIN, MARGIN + BOOK_BUTTON_HEIGHT + 4, MARGIN + 72, MARGIN + BOOK_BUTTON_HEIGHT + 24) : content;

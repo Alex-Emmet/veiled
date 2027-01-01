@@ -40,7 +40,7 @@ class ActionButton extends Button {
         int counterWidth = progress == null ? 0 : progress.sprite() != null ? PROGRESS_SIZE
             : font.width(progress.selected() + "/" + progress.maximum());
         int iconWidth = icon == null ? 0 : 14;
-        if (icon != null) graphics.blit(RenderPipelines.GUI_TEXTURED, icon, getX() + 4, getY() + 4, 0, 0, 12, 12, 12, 12, active ? 0xFFFFFFFF : 0xFFA0A0A0);
+        if (icon != null) graphics.blit(RenderPipelines.GUI_TEXTURED, icon, getX() + 1, getY() + 1, 0, 0, 18, 18, 18, 18, active ? 0xFFFFFFFF : 0xFFA0A0A0);
         int labelWidth = getWidth() - iconWidth - (counterWidth == 0 ? 8 : counterWidth + 14);
         String label = font.plainSubstrByWidth(getMessage().getString(), Math.max(0, labelWidth));
         graphics.text(font, label, getX() + iconWidth + 4 + (labelWidth - font.width(label)) / 2,

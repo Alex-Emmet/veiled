@@ -17,8 +17,6 @@ import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegist
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind;
 import net.methanium.veiled.network.view.gameplay.publicview.PublicActionView;
-import net.methanium.veiled.network.view.gameplay.participant.AbilityView;
-import net.methanium.veiled.game.session.state.MatchPhase;
 
 enum DiagramBadge {
     KILL("kill"),
@@ -127,17 +125,12 @@ enum DiagramBadge {
 
     Identifier texture() { return texture; }
 
-    static boolean editable(PlayerGameView view, AbilityView action) {
-        return view.phase() == MatchPhase.NIGHT_SELECTION && !action.selectionLocked() && action.availableNow();
-    }
-
     static DiagramBadge fromId(String id) {
         for (var badge : values()) if (badge.id.equals(id)) return badge;
         return GENERIC;
     }
 
-    static List<DiagramBadge> resolve(PlayerGameView view, DiagramPlayer player, DiagramInteractionSnapshot interaction,
-            List<DiagramMarker> markers) {
+    static List<DiagramBadge> resolve(PlayerGameView view, DiagramPlayer player, DiagramInteractionSnapshot interaction) {
         var badges = EnumSet.noneOf(DiagramBadge.class);
         if (!LunaticDiagramProjection.choicesForTarget(view, player.player().id()).isEmpty()) badges.add(LUNATIC_KILL);
         if (!LunaticDiagramProjection.instigatorBeliefsForTarget(view, player.player().id()).isEmpty()) badges.add(LUNATIC_INSTIGATOR);
@@ -161,8 +154,8 @@ enum DiagramBadge {
             }
         }
         for (var action : player.ownActions()) {
-            if (editable(view, action)) continue;
-            if (action.id().equals("cartographer_info")) continue;
+            // Tonight's choices lie on the table instead.
+            if (SeatAction.tonight(view, action)) continue;
             if (action.id().equals("adder_poison") && (!player.player().alive() || badges.contains(ADDER_KILL))) continue;
             badges.add(fromId(ActionPresentationRegistry.badgeIdForAbility(action.id())));
         }
@@ -171,10 +164,6 @@ enum DiagramBadge {
             .reduce((previous, current) -> current);
         latestGrimoire.ifPresent(knowledge -> knowledge.value().grimoire().stream()
             .filter(entry -> entry.player().equals(player.player().id())).forEach(entry -> addGrimoireBadges(badges, entry)));
-        markers.stream().filter(marker -> marker.source() == DiagramMarkerSource.ACTIVE_SELECTION
-                || marker.source() == DiagramMarkerSource.HOVER_PREVIEW).findFirst()
-            .filter(marker -> marker.abilityId() != null)
-            .ifPresent(marker -> badges.remove(fromId(ActionPresentationRegistry.badgeIdForAbility(marker.abilityId()))));
         return distinctEffects(badges);
     }
 

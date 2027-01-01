@@ -4,10 +4,7 @@ import net.methanium.veiled.client.screen.*;
 
 enum DiagramMarkerSource {
     PUBLIC_NOMINATION(0),
-    ACTIVE_SELECTION(1),
-    HOVER_PREVIEW(2),
-    PUBLIC_ACTION(3),
-    HISTORIC_ACTION(4);
+    PUBLIC_ACTION(1);
 
     private final int priority;
 

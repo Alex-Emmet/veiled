@@ -34,14 +34,14 @@ public final class InventoryOpeningScreen extends Screen {
         if (minecraft.player != null) {
             HotbarRenderer.extract(graphics, minecraft.player, HotbarLayout.x(width), HotbarLayout.y(height));
         }
-        diagram.extract(graphics, minecraft, view, VeiledScreenLayout.calculate(width, height, view.tableLayout().seatCount()).diagram(),
-            interaction.snapshot(), mouseX, mouseY);
+        diagram.extract(graphics, minecraft, view, VeiledScreenLayout.calculate(width, height).diagram(),
+            interaction.snapshot(), null, null, mouseX, mouseY);
         graphics.centeredText(font, Component.translatable("screen.veiled.inventory.opening"), width / 2, tableCenter() - 12, 0xFFF2E8D2);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
     }
 
     private int tableCenter() {
-        var table = VeiledScreenLayout.calculate(width, height, view.tableLayout().seatCount()).table();
+        var table = VeiledScreenLayout.calculate(width, height).table();
         return (table.top() + table.bottom()) / 2;
     }
 

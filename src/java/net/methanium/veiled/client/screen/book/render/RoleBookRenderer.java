@@ -23,10 +23,18 @@ public final class RoleBookRenderer {
 
     public void extract(GuiGraphicsExtractor graphics, UiRect book) {
         long started=net.methanium.veiled.client.diagnostics.ClientDiagnostics.start();submitted=0;
-        try {extractBook(graphics,book);}
+        try {extractBook(graphics, book, true);}
         finally {net.methanium.veiled.client.diagnostics.ClientDiagnostics.finish(net.methanium.veiled.debug.client.DiagnosticStage.BOOK_EXTRACT,started,submitted);}
     }
-    private void extractBook(GuiGraphicsExtractor graphics, UiRect book) {
+    public void extractNotebook(GuiGraphicsExtractor graphics, UiRect book) {
+        extractBook(graphics, book, false);
+    }
+
+    public void extractPaper(GuiGraphicsExtractor graphics, UiRect paper) {
+        tileArea(graphics, RoleBookPatch.PAGE, paper.left(), paper.top(), paper.right(), paper.bottom());
+    }
+
+    private void extractBook(GuiGraphicsExtractor graphics, UiRect book, boolean spread) {
         if (book.width() <= PATCH_SIZE * 2 || book.height() <= PATCH_SIZE * 2) return;
 
         int left = book.left();
@@ -57,6 +65,11 @@ public final class RoleBookRenderer {
         drawPatch(graphics, RoleBookPatch.UPPER_LEFT_CORNER,
             right - PATCH_SIZE, bottom - PATCH_SIZE, true, true);
 
+        if (!spread) {
+            drawPatch(graphics, RoleBookPatch.LEFT_BORDER_CENTER, left, centerY, false, false);
+            drawPatch(graphics, RoleBookPatch.RIGHT_BORDER_CENTER, right - PATCH_SIZE, centerY, false, false);
+            return;
+        }
         tileVertical(graphics, RoleBookPatch.CENTER_BORDER,
             spineX, innerTop, innerBottom - innerTop, false);
 

@@ -75,6 +75,8 @@ public final class MoonchildChoiceClientGameTest implements FabricClientGameTest
                 });
                 context.waitFor(client -> client.gui.screen() instanceof VeiledScreen);
                 context.runOnClient(client -> {
+                    // The only action is already open.
+                    if (InventoryGameTestAccess.interaction((VeiledScreen) client.gui.screen()).active()) return;
                     if (button(client.gui.screen(), "ability.veiled.moonchild_choice.name") == null)
                         clickButton(client.gui.screen(), "gui.veiled.actions");
                     clickButton(client.gui.screen(), "ability.veiled.moonchild_choice.name");

@@ -12,9 +12,9 @@ import org.junit.jupiter.api.Test;
 
 class VeiledScreenLayoutTest {
     @Test
-    void tableAreasDependOnlyOnTheWindowAndSeatCount() {
-        for (int[] size : new int[][] {{320, 240}, {426, 240}, {480, 270}, {640, 360}, {854, 480}, {1280, 720}}) for (int seats : new int[] {5, 12, 16}) {
-            var layout = VeiledScreenLayout.calculate(size[0], size[1], seats);
+    void tableAreasDependOnlyOnTheWindow() {
+        for (int[] size : new int[][] {{320, 240}, {426, 240}, {480, 270}, {640, 360}, {854, 480}, {1280, 720}}) {
+            var layout = VeiledScreenLayout.calculate(size[0], size[1]);
             assertFalse(layout.compact());
             assertEquals(size[0] / 2.0, (layout.table().left() + layout.table().right()) / 2.0, 1);
             assertTrue(layout.table().bottom() < HotbarLayout.chromeTop(size[1]));
@@ -23,9 +23,9 @@ class VeiledScreenLayoutTest {
 
     @Test
     void cardRowsStayInsideTheRim() {
-        assertNull(VeiledScreenLayout.calculate(426, 240, 10).rows());
-        for (int[] size : new int[][] {{480, 270}, {512, 288}, {640, 360}, {854, 480}, {1280, 720}}) for (int seats : new int[] {5, 12, 16, 20}) {
-            var rows = VeiledScreenLayout.calculate(size[0], size[1], seats).rows();
+        assertNull(VeiledScreenLayout.calculate(320, 180).rows());
+        for (int[] size : new int[][] {{426, 240}, {480, 270}, {512, 288}, {640, 360}, {854, 480}, {1280, 720}}) {
+            var rows = VeiledScreenLayout.calculate(size[0], size[1]).rows();
             var cards = rows.row(rows.cards(), rows.cardHeight());
             assertTrue(rows.cardLeft(0) >= cards.left());
             assertTrue(rows.cardLeft(2) + rows.cardWidth() <= cards.right());
@@ -36,7 +36,7 @@ class VeiledScreenLayoutTest {
 
     @Test
     void shortWindowsUseTheActionSelector() {
-        var layout = VeiledScreenLayout.calculate(320, 110, 10);
+        var layout = VeiledScreenLayout.calculate(320, 110);
         assertTrue(layout.compact());
         assertEquals(20, layout.actions().height());
         assertTrue(layout.actions().bottom() <= 110);
@@ -44,7 +44,7 @@ class VeiledScreenLayoutTest {
 
     @Test
     void actionsAreExcludedFromDiagramInteraction() {
-        var layout = VeiledScreenLayout.calculate(480, 270, 10);
+        var layout = VeiledScreenLayout.calculate(480, 270);
         assertFalse(layout.isDiagramInteractionPoint(240, 120));
         assertTrue(layout.isDiagramInteractionPoint(40, 120));
         assertFalse(layout.isDiagramInteractionPoint(240, 260));

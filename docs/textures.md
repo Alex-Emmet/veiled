@@ -5,18 +5,16 @@ Replace the source PNG to change its artwork. Copied placeholders are independen
 
 ## Markers and badges
 
-- `selection_markers/` contains action-selection markers. The current nominee also keeps the full-size `nominated_marker.png` marker.
-- `badges/` contains 12×12 information badges. They render at double size over the seat's outer top corner and stack diagonally outward. Badges render above markers. Action cards on the seating table use the same files at native size. `ui/actions/` holds the 12×12 card icons for nominations and the show of hands.
-
-Markers are 24×24 and render at double size, so an opening of 8×8 pixels frames the 16×16 face.
+- `badges/` contains 18×18 badges. Existing art fills the middle 12×12 and leaves a transparent 3-pixel border, which new badges may use. What a player knows appears without a background on the outer side of the chair, in up to two columns of three that overlap by three pixels.
+- `ui/action_badges/` contains the 24×24 backgrounds for the viewer's own actions, which lie on the table in front of the seat with the badge in the middle. `draft` is amber for a choice that hasn't been sent and for the current nominee, `saved` is green, and `_open` adds the light edge of the action whose card is open.
+- `ui/actions/` holds the 18×18 icons for nominations and the show of hands, with the same border. Action cards use these and the badges at native size.
+- `selection_markers/` contains the earlier large markers. The seating table no longer draws them.
 
 ## Seats
 
 `seats/` contains the 24×30 chairs. The face covers the 16×16 area at (4, 7). Chair color communicates a known role: `seat.png` is the default, `burdener.png`, `bad_seat.png` (Accomplice), `throne.png` (Instigator) and `lunatic.png` identify roles, and `empty.png` marks a free seat. `execution.png` is a 24×24 execution slot. The table itself is painted from the active resource pack's dark oak planks.
 
-Ability selections and hover previews load `selection_markers/<ability_id>.png`, for example `monk_protect.png`, `professor_revive.png`, `plaguebearer_infect.png`, and `slayer_shot.png`. Each ability has an independent file copied from its previous shared marker. Changing `kill.png` or `investigate_marker.png` no longer changes those ability-specific copies.
-
-Cartographer keeps its dedicated `cartographer_1.png`, `cartographer_2.png`, and `cartographer_target.png` action markers. Nomination keeps `choose_marker.png` for selection and `nominated_marker.png` for the current nominee. Generic category files remain as templates and for markers without an ability ID.
+The Cartographer's two targets show the numbers 1 and 2 instead of an icon, and the rim between them lights up.
 
 The role-specific protection badges have separate files:
 
@@ -35,11 +33,11 @@ Grimoire poison and murder-target reports use `poisoned.png` and `murder_target.
 
 Adder uses `adder_poison.png` for its locked living target and active poison effects. When the delayed attack becomes due the following night, the previous target switches to `adder_kill.png` before resolution. Deaths attributed to that Adder retain the kill badge for the current round. A pending kill is not a guarantee of death; blocked attacks lose that badge after resolution. These reports are private to the Adder.
 
-Editable night choices use markers rather than selection badges, including saved choices that can still be changed. Locked choices use badges. A seat can show an action marker alongside unrelated badges, but the badge corresponding to the currently drawn marker is suppressed.
+Tonight's choices keep their background until the night ends, including locked ones. Afterwards they are ordinary badges beside the chair.
 
 Grimoire snapshots include badge information as well as statuses. The Spy's diagram uses only the latest received Grimoire for these reports, even during a later round. It does not merge old snapshots or reconstruct hidden badge state from live players. Cartographer areas, Hostess neighbours, and Adder poison/kill phases are captured in the snapshot.
 
-All currently supported badge paths have PNGs. Where artwork did not exist, an existing 12×12 badge was copied as a placeholder. Marker artwork is never loaded as badge artwork.
+All currently supported badge paths have PNGs. Where artwork did not exist, an existing badge was copied as a placeholder.
 
 ## Letter seals
 
@@ -75,6 +73,6 @@ Edit each source-specific file independently. The superseded `day_info.png`, `in
 
 ## Proposed-role placeholders
 
-`badges/cartographer.png` identifies living players strictly between the selected targets, clockwise from target 1 to target 2. It follows the active draft or the saved selection and does not appear on the endpoints. The numbered endpoint action markers stay in `selection_markers/`, alongside the independent `harbinger_mark.png` marker. Kill selections use their own ability-specific marker files, copied from `selection_markers/kill.png`.
+`badges/cartographer.png` identifies living players strictly between the selected targets, clockwise from target 1 to target 2. After the night, the endpoints also get a plain badge.
 
 Their information letters use `sentinel_info.png`, `cartographer_info.png`, `potential_man_info.png`, `goon_slot.png`, `goon_allegiance.png`, `twin_pair.png`, `hostage_identity.png`, `auditor_info.png`, `apothecary_info.png`, and `infiltrator_info.png` in `seals/`.

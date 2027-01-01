@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.client.screen.inventory.InventoryOpeningScreen;
 import net.methanium.veiled.client.screen.inventory.VeiledScreen;
 import net.methanium.veiled.game.session.state.*;
 
@@ -31,6 +32,13 @@ public final class VeiledHud {
             Veiled.id("game_hud"),
             VeiledHud::render
         );
+        // The seating table reaches down to the hotbar.
+        for (var bar : java.util.List.of(VanillaHudElements.ARMOR_BAR, VanillaHudElements.HEALTH_BAR, VanillaHudElements.FOOD_BAR, VanillaHudElements.AIR_BAR,
+                VanillaHudElements.MOUNT_HEALTH, VanillaHudElements.INFO_BAR, VanillaHudElements.EXPERIENCE_LEVEL))
+            HudElementRegistry.replaceElement(bar, vanilla -> (graphics, delta) -> {
+                var screen = Minecraft.getInstance().gui.screen();
+                if (!(screen instanceof VeiledScreen) && !(screen instanceof InventoryOpeningScreen)) vanilla.extractRenderState(graphics, delta);
+            });
     }
 
     private static void render(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
@@ -77,11 +85,11 @@ public final class VeiledHud {
     }
 
     /** Phase and the current message, for the seating table's upper right corner. The table itself lists the open choices. */
-    public static void renderTableStatus(GuiGraphicsExtractor graphics, PlayerGameView view) {
+    public static void renderTableStatus(GuiGraphicsExtractor graphics, PlayerGameView view, boolean messageOnTable) {
         renderTimer(graphics, view);
         var font = Minecraft.getInstance().font;
         int y = 24;
-        if (ClientUiState.tableMessage() == null) return;
+        if (messageOnTable && !view.paused() || ClientUiState.tableMessage() == null) return;
         for (var line : font.split(ClientUiState.tableMessage(), Math.max(60, graphics.guiWidth() / 4))) {
             graphics.text(font, line, graphics.guiWidth() - font.width(line) - 8, y, 0xFFFFFFFF, true);
             y += font.lineHeight + 1;

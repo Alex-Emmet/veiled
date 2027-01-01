@@ -18,8 +18,9 @@ import net.minecraft.client.gui.screens.Screen;
 
 public final class ClientNotebookSession {
     private record Key(UUID match, UUID notebook, int page) {}
-    private record Pending(Key key, UUID pageId, String savedText, boolean navigation, long generation,
+    private record Pending(Key key, UUID pageId, String savedText, boolean read, long generation,
             long revision, int destinationSlot, long sentAtNanos) {}
+    private static final long NO_NAVIGATION = -1;
     public static final class Draft {
         public record ViewState(int cursor, int anchor, double scroll, boolean focused) {}
         public DocumentViewPayload page;
@@ -61,19 +62,19 @@ public final class ClientNotebookSession {
 
     public static boolean pending(DocumentViewPayload page) {
         Key key = new Key(page.matchId(), page.notebookId(), page.page());
-        return pending.values().stream().anyMatch(value -> value.key().equals(key) && !value.navigation());
+        return pending.values().stream().anyMatch(value -> value.key().equals(key) && !value.read());
     }
 
     public static boolean outcomeUnknown(DocumentViewPayload page) {
         Key key = new Key(page.matchId(), page.notebookId(), page.page());
-        return pending.values().stream().anyMatch(value -> value.key().equals(key) && !value.navigation()
+        return pending.values().stream().anyMatch(value -> value.key().equals(key) && !value.read()
             && System.nanoTime() - value.sentAtNanos() >= OUTCOME_TIMEOUT_NANOS);
     }
 
     public static void retry(DocumentViewPayload page) {
         Key key = new Key(page.matchId(), page.notebookId(), page.page());
         var entry = pending.entrySet().stream().filter(value -> value.getValue().key().equals(key)
-            && !value.getValue().navigation()).findFirst().orElse(null);
+            && !value.getValue().read()).findFirst().orElse(null);
         if (entry == null || !outcomeUnknown(page)) return;
         var request = entry.getValue();
         boolean edit = request.savedText() != null;
@@ -92,11 +93,12 @@ public final class ClientNotebookSession {
     public static void closed(DocumentViewPayload page) {
         Key key = new Key(page.matchId(), page.notebookId(), page.page());
         if (key.equals(tearIntent)) tearIntent = null;
+        navigation++;
     }
 
     public static boolean tearing(DocumentViewPayload page) {
         Key key = new Key(page.matchId(), page.notebookId(), page.page());
-        return key.equals(tearIntent) || pending.values().stream().anyMatch(value -> value.key().equals(key) && !value.navigation() && value.savedText() == null);
+        return key.equals(tearIntent) || pending.values().stream().anyMatch(value -> value.key().equals(key) && !value.read() && value.savedText() == null);
     }
 
     public static void clear() {
@@ -107,16 +109,21 @@ public final class ClientNotebookSession {
     public static void read(DocumentViewPayload page, int target) {
         Key current = new Key(page.matchId(), page.notebookId(), page.page());
         if (current.equals(tearIntent) && target != page.page()) tearIntent = null;
+        requestPage(new Key(page.matchId(), page.notebookId(), target), ++navigation);
+    }
+
+    private static void requestPage(Key key, long generation) {
         UUID request = UUID.randomUUID();
-        Key key = new Key(page.matchId(), page.notebookId(), target);
-        long intent = ++navigation;
-        var submission = ClientParticipantRequests.send(Family.DOCUMENT_READ, page.matchId(), request,
-            new RequestDocumentPayload(page.matchId(), request, page.notebookId(), target), () -> pending.remove(request));
+        var submission = ClientParticipantRequests.send(Family.DOCUMENT_READ, key.match(), request,
+            new RequestDocumentPayload(key.match(), request, key.notebook(), key.page()), () -> pending.remove(request));
         if (submission.submitted())
-            pending.put(request, new Pending(key, null, null, true, intent, 0, -1, System.nanoTime()));
+            pending.put(request, new Pending(key, null, null, true, generation, 0, -1, System.nanoTime()));
     }
 
     public static void save(Draft draft) {
+        var view = ClientGameState.view();
+        if (view == null || !view.matchId().equals(draft.page.matchId()) || !ClientRoomSession.token().equals(owner)
+                || !draft.page.attached() || draft.conflict || !draft.dirty() || pending(draft.page)) return;
         submitMutation(draft, draft.text, -1);
     }
 
@@ -175,24 +182,25 @@ public final class ClientNotebookSession {
         if (open) { openingId = null; openingNotebook = null; openingScreen = null; }
         if (!page.accepted()) {
             Draft failed = drafts.get(key);
-            if (failed != null && request != null && !request.navigation()) {
+            if (failed != null && request != null && !request.read()) {
                 failed.failed = true;
                 if (page.failure() == DocumentViewPayload.Failure.STALE_REVISION) {
                     failed.conflict = true;
-                    read(failed.page, failed.page.page());
+                    requestPage(key, NO_NAVIGATION);
                 }
             }
             if (key.equals(tearIntent)) tearIntent = null;
             return;
         }
-        if (request != null && !request.navigation()) {
-            pending.entrySet().removeIf(entry -> entry.getValue().navigation() && entry.getValue().key().equals(key));
+        if (request != null && !request.read()) {
+            pending.values().removeIf(value -> value.read() && value.key().equals(key)
+                && value.generation() <= request.generation());
         }
         Draft draft = drafts.get(key);
         if (draft == null) {
             draft = new Draft(page);
             drafts.put(key, draft);
-        } else if (draft.conflict && request != null && request.navigation()) {
+        } else if (draft.conflict && (open || request.read())) {
             draft.latest = page;
         } else if (request != null && request.savedText() != null) {
             if (!request.pageId().equals(page.pageId())) {
@@ -202,25 +210,31 @@ public final class ClientNotebookSession {
                 if (draft.text.equals(request.savedText())) draft.text = page.text();
                 draft.page = page;
             }
-        } else if (!draft.dirty() && (draft.page.pageId().equals(page.pageId())
-                ? page.revision() >= draft.page.revision() : !page.attached())) {
-            draft.page = page;
-            draft.text = page.text();
-        } else if (request != null && request.navigation() && draft.dirty()
-                && (!draft.page.pageId().equals(page.pageId()) || page.revision() > draft.page.revision())) {
-            draft.conflict = true;
-            draft.latest = page;
+        } else if (!pending(page)) {
+            boolean samePage = draft.page.pageId().equals(page.pageId());
+            if (!draft.dirty() && (samePage ? page.revision() >= draft.page.revision() : !page.attached())) {
+                draft.page = page;
+                draft.text = page.text();
+            } else if (draft.dirty() && (!samePage || page.revision() > draft.page.revision())) {
+                draft.conflict = true;
+                draft.latest = page;
+            }
         }
-        if (request != null && !request.navigation() && key.equals(tearIntent)) {
+        if (request != null && !request.read() && key.equals(tearIntent)) {
             if (request.savedText() == null) tearIntent = null;
             else if (draft.conflict) tearIntent = null;
             else continueTear(client, key, draft);
         }
+        // Edits made during a save can outlive the screen or the current page.
+        if (request != null && request.savedText() != null && !draft.failed && !key.equals(tearIntent)
+                && (!(client.gui.screen() instanceof NotebookScreen current)
+                    || !current.showing(key.match(), key.notebook(), key.page()))) save(draft);
         if (open) client.gui.setScreen(new NotebookScreen(draft));
         else if (client.gui.screen() instanceof NotebookScreen screen
                 && screen.showingNotebook(key.match(), key.notebook())
-                && (request.navigation() && request.generation() == navigation
-                    || !request.navigation() && screen.showing(key.match(), key.notebook(), key.page()))) {
+                && (request.read() && request.generation() == navigation
+                    || (!request.read() || request.generation() == NO_NAVIGATION)
+                        && screen.showing(key.match(), key.notebook(), key.page()))) {
             screen.update(draft);
         }
     }

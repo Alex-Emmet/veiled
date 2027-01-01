@@ -13,20 +13,20 @@ public final class PlayerDiagramLayout {
     // Distances from a seat's anchor, which is the center of its face.
     static final int NODE_ABOVE = 15;
     static final int LABEL_TOP = 17;
+    static final int LABEL_ABOVE = 26;
     private static final int LABEL_BOTTOM = 27;
     private static final int MIN_LABEL_WIDTH = 52;
     private static final int LABELLED_PITCH = 40;
     private static final int UNLABELLED_PITCH = 32;
     private static final int MAX_RADIUS_X = 420;
     private static final int MAX_RADIUS_Y = 200;
-    private static final double MAX_ASPECT = 2.15;
+    private static final double MAX_ASPECT = 2.3;
     private static final int ARC_SAMPLES = 2880;
     private static final int ROOMY_WIDTH = 400;
-    private static final int WIDE_TABLE_SEATS = 12;
 
     private PlayerDiagramLayout() {}
 
-    // A roundness above 2 pushes the corner seats outward, so their names clear the table.
+    // A roundness above 2 pushes the corner seats outward, so they stay at the rim of the table.
     private record Ring(double centerX, double centerY, double radiusX, double radiusY, double roundness) {
         DiagramPoint at(double clockwiseFromTop) {
             double x = Math.sin(clockwiseFromTop), y = Math.cos(clockwiseFromTop);
@@ -40,7 +40,7 @@ public final class PlayerDiagramLayout {
 
     private static Ring ring(DiagramViewport viewport) {
         int width = Math.max(1, viewport.right() - viewport.left());
-        double top = viewport.top() + NODE_ABOVE + 3;
+        double top = viewport.top() + LABEL_ABOVE;
         double bottom = viewport.bottom() - LABEL_BOTTOM - 2;
         double radiusY = Math.clamp((bottom - top) / 2, 8, MAX_RADIUS_Y);
         double edge = width >= ROOMY_WIDTH ? 38 : 28;
@@ -48,13 +48,12 @@ public final class PlayerDiagramLayout {
         return new Ring((viewport.left() + viewport.right()) / 2.0, (top + bottom) / 2, radiusX, radiusY, width >= ROOMY_WIDTH ? 2.8 : 2);
     }
 
-    // Depends only on the window and the fixed number of seats, so its content never moves during a match.
-    public static UiRect table(DiagramViewport viewport, int seatCount) {
+    // Depends only on the window, so its content never moves during a match. Upper chairs stand behind the rim, lower ones in front.
+    public static UiRect table(DiagramViewport viewport) {
         var ring = ring(viewport);
-        int radiusX = (int) Math.max(0, ring.radiusX() - (ring.roundness() == 2 ? 44 : seatCount <= WIDE_TABLE_SEATS ? 42 : 54));
-        int radiusY = (int) Math.max(0, ring.radiusY() - (ring.roundness() == 2 ? 30 : ring.radiusY() < 110 ? 28 : 34));
-        int centerX = (int) Math.round(ring.centerX()), centerY = (int) Math.round(ring.centerY()) + (ring.roundness() == 2 ? 4 : 2);
-        return new UiRect(centerX - radiusX, centerY - radiusY, centerX + radiusX, centerY + radiusY);
+        int radiusX = (int) Math.max(0, ring.radiusX() - 21), centerX = (int) Math.round(ring.centerX());
+        int top = (int) (ring.centerY() - ring.radiusY() + 10), bottom = (int) (ring.centerY() + ring.radiusY() - 17);
+        return new UiRect(centerX - radiusX, top, centerX + radiusX, Math.max(top, bottom));
     }
 
     // The largest useful rectangle inside the table's rounded outline.
@@ -73,8 +72,22 @@ public final class PlayerDiagramLayout {
         return (int) Math.max(0, dx * (table.width() / 2.0 - DiagramTableRenderer.RIM_WIDTH) - 4);
     }
 
+<<<<<<< Updated upstream
     // Matches the map for every viewer: the first and last seats flank the execution slots, and the order runs clockwise.
     static DiagramLayout calculate(DiagramViewport viewport, int seatCount, int executionSlotCount) {
+=======
+    /** The point where a ray from the table's center, clockwise from the top, meets the rim. */
+    static DiagramPoint rim(UiRect table, double angle, int inset) {
+        double dx = Math.sin(angle), dy = -Math.cos(angle);
+        double x2 = Math.pow(dx / (table.width() / 2.0 - inset), 2), y2 = Math.pow(dy / (table.height() / 2.0 - inset), 2);
+        double a = 0.55 * x2 * x2 + 0.35 * y2 * y2, b = 0.45 * x2 + 0.65 * y2;
+        double reach = Math.sqrt((Math.sqrt(b * b + 4 * a) - b) / (2 * a));
+        return new DiagramPoint((table.left() + table.right()) / 2.0 + dx * reach, (table.top() + table.bottom()) / 2.0 + dy * reach);
+    }
+
+    // A negative self seat keeps seat zero first after the execution gap.
+    static DiagramLayout calculate(DiagramViewport viewport, int seatCount, int executionSlotCount, int selfSeat) {
+>>>>>>> Stashed changes
         var ring = ring(viewport);
         double slotRow = executionSlotCount == 0 ? 0 : executionSlotCount * SLOT_SIZE + (executionSlotCount - 1) * SLOT_GAP;
         double slotScale = slotRow == 0 ? 1 : Math.min(1, ring.radiusX() * 1.4 / slotRow);
@@ -90,7 +103,7 @@ public final class PlayerDiagramLayout {
             ring.centerX() + (index - (executionSlotCount - 1) / 2.0) * (SLOT_SIZE + SLOT_GAP) * slotScale,
             viewport.top() + slotSize / 2));
         return new DiagramLayout(scale, slotScale, pitch >= LABELLED_PITCH, pitch, ring.centerX(), ring.centerY(),
-            table(viewport, seatCount), List.copyOf(seats), List.copyOf(slots));
+            ring.centerY() - ring.radiusY() * 0.45, table(viewport), List.copyOf(seats), List.copyOf(slots));
     }
 
     // Adds evenly spaced points along the ellipse and returns their spacing.
@@ -117,7 +130,34 @@ public final class PlayerDiagramLayout {
 record DiagramPoint(double centerX, double centerY) {}
 
 record DiagramLayout(double scale, double slotScale, boolean labelled, double pitch, double centerX, double centerY,
-        UiRect table, List<DiagramPoint> seats, List<DiagramPoint> executionSlots) {
+        double upperLine, UiRect table, List<DiagramPoint> seats, List<DiagramPoint> executionSlots) {
+    /** Upper seats stand behind the table, with their names above them. */
+    boolean upper(DiagramPoint seat) { return seat.centerY() < upperLine; }
+
+    double angle(DiagramPoint seat) {
+        return Math.atan2(seat.centerX() - (table.left() + table.right()) / 2.0, (table.top() + table.bottom()) / 2.0 - seat.centerY());
+    }
+
+    /** Moves the execution slots into an area on the table, in one or two rows. */
+    DiagramLayout withBoard(UiRect area) {
+        int count = executionSlots.size(), pitch = PlayerDiagramLayout.SLOT_SIZE + PlayerDiagramLayout.SLOT_GAP, columns = count;
+        double size = boardScale(area, count, 1);
+        if (boardScale(area, Math.ceilDiv(count, 2), 2) > size) {
+            columns = Math.ceilDiv(count, 2);
+            size = boardScale(area, columns, 2);
+        }
+        var slots = new ArrayList<DiagramPoint>(count);
+        int rows = Math.ceilDiv(count, Math.max(1, columns));
+        for (int index = 0; index < count; index++) slots.add(new DiagramPoint(
+            (area.left() + area.right()) / 2.0 + (index % columns - (columns - 1) / 2.0) * pitch * size,
+            (area.top() + area.bottom()) / 2.0 + (index / columns - (rows - 1) / 2.0) * pitch * size));
+        return new DiagramLayout(scale, size, labelled, this.pitch, centerX, centerY, upperLine, table, seats, List.copyOf(slots));
+    }
+    private static double boardScale(UiRect area, int columns, int rows) {
+        int pitch = PlayerDiagramLayout.SLOT_SIZE + PlayerDiagramLayout.SLOT_GAP, gap = PlayerDiagramLayout.SLOT_GAP;
+        return Math.min(1, Math.min((double) area.width() / Math.max(1, columns * pitch - gap), (double) area.height() / (rows * pitch - gap)));
+    }
+
     int scaledSize(double nativeSize) {
         return Math.max(1, (int) Math.round(nativeSize * scale));
     }
