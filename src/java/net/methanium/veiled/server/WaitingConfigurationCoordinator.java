@@ -410,7 +410,8 @@ public final class WaitingConfigurationCoordinator {
         var issues = List.<String>of();
         PublicRosterPreparation.Ready prepared = null;
         if (active == null) {
-            try { settings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(scope, effectiveGameConfig()); }
+            try { settings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(scope, effectiveGameConfig(),
+                this.content.sources().requireMatchMap(waitingConfig().mapId()).gameDefaults()); }
             catch (IllegalArgumentException | IllegalStateException | VeiledOperationException unresolved) {
                 issues = List.of("letter.veiled.rules.unresolved");
             }

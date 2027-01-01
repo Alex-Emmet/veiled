@@ -66,6 +66,7 @@ final class PackagePreparationService {
                 if (release != null && !release.releaseId().equals(command.releaseId())) release = null;
                 boolean repair=false;
                 if(release!=null) {
+                    job.name=release.displayName();
                     try {job.prepared=packages.acquire(command.selection(),HostCompatibility.current(release.compatibility().requiredStemIds()));}
                     catch(IOException damaged){repair=true;}
                 }

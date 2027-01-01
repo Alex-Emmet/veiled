@@ -15,7 +15,8 @@ record ActionButtonGroup(ActionBarEntry entry, List<ActionButtonSpec> buttons) {
 
     static ActionButtonGroup from(ActionBarEntry entry, DiagramInteractionController interaction, boolean activeEntry) {
         var kind = entry.targetSpec().kind();
-        boolean draft = kind == TargetInputKind.PLAYER_LIST || kind == TargetInputKind.GUESS_LIST;
+        boolean draft = kind == TargetInputKind.PLAYER_LIST || kind == TargetInputKind.GUESS_LIST
+            || activeEntry && interaction.confirmsSinglePlayer();
         boolean enabled = entry.interactive() && !interaction.pendingSubmission();
         boolean confirm = activeEntry && draft && entry.interactive();
         var buttons = new java.util.ArrayList<ActionButtonSpec>();

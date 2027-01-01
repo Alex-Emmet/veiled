@@ -63,6 +63,11 @@ public final class DiagramInteractionController {
         return targetSpec != null && (targetSpec.kind() == TargetInputKind.PLAYER_LIST
             || targetSpec.kind() == TargetInputKind.GUESS_LIST) && targetSpec.maximumPlayers() == 2;
     }
+    // Night choices stay editable until they lock. Every other single-player choice is final once sent.
+    public boolean confirmsSinglePlayer() {
+        return view != null && targetSpec != null && targetSpec.kind() == TargetInputKind.PLAYER
+            && !(source instanceof InteractionSource.Ability && view.phase() == MatchPhase.NIGHT_SELECTION);
+    }
     public int selectedCount() { return targetSpec != null && targetSpec.kind() == TargetInputKind.GUESS_LIST ? guesses.size() : selectedPlayers.size(); }
     public boolean canSubmit() {
         int count = selectedCount();
@@ -149,7 +154,15 @@ public final class DiagramInteractionController {
         if (!removing && !playerAllowed(playerId)) return;
         autoConfirmTicks = 0;
         switch (targetSpec.kind()) {
-            case PLAYER -> submit(new AbilityTarget.PlayerTarget(playerId));
+            case PLAYER -> {
+                if (!confirmsSinglePlayer()) {
+                    if (!existingDecision || !selectedPlayers.contains(playerId)) submit(new AbilityTarget.PlayerTarget(playerId));
+                    return;
+                }
+                boolean removed = selectedPlayers.remove(playerId);
+                selectedPlayers.clear();
+                if (!removed) selectedPlayers.add(playerId);
+            }
             case PLAYER_LIST -> {
                 boolean changed = selectedPlayers.remove(playerId);
                 if (!changed && selectedPlayers.size() < targetSpec.maximumPlayers()) changed = selectedPlayers.add(playerId);
@@ -203,6 +216,7 @@ public final class DiagramInteractionController {
     public void submitDraft() {
         if (targetSpec == null || !canSubmit() || pendingSubmission()) return;
         AbilityTarget target = switch (targetSpec.kind()) {
+            case PLAYER -> new AbilityTarget.PlayerTarget(selectedPlayers.iterator().next());
             case PLAYER_LIST -> new AbilityTarget.PlayerListTarget(List.copyOf(selectedPlayers));
             case GUESS_LIST -> new AbilityTarget.GuessListTarget(List.copyOf(guesses));
             default -> null;
@@ -235,6 +249,12 @@ public final class DiagramInteractionController {
         actions.clearDecision(ability.abilityInstance());
         pendingOperation = new PendingOperation.Clear();
     }
+    public void cancelPicker() {
+        if (pendingSubmission()) return;
+        if (targetSpec == null || targetSpec.kind() == TargetInputKind.ROLE) { reset(); return; }
+        rolePickerOpen = false;
+        rolePlayer = null;
+    }
     public void cancel() { if (!pendingSubmission()) reset(); }
     public void reconcile(PlayerGameView view) {
         this.view = view;
@@ -263,7 +283,15 @@ public final class DiagramInteractionController {
             }
             AbilityTarget target = pendingTarget();
             if (target != null) {
-                if (AbilityTargetData.from(target).equals(ability.selectedTarget()) || !ability.availableNow()) reset();
+                boolean accepted = AbilityTargetData.from(target).equals(ability.selectedTarget());
+                if (accepted && ability.availableNow() && targetSpec.kind() == TargetInputKind.PLAYER
+                        && view.phase() == MatchPhase.NIGHT_SELECTION) {
+                    // An editable choice stays open so another seat can replace it.
+                    pendingOperation = null;
+                    existingDecision = true;
+                    selectedPlayers.clear();
+                    loadExisting(ability.selectedTarget());
+                } else if (accepted || !ability.availableNow()) reset();
                 return;
             }
             if (!ability.availableNow()) reset();
@@ -323,7 +351,7 @@ public final class DiagramInteractionController {
         else if (targetSpec.kind() == TargetInputKind.ROLE) rolePickerOpen = true;
         else if ("councillor_veto".equals(abilityId) && targetSpec.kind() == TargetInputKind.PLAYER
                 && view != null && view.meeting().boardOccupants().size() == 1) {
-            submit(new AbilityTarget.PlayerTarget(view.meeting().boardOccupants().getFirst()));
+            selectedPlayers.add(view.meeting().boardOccupants().getFirst());
         }
     }
     private void submit(AbilityTarget target) {

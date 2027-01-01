@@ -45,6 +45,6 @@ class PublicReferenceProjectorTest {
         return new BookReferenceView(revision, new RosterConfigurationView(5, 0, 1, 1), List.of(), List.of(), List.of(), List.of());
     }
     private static PublicMatchSettingsView settings(ReferenceKey key, String timing) {
-        return new PublicMatchSettingsView(key.matchId(), List.of(new PublicMatchSettingsView.Entry("freeDayTicks", timing)));
+        return new PublicMatchSettingsView(key.matchId(), List.of(new PublicMatchSettingsView.Entry("freeDayTicks", timing, timing, timing)));
     }
 }

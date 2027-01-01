@@ -98,7 +98,7 @@ public final class ClientHostedMapSelection {
         var model = SetupDashboardModel.get();
         if (release == null || !client.allowsMultiplayer()
                 || !release.compatibility().canLoadOn(HostCompatibility.current(release.compatibility().requiredStemIds()))
-                || busy() || model.dirty() || model.busy() || !ClientSetupSnapshotState.revisionsCurrent()
+                || busy() || model.saving() || model.busy() || !ClientSetupSnapshotState.revisionsCurrent()
                 || room == null || client.player == null) return false;
 
         source = client.player.connection.getConnection();

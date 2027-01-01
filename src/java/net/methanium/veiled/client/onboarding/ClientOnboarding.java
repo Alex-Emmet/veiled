@@ -176,7 +176,7 @@ public final class ClientOnboarding {
         if (interaction.activeAbilityId() == null || interaction.pendingSubmission() || interaction.selectedCount() != 0
                 || interaction.targetSpec() == null) return;
         runtime.exposures.visibleTargetTopic = switch (interaction.targetSpec().kind()) {
-            case PLAYER -> "target.player";
+            case PLAYER -> interaction.confirmsSinglePlayer() ? "target.list" : "target.player";
             case PLAYER_LIST -> interaction.automaticallySubmitsCompleteList() ? "target.list_auto" : "target.list";
             case PLAYER_ROLE_GUESS -> "target.player_role";
             case GUESS_LIST -> interaction.automaticallySubmitsCompleteList() ? "target.guesses_auto" : "target.guesses";

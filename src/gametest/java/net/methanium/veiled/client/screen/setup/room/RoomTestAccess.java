@@ -3,43 +3,35 @@ package net.methanium.veiled.client.screen.setup.room;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 
-import net.methanium.veiled.client.screen.widgets.UiRect;
 import net.minecraft.client.gui.screens.Screen;
 
 public final class RoomTestAccess {
     private RoomTestAccess() {}
-    public record Layout(UiRect header, UiRect navigation, UiRect utilities, UiRect body, UiRect status, UiRect actions, UiRect voice) {}
-    public static Layout measure(int width, int height) { return measure(width, height, false); }
-    public static Layout measure(int width, int height, boolean hostControls) {
-        var layout = RoomLayout.measure(width, height, hostControls);
-        return new Layout(layout.header(), layout.navigation(), layout.utilities(), layout.body(), layout.status(), layout.actions(), layout.voice());
+    public static BookLayout layout(int width, int height) { return BookLayout.measure(width, height); }
+    public static void selectTab(Screen screen, String key) { click(screen, control(screen, key)); }
+    public static AbstractWidget control(Screen screen, String key) {
+        String label = net.minecraft.network.chat.Component.translatable(key).getString();
+        return screen.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
+            .filter(widget -> widget.getMessage().getString().equals(label)).findFirst()
+            .orElseThrow(() -> new AssertionError("Room control was unreachable: " + key));
     }
-    public static UiRect body(PrivateRoomScreen screen) { return screen.layout().body(); }
-    public static void selectSection(PrivateRoomScreen screen, String key) {
-        var name = net.minecraft.network.chat.Component.translatable(key);
-        var selector = net.minecraft.network.chat.Component.translatable("screen.veiled.room.section", name).getString();
-        for (int attempt = 0; attempt < RoomRoute.Section.values().length; attempt++) {
-            var buttons = screen.children().stream().filter(child -> child instanceof net.minecraft.client.gui.components.Button)
-                .map(net.minecraft.client.gui.components.Button.class::cast).toList();
-            var rail = buttons.stream().filter(button -> button.getMessage().getString().equals(name.getString())).findFirst();
-            if (rail.isPresent()) {
-                if (rail.orElseThrow().active) click(screen, rail.orElseThrow());
-                return;
-            }
-            var cycle = buttons.stream().filter(button ->
-                button.getMessage().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text
-                    && text.getKey().equals("screen.veiled.room.section")).findFirst().orElseThrow();
-            if (cycle.getMessage().getString().equals(selector)) return;
-            click(screen, cycle);
-        }
-        throw new AssertionError("Room section was unreachable: " + key);
+    /** The clickable value of a rule on the visible page. */
+    public static AbstractWidget value(Screen screen, String setting) {
+        String name = net.methanium.veiled.client.screen.setup.settings.RuleValueText.name(setting).getString() + ": ";
+        return screen.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
+            .filter(widget -> widget.getMessage().getString().startsWith(name)).reduce((first, second) -> second)
+            .orElseThrow(() -> new AssertionError("Rule is not on this page: " + setting));
+    }
+    public static boolean has(Screen screen, String key) {
+        String label = net.minecraft.network.chat.Component.translatable(key).getString();
+        return screen.children().stream().anyMatch(child -> child instanceof AbstractWidget widget && widget.getMessage().getString().equals(label));
     }
 
-    private static void click(PrivateRoomScreen screen, AbstractWidget widget) {
+    public static void click(Screen screen, AbstractWidget widget) {
         var event = new net.minecraft.client.input.MouseButtonEvent(widget.getX() + widget.getWidth() / 2.0,
             widget.getY() + widget.getHeight() / 2.0, new net.minecraft.client.input.MouseButtonInfo(
                 com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0));
-        if (!screen.mouseClicked(event, false)) throw new AssertionError("Room section control did not accept the click");
+        if (!screen.mouseClicked(event, false)) throw new AssertionError("Room control did not accept the click: " + widget.getMessage().getString());
         screen.mouseReleased(event);
     }
 

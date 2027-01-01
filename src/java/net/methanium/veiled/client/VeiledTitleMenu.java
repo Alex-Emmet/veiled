@@ -64,7 +64,7 @@ public final class VeiledTitleMenu {
             code=new EditBox(client.font,0,0,1,20,Component.translatable("menu.veiled.code")); code.setMaxLength(64);
             code.setValue(controller.raw()); code.setResponder(controller::input);
             join=Button.builder(Component.translatable("menu.veiled.join"),ignored -> controller.join()).bounds(0,0,1,20).build();
-            host=Button.builder(Component.translatable("menu.veiled.host"),ignored -> client.gui.setScreen(new net.methanium.veiled.client.hosting.HostingEntryScreen(screen))).bounds(0,0,1,20).build();
+            host=Button.builder(Component.translatable("menu.veiled.host"),ignored -> PrivateHosting.openLobby(screen)).bounds(0,0,1,20).build();
             statusText=new MultiLineTextWidget(0,0,Component.empty(),client.font).setMaxWidth(200).setMaxRows(2);
             widgets.add(code); widgets.add(join); widgets.add(host); widgets.add(statusText);
             controller.renderer(this::refresh); layout();

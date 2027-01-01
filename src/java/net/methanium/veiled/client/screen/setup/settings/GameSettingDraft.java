@@ -30,6 +30,14 @@ public final class GameSettingDraft {
         values.remove(id); dirty.remove(id); clear.add(id); sequences.put(id, ++sequence); changed.run();
     }
     public void clear() { values.clear(); dirty.clear(); clear.clear(); sequences.clear(); }
+    public Set<String> changedIds() {
+        var ids = new HashSet<>(dirty);
+        ids.addAll(clear);
+        return ids;
+    }
+    public void retain(Set<String> ids) {
+        values.keySet().retainAll(ids); dirty.retainAll(ids); clear.retainAll(ids); sequences.keySet().retainAll(ids);
+    }
     public Snapshot snapshot() { return new Snapshot(values, dirty, clear); }
     public void restore(Snapshot snapshot) {
         clear();
@@ -37,11 +45,11 @@ public final class GameSettingDraft {
         dirty.forEach(id -> sequences.put(id, ++sequence));
         clear.forEach(id -> sequences.put(id, ++sequence));
     }
-    String value(GameSettingEntryView entry) {
+    public String value(GameSettingEntryView entry) {
         if (clear.contains(entry.id())) return entry.mapDefaultInputValue();
         return values.getOrDefault(entry.id(), entry.inputValue());
     }
-    boolean changing(String id) { return dirty.contains(id) || clear.contains(id); }
+    public boolean changing(String id) { return dirty.contains(id) || clear.contains(id); }
     boolean invalid(String id) { return dirty.contains(id) && !validInput(id, values.get(id)); }
     public boolean valid() { return dirty.stream().noneMatch(this::invalid); }
     public boolean empty() { return dirty.isEmpty() && clear.isEmpty(); }

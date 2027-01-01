@@ -75,7 +75,7 @@ class ClientBookReferenceStateTest {
     private BookReferencePayload payload(UUID scope, long revision, String timing) {
         var book = new BookReferenceView(0, new RosterConfigurationView(5, 0, 1, 1), List.of(), List.of(), List.of(), List.of());
         var settings = timing == null ? null : new PublicMatchSettingsView(scope,
-            List.of(new PublicMatchSettingsView.Entry("freeDayTicks", timing)));
+            List.of(new PublicMatchSettingsView.Entry("freeDayTicks", timing, timing, timing)));
         return new BookReferencePayload(new PublicReferenceDocument(new ReferenceKey(epoch, scope), revision,
             new PublicReferenceContent(book, settings, List.of())));
     }

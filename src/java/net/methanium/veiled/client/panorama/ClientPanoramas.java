@@ -269,8 +269,10 @@ public final class ClientPanoramas {
         }));
     }
     private static void decode(Download d) {
+        var reference=roomReference();
         media.supply(() -> {
             PanoramaValidator.validate(d.root,d.digest);
+            if(reference!=null && reference.contentDigest().equals(d.digest))net.methanium.veiled.client.hosting.MapPictures.remember(reference,d.root);
             var stacked=new NativeImage(PanoramaLimits.EDGE,PanoramaLimits.EDGE*6,false);
             try {
                 // Minecraft's cubemap layers use the engine's mirrored axes, then vertically flipped PNGs.
@@ -302,7 +304,7 @@ public final class ClientPanoramas {
     private static void cancelDownload(Download d){d.cancelled=true;if(download==d)download=null;if(d.epoch!=null && d.release==null)send(new Request(d.epoch,d.request,d.digest,0,0,true));
         if(d.transport!=null)try{d.transport.close();}catch(Exception closing){net.methanium.veiled.Veiled.LOGGER.debug("Cancelled panorama transport close failed",closing);}cleanup(d);}
     private static void cleanup(Download d){if(d.root!=null)media.run(() -> FileTreeOps.deleteTree(d.root));}
-    public static void reload(){ClientPanoramaPresentation.reload();net.methanium.veiled.client.diagnostics.RoomDiagnosticScene.changed();if(command!=null)cancel();generation++;if(download!=null)cancelDownload(download);textures.values().forEach(PanoramaTextures::release);textures.clear();failedDigest=null;}
+    public static void reload(){ClientPanoramaPresentation.reload();net.methanium.veiled.client.diagnostics.RoomDiagnosticScene.changed();if(command!=null)cancel();generation++;if(download!=null)cancelDownload(download);textures.values().forEach(PanoramaTextures::release);textures.clear();failedDigest=null;net.methanium.veiled.client.hosting.MapPictures.retry();}
     public static void disconnect(){cancel();room=null;pendingRoom=null;reload();ClientPanoramaPresentation.disconnect();cancelledOperations.clear();}
     public static void shutdown(){
         Minecraft.getInstance().gameRenderer.gameRenderState().guiRenderState.reset();

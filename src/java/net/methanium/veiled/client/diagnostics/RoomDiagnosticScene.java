@@ -40,7 +40,7 @@ public final class RoomDiagnosticScene {
         if (screen instanceof MapViewerScreen || screen instanceof MapCanvasEditorScreen) return DiagnosticWorkload.MAP_PREVIEW;
         if (screen instanceof net.methanium.veiled.client.panorama.PanoramaPreviewScreen) return DiagnosticWorkload.MAP_PREVIEW;
         if (screen instanceof PrivateRoomScreen room) return room.workload();
-        if (screen instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen || screen instanceof PublishedCartographyScreen)
+        if (screen instanceof PublishedCartographyScreen)
             return DiagnosticWorkload.MAP_CATALOGUE;
         if (net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(screen)) return DiagnosticWorkload.VOICE_SETTINGS;
         if (RoomNavigation.isSetupScreen(screen)) return DiagnosticWorkload.PRIVATE_ROOM;

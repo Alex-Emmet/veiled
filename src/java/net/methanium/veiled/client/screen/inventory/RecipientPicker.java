@@ -43,12 +43,12 @@ final class RecipientPicker {
     void extract(GuiGraphicsExtractor graphics, int width, int height) {
         int w = Math.min(300, width - 16), x = (width - w) / 2;
         graphics.fill(x - 4, 6, x + w + 4, recipientBottom() + 4, 0xF0302A22);
-        graphics.centeredText(screen.railFont(), Component.translatable("screen.veiled.recipient." + action),
+        graphics.centeredText(screen.tableFont(), Component.translatable("screen.veiled.recipient." + action),
             width / 2, 12, 0xFFF2E8D2);
         int matches = filteredRecipients().size();
-        graphics.centeredText(screen.railFont(), Component.translatable("screen.veiled.recipient.page", recipientPage + 1,
+        graphics.centeredText(screen.tableFont(), Component.translatable("screen.veiled.recipient.page", recipientPage + 1,
             Math.max(1, (matches + recipientRows() - 1) / recipientRows())), width / 2, recipientBottom() - 58, 0xFFF2E8D2);
-        if (matches == 0) graphics.centeredText(screen.railFont(), Component.translatable("screen.veiled.recipient.empty"),
+        if (matches == 0) graphics.centeredText(screen.tableFont(), Component.translatable("screen.veiled.recipient.empty"),
             width / 2, 56, 0xFFF2E8D2);
     }
 
@@ -77,43 +77,43 @@ final class RecipientPicker {
         var filtered = filteredRecipients();
         int count = recipientRows();
         recipientPage = Math.clamp(recipientPage, 0, Math.max(0, (filtered.size() - 1) / count));
-        recipientSearchBox = screen.addRailWidget(new EditBox(screen.railFont(), x, 26, w, 20,
+        recipientSearchBox = screen.addTableWidget(new EditBox(screen.tableFont(), x, 26, w, 20,
             Component.translatable("screen.veiled.recipient.search")));
         recipientSearchBox.setHint(Component.translatable("screen.veiled.recipient.search"));
         recipientSearchBox.setValue(recipientSearch);
         recipientSearchBox.setResponder(value -> {
             recipientSearch = value;
             recipientPage = 0;
-            screen.rebuildRailWidgets();
-            screen.focusPicker(recipientSearchBox);
+            screen.rebuildTableWidgets();
+            screen.focusTable(recipientSearchBox);
         });
         int start = recipientPage * count;
         for (int i = start; i < Math.min(filtered.size(), start + count); i++) {
             var candidate = filtered.get(i);
             var name = Component.literal(candidate.name());
-            var row = screen.addRailWidget(Button.builder(Component.literal(candidate.id().equals(selectedRecipient) ? "> " : "")
-                .append(name), ignored -> { selectedRecipient = candidate.id(); screen.rebuildRailWidgets(); })
+            var row = screen.addTableWidget(Button.builder(Component.literal(candidate.id().equals(selectedRecipient) ? "> " : "")
+                .append(name), ignored -> { selectedRecipient = candidate.id(); screen.rebuildTableWidgets(); })
                 .bounds(x, 50 + (i - start) * 22, w, 20).build());
             row.setTooltip(Tooltip.create(name));
-            if (candidate.id().equals(selectedRecipient)) screen.focusPicker(row);
+            if (candidate.id().equals(selectedRecipient)) screen.focusTable(row);
         }
-        screen.addRailWidget(Button.builder(Component.literal("<"), ignored -> { recipientPage--; screen.rebuildRailWidgets(); })
+        screen.addTableWidget(Button.builder(Component.literal("<"), ignored -> { recipientPage--; screen.rebuildTableWidgets(); })
             .bounds(x, bottom - 64, 30, 20).build()).active = recipientPage > 0;
-        screen.addRailWidget(Button.builder(Component.literal(">"), ignored -> { recipientPage++; screen.rebuildRailWidgets(); })
+        screen.addTableWidget(Button.builder(Component.literal(">"), ignored -> { recipientPage++; screen.rebuildTableWidgets(); })
             .bounds(x + w - 30, bottom - 64, 30, 20).build()).active = start + count < filtered.size();
         var selection = Component.translatable("screen.veiled.recipient.selected", selected == null
             ? Component.translatable("screen.veiled.recipient.none") : Component.literal(selected.name()));
-        var confirm = screen.addRailWidget(Button.builder(Component.translatable("screen.veiled.recipient.confirm").append(": ")
+        var confirm = screen.addTableWidget(Button.builder(Component.translatable("screen.veiled.recipient.confirm").append(": ")
             .append(selection), ignored -> {
             if (eligibleRecipients().stream().noneMatch(candidate -> candidate.id().equals(selectedRecipient))) return;
             request.send(action, selectedRecipient);
-            screen.rebuildRailWidgets();
+            screen.rebuildTableWidgets();
         }).bounds(x, bottom - 42, w, 20).build());
         confirm.setTooltip(Tooltip.create(selection));
         confirm.active = selected != null;
-        screen.addRailWidget(Button.builder(Component.translatable("gui.cancel"), ignored -> {
+        screen.addTableWidget(Button.builder(Component.translatable("gui.cancel"), ignored -> {
             cancel.run();
-            screen.rebuildRailWidgets();
+            screen.rebuildTableWidgets();
         }).bounds(x, bottom - 20, w, 20).build());
     }
 

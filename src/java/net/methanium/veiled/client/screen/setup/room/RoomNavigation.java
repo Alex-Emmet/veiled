@@ -36,13 +36,14 @@ public final class RoomNavigation {
     private static boolean locked;
     private static UUID epoch;
     private static PrivateRoomScreen root;
-    private enum Access { SETUP, SHARING, REFERENCES }
+    private enum Access { SETUP, REFERENCES }
     private record Entry(ClientRoomSession.Token owner, UUID epoch, Screen parent, Set<Access> access) {}
     private static final Map<Screen, Entry> children = new IdentityHashMap<>();
     private static final Screen joining = new RoomJoiningScreen();
     private static NavigationReason reason = NavigationReason.USER_OPEN;
     private static Screen previousScreen;
     private RoomNavigation() {}
+    public static boolean joining(Screen screen) { return screen == joining; }
     public static void openBook() {
         if (!required() || ClientRoomState.view() == null) return;
         var roomRoot = root();
@@ -66,8 +67,6 @@ public final class RoomNavigation {
         var room = ClientRoomState.view();
         if (!required() || room == null) return screen;
         if (!room.roomEpoch().equals(epoch)) resetRoot(room.roomEpoch());
-        if (screen instanceof net.methanium.veiled.client.hosting.HostControlsScreen) return sharingChild(parent, screen);
-        if (isSetupScreen(screen)) return setupChild(parent, screen);
         return register(parent, screen, inheritedAccess(parent));
     }
     private static Set<Access> inheritedAccess(Screen parent) {
@@ -84,12 +83,6 @@ public final class RoomNavigation {
     public static <T extends Screen> T roomChild(Screen parent, T screen) {
         return register(parent, screen, Set.of());
     }
-    public static <T extends Screen> T setupChild(Screen parent, T screen) {
-        return register(parent, screen, Set.of(Access.SETUP));
-    }
-    public static <T extends Screen> T sharingChild(Screen parent, T screen) {
-        return register(parent, screen, Set.of(Access.SHARING));
-    }
     public static <T extends Screen> T referenceChild(Screen parent, T screen) {
         var access = EnumSet.noneOf(Access.class);
         access.addAll(inheritedAccess(parent));
@@ -103,7 +96,6 @@ public final class RoomNavigation {
         if (entry == null || room == null || !entry.owner().equals(ClientRoomSession.token())
                 || !entry.epoch().equals(room.roomEpoch())) return false;
         return (!entry.access().contains(Access.SETUP) || room.capabilities().editSetup())
-            && (!entry.access().contains(Access.SHARING) || room.capabilities().manageSharing())
             && (!entry.access().contains(Access.REFERENCES) || room.capabilities().viewReferences());
     }
     public static Screen route(Screen requested) {
@@ -116,8 +108,7 @@ public final class RoomNavigation {
         var current = Minecraft.getInstance().gui.screen();
         if (current instanceof RecapOwnedSurface recap && recap.allowedInCurrentRoom() && isSetupScreen(requested)) return current;
         if (ClientRoomState.view() == null) return joining;
-        if (isSetupScreen(requested)
-                && !ClientRoomState.view().capabilities().editSetup()) return root();
+        if (isSetupScreen(requested)) return root();
         if ((permitted(current) || current==root || current instanceof RecapOwnedSurface) && requested!=null && !children.containsKey(requested)
                 && (requested instanceof net.minecraft.client.gui.screens.options.controls.KeyBindsScreen
                     || requested instanceof net.minecraft.client.gui.screens.options.MouseSettingsScreen
@@ -167,7 +158,6 @@ public final class RoomNavigation {
     public static void back(Screen parent) {reason=NavigationReason.USER_BACK;Minecraft.getInstance().gui.setScreen(parent);}
     public static boolean isSetupScreen(Screen screen) {
         return screen instanceof SetupDashboardScreen || screen instanceof SetupScreen
-            || screen instanceof net.methanium.veiled.client.hosting.HostCatalogueScreen catalogue && catalogue.roomSelection()
             || screen instanceof VeiledSubScreen child && isSetupScreen(child.backScreen());
     }
     public static boolean shortcut(KeyEvent event) {

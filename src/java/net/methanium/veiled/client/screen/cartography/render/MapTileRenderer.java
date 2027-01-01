@@ -31,7 +31,7 @@ import org.joml.Matrix3x2f;
 import org.joml.Matrix3x2fc;
 
 /** Nearest-neighbor tile textures are reused across immutable drawing revisions. */
-final class MapTileRenderer {
+public final class MapTileRenderer {
     private static final long TILE_BYTES = 2L * PixelTile.SIZE * PixelTile.SIZE * Integer.BYTES;
     private static final long RETAINED_BYTES = 32L * 1024 * 1024;
     private static final long PAGE_BYTES = 16L * 1024 * 1024;
@@ -219,7 +219,7 @@ final class MapTileRenderer {
     long estimatedBytes() { return (long) textures.size() * TILE_BYTES; }
     long[] statistics() { return new long[] {hits, misses, creations, evictions}; }
 
-    record TextureState(DynamicTexture texture, MapPoint a, MapPoint b, List<UiRect> clips, Matrix3x2fc pose,
+    public record TextureState(DynamicTexture texture, MapPoint a, MapPoint b, List<UiRect> clips, Matrix3x2fc pose,
             ScreenRectangle scissorArea, ScreenRectangle bounds) implements GuiElementRenderState {
         @Override public RenderPipeline pipeline() { return RenderPipelines.GUI_TEXTURED; }
         @Override public TextureSetup textureSetup() { return TextureSetup.singleTexture(texture.getTextureView(), texture.getSampler()); }

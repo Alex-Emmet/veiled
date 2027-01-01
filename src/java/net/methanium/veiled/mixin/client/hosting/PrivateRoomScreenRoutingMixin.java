@@ -27,7 +27,8 @@ public abstract class PrivateRoomScreenRoutingMixin {
         target = "Lnet/minecraft/client/gui/screens/Screen;extractRenderStateWithTooltipAndSubtitles(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V"))
     private void veiled$composeRoom(Screen screen, net.minecraft.client.gui.GuiGraphicsExtractor graphics, int x, int y, float delta) {
         net.methanium.veiled.client.panorama.RoomPresentation.extract(screen, graphics);
-        screen.extractRenderStateWithTooltipAndSubtitles(graphics, x, y, delta);
+        if (!net.methanium.veiled.client.hosting.HostOpeningScreen.coverLoading(screen, graphics))
+            screen.extractRenderStateWithTooltipAndSubtitles(graphics, x, y, delta);
     }
     @Inject(method = "setScreen", at = @At("RETURN"))
     private void veiled$recordScreenChange(Screen requested, CallbackInfo ci) {

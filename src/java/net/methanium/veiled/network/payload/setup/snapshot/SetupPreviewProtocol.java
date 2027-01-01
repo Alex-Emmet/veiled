@@ -38,7 +38,7 @@ public final class SetupPreviewProtocol {
                 BookReferenceView book,PublicMatchSettingsView publicSettings,List<MatchPresetSettingDifferenceView> differences,String errorKey) {
             this(epoch,requestId,editGeneration,rosterRevision,settings,roster,book,publicSettings,differences,errorKey,List.of());
         }
-        public static final Type<Result> TYPE = new Type<>(Veiled.id("setup_preview_v3"));
+        public static final Type<Result> TYPE = new Type<>(Veiled.id("setup_preview_v4"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Result> CODEC = StreamCodec.of((b, p) -> {
             b.writeUUID(p.epoch()); b.writeUUID(p.requestId()); b.writeVarLong(p.editGeneration()); b.writeVarLong(p.rosterRevision()); b.writeUtf(p.errorKey(), 256);
             b.writeVarInt(p.errorArguments().size());

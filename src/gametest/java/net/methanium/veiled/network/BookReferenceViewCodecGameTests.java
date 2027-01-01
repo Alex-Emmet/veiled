@@ -27,7 +27,7 @@ public final class BookReferenceViewCodecGameTests {
             for (var match : java.util.List.of(java.util.UUID.randomUUID(),
                     net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING)) {
                 var settings = new net.methanium.veiled.network.view.reference.PublicMatchSettingsView(match, java.util.List.of(
-                    new net.methanium.veiled.network.view.reference.PublicMatchSettingsView.Entry("freeDayTicks", "7m")));
+                    new net.methanium.veiled.network.view.reference.PublicMatchSettingsView.Entry("freeDayTicks", "7m", "7m", "5m")));
                 var payload = new net.methanium.veiled.network.payload.documents.BookReferencePayload(
                     new net.methanium.veiled.network.view.reference.PublicReferenceDocument(
                         new net.methanium.veiled.network.view.reference.ReferenceKey(java.util.UUID.randomUUID(), match), 7,

@@ -53,7 +53,7 @@ public final class WaitingRoomCoordinator {
     private record RosterPageJob(UUID peer, int offset) {}
     private record SharedRoom(RoomStage stage, RosterRows roster, RoomStartStatus start,
             UUID matchId, UUID resultMatchId, long configRevision, long preferenceRevision,
-            String joinCode, LobbyAvailability lobbyAvailability) {}
+            String joinCode, LobbyAvailability lobbyAvailability, PrivateRoomView privateRoom) {}
     private SharedRoom shared;
     private int sharedTick;
     private record ReadyChange(net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload reply, boolean changed) {}
@@ -310,7 +310,14 @@ public final class WaitingRoomCoordinator {
         return new SharedRoom(stage, projectedRoster, new RoomStartStatus(ready, issues), match,
             ports.match().referenceMatch(), ports.setup().configuration().waitingConfigRevision(),
             ports.setup().connections().preferenceRevision(), net.methanium.veiled.server.hosting.RelayBindings.code(server),
-            lobbyAvailability);
+            lobbyAvailability, ports.match().hosted() ? privateRoom() : null);
+    }
+
+    private PrivateRoomView privateRoom() {
+        var owner = ports.match().owner();
+        var map = ports.setup().maps().matchMap(ports.setup().configuration().waitingConfig().mapId());
+        return new PrivateRoomView(owner, ports.setup().connections().knownPlayerName(owner),
+            map == null ? "" : map.displayName(), map == null ? 0 : map.playerSlots().size());
     }
 
     private RoomView view(ServerPlayer player, SharedRoom room) {
@@ -333,7 +340,7 @@ public final class WaitingRoomCoordinator {
             room.stage(), surface, capabilities, room.configRevision(), editorRevision, rosterRevision, publicRulesRevision,
             firstPage, room.start(), match, room.resultMatchId(), waitingCycle, selectionRevision, room.joinCode(),
             room.preferenceRevision(), Optional.ofNullable(room.lobbyAvailability()).map(value -> ports.lobby().view(player, value)),
-            rosterRows.summary().forViewer(rosterRows.byId().get(player.getUUID())));
+            rosterRows.summary().forViewer(rosterRows.byId().get(player.getUUID())), Optional.ofNullable(room.privateRoom()));
     }
 
     private SharedRoom sharedForTick() {
@@ -373,7 +380,7 @@ public final class WaitingRoomCoordinator {
         return new RoomView(v.roomEpoch(), revision, v.mode(), v.stage(), v.surface(), v.capabilities(), v.configRevision(),
             v.editorContextRevision(), v.rosterRevision(), v.publicRulesRevision(), v.players(), v.startStatus(),
             v.matchId(), v.resultMatchId(), v.waitingCycle(), v.selectionRevision(), v.joinCode(),
-            v.preferenceRevision(), v.lobbyStatus(), v.roster());
+            v.preferenceRevision(), v.lobbyStatus(), v.roster(), v.privateRoom());
     }
 }
 

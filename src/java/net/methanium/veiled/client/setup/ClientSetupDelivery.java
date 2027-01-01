@@ -5,6 +5,7 @@ import net.methanium.veiled.client.screen.LiveVeiledScreen;
 import net.methanium.veiled.client.screen.setup.dashboard.MatchSetupViewConsumer;
 import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel;
 import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen;
+import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 import net.methanium.veiled.client.screen.setup.roster.RosterSetupScreen;
 import net.methanium.veiled.client.screen.setup.settings.GameSettingsViewConsumer;
 import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
@@ -60,6 +61,16 @@ public final class ClientSetupDelivery {
         };
         if (revision < pending.revision()) return false;
         pending = null;
+        if (RoomNavigation.required()) {
+            var lobby = RoomNavigation.root();
+            client.gui.setScreen(lobby);
+            switch (destination) {
+                case DASHBOARD -> lobby.showStart();
+                case ROSTER -> lobby.showRoles();
+                case SETTINGS -> lobby.showRules();
+            }
+            return true;
+        }
         client.gui.setScreen(switch (destination) {
             case DASHBOARD -> new SetupDashboardScreen();
             case ROSTER -> new RosterSetupScreen();

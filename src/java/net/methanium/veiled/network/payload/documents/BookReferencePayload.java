@@ -9,7 +9,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record BookReferencePayload(net.methanium.veiled.network.view.reference.PublicReferenceDocument document) implements CustomPacketPayload {
     public static final java.util.UUID WAITING = new java.util.UUID(0L, 0L);
-    public static final Type<BookReferencePayload> TYPE = new Type<>(Veiled.id("book_reference_v2"));
+    public static final Type<BookReferencePayload> TYPE = new Type<>(Veiled.id("book_reference_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, BookReferencePayload> CODEC =
         StreamCodec.of((buf, payload) -> {
             buf.writeUUID(payload.document().key().roomEpoch());

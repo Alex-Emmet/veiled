@@ -11,6 +11,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -62,10 +63,12 @@ public final class RoomProfileRepository {
 
     private final Path root;
     private final Path pendingCommit;
+    private final Path lobbyFile;
 
     public RoomProfileRepository(Path root) {
         this.root = root.toAbsolutePath().normalize();
         pendingCommit = this.root.resolve(".room-profile-commit");
+        lobbyFile = this.root.resolve("lobby.json");
     }
 
     public List<Profile> list() throws IOException {
@@ -101,18 +104,37 @@ public final class RoomProfileRepository {
         });
     }
 
-    public Profile rename(UUID id, String name) throws IOException {
-        return mutate(id, name, connection -> {
-            var old = find(connection, id);
-            if (old == null) throw new IOException("Room profile not found");
-            var renamed = new Profile(old.id(), old.directory(), name);
-            try (var update = connection.prepareStatement("UPDATE room_profile SET display_name = ? WHERE profile_id = ?")) {
-                update.setString(1, renamed.displayName());
-                update.setObject(2, id);
-                update.executeUpdate();
+    /** The lobby in use, or the most recently saved room when no lobby was recorded. */
+    public Optional<Profile> lobby() throws IOException {
+        var profiles = list();
+        if (Files.isRegularFile(lobbyFile, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                var recorded = UUID.fromString(StrictJson.read(lobbyFile, 1024).get("profileId").getAsString());
+                var profile = profiles.stream().filter(value -> value.id().equals(recorded)).findFirst();
+                if (profile.isPresent()) return profile;
+            } catch (IOException | RuntimeException damaged) {
+                Veiled.LOGGER.warn("The recorded lobby could not be read; using the latest saved room", damaged);
             }
-            return renamed;
-        });
+        }
+
+        Profile latest = null;
+        FileTime saved = null;
+        for (var profile : profiles) {
+            Path room = path(profile).resolve("room.json");
+            if (!Files.isRegularFile(room, LinkOption.NOFOLLOW_LINKS)) continue;
+            var modified = Files.getLastModifiedTime(room, LinkOption.NOFOLLOW_LINKS);
+            if (saved == null || modified.compareTo(saved) > 0) {
+                latest = profile;
+                saved = modified;
+            }
+        }
+        return Optional.ofNullable(latest);
+    }
+
+    public void recordLobby(UUID id) throws IOException {
+        var object = new com.google.gson.JsonObject();
+        object.addProperty("profileId", id.toString());
+        DurableFiles.writeUtf8(lobbyFile, StrictJson.GSON.toJson(object));
     }
 
     public Path path(Profile profile) throws IOException {

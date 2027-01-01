@@ -10,7 +10,8 @@ public record RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, Room
         PlayerSurface surface, SetupCapabilities capabilities, long configRevision,
         long editorContextRevision, long rosterRevision, long publicRulesRevision, List<RoomPlayerView> players,
         RoomStartStatus startStatus, UUID matchId, UUID resultMatchId, long waitingCycle, long selectionRevision,
-        String joinCode, long preferenceRevision, Optional<LobbyStatusView> lobbyStatus, RoomRosterView roster) {
+        String joinCode, long preferenceRevision, Optional<LobbyStatusView> lobbyStatus, RoomRosterView roster,
+        Optional<PrivateRoomView> privateRoom) {
     public RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, RoomStage stage, PlayerSurface surface,
             SetupCapabilities capabilities, long configRevision, long editorContextRevision, long rosterRevision,
             long publicRulesRevision, List<RoomPlayerView> players, RoomStartStatus startStatus,
@@ -18,7 +19,7 @@ public record RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, Room
             long preferenceRevision, Optional<LobbyStatusView> lobbyStatus) {
         this(roomEpoch, roomRevision, mode, stage, surface, capabilities, configRevision, editorContextRevision,
             rosterRevision, publicRulesRevision, players, startStatus, matchId, resultMatchId, waitingCycle,
-            selectionRevision, joinCode, preferenceRevision, lobbyStatus, RoomRosterView.summarize(roomRevision, players));
+            selectionRevision, joinCode, preferenceRevision, lobbyStatus, RoomRosterView.summarize(roomRevision, players), Optional.empty());
     }
 
     public RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, RoomStage stage,
@@ -33,6 +34,7 @@ public record RoomView(UUID roomEpoch, long roomRevision, WaitingMode mode, Room
         players = List.copyOf(players);
         Objects.requireNonNull(lobbyStatus);
         Objects.requireNonNull(roster);
+        Objects.requireNonNull(privateRoom);
         if (players.size() > roster.size()) throw new IllegalArgumentException("Invalid first roster page");
         if (mode == WaitingMode.PRIVATE_ROOM && lobbyStatus.isPresent())
             throw new IllegalArgumentException("Private rooms have no public lobby lifecycle");

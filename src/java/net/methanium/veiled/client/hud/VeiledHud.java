@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.hud;
 
+import net.methanium.veiled.client.screen.inventory.VeiledScreen;
 import net.methanium.veiled.game.session.state.*;
 
 import net.methanium.veiled.client.presentation.*;
@@ -34,6 +35,8 @@ public final class VeiledHud {
 
     private static void render(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
         net.methanium.veiled.client.recap.ending.ClientMatchEndState.render(graphics);
+        // The seating table fills this space and draws the same status in its corner.
+        if (Minecraft.getInstance().gui.screen() instanceof VeiledScreen) return;
         PlayerGameView view = ClientGameState.view();
         if (net.methanium.veiled.client.session.ClientMatchLifecycleState.returningToLobby()) {
             renderLabel(graphics, Component.translatable("hud.veiled.returning_to_lobby"));
@@ -71,6 +74,25 @@ public final class VeiledHud {
         }
         if (Minecraft.getInstance().gui.screen() == null) VeiledNotificationRenderer.render(graphics);
         renderThrowCharge(graphics);
+    }
+
+    /** Phase, decisions and the current message, for the seating table's upper right corner. */
+    public static void renderTableStatus(GuiGraphicsExtractor graphics, PlayerGameView view) {
+        renderTimer(graphics, view);
+        var font = Minecraft.getInstance().font;
+        int y = 24;
+        long remaining = view.phase() == MatchPhase.NIGHT_SELECTION ? net.methanium.veiled.client.session.ClientNightInput.from(view).total() : 0;
+        var label = Component.translatable("hud.veiled.decisions_remaining", remaining);
+        // Narrow windows have a seat here, and the table already lists the open choices.
+        if (remaining > 0 && font.width(label) < graphics.guiWidth() / 2 - 80) {
+            graphics.text(font, label, graphics.guiWidth() - font.width(label) - 8, y, 0xFFFFFFAA, true);
+            y += font.lineHeight + 2;
+        }
+        if (ClientUiState.tableMessage() == null) return;
+        for (var line : font.split(ClientUiState.tableMessage(), Math.max(60, graphics.guiWidth() / 4))) {
+            graphics.text(font, line, graphics.guiWidth() - font.width(line) - 8, y, 0xFFFFFFFF, true);
+            y += font.lineHeight + 1;
+        }
     }
 
     private static void renderThrowCharge(GuiGraphicsExtractor graphics) {
@@ -145,7 +167,7 @@ public final class VeiledHud {
     private static void renderText(GuiGraphicsExtractor graphics, Component text) {
         Minecraft minecraft = Minecraft.getInstance();
         int textWidth = minecraft.font.width(text);
-        int x = (graphics.guiWidth() - textWidth) / 2;
+        int x = minecraft.gui.screen() instanceof VeiledScreen ? graphics.guiWidth() - textWidth - 8 : (graphics.guiWidth() - textWidth) / 2;
         int y = 8;
         graphics.fill(
             x - 4,

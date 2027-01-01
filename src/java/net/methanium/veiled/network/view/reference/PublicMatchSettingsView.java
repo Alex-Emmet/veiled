@@ -16,5 +16,5 @@ import java.util.UUID;
 
 public record PublicMatchSettingsView(UUID matchId, List<Entry> entries) {
     public PublicMatchSettingsView { entries = List.copyOf(entries); }
-    public record Entry(String settingId, String effectiveValue) {}
+    public record Entry(String settingId, String effectiveValue, String value, String mapValue) {}
 }

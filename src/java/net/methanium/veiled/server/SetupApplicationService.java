@@ -157,9 +157,10 @@ public final class SetupApplicationService {
                 0, this.roster.content(), candidate.roster(), count, analysis.validation(), analysis.synergy());
             if (candidate.mapId() != null) {
                 settings = this.configuration.coordinator().gameSettingsView(candidate, count);
-                var effective = this.configuration.coordinator().resolveGameConfig(this.configuration.maps().requireMatchMap(candidate.mapId()), candidate.gameOverrides());
+                var map = this.configuration.maps().requireMatchMap(candidate.mapId());
+                var effective = this.configuration.coordinator().resolveGameConfig(map, candidate.gameOverrides());
                 publicSettings = net.methanium.veiled.network.projection.reference.PublicMatchSettingsProjector.project(
-                    net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, effective);
+                    net.methanium.veiled.network.payload.documents.BookReferencePayload.WAITING, effective, map.gameDefaults());
                 var previous = this.configuration.coordinator().waitingConfig();
                 if (previous.mapId() != null && this.configuration.maps().matchMap(previous.mapId()) != null) {
                     var before = this.configuration.coordinator().gameSettingsView(previous, count).settings().stream().collect(
@@ -261,10 +262,13 @@ public final class SetupApplicationService {
         } catch (RuntimeException failure) {
             inFlight.remove(operation);
             net.methanium.veiled.Veiled.LOGGER.warn("Setup candidate rejected for {}", actor.getUUID(), failure);
-            String key = failure instanceof VeiledOperationException translated ? translated.translationKey().orElse("error.veiled.setup.invalid_patch")
-                : "error.veiled.setup.invalid_patch";
-            result = new SetupApplyResultPayload(this.room.epoch().get(),command.operationId(),Status.INVALID,
-                this.configuration.coordinator().waitingConfigRevision(),key,failure instanceof VeiledOperationException translated ? translated.translationArguments() : List.of());
+            var notice = failure instanceof net.methanium.veiled.config.validation.ConfigValidationException invalid && !invalid.issues().isEmpty()
+                ? new FailureNotice(invalid.issues().getFirst().translationKey(), invalid.issues().getFirst().arguments())
+                : failure instanceof VeiledOperationException translated
+                    ? new FailureNotice(translated.translationKey().orElse("error.veiled.setup.invalid_patch"), translated.translationArguments())
+                    : new FailureNotice("error.veiled.setup.invalid_patch", List.of());
+            result = new SetupApplyResultPayload(this.room.epoch().get(), command.operationId(), Status.INVALID,
+                this.configuration.coordinator().waitingConfigRevision(), notice.key(), notice.arguments());
         }
         // Transport/publication happens after this ledger entry. An acknowledgment failure cannot undo a commit.
         outcomes.put(operation, new Outcome(digest, result));

@@ -6,9 +6,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.methanium.veiled.client.hosting.HostCataloguePage;
-import net.methanium.veiled.client.hosting.HostInvitePanel;
-import net.methanium.veiled.client.hosting.PrivateHosting;
 import net.methanium.veiled.client.screen.VeiledScreenText;
 import net.methanium.veiled.client.screen.cartography.editor.MapOverrideChoiceScreen;
 import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
@@ -29,7 +26,6 @@ import net.methanium.veiled.network.payload.setup.room.SetLobbyParticipantStateP
 import net.methanium.veiled.network.payload.setup.snapshot.ApplyMatchPresetPayload;
 import net.methanium.veiled.network.payload.setup.snapshot.SetupSnapshotPayload;
 import net.methanium.veiled.network.view.setup.room.RoomView;
-import net.methanium.veiled.network.view.setup.room.WaitingMode;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -51,12 +47,10 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     private long recoveryRevision, roomRevision = -1;
     private long rosterUpdates = -1;
     private int rosterOffset;
-    private int y, contentHeight, bodyBottom, virtualHeight, statusTop, inviteHeight;
+    private int y, contentHeight, bodyBottom, virtualHeight, statusTop;
     private boolean measuring;
     private Component status;
-    private HostInvitePanel invite;
     private long modelRevision;
-    private Button admissions;
     public SetupDashboardScreen() {
         super(Component.translatable("screen.veiled.match_setup")); RoomNavigation.child(this);
         net.methanium.veiled.client.diagnostics.ClientUiOpening.begin("setup", ClientSetupSnapshotState.available() != null);
@@ -67,12 +61,10 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
     }
     @Override public boolean isPauseScreen() { return false; }
     private int top() { return (width < 600 ? 82 : 56) - pageScroll.offset(); }
-    private net.methanium.veiled.client.voice.RoomVoiceFooter voiceFooter;
     private int bottom() { return bodyBottom; }
     private int left() { return SetupLayout.left(width); }
     private int contentWidth() { return SetupLayout.contentWidth(width); }
     @Override public void tick() {
-        if(voiceFooter!=null)voiceFooter.tick();
         var room = ClientRoomState.view();
         if (section == Section.PLAYERS && room != null) {
             clampRosterOffset(room);
@@ -88,19 +80,8 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             rosterUpdates = ClientRoomState.rosterUpdates();
             rebuild = true;
         }
-        var nextInvite = HostInvitePanel.forLocalOwner(invite);
-        boolean inviteChanged = nextInvite != invite;
-        invite = nextInvite;
-        if (inviteChanged || invite != null && invite.tick(font)) rebuild = true;
         if (rebuild) rebuildWidgets();
         if (activePage != null) activePage.tick();
-        var summary = net.methanium.veiled.client.hosting.admission.HostAdmissionPresenter.current(
-            net.methanium.veiled.client.hosting.PrivateHosting.host());
-        if (admissions != null) {
-            int count = summary == null ? 0 : summary.requests().size();
-            admissions.active = summary != null;
-            admissions.setMessage(Component.translatable(count == 0 ? "hosting.veiled.controls" : "hosting.veiled.pending_requests", count));
-        }
     }
     public void startRejected() { rebuildWidgets(); }
     @Override public void refreshFromMatchSetup() { rebuildWidgets(); }
@@ -132,8 +113,6 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         return switch (section) {
             case ROLES -> pages.computeIfAbsent(section, ignored -> new RosterSetupPage());
             case RULES -> pages.computeIfAbsent(section, ignored -> new GameSettingsPage());
-            case MAP -> ClientRoomState.view() != null && ClientRoomState.view().mode() == WaitingMode.PRIVATE_ROOM
-                ? pages.computeIfAbsent(section, ignored -> new HostCataloguePage()) : null;
             default -> null;
         };
     }
@@ -147,28 +126,19 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
             focus.clear();
             model = currentModel;
         }
-        invite = HostInvitePanel.forLocalOwner(invite);
         var snapshot = ClientSetupSnapshotState.available();
         status = status(snapshot);
         int statusHeight = font.split(status, contentWidth()).size() * (font.lineHeight + 2);
-        boolean voice = RoomNavigation.required();
         boolean issues = snapshot != null && !snapshot.matchSetup().issues().isEmpty();
-        int footerHeight = 6 + 20 + (issues ? 24 : 0) + (voice ? 24 : 0) + 4 + statusHeight + 4;
+        int footerHeight = 6 + 20 + (issues ? 24 : 0) + 4 + statusHeight + 4;
         int headerHeight = width < 600 ? 82 : 56;
-        int minimumInvite = invite == null ? 0 : HostInvitePanel.COMPACT_HEIGHT;
-        virtualHeight = Math.max(height, headerHeight + 24 + minimumInvite + footerHeight);
+        virtualHeight = Math.max(height, headerHeight + 24 + footerHeight);
         pageScroll.clamp(virtualHeight, height);
         int offset = pageScroll.offset();
         int footer = virtualHeight - 26 - offset;
         int issuesTop = footer - 24;
-        int voiceTop = footer - (issues ? 24 : 0) - 24;
-        statusTop = footer - (issues ? 24 : 0) - (voice ? 24 : 0) - 4 - statusHeight;
-        int footerTop = statusTop - 4;
-        int inviteBudget = footerTop - top() - 24;
-        inviteHeight = invite == null ? 0 : invite.measure(font, contentWidth(), inviteBudget);
-        bodyBottom = footerTop - inviteHeight;
-        if (invite != null) invite.init(font, left(), bodyBottom, this::addPageButton);
-        voiceFooter=voice?net.methanium.veiled.client.voice.RoomVoiceFooter.add(this,width,voiceTop,this::addPageButton):null;
+        statusTop = footer - (issues ? 24 : 0) - 4 - statusHeight;
+        bodyBottom = statusTop - 4;
         int columns = width < 600 ? 3 : 6, w = Math.max(1, (width - 16) / columns);
         for (var s : Section.values()) addPageButton(Button.builder(Component.translatable("screen.veiled.dashboard." + s.name().toLowerCase(Locale.ROOT)),
             ignored -> select(s)).bounds(8 + s.ordinal() % columns * w, 26 + s.ordinal() / columns * 24 - offset, w - 2, 20).build()).active = s != section;
@@ -196,19 +166,11 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         addPageButton(Button.builder(Component.translatable("screen.veiled.dashboard.discard"), ignored -> model.discard())
             .bounds(left() + part + 6, footer, part, 20).build()).active = model.dirty() && !model.busy();
         addPageButton(Button.builder(Component.translatable(model.startPending() ? "screen.veiled.setup.retry_start" : "screen.veiled.match_setup.start"), ignored -> {
-            var room = ClientRoomState.view();
-            var review = net.methanium.veiled.client.screen.setup.room.RoomStartReview.message(room);
-            if (review != null && !model.startPending()) minecraft.gui.setScreen(new SetupConfirmScreen(this, review, () -> model.start(room)));
-            else model.start(room);
+            model.start(ClientRoomState.view());
             rebuildWidgets();
         }).bounds(left() + (part + 6) * 2, footer, part, 20).build()).active = snapshot != null && (model.startPending()
             || ClientSetupSnapshotState.revisionsCurrent() && snapshot.matchSetup().ready() && !model.dirty() && !model.busy());
         addPageButton(Button.builder(Component.translatable("gui.veiled.back"), ignored -> onClose()).bounds(width - 60, 3 - offset, 56, 18).build());
-        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
-        if (host!=null && host.state()==net.methanium.veiled.client.hosting.HostController.State.RUNNING) {
-            admissions=addPageButton(Button.builder(Component.translatable("hosting.veiled.controls"),ignored -> PrivateHosting.openControls(this))
-                .bounds(4,3-offset,Math.min(180,Math.max(80,width/3)),18).build());
-        } else admissions=null;
         if (issues) addPageButton(Button.builder(
             Component.translatable("screen.veiled.setup.issues"), ignored -> minecraft.gui.setScreen(new SetupIssuesScreen(this)))
             .bounds(left(), issuesTop, contentWidth(), 20).build());
@@ -227,8 +189,6 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         }
     }
     private void overview(SetupSnapshotPayload snapshot) {
-        var host=net.methanium.veiled.client.hosting.PrivateHosting.host();
-        if (host!=null && host.internetDisconnected()) label(Component.translatable("hosting.veiled.sharing_disconnected"),0xFFFF7777);
         label(Component.translatable("screen.veiled.dashboard.map_value", Objects.toString(model.mapId(), "?")), 0xFFFFFFFF);
         var room = ClientRoomState.view();
         label(Component.translatable("screen.veiled.setup.players_summary", snapshot.matchSetup().roster().playerCount(),
@@ -341,7 +301,6 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         return super.mouseScrolled(x, y, h, v);
     }
     @Override public void extractRenderState(GuiGraphicsExtractor g, int x, int y, float delta) {
-        if (invite != null) invite.extract(g, font);
         super.extractRenderState(g, x, y, delta);
         g.pose().pushMatrix();
         g.pose().translate(0, -pageScroll.offset());
@@ -376,7 +335,7 @@ public final class SetupDashboardScreen extends Screen implements MatchSetupOwne
         if (activePage != null) activePage.unmount();
     }
 
-    @Override public void onClose() { if (RoomNavigation.required()) RoomNavigation.openRoot(); else minecraft.gui.setScreen(null); }
+    @Override public void onClose() { minecraft.gui.setScreen(null); }
     @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
         if (virtualHeight > height && (event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_PAGEUP
                 || event.key() == com.mojang.blaze3d.platform.InputConstants.KEY_PAGEDOWN)) {

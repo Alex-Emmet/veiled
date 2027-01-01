@@ -18,17 +18,18 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
-import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.methanium.veiled.client.InventorySweepBarrierClient;
 import net.methanium.veiled.client.setup.ClientSetupSnapshotState;
 import net.methanium.veiled.client.setup.ClientRoomState;
-import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardScreen;
-import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
+import net.methanium.veiled.client.screen.setup.room.RoomTestAccess;
+import net.methanium.veiled.hosting.GuestAccess;
+import net.methanium.veiled.hosting.HostLaunchRequest;
 import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
-import net.methanium.veiled.hosting.protocol.session.SharingMode;
 import net.methanium.veiled.server.ManagedInventorySweepProbe;
 import net.methanium.veiled.server.ServerRuntime;
-import net.minecraft.client.gui.components.Button;
+import net.methanium.veiled.server.hosting.GuestAccessStore;
+import net.methanium.veiled.server.hosting.HostedAdmissions;
+import net.methanium.veiled.server.hosting.RoomProfileRepository;
 import net.minecraft.network.chat.Component;
 
 @SuppressWarnings("UnstableApiUsage")
@@ -50,8 +51,10 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
         }
 
         try {
-            context.runOnClient(client -> checkReleaseDetails(client, release));
-            context.runOnClient(client -> PrivateHosting.startHost(release, SharingMode.LAN_ONLY, AdmissionPolicy.CODE_ONLY, client.gui.screen()));
+            var saved = GuestAccess.DEFAULT.withOnline(false).withAdmission(AdmissionPolicy.CODE_ONLY);
+            var lobby = context.computeOnClient(client -> savedLobby(client, saved));
+            context.runOnClient(client -> PrivateHosting.startHost(new HostLaunchRequest(lobby.id(), HostLaunchRequest.LaunchMode.HOST_SELECTED,
+                release, HostLaunchRequest.OverridePolicy.PRESERVE), client.gui.screen()));
             context.waitFor(client -> PrivateHosting.host() != null && (PrivateHosting.host().state() == HostController.State.RUNNING
                 || PrivateHosting.host().state() == HostController.State.FAILED));
             var controller = context.computeOnClient(client -> PrivateHosting.host());
@@ -60,6 +63,7 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
             context.waitFor(client -> ClientRoomState.view() != null
                 && ClientRoomState.view().capabilities().editSetup() && ClientRoomState.view().capabilities().manageSharing());
             var server = controller.server();
+            if (!controller.context().access().get().settings().equals(saved)) throw new AssertionError("The lobby did not restore its guest access");
             await(context, CompletableFuture.runAsync(() -> {
                 var manager = ServerRuntime.get(server);
                 var owner = server.getPlayerList().getPlayer(controller.context().owner());
@@ -73,22 +77,21 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
 
             context.runOnClient(client -> {
                 RoomNavigation.openRoot();
-                net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(RoomNavigation.root(), "screen.veiled.dashboard.rules");
+                RoomNavigation.root().tick();
+                RoomTestAccess.selectTab(RoomNavigation.root(), "lobby.veiled.tab.rules");
                 if (client.gui.screen() != RoomNavigation.root()) throw new AssertionError("Rules replaced the persistent shell");
             });
             context.waitFor(client -> ClientSetupSnapshotState.available() != null);
+            context.waitFor(client -> net.methanium.veiled.client.hosting.admission.HostAdmissionPresenter.current(controller) != null);
             context.runOnClient(client -> checkHostLayouts(client));
-            context.runOnClient(client -> checkAdmissionDrawer(client));
+            context.runOnClient(client -> checkEscape(client));
+            checkLiveAccess(context, controller, lobby);
             context.runOnClient(client -> RoomNavigation.openRoot());
             context.takeScreenshot("managed-room-invite");
             var settings = context.computeOnClient(client -> {
-                var dashboard = new SetupDashboardScreen();
-                client.gui.setScreen(dashboard);
-                click(dashboard, "screen.veiled.dashboard.rules");
-                if (client.gui.screen() != dashboard || Screens.getWidgets(dashboard).stream()
-                        .noneMatch(widget -> widget instanceof net.minecraft.client.gui.components.EditBox && widget.visible))
-                    throw new AssertionError("Rules did not mount in the setup dashboard");
-                return dashboard;
+                RoomNavigation.openRoot();
+                RoomTestAccess.selectTab(RoomNavigation.root(), "lobby.veiled.tab.rules");
+                return RoomNavigation.root();
             });
             long direct = await(context, CompletableFuture.supplyAsync(ManagedInventorySweepProbe::enforceDirectly, server));
             context.waitFor(client -> InventorySweepBarrierClient.delivered() >= direct);
@@ -144,18 +147,35 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
             catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
         }
     }
-    private static void checkReleaseDetails(net.minecraft.client.Minecraft client,
-            net.methanium.veiled.hosting.catalogue.release.MapRelease release) {
-        var parent = client.gui.screen();
-        var details = new MapReleaseDetails(parent, release);
+    private static RoomProfileRepository profiles(net.minecraft.client.Minecraft client) {
+        return new RoomProfileRepository(PrivateHosting.storageRoot().resolve("profiles").resolve(client.getUser().getProfileId().toString()));
+    }
+    private static RoomProfileRepository.Profile savedLobby(net.minecraft.client.Minecraft client, GuestAccess access) {
         try {
-            client.gui.setScreen(details);
-            click(details, "hosting.veiled.copy_full_identifier");
-            if (!release.selection().archiveSha256().equals(client.keyboardHandler.getClipboard()))
-                throw new AssertionError("Release details copied a different archive hash");
-        } finally {
-            details.onClose();
-        }
+            var profile = profiles(client).create(UUID.randomUUID(), "Lobby");
+            GuestAccessStore.save(profiles(client).path(profile), access);
+            return profile;
+        } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+    }
+
+    private static void checkLiveAccess(ClientGameTestContext context, HostController controller, RoomProfileRepository.Profile lobby) {
+        var server = controller.server();
+        var before = controller.context().access().get();
+        var changed = before.settings().withAdmission(AdmissionPolicy.HOST_APPROVAL).withOfflineAccounts(true);
+        context.runOnClient(client -> controller.changeAccess(changed, true));
+        context.waitFor(client -> !controller.changingAccess());
+        var stale = await(context, HostedAdmissions.changeAccess(server, before.revision(), before.settings(), false));
+        context.runOnClient(client -> {
+            if (controller.accessError() != null || !controller.locked() || !controller.context().access().get().settings().equals(changed))
+                throw new AssertionError("Guest access did not change while the lobby was running");
+            if (stale != HostedAdmissions.AccessResult.CONFLICT) throw new AssertionError("An outdated view changed guest access");
+            try {
+                if (!GuestAccessStore.load(profiles(client).path(lobby)).equals(changed)) throw new AssertionError("Guest access was not saved");
+                if (profiles(client).lobby().filter(lobby::equals).isEmpty()) throw new AssertionError("The open lobby was not recorded");
+            } catch (java.io.IOException failure) { throw new java.io.UncheckedIOException(failure); }
+            controller.changeAccess(before.settings(), false);
+        });
+        context.waitFor(client -> !controller.changingAccess() && !controller.locked());
     }
 
     private static void checkMapSelection(net.minecraft.client.Minecraft client, net.methanium.veiled.hosting.catalogue.release.MapRelease release) {
@@ -193,10 +213,8 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
                 SetupApplyResultPayload.Status.APPLIED, room.configRevision() + 1, "");
             var terminal = new SelectHostedMapPayload.Result(room.roomEpoch(), request.stamp(),
                 SelectHostedMapPayload.Result.Kind.TERMINAL, applied, "");
-            var parent = client.gui.screen();
-            var browser = new HostCatalogueScreen(parent, true);
-            client.gui.setScreen(browser);
-            browser.onClose();
+            RoomTestAccess.selectTab(RoomNavigation.root(), "lobby.veiled.tab.map");
+            RoomTestAccess.selectTab(RoomNavigation.root(), "lobby.veiled.tab.rules");
             clock.addAndGet(5_000_000_000L);
             selection.retry();
             if (packets.remove() != request || !selection.awaitingResult())
@@ -276,91 +294,57 @@ public final class ManagedHostingClientGameTest implements FabricClientGameTest 
         context.waitFor(client -> future.isDone());
         return future.join();
     }
-    private static void checkAdmissionDrawer(net.minecraft.client.Minecraft client) {
+    private static void checkEscape(net.minecraft.client.Minecraft client) {
         RoomNavigation.openRoot();
         var root = RoomNavigation.root();
         root.resize(640, 360);
-        net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.rules");
-        var search = root.children().stream().filter(child -> child instanceof net.minecraft.client.gui.components.EditBox box && box.visible)
-            .map(net.minecraft.client.gui.components.EditBox.class::cast).findFirst().orElseThrow();
-        root.setFocused(search);
-        search.setValue("voice");
-        search.setCursorPosition(4);
-        search.setHighlightPos(1);
-        click(root, "hosting.veiled.access.requests");
-        if (client.gui.screen() != root || root.children().contains(search))
-            throw new AssertionError("Admission requests did not cover the active Rules input");
+        RoomTestAccess.selectTab(root, "lobby.veiled.tab.rules");
+        RoomTestAccess.click(root, RoomTestAccess.value(root, "configuredExecutionSlots"));
+        var field = root.getFocused();
         var escape = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0);
         try {
             if (net.methanium.veiled.client.screen.setup.room.RoomInputRouter.consume(root, escape))
-                throw new AssertionError("The first Escape press was consumed before reaching the drawer");
+                throw new AssertionError("The first Escape press was consumed before reaching the lobby");
             root.keyPressed(escape);
             if (!net.methanium.veiled.client.screen.setup.room.RoomInputRouter.consume(root, escape))
-                throw new AssertionError("Holding Escape traversed more than one room route");
-            if (root.getFocused() != search || search.getCursorPosition() != 4 || !search.getHighlighted().equals("oic"))
-                throw new AssertionError("Closing requests lost the Rules editor state");
+                throw new AssertionError("Holding Escape went back more than one step");
+            if (!(field instanceof net.minecraft.client.gui.components.EditBox) || root.children().contains(field) || RoomTestAccess.has(root, "lobby.veiled.letter.back"))
+                throw new AssertionError("Escape did not close only the value field");
         } finally {
             net.methanium.veiled.client.screen.setup.room.RoomInputRouter.reset();
         }
-        search.setValue("");
-        root.setFocused(null);
     }
 
     private static void checkHostLayouts(net.minecraft.client.Minecraft client) {
         for (var locale : java.util.List.of("en_us", "de_de")) {
             net.methanium.veiled.client.support.ClientTestLanguage.withLanguage(ManagedHostingClientGameTest.class, locale, () -> {
-                for(var size:java.util.List.of(new int[]{320,240},new int[]{426,240},new int[]{640,360},new int[]{854,480})) {
+                for(var size:java.util.List.of(new int[]{320,240},new int[]{426,240},new int[]{480,270},new int[]{640,360},new int[]{854,480})) {
                     RoomNavigation.openRoot();
                     var root=RoomNavigation.root();
                     root.resize(size[0],size[1]);
-                    assertLayout(root);
-                    net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.map");
-                    assertLayout(root);
-                    net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.players");
-                    PrivateHosting.openControls(root);
-                    if(!(client.gui.screen() instanceof HostControlsScreen controls)||!RoomNavigation.permitted(controls))
-                        throw new AssertionError("Root sharing controls did not register");
-                    controls.resize(size[0],size[1]);
-                    assertLayout(controls);
-                    controls.onClose();
-                    if(client.gui.screen()!=root)throw new AssertionError("Host controls lost root parent");
-                    var dashboard = new SetupDashboardScreen();
-                    client.gui.setScreen(dashboard);
-                    dashboard.resize(size[0],size[1]);
-                    for(var tab:java.util.List.of("overview","players","map","roles","rules","presets")) {
-                        if(!tab.equals("overview"))click(dashboard,"screen.veiled.dashboard."+tab);
-                        assertLayout(dashboard);
+                    for (var tab : java.util.List.of("invite", "map", "roles", "rules", "start")) {
+                        RoomTestAccess.selectTab(root, "lobby.veiled.tab." + tab);
+                        assertLayout(root, !tab.equals("map"));
                     }
-                    PrivateHosting.openControls(dashboard);
-                    if(!(client.gui.screen() instanceof HostControlsScreen setupControls)||!RoomNavigation.permitted(setupControls))
-                        throw new AssertionError("Setup sharing controls did not register");
-                    setupControls.onClose();
-                    if(client.gui.screen()!=dashboard)throw new AssertionError("Host controls lost setup parent");
                 }
             });
         }
+        var root = RoomNavigation.root();
+        PrivateHosting.openControls();
+        if (client.gui.screen() != root) throw new AssertionError("Host controls did not open the lobby");
     }
-    private static void assertLayout(net.minecraft.client.gui.screens.Screen screen) {
-        var widgets=Screens.getWidgets(screen).stream().filter(widget -> widget.visible).toList();
-        if(widgets.stream().filter(HostInvitePanel.PanelButton.class::isInstance).count()!=2)
-            throw new AssertionError("Owner invitation missing from "+screen.getClass().getSimpleName());
+    private static void assertLayout(net.minecraft.client.gui.screens.Screen screen, boolean separate) {
+        var widgets=screen.children().stream().filter(net.minecraft.client.gui.components.AbstractWidget.class::isInstance)
+            .map(net.minecraft.client.gui.components.AbstractWidget.class::cast).toList();
         for(int i=0;i<widgets.size();i++) {
             var a=widgets.get(i);
             if(a.getX()<0||a.getY()<0||a.getRight()>screen.width||a.getBottom()>screen.height)
                 throw new AssertionError("Host widget outside viewport: "+a.getMessage().getString());
-            for(int j=i+1;j<widgets.size();j++) {
+            if (separate) for(int j=i+1;j<widgets.size();j++) {
                 var b=widgets.get(j);
                 if(a.getX()<b.getRight()&&a.getRight()>b.getX()&&a.getY()<b.getBottom()&&a.getBottom()>b.getY())
                     throw new AssertionError("Host controls overlap in "+screen.getClass().getSimpleName()+": "+a.getMessage().getString()+" / "+b.getMessage().getString());
             }
         }
-    }
-    private static void click(net.minecraft.client.gui.screens.Screen screen, String key) {
-        var button = Screens.getWidgets(screen).stream().filter(Button.class::isInstance).map(Button.class::cast)
-            .filter(widget -> widget.visible && widget.getMessage().getString().equals(Component.translatable(key).getString()))
-            .findFirst().orElseThrow();
-        if (!screen.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(button.getX()+button.getWidth()/2.0,
-                button.getY()+button.getHeight()/2.0,new net.minecraft.client.input.MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT,0)),false))
-            throw new AssertionError("Menu action was not clickable: "+key);
     }
 }

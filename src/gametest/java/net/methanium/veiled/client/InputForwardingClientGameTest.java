@@ -90,35 +90,22 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                 for (int[] size : new int[][] { {320, 240}, {426, 240}, {640, 360}, {854, 480} }) {
                     screen.resize(size[0], size[1]);
                     net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
-                    var selector = screen.children().stream().filter(child -> child instanceof Button button
-                        && button.getMessage().getString().equals(Component.translatable("gui.veiled.actions").getString()))
-                        .map(AbstractWidget.class::cast).findFirst();
-                    if (size[0] < 490) {
-                        click(screen, selector.orElseThrow(() -> new AssertionError("Compact layout has no action selector")));
-                        var modal = client.gui.screen();
-                        if (modal == screen) throw new AssertionError("Compact action selector did not open");
-                        net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(modal, "Action widget outside viewport");
-                        var choice = modal.children().stream().filter(AbstractWidget.class::isInstance)
-                            .map(AbstractWidget.class::cast).filter(widget -> widget.active && widget.getY() >= 36
-                                && widget.getY() < modal.height - 48)
-                            .findFirst().orElseThrow();
-                        click(modal, choice);
-                        if (client.gui.screen() != screen) throw new AssertionError("Choosing an action did not return to the diagram");
-                        net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
-                        continue;
-                    }
                     var action = screen.children().stream().filter(child -> child.getClass().getSimpleName().equals("ActionButton"))
                         .map(AbstractWidget.class::cast).filter(widget -> widget.active).findFirst().orElseThrow();
                     click(screen, action);
                     if (screen.children().stream().noneMatch(child -> child instanceof Button button
-                            && button.getMessage().getString().equals(Component.translatable("gui.veiled.cancel").getString())))
+                            && button.getMessage().getString().equals(Component.translatable("gui.veiled.back").getString())))
                         throw new AssertionError("Ability selection did not expose context controls at " + screen.width + "x" + screen.height
                             + ", action " + action.active + "/" + action.visible + "@" + action.getX() + "," + action.getY() + ": "
                             + screen.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
                                 .map(widget -> widget.getMessage().getString() + "@" + widget.getX() + "," + widget.getY()).toList());
                     net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
+                    click(screen, screen.children().stream().filter(child -> child instanceof Button button
+                        && button.getMessage().getString().equals(Component.translatable("gui.veiled.back").getString()))
+                        .map(AbstractWidget.class::cast).findFirst().orElseThrow());
                     var pager = screen.children().stream().filter(child -> child instanceof Button button
-                        && List.of("‹", "›").contains(button.getMessage().getString()) && button.active)
+                        && List.of(Component.translatable("gui.veiled.previous").getString(), Component.translatable("gui.veiled.next").getString())
+                            .contains(button.getMessage().getString()) && button.active)
                         .map(AbstractWidget.class::cast).findFirst();
                     if (size[1] == 240 && pager.isEmpty()) throw new AssertionError("Long action list has no pager");
                     pager.ifPresent(button -> click(screen, button));

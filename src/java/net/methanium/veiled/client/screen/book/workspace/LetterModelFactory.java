@@ -27,7 +27,7 @@ import net.methanium.veiled.network.view.reference.BookReferenceView;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.recap.GameResultView;
 
-final class LetterModelFactory {
+public final class LetterModelFactory {
     private LetterModelFactory() {}
 
     static List<LetterModel> build(BookReferenceView reference, PlayerGameView game) {
@@ -293,24 +293,38 @@ final class LetterModelFactory {
                 paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster." + rule.ruleId(), Map.of()));
                 continue;
             }
-            if (!available.contains(owner)) continue;
-            Map<String, LetterSpan> arguments = new LinkedHashMap<>();
-            arguments.put(owner, LetterText.role(reference, owner));
-            for (var argument : rule.arguments()) {
-                arguments.put(argument.name(), switch (argument.kind()) {
-                    case NUMBER -> LetterText.number(Integer.parseInt(argument.value()));
-                    case ROLE -> LetterText.role(reference, argument.value());
-                    case TRANSLATION -> LetterText.translated(argument.value());
-                });
-            }
-            boolean roleGuaranteed = reference.guaranteedRoleIds().contains(owner);
-            boolean singular = rule.arguments().stream().anyMatch(argument -> argument.name().equals("count")
-                && argument.kind() == net.methanium.veiled.network.view.reference.PublicRuleArgumentKind.NUMBER
-                && argument.value().equals("1"));
-            paragraphs.add(LetterTextTemplate.translated("letter.veiled.roster.rule." + rule.ruleId() + "."
-                + (roleGuaranteed ? "guaranteed" : "possible") + (singular ? ".one" : ""), arguments));
+            if (available.contains(owner)) paragraphs.add(roleRule(reference, rule));
         }
         return new LetterModel("roster", LetterKind.ROSTER, paragraphs);
     }
 
+    private static LetterParagraph roleRule(BookReferenceView reference, net.methanium.veiled.network.view.reference.PublicRoleRuleView rule) {
+        String owner = rule.ownerRoleId();
+        Map<String, LetterSpan> arguments = new LinkedHashMap<>();
+        arguments.put(owner, LetterText.role(reference, owner));
+        for (var argument : rule.arguments()) {
+            arguments.put(argument.name(), switch (argument.kind()) {
+                case NUMBER -> LetterText.number(Integer.parseInt(argument.value()));
+                case ROLE -> LetterText.role(reference, argument.value());
+                case TRANSLATION -> LetterText.translated(argument.value());
+            });
+        }
+        boolean roleGuaranteed = reference.guaranteedRoleIds().contains(owner);
+        boolean singular = rule.arguments().stream().anyMatch(argument -> argument.name().equals("count")
+            && argument.kind() == net.methanium.veiled.network.view.reference.PublicRuleArgumentKind.NUMBER
+            && argument.value().equals("1"));
+        return LetterTextTemplate.translated("letter.veiled.roster.rule." + rule.ruleId() + "."
+            + (roleGuaranteed ? "guaranteed" : "possible") + (singular ? ".one" : ""), arguments);
+    }
+
+    /** The rules everyone may know about one role, as shown in the roster letter. */
+    public static List<Component> roleRules(BookReferenceView reference, String roleId) {
+        return reference.publicRoleRules().stream()
+            .filter(rule -> rule.ownerRoleId().equals(roleId) && !rule.ruleId().equals("hitman_contract"))
+            .map(rule -> {
+                var text = Component.empty();
+                roleRule(reference, rule).spans().forEach(span -> text.append(span.text()));
+                return (Component) text;
+            }).toList();
+    }
 }

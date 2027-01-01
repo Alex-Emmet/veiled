@@ -61,9 +61,7 @@ public final class VeiledScreen
     private final PlayerDiagramRenderer diagram = new PlayerDiagramRenderer();
     private final DiagramInteractionController interaction = new DiagramInteractionController();
     private final DiagramInputAdapter diagramInput = new DiagramInputAdapter(diagram, interaction);
-    private final VeiledActionRail actionRail = new VeiledActionRail(this, interaction, this::resetRolePickerState);
-    private int rolePickerPage;
-    private String rolePickerSearch = "";
+    private final TablePanel tablePanel = new TablePanel(this, interaction);
     private String selectedPopupAction;
     private final RecipientPicker recipientPicker = new RecipientPicker(this, this::sendPopupAction, () -> selectedPopupAction = null);
     private final ItemPopupPresenter popup = new ItemPopupPresenter();
@@ -105,8 +103,8 @@ public final class VeiledScreen
                     && net.methanium.veiled.client.setup.ClientBookReferenceState.viewForMatch(view.matchId()) != null
                 ? screenLayout().bookAndLettersButton() : null;
             UiRect target = interaction.activeAbilityId() == null ? null
-                : interaction.rolePickerOpen() || interaction.directionPickerOpen() ? screenLayout().rolePicker() : seating;
-            net.methanium.veiled.client.onboarding.ClientOnboarding.inventoryAnchors(this, seating, screenLayout().actionRail(), book, target);
+                : interaction.rolePickerOpen() || interaction.directionPickerOpen() ? screenLayout().actions() : seating;
+            net.methanium.veiled.client.onboarding.ClientOnboarding.inventoryAnchors(this, seating, screenLayout().actions(), book, target);
         }
         popup.extract(graphics, font, menu, player, width, height, leftPos, topPos, mouseX, mouseY);
         if (!pickingRecipient() && popup.definition(menu) != null)
@@ -125,13 +123,13 @@ public final class VeiledScreen
     @Override
     protected void initVeiledWidgets() {
         if (pickingRecipient()) {
-            actionRail.clear();
+            tablePanel.clear();
             recipientPicker.init(selectedPopupAction, width, height);
             return;
         }
         var view = ClientGameState.view();
         if (view != null) interaction.reconcile(view);
-        actionRail.clear();
+        tablePanel.clear();
 
         VeiledScreenLayout layout = screenLayout();
         UUID referenceMatchId = view == null ? null : view.matchId();
@@ -141,94 +139,7 @@ public final class VeiledScreen
 
         if (view == null) return;
 
-        UiRect actionRail = layout.actionRail();
-        this.actionRail.build(actionRail, view);
-
-        if (interaction.directionPickerOpen()) {
-            UiRect picker = screenLayout().rolePicker();
-            Button clockwise = Button.builder(Component.translatable("gui.veiled.direction.clockwise"), ignored -> {
-                interaction.chooseDirection(net.methanium.veiled.game.mechanics.ability.target.SeatDirection.CLOCKWISE); rebuildWidgets();
-            }).bounds(picker.left(), picker.top(), picker.width(), 20).build();
-            clockwise.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.direction.clockwise")));
-            addRenderableWidget(clockwise);
-            Button counterclockwise = Button.builder(Component.translatable("gui.veiled.direction.counterclockwise"), ignored -> {
-                interaction.chooseDirection(net.methanium.veiled.game.mechanics.ability.target.SeatDirection.COUNTERCLOCKWISE); rebuildWidgets();
-            }).bounds(picker.left(), picker.top() + 24, picker.width(), 20).build();
-            counterclockwise.setTooltip(Tooltip.create(Component.translatable("tooltip.veiled.direction.counterclockwise")));
-            addRenderableWidget(counterclockwise);
-        }
-
-        if (interaction.rolePickerOpen()) {
-            boolean hereticSelection = view.abilities().stream().anyMatch(ability ->
-                ability.instanceId().equals(interaction.activeAbilityId()) && ability.id().equals("heretic_name_role"));
-            var activeSpec = interaction.targetSpec();
-            var allowedRoles = activeSpec == null ? null : activeSpec.allowedRoleIds();
-            var reference = net.methanium.veiled.client.setup.ClientBookReferenceState.viewForMatch(view.matchId());
-            var availableRoles = (reference == null ? java.util.stream.Stream.<String>empty() : reference.availableRoleIds().stream())
-                .filter(roleId -> allowedRoles == null || allowedRoles.contains(roleId))
-                .map(roleId -> net.methanium.veiled.client.setup.ClientBookReferenceState.role(view.matchId(), roleId))
-                .flatMap(java.util.Optional::stream)
-                .filter(role -> !hereticSelection || !role.team().equals("BAD"))
-                .toList();
-            var candidates = RolePickerSearch.filter(availableRoles, rolePickerSearch,
-                role -> Component.translatable(role.name()).getString());
-            UiRect picker = screenLayout().rolePicker();
-            EditBox search = new EditBox(font, picker.left(), picker.top(), picker.width(), 18,
-                Component.translatable("gui.veiled.role_search"));
-            search.setHint(Component.translatable("gui.veiled.role_search"));
-            search.setValue(rolePickerSearch);
-            addRenderableWidget(search);
-            search.setResponder(value -> {
-                if (value.equals(rolePickerSearch)) return;
-                rolePickerSearch = value;
-                rolePickerPage = 0;
-                int cursor = search.getCursorPosition();
-                rebuildWidgets();
-                if (getFocused() instanceof EditBox box) box.setCursorPosition(Math.min(cursor, box.getValue().length()));
-            });
-            int rowHeight = 20;
-            int buttonHeight = 18;
-            int pageSize = Math.max(1, (picker.height() - 64) / rowHeight);
-            int pages = Math.max(1, (candidates.size() + pageSize - 1) / pageSize);
-            rolePickerPage = Math.max(0, Math.min(rolePickerPage, pages - 1));
-            int start = rolePickerPage * pageSize;
-            int y = picker.top() + 22;
-            for (int roleIndex = start; roleIndex < Math.min(candidates.size(), start + pageSize); roleIndex++) {
-                var role = candidates.get(roleIndex);
-                int roleY = y;
-                UUID rolePlayer = interaction.rolePlayer();
-                String selectedRole = rolePlayer == null ? null : interaction.guessedRole(rolePlayer);
-                Component label = role.id().equals(selectedRole)
-                    ? Component.literal("✓ ").append(net.methanium.veiled.client.presentation.VeiledRoleText.roleName(role))
-                    : net.methanium.veiled.client.presentation.VeiledRoleText.roleName(role);
-                Button roleButton = Button.builder(label, ignored -> {
-                    interaction.chooseRole(role.id()); rebuildWidgets();
-                }).bounds(picker.left(), roleY, picker.width(), buttonHeight).build();
-                roleButton.setTooltip(Tooltip.create(
-                    net.methanium.veiled.client.presentation.VeiledRoleText.roleName(role).copy()
-                        .append(Component.literal("\n"))
-                        .append(net.methanium.veiled.client.presentation.VeiledRoleText.archetype(role))
-                        .append(Component.literal(" · "))
-                        .append(net.methanium.veiled.client.presentation.VeiledRoleText.team(role))
-                        .append(Component.literal("\n"))
-                        .append(RoleBookText.translated(role.ability()))
-                ));
-                addRenderableWidget(roleButton);
-                y += rowHeight;
-            }
-            UUID rolePlayer = interaction.rolePlayer();
-            if (rolePlayer != null && interaction.hasGuess(rolePlayer)) addRenderableWidget(Button.builder(
-                Component.translatable("gui.veiled.remove_guess"), ignored -> { interaction.removeGuess(rolePlayer); rebuildWidgets(); })
-                .bounds(picker.left(), picker.bottom() - 40, picker.width(), 18).build());
-            int footerY = picker.bottom() - 20;
-            if (rolePickerPage > 0) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.previous"), ignored -> {
-                rolePickerPage--; rebuildWidgets();
-            }).bounds(picker.left(), footerY, 60, 18).build());
-            if (rolePickerPage + 1 < pages) addRenderableWidget(Button.builder(Component.translatable("gui.veiled.next"), ignored -> {
-                rolePickerPage++; rebuildWidgets();
-            }).bounds(picker.right() - 60, footerY, 60, 18).build());
-            setFocused(search);
-        }
+        tablePanel.build(view);
     }
 
     @Override
@@ -264,13 +175,11 @@ public final class VeiledScreen
         return true;
     }
 
-    private void resetRolePickerState() { rolePickerPage = 0; rolePickerSearch = ""; }
-
     @Override
     public void refreshFromView() {
         var view = ClientGameState.view();
         if (view != null) interaction.reconcile(view);
-        actionRail.followActiveAction();
+        tablePanel.followActiveAction();
         if (pickingRecipient() && recipientPicker.candidatesUnchanged()) return;
         boolean searching = pickingRecipient() && getFocused() == recipientPicker.searchBox();
         rebuildWidgets();
@@ -280,7 +189,7 @@ public final class VeiledScreen
     @Override public void actionRejected(String action) { interaction.actionRejected(action); rebuildWidgets(); }
 
     private VeiledScreenLayout screenLayout() {
-        return VeiledScreenLayout.calculate(width, height, interaction.rolePickerOpen() || interaction.directionPickerOpen());
+        return VeiledScreenLayout.calculate(width, height);
     }
 
     @Override
@@ -353,10 +262,7 @@ public final class VeiledScreen
             }
             selectedPopupAction = null;
         }
-        if (screenLayout().actionRail().contains(event.x(), event.y())) {
-            return super.mouseClicked(event, doubleClick);
-        }
-        if (diagramInput.click(event, screenLayout().isDiagramInteractionPoint(event.x(), event.y()), () -> { rolePickerPage = 0; }, this::rebuildWidgets)) return true;
+        if (diagramInput.click(event, screenLayout().isDiagramInteractionPoint(event.x(), event.y()) && getChildAt(event.x(), event.y()).isEmpty(), tablePanel::resetRoles, this::rebuildWidgets)) return true;
         return super.mouseClicked(event, doubleClick);
     }
 
@@ -403,7 +309,7 @@ public final class VeiledScreen
     }
 
     @Override public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-        if (!pickingRecipient()) return super.mouseScrolled(x, y, horizontal, vertical);
+        if (!pickingRecipient()) return tablePanel.scrollRoles(vertical) || super.mouseScrolled(x, y, horizontal, vertical);
         recipientPicker.scroll(vertical);
         rebuildWidgets();
         return true;
@@ -488,31 +394,51 @@ public final class VeiledScreen
             delta
         );
         if (pickingRecipient()) return;
-        actionRail.render(graphics, mouseX, mouseY);
         if (interaction.pendingSubmission())
             net.methanium.veiled.client.onboarding.OnboardingExposure.participantTopic(this, "ability.pending", interaction.activeAbilityId());
         net.methanium.veiled.client.onboarding.ClientOnboarding.navigationAnchor(this,
-            popup.definition(menu) == null ? actionRail.selectorButton() : null);
-        net.methanium.veiled.client.onboarding.ClientOnboarding.actionControlsVisible(interaction, actionRail.guidanceTopics(),
-            actionRail.visibleAbility(), actionRail.visiblePrompt(), actionRail.limitedHandles());
+            popup.definition(menu) == null ? tablePanel.selectorButton() : null);
+        net.methanium.veiled.client.onboarding.ClientOnboarding.actionControlsVisible(interaction, tablePanel.guidanceTopics(),
+            tablePanel.visibleAbility(), tablePanel.visiblePrompt(), tablePanel.limitedHandles());
         var view = ClientGameState.view();
-        if (view != null && view.phase() == MatchPhase.NIGHT_SELECTION) {
-            long remaining = ClientNightInput.from(view).total();
-            if (remaining > 0) {
-                Component label = Component.translatable("hud.veiled.decisions_remaining", remaining);
-                graphics.text(font, label, width / 2 - font.width(label) / 2, 12, 0xFFFFFFAA, true);
-            }
-        }
+        if (view != null) net.methanium.veiled.client.hud.VeiledHud.renderTableStatus(graphics, view);
         renderSummary(graphics);
-        if (view != null) diagram.extractTooltip(graphics, minecraft, view, interaction.snapshot(), mouseX, mouseY);
+        if (view != null) {
+            // A button's own tooltip runs off the screen when the description is long.
+            if (getChildAt(mouseX, mouseY).orElse(null) instanceof ActionButton button)
+                graphics.setTooltipForNextFrame(font, font.split(button.details(), 230),
+                    net.minecraft.client.gui.screens.inventory.tooltip.DefaultTooltipPositioner.INSTANCE, mouseX, mouseY, true);
+            var notes = diagram.notes(view, interaction.snapshot(), mouseX, mouseY);
+            if (tablePanel.render(graphics, mouseX, mouseY, diagram, notes))
+                graphics.setTooltipForNextFrame(font, notes.lines().stream().map(Component::getVisualOrderText).toList(),
+                    (screenWidth, screenHeight, x, y, tooltipWidth, tooltipHeight) -> besideTable(new org.joml.Vector2i(
+                        net.minecraft.client.gui.screens.inventory.tooltip.DefaultTooltipPositioner.INSTANCE
+                            .positionTooltip(screenWidth, screenHeight, x, y, tooltipWidth, tooltipHeight)), tooltipWidth, tooltipHeight),
+                    mouseX, mouseY, false);
+        }
     }
 
-    <T extends net.minecraft.client.gui.components.AbstractWidget> T addRailWidget(T widget) { return addRenderableWidget(widget); }
-    void rebuildRailWidgets() { rebuildWidgets(); }
-    VeiledScreenLayout railLayout() { return screenLayout(); }
-    net.minecraft.client.Minecraft railMinecraft() { return minecraft; }
-    net.minecraft.client.gui.Font railFont() { return font; }
-    void focusPicker(net.minecraft.client.gui.components.events.GuiEventListener child) { setFocused(child); }
+    /** Moves a seat's tooltip above or below the question and its buttons where the window has room. */
+    private org.joml.Vector2ic besideTable(org.joml.Vector2i position, int tooltipWidth, int tooltipHeight) {
+        var actions = screenLayout().actions();
+        int middle = (actions.left() + actions.right()) / 2, side = Math.min(actions.width(), 230) / 2 + 4;
+        boolean covers = position.x < middle + side && position.x + tooltipWidth > middle - side
+            && position.y < actions.bottom() + 4 && position.y + tooltipHeight > actions.top() - 4;
+        if (!interaction.active() || screenLayout().compact() || !covers) return position;
+
+        int above = actions.top() - 4 - tooltipHeight, below = actions.bottom() + 4;
+        boolean upper = position.y + tooltipHeight / 2 < (actions.top() + actions.bottom()) / 2;
+        if (above >= 4 && (upper || below + tooltipHeight > height - 4)) position.y = above;
+        else if (below + tooltipHeight <= height - 4) position.y = below;
+        return position;
+    }
+
+    <T extends net.minecraft.client.gui.components.AbstractWidget> T addTableWidget(T widget) { return addRenderableWidget(widget); }
+    void rebuildTableWidgets() { rebuildWidgets(); }
+    VeiledScreenLayout tableLayout() { return screenLayout(); }
+    net.minecraft.client.Minecraft tableMinecraft() { return minecraft; }
+    net.minecraft.client.gui.Font tableFont() { return font; }
+    void focusTable(net.minecraft.client.gui.components.events.GuiEventListener child) { setFocused(child); }
 
     private void renderSummary(
         GuiGraphicsExtractor graphics

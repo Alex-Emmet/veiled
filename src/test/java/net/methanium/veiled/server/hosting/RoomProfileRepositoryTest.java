@@ -32,14 +32,4 @@ class RoomProfileRepositoryTest {
         Files.createSymbolicLink(root.resolve("linked"),root.resolve(profile.directory()));
         assertThrows(IOException.class,() -> repository.path(linked));
     }
-    @Test void renamePreservesIdentityAndDirectory() throws Exception {
-        var repository = new RoomProfileRepository(root);
-        var original = repository.create(UUID.randomUUID(), "Old name");
-        var renamed = repository.rename(original.id(), "New name");
-        assertEquals(original.id(), renamed.id());
-        assertEquals(original.directory(), renamed.directory());
-        assertEquals(renamed, repository.list().get(0));
-        assertTrue(Files.isDirectory(repository.path(renamed)));
-        assertThrows(IOException.class, () -> repository.rename(UUID.randomUUID(), "Missing"));
-    }
 }

@@ -21,6 +21,7 @@ import net.methanium.veiled.client.screen.book.workspace.LocalBookAndLetterScree
 
 import net.methanium.veiled.server.connection.*;
 import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
+import net.methanium.veiled.client.screen.setup.room.RoomTestAccess;
 
 import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
 
@@ -124,7 +125,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 }
                 checkOwnerPrivateNavigation(client);
                 checkContextualRoomNavigation(client);
-                checkRulesEditorState(client);
+                checkRoleSearchState(client);
                 checkPrivateRoomNavigation(client);
                 checkConnectionOwnership(client);
                 client.gui.setScreen(null);
@@ -212,14 +213,17 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, previous.players());
             acceptNavigation(view);
             var root = RoomNavigation.root();
-            var dashboard = new SetupDashboardScreen();
-            client.gui.setScreen(dashboard);
-            var settings = new SetupGameSettingsScreen(dashboard);
-            client.gui.setScreen(settings);
-            settings.resize(320, 240);
-            var field = settings.children().stream().filter(child -> child instanceof EditBox box && box.getY() > 76)
-                .map(EditBox.class::cast).findFirst().orElseThrow();
-            settings.setFocused(field); field.setValue("6m30s"); field.setCursorPosition(2);
+            client.gui.setScreen(new SetupDashboardScreen());
+            if (client.gui.screen() != root) throw new AssertionError("A dedicated setup screen replaced the private lobby");
+            root.resize(320, 240);
+            for (var tab : List.of("map", "roles", "rules", "start", "invite")) {
+                RoomTestAccess.selectTab(root, "lobby.veiled.tab." + tab);
+                assertBounds(root);
+            }
+            RoomTestAccess.selectTab(root, "lobby.veiled.tab.rules");
+            RoomTestAccess.click(root, RoomTestAccess.value(root, "configuredExecutionSlots"));
+            var field = (EditBox) root.getFocused();
+            field.setValue("3"); field.setCursorPosition(1);
             var players = new java.util.ArrayList<>(view.players());
             players.add(new RoomPlayerView(java.util.UUID.randomUUID(), "Routing fixture",
                 net.methanium.veiled.connection.JoinState.UNDECIDED, true, false,
@@ -227,52 +231,31 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 net.methanium.veiled.network.view.setup.room.ReadyState.UNAVAILABLE, false));
             var next = privateProjection(view, view.roomRevision() + 1, owner, RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
             acceptNavigation(next);
-            if (client.gui.screen() != settings || settings.getFocused() != field || field.getCursorPosition() != 2
-                    || !field.getValue().equals("6m30s")) throw new AssertionError("Room update lost private settings draft");
+            root.tick();
+            if (client.gui.screen() != root || root.getFocused() != field || field.getCursorPosition() != 1 || !field.getValue().equals("3"))
+                throw new AssertionError("Room update lost the value being typed");
             if (ClientRoomState.update(view) || ClientRoomState.update(next)) throw new AssertionError("Stale room projection accepted");
-            settings.onClose();
-            if (client.gui.screen() != dashboard) throw new AssertionError("Settings lost dashboard parent");
-            var roles = new RosterSetupScreen(dashboard);
-            client.gui.setScreen(roles);
-            var afterRoles = privateProjection(next, next.roomRevision() + 1, owner, RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
-            acceptNavigation(afterRoles);
-            if (client.gui.screen() != roles) throw new AssertionError("Room update replaced private roles");
-            roles.onClose();
-            if (client.gui.screen() != dashboard) throw new AssertionError("Roles lost dashboard parent");
-            var confirmation = new SetupConfirmScreen(dashboard, Component.literal("Confirm fixture"), () -> {});
-            client.gui.setScreen(confirmation);
-            var afterConfirm = privateProjection(afterRoles, afterRoles.roomRevision() + 1, owner, RoomStage.PREPARING,
-                PlayerSurface.PRIVATE_ROOM, players);
-            acceptNavigation(afterConfirm);
-            if (client.gui.screen() != confirmation) throw new AssertionError("Preparation replaced setup confirmation");
-            confirmation.onClose();
-            var compatibility = net.methanium.veiled.hosting.HostCompatibility.current(List.of("minecraft:overworld"));
-            var release = new net.methanium.veiled.hosting.catalogue.release.MapRelease("a".repeat(64), "Fixture", "", 4,
-                new net.methanium.veiled.hosting.catalogue.release.InstalledMapSelection("a".repeat(64), "fixture", 1, "fixture", 1), 100,
-                compatibility, null, null, 3);
-            var launch = new net.methanium.veiled.hosting.HostLaunchRequest(java.util.UUID.randomUUID(),
-                net.methanium.veiled.hosting.HostLaunchRequest.LaunchMode.HOST_SELECTED, release,
-                net.methanium.veiled.hosting.HostLaunchRequest.OverridePolicy.PRESERVE);
-            var host = new net.methanium.veiled.client.hosting.HostController(launch,
-                net.methanium.veiled.hosting.protocol.session.SharingMode.LAN_ONLY,
-                net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy.values()[0], dashboard);
-            var sharing = RoomNavigation.child(dashboard, new net.methanium.veiled.client.hosting.HostControlsScreen(dashboard, host));
-            var stop = RoomNavigation.child(sharing, new net.minecraft.client.gui.screens.ConfirmScreen(ignored -> {},
-                Component.literal("Stop"), Component.literal("Confirm")));
-            var rootSharing = RoomNavigation.child(root, new net.methanium.veiled.client.hosting.HostControlsScreen(root, host));
-            var sharingOnly = privateProjection(afterConfirm, afterConfirm.roomRevision() + 1,
+            root.keyPressed(escape());
+            if (root.children().contains(field) || !RoomTestAccess.has(root, "lobby.veiled.tab.rules")) throw new AssertionError("Escape did not close only the value field");
+            root.keyPressed(escape());
+            root.keyPressed(escape());
+            if (!RoomTestAccess.has(root, "lobby.veiled.letter.back")) throw new AssertionError("Escape on the first page did not open the letter menu");
+            root.keyPressed(escape());
+            if (client.gui.screen() != root || RoomTestAccess.has(root, "lobby.veiled.letter.back")) throw new AssertionError("Escape did not close the letter menu");
+            var sharingOnly = privateProjection(next, next.roomRevision() + 1,
                 new SetupCapabilities(true, false, false, true), RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
             if (!ClientRoomState.update(sharingOnly)) throw new AssertionError("Sharing-only projection rejected");
             ClientRoomSession.accept(sharingOnly);
-            if (!RoomNavigation.permitted(sharing) || !RoomNavigation.permitted(stop) || !RoomNavigation.permitted(rootSharing))
-                throw new AssertionError("Setup revocation removed sharing access");
-            if (RoomNavigation.permitted(dashboard)) throw new AssertionError("Setup revocation retained dashboard lease");
+            root.tick();
+            RoomTestAccess.selectTab(root, "lobby.veiled.tab.rules");
+            if (RoomTestAccess.has(root, "lobby.veiled.rules.undo")) throw new AssertionError("Setup revocation kept editable rules");
             var noSharing = privateProjection(sharingOnly, sharingOnly.roomRevision() + 1,
                 new SetupCapabilities(true, false, false, false), RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, players);
             if (!ClientRoomState.update(noSharing)) throw new AssertionError("Sharing revocation rejected");
-            if (RoomNavigation.permitted(sharing) || RoomNavigation.permitted(stop)) throw new AssertionError("Sharing revocation retained lease");
             ClientRoomSession.accept(noSharing); RoomNavigation.surfaceChanged();
             if (client.gui.screen() != root) throw new AssertionError("Setup revocation did not return to room");
+            root.tick();
+            if (RoomTestAccess.has(root, "lobby.veiled.tab.invite")) throw new AssertionError("Sharing revocation kept the invite page");
         } finally {
             RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
             ClientRoomState.clear(); ClientRoomState.update(previous); ClientRoomSession.accept(previous);
@@ -293,21 +276,23 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
                 throw new AssertionError("Private room did not use a container-independent root");
             client.gui.setScreen(null);
             if (client.gui.screen() != root) throw new AssertionError("Null screen escaped the private room guard");
-            var layout = net.methanium.veiled.client.screen.setup.room.RoomTestAccess.measure(320, 240);
-            if (layout.header().bottom() != layout.navigation().top() || layout.navigation().bottom() != layout.utilities().top() || layout.utilities().bottom() != layout.body().top()
-                    || layout.body().bottom() != layout.status().top() || layout.actions().bottom() != layout.voice().top())
-                throw new AssertionError("Room regions overlap or leave gaps");
-            net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.map");
-            if (client.gui.screen() != root || button(root, Component.translatable("screen.veiled.dashboard.browse_cartography").getString()) == null)
+            for (int[] size : List.of(new int[] {320, 240}, new int[] {480, 270}, new int[] {640, 360})) {
+                var layout = RoomTestAccess.layout(size[0], size[1]);
+                if (layout.left().right() >= layout.right().left() || layout.right().right() > size[0] || layout.left().bottom() > size[1]
+                        || layout.left().width() != layout.right().width()) throw new AssertionError("Book pages overlap or leave the window");
+            }
+            RoomTestAccess.selectTab(root, "lobby.veiled.tab.map");
+            if (client.gui.screen() != root || !RoomTestAccess.has(root, "lobby.veiled.guest.explore"))
                 throw new AssertionError("Map navigation did not retain the room shell");
-            net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.players");
-            if (client.gui.screen() != root) throw new AssertionError("Lobby navigation left the room shell");
-            RosterCounterClientScenario.checkLobbyEscape(root);
-            root.resize(320, 240); assertBounds(root); click(root, button(root, Component.translatable("screen.veiled.room.exit").getString()));
-            if (!(client.gui.screen() instanceof net.minecraft.client.gui.screens.ConfirmScreen))
-                throw new AssertionError("A guest could not open the exit confirmation");
-            client.gui.setScreen(root); root.onClose();
-            if (client.gui.screen() != root) throw new AssertionError("Settings did not return to the room");
+            RoomTestAccess.selectTab(root, "lobby.veiled.tab.lobby");
+            root.keyPressed(escape());
+            if (client.gui.screen() != root || !RoomTestAccess.has(root, "lobby.veiled.letter.leave")) throw new AssertionError("Escape left the lobby");
+            root.keyPressed(escape());
+            root.resize(320, 240); assertBounds(root);
+            RoomTestAccess.selectTab(root, "lobby.veiled.letter.leave");
+            if (!RoomTestAccess.has(root, "lobby.veiled.letter.stay")) throw new AssertionError("A guest could not open the exit confirmation");
+            root.onClose();
+            if (client.gui.screen() != root) throw new AssertionError("The exit letter did not return to the room");
             root.showMaps(); root.keyPressed(inventory());
             if (client.gui.screen() != root) throw new AssertionError("Inventory escaped the private room");
             client.gui.setScreen(new InventoryScreen(client.player));
@@ -337,7 +322,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             book.onClose();
             if (client.gui.screen() != root) throw new AssertionError("Book Back lost the private-room root");
 
-            net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.rules");
+            RoomTestAccess.selectTab(root, "lobby.veiled.tab.rules");
             RoomNavigation.openTerm(root, "fixture");
             if (!(client.gui.screen() instanceof LocalBookAndLetterScreen reference) || !RoomNavigation.permitted(reference))
                 throw new AssertionError("Rules could not open a glossary reference");
@@ -348,36 +333,34 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             RoomNavigation.shortcut(inventory());
             if (client.gui.screen() != root) throw new AssertionError("Book shortcut lost the room");
             RoomNavigation.openTerm(root, "fixture");
-            var revokedReference = client.gui.screen();
+            var reopened = client.gui.screen();
             var noEdit = privateProjection(view, view.roomRevision() + 1, new SetupCapabilities(true, false, false, true),
                 RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, view.players());
             acceptNavigation(noEdit);
-            if (RoomNavigation.permitted(revokedReference) || client.gui.screen() != root)
-                throw new AssertionError("Glossary retained setup access after editing was revoked");
+            if (client.gui.screen() != reopened || !RoomNavigation.permitted(reopened)) throw new AssertionError("Losing setup access closed a public reference");
+            client.gui.setScreen(root);
 
             var restored = privateProjection(noEdit, noEdit.roomRevision() + 1, new SetupCapabilities(true, true, true, true),
                 RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, view.players());
             acceptNavigation(restored);
-            var parent = RoomNavigation.setupChild(root, new SetupGameSettingsScreen(root));
-            client.gui.setScreen(parent);
-            net.methanium.veiled.client.voice.SvcClientUiAdapter.open(parent);
+            net.methanium.veiled.client.voice.SvcClientUiAdapter.open(root);
             var voice = client.gui.screen();
             if (!net.methanium.veiled.client.voice.SvcClientUiAdapter.permitted(voice))
-                throw new AssertionError("Voice controls did not open from setup");
+                throw new AssertionError("Voice controls did not open from the lobby");
             var revoked = privateProjection(restored, restored.roomRevision() + 1, new SetupCapabilities(true, false, false, true),
                 RoomStage.WAITING, PlayerSurface.PRIVATE_ROOM, view.players());
             acceptNavigation(revoked);
             if (client.gui.screen() != voice || !RoomNavigation.permitted(voice))
                 throw new AssertionError("Editing revocation closed room-level voice controls");
             client.gui.setScreen(null);
-            if (client.gui.screen() != root) throw new AssertionError("Voice controls returned to an unauthorized editor");
+            if (client.gui.screen() != root) throw new AssertionError("Voice controls did not return to the lobby");
         } finally {
             RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
             ClientRoomState.clear(); ClientRoomState.update(previous); ClientRoomSession.accept(previous);
         }
     }
 
-    private static void checkRulesEditorState(Minecraft client) {
+    private static void checkRoleSearchState(Minecraft client) {
         var previous = java.util.Objects.requireNonNull(ClientRoomState.view());
         try {
             var owner = new SetupCapabilities(true, true, true, true);
@@ -386,10 +369,9 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             acceptNavigation(view);
             var root = RoomNavigation.root();
             root.resize(320, 240);
-            net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.rules");
-            var search = root.children().stream().filter(child -> child instanceof EditBox box && box.visible)
-                .map(EditBox.class::cast).findFirst().orElseThrow();
-            root.mouseClicked(BookAndLetterClientGameTest.click(search.getX() + 2, search.getY() + 2), false);
+            RoomTestAccess.selectTab(root, "lobby.veiled.tab.roles");
+            RoomTestAccess.selectTab(root, "lobby.veiled.roles.search");
+            var search = (EditBox) root.getFocused();
             search.setValue("timing");
             search.setCursorPosition(2);
             search.setHighlightPos(5);
@@ -399,13 +381,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             root.tick();
             if (!root.children().contains(search) || root.getFocused() != search || search.getCursorPosition() != 2
                     || !search.getHighlighted().equals("min"))
-                throw new AssertionError("Room update lost rules search focus or selection");
-            assertBounds(root);
-            net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.players");
-            net.methanium.veiled.client.screen.setup.room.RoomTestAccess.selectSection(root, "screen.veiled.dashboard.rules");
-            if (!root.children().contains(search) || root.getFocused() != search || search.getCursorPosition() != 2
-                    || !search.getHighlighted().equals("min"))
-                throw new AssertionError("Switching sections lost rules search focus or selection");
+                throw new AssertionError("Room update lost role search focus or selection");
             assertBounds(root);
         } finally {
             RoomNavigation.beginDisconnect(); client.gui.setScreen(null); RoomNavigation.clear();
@@ -429,7 +405,7 @@ public final class MatchSetupClientGameTest implements FabricClientGameTest {
             ClientRoomSession.bind(replacement);
             if(!ClientRoomSession.ownsAttempt(next,nextAttempt))throw new AssertionError("Binding invalidated the initiating attempt");
             client.gui.setScreen(null);
-            if(!(net.methanium.veiled.client.screen.setup.room.RoomTestAccess.joining(client.gui.screen())))throw new AssertionError("Delayed room projection exposed gameplay");
+            if(!(RoomTestAccess.joining(client.gui.screen())))throw new AssertionError("Delayed room projection exposed gameplay");
             ClientRoomState.update(projection);
             ClientRoomSession.accept(projection);
             net.methanium.veiled.client.network.ClientPayloadDispatch.applyOwned(old, oldConnection,

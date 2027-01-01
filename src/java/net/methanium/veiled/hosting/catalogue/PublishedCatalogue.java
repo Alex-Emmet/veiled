@@ -268,21 +268,35 @@ public final class PublishedCatalogue implements AutoCloseable {
         }
     }
     public PanoramaManifest panorama(MapRelease selected,java.nio.file.Path target,java.util.function.BooleanSupplier cancelled) throws Exception {
-        var release=authenticate(selected);var descriptor=release.panorama();
-        if(descriptor==null)throw new IOException("Panorama unavailable");
-        byte[] bytes=fetch("v2/map-media/"+descriptor.reference().contentDigest(),PanoramaLimits.MAX_MANIFEST_BYTES);
-        if(bytes.length!=descriptor.manifest().bytes() || !PackageHashes.sha256(bytes).equals(descriptor.reference().contentDigest()))throw new IOException("Panorama manifest integrity mismatch");
+        byte[] bytes=panoramaManifest(authenticate(selected));
         var manifest=PanoramaManifestCodec.decode(bytes);
-        if(!java.util.Arrays.equals(bytes,PanoramaManifestCodec.encode(manifest)))throw new IOException("Noncanonical panorama manifest");
         long total=bytes.length;for(var face:manifest.faces())total+=face.bytes();if(total>PanoramaLimits.MAX_ASSET_BYTES)throw new IOException("Panorama byte limit");
         java.nio.file.Files.createDirectories(target.resolve("faces"));java.nio.file.Files.write(target.resolve("manifest.json"),bytes);
         for(var face:manifest.faces()){
             if(cancelled.getAsBoolean())throw new java.util.concurrent.CancellationException();
-            bytes=fetch("v2/map-media/"+face.sha256(),(int)PanoramaLimits.MAX_FACE_BYTES);
-            if(bytes.length!=face.bytes() || !PackageHashes.sha256(bytes).equals(face.sha256()))throw new IOException("Panorama face integrity mismatch");
-            java.nio.file.Files.write(target.resolve(face.path()),bytes);
+            java.nio.file.Files.write(target.resolve(face.path()),face(face));
         }
         return manifest;
+    }
+    public byte[] panoramaFace(MapRelease release, String id) throws IOException, InterruptedException {
+        var manifest = PanoramaManifestCodec.decode(panoramaManifest(release));
+        return face(manifest.faces().stream().filter(face -> face.id().equals(id)).findFirst().orElseThrow());
+    }
+    private byte[] panoramaManifest(MapRelease release) throws IOException, InterruptedException {
+        var descriptor = release.panorama();
+        if (descriptor == null) throw new IOException("Panorama unavailable");
+        byte[] bytes = fetch("v2/map-media/" + descriptor.reference().contentDigest(), PanoramaLimits.MAX_MANIFEST_BYTES);
+        if (bytes.length != descriptor.manifest().bytes() || !PackageHashes.sha256(bytes).equals(descriptor.reference().contentDigest()))
+            throw new IOException("Panorama manifest integrity mismatch");
+        if (!java.util.Arrays.equals(bytes, PanoramaManifestCodec.encode(PanoramaManifestCodec.decode(bytes))))
+            throw new IOException("Noncanonical panorama manifest");
+        return bytes;
+    }
+    private byte[] face(net.methanium.veiled.hosting.catalogue.panorama.PanoramaFace face) throws IOException, InterruptedException {
+        byte[] bytes = fetch("v2/map-media/" + face.sha256(), (int) PanoramaLimits.MAX_FACE_BYTES);
+        if (bytes.length != face.bytes() || !PackageHashes.sha256(bytes).equals(face.sha256()))
+            throw new IOException("Panorama face integrity mismatch");
+        return bytes;
     }
     private byte[] fetch(String relative,int maximum) throws IOException,InterruptedException {
         return body(exchange(relative, maximum));

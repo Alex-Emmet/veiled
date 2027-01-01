@@ -4,7 +4,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import net.methanium.veiled.client.screen.book.workspace.BookAndLetterClientGameTest;
 import net.methanium.veiled.client.screen.setup.dashboard.SetupDashboardModel;
 import net.methanium.veiled.client.screen.setup.room.PrivateRoomScreen;
 import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
@@ -25,7 +24,7 @@ import net.methanium.veiled.network.view.setup.room.RoomStage;
 import net.methanium.veiled.network.view.setup.room.RoomView;
 import net.methanium.veiled.network.view.setup.room.SetupCapabilities;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.network.chat.Component;
 
 final class RosterCounterClientScenario {
@@ -41,9 +40,8 @@ final class RosterCounterClientScenario {
             MatchSetupClientGameTest.acceptNavigation(room);
             var root = RoomNavigation.root();
             root.resize(854, 480);
-            RoomTestAccess.selectSection(root, "screen.veiled.dashboard.roles");
-            var increment = MatchSetupClientGameTest.button(root, "+");
-            clickAndCheckDraft(increment);
+            RoomTestAccess.selectTab(root, "lobby.veiled.tab.roles");
+            clickAndCheckDraft();
             SetupDashboardModel.get().discard();
             ClientUiRefresh.flush(client);
             root.tick();
@@ -54,12 +52,12 @@ final class RosterCounterClientScenario {
                     room.editorContextRevision(), room.rosterRevision(), SetupPatch.settings(List.of()));
                 setPending(request);
                 root.tick();
-                check(increment, Phase.WAITING_FOR_ACKNOWLEDGEMENT, false);
+                check(Phase.WAITING_FOR_ACKNOWLEDGEMENT);
                 ClientSetupOperations.receive(receipt(request, UUID.randomUUID(), nextRevision));
-                check(increment, Phase.WAITING_FOR_ACKNOWLEDGEMENT, false);
+                check(Phase.WAITING_FOR_ACKNOWLEDGEMENT);
                 if (!snapshotFirst) {
                     receiveAndTick(client, root, receipt(request, request.operationId(), nextRevision));
-                    check(increment, Phase.WAITING_FOR_SNAPSHOT, false);
+                    check(Phase.WAITING_FOR_SNAPSHOT);
                 }
                 room = new RoomView(room.roomEpoch(), room.roomRevision() + 1, room.mode(), room.stage(), room.surface(),
                     room.capabilities(), nextRevision, room.editorContextRevision(), room.rosterRevision(), room.publicRulesRevision(),
@@ -72,14 +70,13 @@ final class RosterCounterClientScenario {
                 if (ClientSetupSnapshotState.accept(projected) != ClientSetupSnapshotState.Acceptance.INSTALLED) throw new AssertionError("Setup snapshot was rejected");
                 root.tick();
                 if (snapshotFirst) {
-                    check(increment, Phase.WAITING_FOR_ACKNOWLEDGEMENT, false);
+                    check(Phase.WAITING_FOR_ACKNOWLEDGEMENT);
                     receiveAndTick(client, root, receipt(request, request.operationId(), nextRevision));
                 }
-                check(increment, Phase.IDLE, true);
-                clickAndCheckDraft(increment);
+                check(Phase.IDLE);
+                clickAndCheckDraft();
                 SetupDashboardModel.get().discard();
             }
-            checkScrolledCounter(root);
         } finally {
             ClientSetupOperations.clear();
             RoomNavigation.beginDisconnect();
@@ -93,60 +90,32 @@ final class RosterCounterClientScenario {
         }
     }
 
-    static void checkLobbyEscape(PrivateRoomScreen root) {
-        root.keyPressed(MatchSetupClientGameTest.escape());
-        if (Minecraft.getInstance().gui.screen() != root || root.children().stream().anyMatch(child -> child instanceof Button button
-                && button.getMessage().getString().equals(Component.translatable("options.sounds").getString())))
-            throw new AssertionError("Escape left the Lobby route");
-        var options = MatchSetupClientGameTest.button(root, Component.translatable("options.title").getString());
-        root.mouseClicked(BookAndLetterClientGameTest.click(options.getX() + 2, options.getY() + 2), false);
-    }
-
     private static void receiveAndTick(Minecraft client, PrivateRoomScreen root, SetupApplyResultPayload result) {
         ClientSetupOperations.receive(result);
         ClientUiRefresh.flush(client);
         root.tick();
     }
 
-    private static void checkScrolledCounter(PrivateRoomScreen root) {
-        root.resize(320, 240);
-        var body = RoomTestAccess.body(root);
-        if (!root.mouseScrolled(body.left() + 8, body.top() + 8, 0, -1))
-            throw new AssertionError("The narrow Roles page did not scroll");
-        var remaining = root.children().stream().filter(child -> child instanceof Button button
-            && button.getMessage().getString().equals("+")).map(Button.class::cast).toList();
-        if (remaining.getFirst().visible || !remaining.get(2).visible)
-            throw new AssertionError("Scrolled role counter visibility did not match the body");
-        var model = SetupDashboardModel.get();
-        var target = RoleArchetype.valueOf(model.rosterView().archetypes().get(2).archetype());
-        int before = model.count(target);
-        var counter = remaining.get(2);
-        var event = BookAndLetterClientGameTest.click(counter.getX() + 4, counter.getY() + 4);
-        root.mouseClicked(event, false);
-        root.mouseReleased(event);
-        if (model.count(target) != before + 1) throw new AssertionError("Scrolled roster counter did not update the draft");
-        model.discard();
-    }
-
-    private static void clickAndCheckDraft(Button increment) {
+    /** Counts stay editable while an earlier edit is being saved. */
+    private static void clickAndCheckDraft() {
         var root = RoomNavigation.root();
         var model = SetupDashboardModel.get();
         var archetypes = RoleArchetype.values();
         int[] before = Arrays.stream(archetypes).mapToInt(model::count).toArray();
         var target = RoleArchetype.valueOf(model.rosterView().archetypes().getFirst().archetype());
-        var event = BookAndLetterClientGameTest.click(increment.getX() + increment.getWidth() / 2,
-            increment.getY() + increment.getHeight() / 2);
-        root.mouseClicked(event, false);
-        root.mouseReleased(event);
+        root.tick();
+        RoomTestAccess.click(root, root.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
+            .filter(widget -> widget.getMessage().getString().equals(Component.translatable("screen.veiled.roster.increase",
+                Component.translatable("archetype.veiled." + target.name().toLowerCase(java.util.Locale.ROOT))).getString())).findFirst().orElseThrow());
         for (var archetype : archetypes) {
             int expected = before[archetype.ordinal()] + (archetype == target ? 1 : 0);
             if (model.count(archetype) != expected) throw new AssertionError("Roster count click changed the wrong draft value");
         }
     }
 
-    private static void check(Button increment, Phase expectedPhase, boolean active) {
-        if (ClientSetupOperations.phase() != expectedPhase || increment.active != active)
-            throw new AssertionError("Roster counter availability did not match " + expectedPhase);
+    private static void check(Phase expected) {
+        if (ClientSetupOperations.phase() != expected) throw new AssertionError("Setup operation did not reach " + expected);
+        if (SetupDashboardModel.get().editBlockedReason() != null) throw new AssertionError("Saving blocked the next lobby edit during " + expected);
     }
 
     private static SetupApplyResultPayload receipt(ApplySetupPayload request, UUID operation, long revision) {

@@ -89,8 +89,6 @@ public final class RelayHostAgent implements AutoCloseable {
     }
     public RelayHostAgent(HostedServerContext context,MinecraftServer server,HostingConfiguration config,InetSocketAddress game,
             InetSocketAddress svc,RelayReservation reservation, RelayEpoch epoch) throws IOException,InterruptedException {
-        if (context.admissionLimits().activeExternalConnections() > reservation.peerCapacity())
-            throw new IOException("Relay capacity is smaller than the hosted room capacity");
         this.epoch=epoch;
         this.context=context; this.server=server; this.config=config; this.game=game; this.svc=svc;
         this.reservation=reservation;

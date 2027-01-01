@@ -5,9 +5,8 @@ import net.minecraft.resources.Identifier;
 
 public final class DiagramGameTestAccess {
     private DiagramGameTestAccess() {}
-    public static double[] seatCenter(DiagramViewport viewport, int seatCount, int executionSlots, int seat) {
-        var layout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
-            seatCount, executionSlots);
+    public static double[] seatCenter(DiagramViewport viewport, int seatCount, int executionSlots, int selfSeat, int seat) {
+        var layout = PlayerDiagramLayout.calculate(viewport, seatCount, executionSlots, selfSeat);
         var point = layout.seats().get(seat);
         return new double[] {point.centerX(), point.centerY()};
     }

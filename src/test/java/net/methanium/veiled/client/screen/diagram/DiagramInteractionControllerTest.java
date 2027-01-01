@@ -228,7 +228,8 @@ final class DiagramInteractionControllerTest {
         controller.activate(views.build(session, actor.id()).abilities().getFirst());
         controller.clickPlayer(target.id());
         controller.reconcile(views.build(session, actor.id()));
-        assertFalse(controller.active());
+        assertTrue(controller.active());
+        assertFalse(controller.pendingSubmission());
         controller.activate(views.build(session, actor.id()).abilities().getFirst());
         controller.cancel();
         assertEquals(new AbilityTarget.PlayerTarget(target.id()), session.actions().selectedTarget(actor.id(), ability.instanceId()));

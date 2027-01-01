@@ -46,7 +46,7 @@ public final class GuestAttempt implements AutoCloseable {
     public boolean handedOff() { return handedOff; }
     public void handOff() { if (closed.get()) throw new IllegalStateException("Join cancelled"); handedOff=true; }
     public void openRelay(HostingConfiguration config,JoinCode code) throws Exception {
-        var control=resources.own(new RelayControl(config.relayHost(),config.relayControlPort(),config.relayTls(),resources,frame -> close(),this::close));
+        var control=resources.own(new RelayControl(config.relayHost(),config.relayControlPort(),config.relayTls(),resources,frame -> ended(),this::ended));
         control.send(GUEST,out -> HostingProtocol.text(out,HostingProtocol.RELAY,128));
         var id=new AttemptId(UUID.randomUUID());
         var response=control.request(JOIN,GRANTED,out -> {
@@ -69,7 +69,7 @@ public final class GuestAttempt implements AutoCloseable {
         acceptor.execute(() -> {
             try {
                 var minecraft=resources.own(listener.accept()); listener.close();
-                var pipe=resources.own(new SocketPipe(minecraft,data,this::close,deadlines,acceptor,
+                var pipe=resources.own(new SocketPipe(minecraft,data,this::ended,deadlines,acceptor,
                     net.methanium.veiled.telemetry.HostingTelemetry.metrics(net.methanium.veiled.telemetry.HostingTelemetry.Component.GUEST_PIPE))); pipe.start();
             } catch (IOException | RuntimeException failure) { close(); }
         });
@@ -88,6 +88,11 @@ public final class GuestAttempt implements AutoCloseable {
     public boolean owns(Connection candidate) { return connection.get()==candidate; }
     public void disconnected(Connection candidate) { connection.compareAndSet(candidate,null); close(); }
     public boolean bound() { return connection.get()!=null; }
+    /** Lets the game read the host's disconnect reason before the attempt closes. */
+    private void ended() {
+        try { deadlines.schedule(this::close,500,TimeUnit.MILLISECONDS); }
+        catch (RejectedExecutionException alreadyClosed) { close(); }
+    }
     @Override public synchronized void close() {
         if (!closed.compareAndSet(false,true)) return;
         var wrapper=voiceSocket.getAndSet(null); if (wrapper!=null) wrapper.close();

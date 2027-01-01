@@ -7,6 +7,7 @@ import net.methanium.veiled.network.codec.setup.LobbyStatusViewCodec;
 import net.methanium.veiled.network.codec.setup.MatchSetupViewCodec;
 import net.methanium.veiled.network.codec.setup.RoomProtocolLimits;
 import net.methanium.veiled.network.view.gameplay.publicview.PlayerSurface;
+import net.methanium.veiled.network.view.setup.room.PrivateRoomView;
 import net.methanium.veiled.network.view.setup.room.RoomRosterView;
 import net.methanium.veiled.network.view.setup.room.RoomStage;
 import net.methanium.veiled.network.view.setup.room.RoomStartStatus;
@@ -18,7 +19,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
-    public static final Type<RoomViewPayload> TYPE = new Type<>(Veiled.id("room_view_v2"));
+    public static final Type<RoomViewPayload> TYPE = new Type<>(Veiled.id("room_view_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, RoomViewPayload> CODEC = StreamCodec.of(
         (buf, payload) -> {
             var v = payload.view();
@@ -50,6 +51,12 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             buf.writeBoolean(v.joinCode() != null); if (v.joinCode() != null) buf.writeUtf(v.joinCode(), 4);
             buf.writeVarLong(v.preferenceRevision());
             buf.writeNullable(v.lobbyStatus().orElse(null), (buffer, status) -> LobbyStatusViewCodec.write(buf, status));
+            buf.writeNullable(v.privateRoom().orElse(null), (buffer, room) -> {
+                buffer.writeUUID(room.owner());
+                buffer.writeUtf(room.ownerName(), 64);
+                buffer.writeUtf(room.mapName(), 256);
+                buffer.writeVarInt(room.mapCapacity());
+            });
         }, buf -> {
             UUID epoch = buf.readUUID(); long revision = revision(buf);
             var mode = switch (buf.readUnsignedByte()) {
@@ -83,7 +90,9 @@ public record RoomViewPayload(RoomView view) implements CustomPacketPayload {
             return new RoomViewPayload(new RoomView(epoch, revision, mode, stage, surface, capabilities, config,
                 editor, roster, rules, players, new RoomStartStatus(ready, issues, unavailableRosterSize),
                 readId(buf), readId(buf), cycle, selection, buf.readBoolean() ? buf.readUtf(4) : null,
-                revision(buf), Optional.ofNullable(buf.readNullable(buffer -> LobbyStatusViewCodec.read(buf))), rosterView));
+                revision(buf), Optional.ofNullable(buf.readNullable(buffer -> LobbyStatusViewCodec.read(buf))), rosterView,
+                Optional.ofNullable(buf.readNullable(buffer -> new PrivateRoomView(buffer.readUUID(), buffer.readUtf(64),
+                    buffer.readUtf(256), buffer.readVarInt())))));
         });
 
     private static long revision(RegistryFriendlyByteBuf buf) {

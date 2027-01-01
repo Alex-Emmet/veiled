@@ -5,7 +5,6 @@ import net.methanium.veiled.client.session.*;
 import net.methanium.veiled.client.*;
 
 import net.methanium.veiled.network.view.setup.room.RoomView;
-import net.methanium.veiled.network.view.setup.room.ReadyState;
 import net.methanium.veiled.network.view.setup.room.LobbyPresence;
 import net.methanium.veiled.network.payload.setup.room.RoomRosterPayload;
 import net.methanium.veiled.network.view.setup.room.RoomPlayerView;
@@ -15,7 +14,6 @@ public final class ClientRoomState {
     private static volatile long generation;
     private static net.methanium.veiled.network.payload.setup.room.SetRoomReadyPayload pendingReady;
     private static net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload readyFeedback;
-    private static String readyContextChange;
     private ClientRoomState() {}
     public static RoomView view() { return view; }
     public static long generation() { return generation; }
@@ -30,18 +28,6 @@ public final class ClientRoomState {
     public static boolean update(RoomView incoming, java.util.UUID viewer) {
         if (view != null && (!view.roomEpoch().equals(incoming.roomEpoch()) || incoming.roomRevision() <= view.roomRevision())) return false;
         boolean codeChanged = view == null ? incoming.joinCode() != null : !java.util.Objects.equals(view.joinCode(), incoming.joinCode());
-        if (viewer != null) {
-            var before = view == null ? null : view.player(viewer);
-            var after = incoming.player(viewer);
-            if (after == null || !after.included()) readyContextChange = null;
-            else if (view != null && view.roomEpoch().equals(incoming.roomEpoch()) && before != null
-                    && before.readiness() == ReadyState.READY && after.readiness() != ReadyState.READY) {
-                var oldToken = view.readyToken(); var newToken = incoming.readyToken();
-                if (oldToken.selectionRevision() != newToken.selectionRevision()) readyContextChange = "screen.veiled.room.readiness.map_changed";
-                else if (oldToken.publicRulesRevision() != newToken.publicRulesRevision()) readyContextChange = "screen.veiled.room.readiness.rules_changed";
-                else if (oldToken.rosterRevision() != newToken.rosterRevision()) readyContextChange = "screen.veiled.room.readiness.roster_changed";
-            }
-        }
         boolean lobbyChanged = view == null ? incoming.lobbyStatus().isPresent()
             : !incoming.lobbyStatus().equals(view.lobbyStatus())
                 || incoming.lobbyStatus().isPresent() && (incoming.surface() != view.surface()
@@ -49,6 +35,7 @@ public final class ClientRoomState {
                     || presence(view, viewer) != presence(incoming, viewer));
         if (view == null || view.roster().revision() != incoming.roster().revision()) ClientRoomRoster.clear();
         view = incoming;
+        if (viewer != null) ReadyReview.observe(incoming.player(viewer), incoming);
         if (lobbyChanged)
             ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.LOBBY_STATUS));
         ClientAudienceState.roomUpdated();
@@ -74,7 +61,6 @@ public final class ClientRoomState {
         }
         return true;
     }
-    public static String readyContextChange() { return readyContextChange; }
     public static boolean readyPending() { return pendingReady!=null; }
     public static net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload readyFeedback() { return readyFeedback; }
     public static void setReady(boolean ready) {
@@ -97,7 +83,6 @@ public final class ClientRoomState {
     public static void readyResult(net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload result) {
         if (view==null || pendingReady==null || !view.roomEpoch().equals(result.current().roomEpoch()) || !pendingReady.operationId().equals(result.operationId())) return;
         pendingReady=null;
-        if (result.status() == net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED) readyContextChange = null;
         readyFeedback = result.status() == net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED ? null : result;
         if (result.status()!=net.methanium.veiled.network.payload.setup.room.RoomReadyResultPayload.Status.ACCEPTED)
             net.methanium.veiled.client.hud.ClientUiState.showPopup(net.minecraft.network.chat.Component.translatable(
@@ -113,7 +98,7 @@ public final class ClientRoomState {
         ClientRoomRoster.clear();
         pendingReady = null;
         readyFeedback = null;
-        readyContextChange = null;
+        ReadyReview.clear();
         ClientLobbyActions.clear();
         generation++;
     }

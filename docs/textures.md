@@ -6,7 +6,13 @@ Replace the source PNG to change its artwork. Copied placeholders are independen
 ## Markers and badges
 
 - `selection_markers/` contains action-selection markers. The current nominee also keeps the full-size `nominated_marker.png` marker.
-- `badges/` contains 12×12 information badges. They overlap the seat's outer top corner by 6×6 pixels and stack diagonally outward. Badges render above markers.
+- `badges/` contains 12×12 information badges. They render at double size over the seat's outer top corner and stack diagonally outward. Badges render above markers. Action buttons on the seating table use the same files at native size.
+
+Markers are 24×24 and render at double size, so an opening of 8×8 pixels frames the 16×16 face.
+
+## Seats
+
+`seats/` contains the 24×30 chairs. The face covers the 16×16 area at (4, 7). Chair color communicates a known role: `seat.png` is the default, `burdener.png`, `bad_seat.png` (Accomplice), `throne.png` (Instigator) and `lunatic.png` identify roles, and `empty.png` marks a free seat. `execution.png` is a 24×24 execution slot. The table itself is painted from the active resource pack's dark oak planks.
 
 Ability selections and hover previews load `selection_markers/<ability_id>.png`, for example `monk_protect.png`, `professor_revive.png`, `plaguebearer_infect.png`, and `slayer_shot.png`. Each ability has an independent file copied from its previous shared marker. Changing `kill.png` or `investigate_marker.png` no longer changes those ability-specific copies.
 

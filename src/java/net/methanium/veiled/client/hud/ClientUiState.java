@@ -20,6 +20,7 @@ import net.methanium.veiled.client.session.ClientAudienceState;
 import net.methanium.veiled.network.payload.match.SplashPayload;
 import net.methanium.veiled.client.session.ClientNightInput;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
+import net.methanium.veiled.client.screen.inventory.VeiledScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.methanium.veiled.map.model.position.PositionKind;
@@ -48,6 +49,7 @@ public final class ClientUiState {
     private static final Map<UUID, List<SplashPayload>> earlySplashes = new LinkedHashMap<>();
     private static InteractionFeedback interactionFeedback;
     private static TimedActionBar timedActionBar;
+    private static Component tableMessage;
     private static boolean ownsActionBar;
 
     private ClientUiState() {}
@@ -175,6 +177,8 @@ public final class ClientUiState {
 
     public static void tick(Minecraft minecraft) {
         tickNotices();
+        // The table already shows the pending decision this notice asks the player to open.
+        if (minecraft.gui.screen() instanceof VeiledScreen) NOTICES.invalidateGroup("decision");
         updateActionBar(minecraft);
     }
 
@@ -265,6 +269,7 @@ public final class ClientUiState {
     }
 
     private static void updateActionBar(Minecraft minecraft) {
+        tableMessage = null;
         if (minecraft.player == null) return;
         PlayerGameView view = ClientGameState.view();
         if (view != null && view.paused()) {
@@ -289,7 +294,7 @@ public final class ClientUiState {
             return;
         }
         ClientNightInput nightInput = ClientNightInput.from(view);
-        if (nightInput.pending()) {
+        if (nightInput.pending() && !(minecraft.gui.screen() instanceof VeiledScreen)) {
             showOwnedActionBar(minecraft, Component.translatable(nightInput.hasRequiredChoice()
                 ? "hud.veiled.night_decision_required" : "hud.veiled.night_decision_pending", inventoryKey()));
             return;
@@ -347,9 +352,17 @@ public final class ClientUiState {
     }
 
     private static void showOwnedActionBar(Minecraft minecraft, Component component) {
+        if (minecraft.gui.screen() instanceof VeiledScreen) {
+            clearActionBar(minecraft);
+            tableMessage = component;
+            return;
+        }
         ownsActionBar = true;
         minecraft.player.sendOverlayMessage(component);
     }
+
+    /** The action bar text while the seating table covers its usual place. */
+    public static Component tableMessage() { return tableMessage; }
 
     private static String formatDuration(long ticks) {
         long second = net.methanium.veiled.config.model.VeiledTicks.SECOND;

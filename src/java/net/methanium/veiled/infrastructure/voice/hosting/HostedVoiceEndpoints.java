@@ -1,7 +1,6 @@
 package net.methanium.veiled.infrastructure.voice.hosting;
 
 import net.methanium.veiled.hosting.protocol.session.SessionKey;
-import net.methanium.veiled.hosting.protocol.session.SharingMode;
 
 import java.net.*;
 import java.util.*;
@@ -73,8 +72,7 @@ public final class HostedVoiceEndpoints {
         Socket(HostedServerContext context) { this.context=context; }
         @Override public synchronized void open(int port,String bind) throws Exception {
             if (closed || socket!=null) throw new SocketException("Voice socket cannot reopen");
-            InetAddress address=context.sharingMode()==SharingMode.INTERNET_ONLY ? InetAddress.getLoopbackAddress()
-                : bind==null || bind.isBlank() || bind.equals("*") ? null : InetAddress.getByName(bind);
+            InetAddress address=bind==null || bind.isBlank() || bind.equals("*") ? null : InetAddress.getByName(bind);
             DatagramSocket candidate=new DatagramSocket(new InetSocketAddress(address,port));
             socket=candidate;
             InetAddress reachable=address==null || address.isAnyLocalAddress() ? InetAddress.getLoopbackAddress() : address;

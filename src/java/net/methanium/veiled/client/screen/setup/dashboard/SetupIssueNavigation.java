@@ -4,7 +4,6 @@ import net.methanium.veiled.client.screen.*;
 import net.methanium.veiled.client.screen.book.screen.RoleInfoScreen;
 
 import net.methanium.veiled.client.setup.*;
-import net.methanium.veiled.client.screen.setup.room.RoomNavigation;
 
 import net.methanium.veiled.client.screen.setup.settings.GameSettingListScreen;
 import net.methanium.veiled.client.screen.setup.settings.SetupGameSettingsScreen;
@@ -28,12 +27,6 @@ final class SetupIssueNavigation {
     }
     static void open(Screen back, MatchSetupIssueView issue) {
         var client = Minecraft.getInstance();
-        if (RoomNavigation.required() && canOpen(issue)) {
-            var root = RoomNavigation.root();
-            client.gui.setScreen(root);
-            root.showIssue(back, issue);
-            return;
-        }
         switch (issue.destination()) {
             case ROLES -> client.gui.setScreen(new RosterSetupScreen(back));
             case PARTICIPANTS, MAP_SELECTION, PRESET_SELECTION -> {

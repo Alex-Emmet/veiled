@@ -24,6 +24,7 @@ import net.methanium.veiled.client.screen.cartography.viewer.CartographyViewerLa
 import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyBrowser;
 import net.methanium.veiled.client.screen.cartography.viewer.PublishedCartographyScreen;
 import net.methanium.veiled.client.setup.ClientRoomState;
+import net.methanium.veiled.client.screen.setup.room.RoomTestAccess;
 import net.methanium.veiled.hosting.HostCompatibility;
 import net.methanium.veiled.hosting.HostingConfiguration;
 import net.methanium.veiled.hosting.catalogue.archive.CartographyArchiveRef;
@@ -49,9 +50,6 @@ import net.methanium.veiled.network.codec.cartography.CartographyArchive;
 import net.methanium.veiled.server.ServerRuntime;
 import net.methanium.veiled.server.spatial.PublishedCartographyService;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 @SuppressWarnings("UnstableApiUsage")
@@ -77,15 +75,19 @@ public final class PagedCataloguePreviewClientGameTest implements FabricClientGa
                     throw new AssertionError(failure);
                 }
                 if (client.player != null) throw new AssertionError("Expected a standalone catalogue");
-                var screen = new HostCatalogueScreen(originalScreen);
+                var screen = new HostOpeningScreen(originalScreen);
                 client.gui.setScreen(screen);
                 return screen;
             });
             try {
-                context.waitFor(client -> button(catalogue, "hosting.veiled.preview") != null);
+                context.waitFor(client -> catalogue.children().stream().anyMatch(child -> child instanceof net.minecraft.client.gui.components.AbstractWidget widget
+                    && isDetails(widget)));
+                context.runOnClient(client -> RoomTestAccess.click(catalogue, catalogue.children().stream()
+                    .filter(net.minecraft.client.gui.components.AbstractWidget.class::isInstance).map(net.minecraft.client.gui.components.AbstractWidget.class::cast)
+                    .filter(PagedCataloguePreviewClientGameTest::isDetails).findFirst().orElseThrow()));
                 LOGGER.log(System.Logger.Level.INFO, "Hosted preview capture: catalogue ready");
                 holdForCapture(context, 22);
-                context.runOnClient(client -> click(catalogue, "hosting.veiled.preview"));
+                context.runOnClient(client -> RoomTestAccess.selectTab(catalogue, "lobby.veiled.map.look"));
                 context.waitFor(client -> client.gui.screen() instanceof CartographyPanel);
                 var preview = context.computeOnClient(client -> (CartographyPanel) client.gui.screen());
 
@@ -129,6 +131,7 @@ public final class PagedCataloguePreviewClientGameTest implements FabricClientGa
                 context.runOnClient(client -> {
                     var current = client.gui.screen();
                     if (current instanceof CartographyPanel) current.onClose();
+                    catalogue.onClose();
                     catalogue.onClose();
                     try {
                         configuration.set(null, originalConfig);
@@ -213,18 +216,8 @@ public final class PagedCataloguePreviewClientGameTest implements FabricClientGa
         throw new AssertionError("Preview raster never rendered the expected color in " + name);
     }
 
-    private static Button button(Screen screen, String key) {
-        return Screens.getWidgets(screen).stream().filter(Button.class::isInstance).map(Button.class::cast)
-            .filter(widget -> widget.visible && widget.active && widget.getMessage().getContents() instanceof TranslatableContents text
-                && text.getKey().equals(key)).findFirst().orElse(null);
-    }
-
-    private static void click(Screen screen, String key) {
-        var button = button(screen, key);
-        if (button == null || !screen.mouseClicked(new MouseButtonEvent(button.getX() + button.getWidth() / 2.0,
-                button.getY() + button.getHeight() / 2.0, new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0)), false)) {
-            throw new AssertionError("Could not click " + key);
-        }
+    private static boolean isDetails(net.minecraft.client.gui.components.AbstractWidget widget) {
+        return widget.getMessage().getContents() instanceof TranslatableContents text && text.getKey().equals("lobby.veiled.map.details");
     }
 
     private static CartographyDefinition book() {

@@ -38,7 +38,7 @@ public abstract class HostingLoginMixin {
     @ModifyExpressionValue(method = "handleHello", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;usesAuthentication()Z"))
     private boolean veiled$requireAuthentication(boolean original) {
         var context = HostedServerContexts.get(server);
-        return context == null ? original : !context.launch().allowOfflineAccounts();
+        return context == null ? original : !context.access().get().settings().allowOfflineAccounts();
     }
 
     @Inject(method = "verifyLoginAndFinishConnectionSetup", at = @At("HEAD"), cancellable = true)

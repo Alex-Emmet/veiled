@@ -25,7 +25,7 @@ public final class GameSettingWidgetFactory {
         default void setEnabled(boolean enabled) { widget().active = enabled; }
     }
 
-    static boolean validInput(GameSettingDefinition definition, String raw) {
+    public static boolean validInput(GameSettingDefinition definition, String raw) {
         try {
             Object parsed = definition.parse(raw);
             return !(parsed instanceof Double number) || Double.isFinite(number);

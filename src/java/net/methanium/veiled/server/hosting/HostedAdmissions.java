@@ -1,12 +1,12 @@
 package net.methanium.veiled.server.hosting;
 
+import net.methanium.veiled.hosting.GuestAccess;
 import net.methanium.veiled.hosting.protocol.HostingProtocol;
 import net.methanium.veiled.hosting.HostingConfiguration.AdmissionLimits;
 import net.methanium.veiled.hosting.protocol.admission.AdmissionPolicy;
 import net.methanium.veiled.hosting.protocol.admission.JoinRoute;
 import net.methanium.veiled.hosting.protocol.admission.PeerStage;
 import net.methanium.veiled.hosting.protocol.session.SessionKey;
-import net.methanium.veiled.hosting.protocol.session.SharingMode;
 
 import com.mojang.authlib.GameProfile;
 import java.io.*;
@@ -36,6 +36,7 @@ public final class HostedAdmissions {
     }
     public enum Decision { REJECT, APPROVE_FOR_ROOM, APPROVE_AND_REMEMBER }
     public enum DecisionResult { REJECTED, APPROVED_FOR_ROOM, REMEMBERED, REMEMBER_FAILED, LOCKED, EXPIRED, FORBIDDEN, TRUST_LIMIT, CAPACITY }
+    public enum AccessResult { APPLIED, NOT_SAVED, CONFLICT, FORBIDDEN }
     private static final ConfigurationTask.Type TASK = new ConfigurationTask.Type("veiled:private_admission");
     private static final Map<MinecraftServer, Connections> CONNECTIONS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Set<UUID>> APPROVED = new IdentityHashMap<>();
@@ -58,7 +59,7 @@ public final class HostedAdmissions {
         final SessionKey challengeKey;
         GameProfile verified;
         ServerConfigurationPacketListenerImpl listener;
-        boolean acknowledged, approved;
+        boolean acknowledged, approved, offline;
 
         PendingEntry(PeerBindingRegistry.Binding binding, SessionKey challengeKey) {
             this.binding = binding;
@@ -131,6 +132,7 @@ public final class HostedAdmissions {
 
     public static void register() {
         PayloadTypeRegistry.clientboundConfiguration().register(HostingChallengePayload.TYPE, HostingChallengePayload.CODEC);
+        PayloadTypeRegistry.clientboundConfiguration().register(HostingWaitingPayload.TYPE, HostingWaitingPayload.CODEC);
         PayloadTypeRegistry.serverboundConfiguration().register(HostingResponsePayload.TYPE, HostingResponsePayload.CODEC);
         ServerConfigurationConnectionEvents.BEFORE_CONFIGURE.register((listener, server) -> {
             var context = HostedServerContexts.get(server);
@@ -160,7 +162,6 @@ public final class HostedAdmissions {
         var connections = CONNECTIONS.computeIfAbsent(server, ignored -> new Connections(context.admissionLimits()));
         if (!connections.canReserve(connection)) return false;
         var binding = PeerBindingRegistry.consume(server, connection.getRemoteAddress());
-        if (context.sharingMode() == SharingMode.INTERNET_ONLY && binding == null) return false;
         if (binding != null && (binding.revoked().get() || !RelayBindings.current(server, context, binding.epoch()))) return false;
         connections.pending.put(connection, new PendingEntry(binding, binding == null ? context.session() : binding.session()));
         return true;
@@ -179,10 +180,13 @@ public final class HostedAdmissions {
 
     public static synchronized void identifyOffline(MinecraftServer server, Connection connection, GameProfile profile) {
         var context = HostedServerContexts.get(server);
-        if (context == null || !context.launch().allowOfflineAccounts()
+        if (context == null || !context.access().get().settings().allowOfflineAccounts()
                 || !profile.equals(net.minecraft.core.UUIDUtil.createOfflineProfile(profile.name()))) return;
         var owner = server.getSingleplayerProfile();
         if (owner != null && owner.name().equalsIgnoreCase(profile.name())) return;
+
+        var entry = pendingEntry(server, connection);
+        if (entry != null && entry.verified == null) entry.offline = true;
         verified(server, connection, profile);
     }
 
@@ -214,10 +218,7 @@ public final class HostedAdmissions {
             rejectCapacity(server, connection, entry);
             return;
         }
-        var approved = APPROVED.computeIfAbsent(server, ignored -> new HashSet<>(context.approvedPlayers()));
-        entry.approved = context.admissionPolicy() == AdmissionPolicy.CODE_ONLY || approved.contains(entry.verified.id())
-            || ROOM_APPROVALS.getOrDefault(server, Set.of()).contains(entry.verified.id());
-        if (context.admissionPolicy() == AdmissionPolicy.APPROVED_PLAYERS && !entry.approved) {
+        if (!applyPolicy(server, context, entry)) {
             listener.disconnect(Component.translatable("hosting.veiled.not_approved"));
             return;
         }
@@ -229,6 +230,16 @@ public final class HostedAdmissions {
             });
             ServerConfigurationNetworking.send(listener, new HostingChallengePayload(challenge));
         } catch (IOException failure) { listener.disconnect(Component.translatable("hosting.veiled.admission_failed")); }
+    }
+
+    /** Returns false when the current policy turns this account away. */
+    private static boolean applyPolicy(MinecraftServer server, HostedServerContext context, PendingEntry entry) {
+        var policy = context.access().get().settings().admission();
+        entry.approved = policy == AdmissionPolicy.CODE_ONLY
+            // An unverified ID is only a name, so it never counts as remembered.
+            || !entry.offline && APPROVED.computeIfAbsent(server, ignored -> new HashSet<>(context.approvedPlayers())).contains(entry.verified.id())
+            || ROOM_APPROVALS.getOrDefault(server, Set.of()).contains(entry.verified.id());
+        return entry.approved || policy != AdmissionPolicy.APPROVED_PLAYERS;
     }
 
     private static synchronized void acknowledge(MinecraftServer server, ServerConfigurationPacketListenerImpl listener, byte[] response) {
@@ -243,7 +254,9 @@ public final class HostedAdmissions {
                         entry.binding == null ? JoinRoute.DIRECT_LAN : JoinRoute.RELAY)) throw new IOException("Incompatible session");
             HostingProtocol.end(in);
             entry.acknowledged = true;
-            if (!LOCKED.contains(server)) complete(server, entry, connection);
+            if (!complete(server, entry, connection) && pendingEntry(server, connection) == entry
+                    && ServerConfigurationNetworking.canSend(listener, HostingWaitingPayload.TYPE))
+                ServerConfigurationNetworking.send(listener, HostingWaitingPayload.INSTANCE);
         } catch (IOException | IllegalArgumentException invalid) { listener.disconnect(Component.translatable("hosting.veiled.incompatible")); }
     }
 
@@ -274,14 +287,14 @@ public final class HostedAdmissions {
                         result.complete(DecisionResult.EXPIRED); return;
                     }
                     if (decision == Decision.REJECT) {
-                        entry.listener.disconnect(Component.translatable("hosting.veiled.rejected"));
-                        disconnected(server, connection);
+                        turnAway(server, connection, connections.remove(connection), "hosting.veiled.rejected");
                         result.complete(DecisionResult.REJECTED);
                     }
                     else {
                         if (LOCKED.contains(server)) { result.complete(DecisionResult.LOCKED); return; }
                         var accounts=APPROVED.computeIfAbsent(server,ignored -> new HashSet<>(context.approvedPlayers()));
-                        if (decision == Decision.APPROVE_AND_REMEMBER && !accounts.contains(entry.verified.id()) && accounts.size()>=1024) {
+                        boolean remember = decision == Decision.APPROVE_AND_REMEMBER && !entry.offline;
+                        if (remember && !accounts.contains(entry.verified.id()) && accounts.size()>=1024) {
                             result.complete(DecisionResult.TRUST_LIMIT); return;
                         }
                         entry.approved = true;
@@ -290,7 +303,7 @@ public final class HostedAdmissions {
                             result.complete(DecisionResult.CAPACITY); return;
                         }
                         ROOM_APPROVALS.computeIfAbsent(server, ignored -> new HashSet<>()).add(entry.verified.id());
-                        if (decision == Decision.APPROVE_FOR_ROOM) result.complete(DecisionResult.APPROVED_FOR_ROOM);
+                        if (!remember) result.complete(DecisionResult.APPROVED_FOR_ROOM);
                         else {
                             accounts.add(entry.verified.id());
                             persistRemembered(server,context,Set.copyOf(accounts),result);
@@ -302,6 +315,59 @@ public final class HostedAdmissions {
             }
         });
         return result;
+    }
+
+    /** Changes who may join a running room. The expected revision rejects a change based on an outdated view. */
+    public static CompletableFuture<AccessResult> changeAccess(MinecraftServer server, long expectedRevision,
+            GuestAccess settings, boolean locked) {
+        var result = new CompletableFuture<AccessResult>();
+        server.execute(() -> {
+            synchronized (HostedAdmissions.class) {
+                var context = HostedServerContexts.get(server);
+                if (context == null || STORAGE_DRAINS.containsKey(server) || !localOwner(server, context)) {
+                    result.complete(AccessResult.FORBIDDEN);
+                    return;
+                }
+                var previous = context.access().get();
+                if (previous.revision() != expectedRevision) {
+                    result.complete(AccessResult.CONFLICT);
+                    return;
+                }
+
+                boolean saved = previous.saved() && settings.equals(previous.settings());
+                var changed = new HostedAccess(Math.incrementExact(previous.revision()), settings, saved);
+                context.access().set(changed);
+                // Close the door first, so a looser policy cannot admit someone who is still waiting.
+                if (locked != LOCKED.contains(server)) locked(server, locked);
+                reconsiderPending(server, context);
+                if (saved) {
+                    result.complete(AccessResult.APPLIED);
+                    return;
+                }
+
+                saves(server).run(() -> GuestAccessStore.save(context.storage().profileRoot(), settings)).whenComplete((ignored, failure) -> {
+                    if (failure != null) net.methanium.veiled.Veiled.LOGGER.error("Could not save guest access", failure);
+                    else context.access().compareAndSet(changed, new HostedAccess(changed.revision(), settings, true));
+                    result.complete(failure == null ? AccessResult.APPLIED : AccessResult.NOT_SAVED);
+                });
+            }
+        });
+        return result;
+    }
+
+    private static void reconsiderPending(MinecraftServer server, HostedServerContext context) {
+        var connections = CONNECTIONS.get(server);
+        if (connections == null) return;
+        for (var connection : List.copyOf(connections.pending.keySet())) {
+            var entry = connections.pending.get(connection);
+            if (entry == null || entry.listener == null) continue;
+
+            boolean allowed = applyPolicy(server, context, entry);
+            if (!allowed || !current(server, entry)) {
+                turnAway(server, connection, connections.remove(connection), allowed
+                    ? "hosting.veiled.authentication_failed" : "hosting.veiled.not_approved");
+            } else complete(server, entry, connection);
+        }
     }
 
     public static CompletableFuture<DecisionResult> retryRemembering(MinecraftServer server) {
@@ -324,14 +390,18 @@ public final class HostedAdmissions {
         if (storageStopping(server, result)) return;
 
         var state=TRUST_SAVES.computeIfAbsent(server,ignored -> new TrustSaveState());
-        var saving=SAVES.computeIfAbsent(server,ignored -> new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Approved-Players",32))
-            .run(() -> ApprovedPlayersStore.save(context.storage().profileRoot(),accounts));
+        var saving=saves(server).run(() -> ApprovedPlayersStore.save(context.storage().profileRoot(),accounts));
         state.latest=saving; state.failed=false;
         saving.whenComplete((ignored,failure) -> {
             if (failure!=null) net.methanium.veiled.Veiled.LOGGER.error("Could not persist approved private-session accounts",failure);
             synchronized (HostedAdmissions.class) { if (state.latest==saving) state.failed=failure!=null; }
             result.complete(failure==null?DecisionResult.REMEMBERED:DecisionResult.REMEMBER_FAILED);
         });
+    }
+
+    private static net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor saves(MinecraftServer server) {
+        return SAVES.computeIfAbsent(server, ignored ->
+            new net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor("Veiled-Approved-Players", 32));
     }
 
     private static boolean storageStopping(MinecraftServer server, CompletableFuture<DecisionResult> result) {
@@ -417,7 +487,8 @@ public final class HostedAdmissions {
 
     private static boolean current(MinecraftServer server, PendingEntry entry) {
         var context = HostedServerContexts.get(server);
-        return context != null && (entry.binding == null ? entry.challengeKey.equals(context.session())
+        return context != null && (!entry.offline || context.access().get().settings().allowOfflineAccounts())
+            && (entry.binding == null ? entry.challengeKey.equals(context.session())
             : currentRelay(server, context, entry.binding));
     }
 
@@ -438,10 +509,23 @@ public final class HostedAdmissions {
             connections.admitted.forEach((connection, active) -> collectRevoked(epoch, connection, active.binding, revoked));
             for (var item : revoked) connections.remove(item.getKey());
         }
-        for (var item : revoked) {
-            item.getKey().disconnect(Component.translatable("hosting.veiled.admission_failed"));
-            closeBinding(item.getValue());
+        for (var item : revoked) turnAway(server, item.getKey(), item.getValue(), "hosting.veiled.online_stopped");
+    }
+
+    /** Ignores the guest at once, but closes only after the reason has travelled through the relay. */
+    private static void turnAway(MinecraftServer server, Connection connection, PeerBindingRegistry.Binding binding, String key) {
+        var reason = Component.translatable(key);
+        if (!(connection.getPacketListener() instanceof net.minecraft.server.network.ServerCommonPacketListenerImpl)) {
+            connection.disconnect(reason);
+            closeBinding(binding);
+            return;
         }
+        connection.send(new net.minecraft.network.protocol.common.ClientboundDisconnectPacket(reason));
+        connection.setReadOnly();
+        CompletableFuture.delayedExecutor(500, java.util.concurrent.TimeUnit.MILLISECONDS, server).execute(() -> {
+            connection.disconnect(reason);
+            closeBinding(binding);
+        });
     }
 
     private static void collectRevoked(RelayEpoch epoch, Connection connection, PeerBindingRegistry.Binding binding,

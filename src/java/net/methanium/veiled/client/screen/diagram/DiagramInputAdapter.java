@@ -20,7 +20,7 @@ public final class DiagramInputAdapter {
     public boolean click(MouseButtonEvent event, boolean insideDiagram, Runnable resetRolePage, Runnable rebuild) {
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT || !interaction.acceptsInput() || !insideDiagram) return false;
         DiagramPlayer target = diagram.playerAt(event.x(), event.y());
-        if (target == null || ClientGameState.view() == null) return true;
+        if (target == null || ClientGameState.view() == null) return false;
         interaction.clickPlayer(target.player().id());
         if (interaction.rolePickerOpen()) resetRolePage.run();
         rebuild.run();

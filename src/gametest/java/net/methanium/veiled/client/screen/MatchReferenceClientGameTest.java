@@ -71,7 +71,7 @@ public final class MatchReferenceClientGameTest implements FabricClientGameTest 
                 var active = new BookReferenceView(waiting.revision() + 1, waiting.baseRoster(), waiting.availableRoleIds(),
                     waiting.guaranteedRoleIds(), waiting.publicRoleRules(), waiting.roles());
                 String effectiveTiming = "120s (2400 ticks)";
-                var settings = new PublicMatchSettingsView(matchId, List.of(new PublicMatchSettingsView.Entry("freeDayTicks", effectiveTiming)));
+                var settings = new PublicMatchSettingsView(matchId, List.of(new PublicMatchSettingsView.Entry("freeDayTicks", effectiveTiming, effectiveTiming, effectiveTiming)));
                 ReferenceProtocolFixture.receive(matchId, active, settings, null);
                 var book = new BookAndLetterScreen<>(client.player.containerMenu, client.player);
                 client.gui.setScreen(book);

@@ -6,7 +6,6 @@ import net.methanium.veiled.client.setup.*;
 import net.methanium.veiled.client.setup.ClientRoomState;
 import net.methanium.veiled.hosting.catalogue.archive.PackageWorkPhase;
 import net.methanium.veiled.network.payload.setup.map.HostedMapProgressPayload;
-import net.minecraft.network.chat.Component;
 import net.methanium.veiled.client.diagnostics.ClientDiagnostics;
 import net.methanium.veiled.client.diagnostics.WorkOutcome;
 import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
@@ -21,7 +20,7 @@ public final class ClientHostedMapProgress {
     public static HostedMapProgressPayload view(){reconcile();return view;}
     public static void reconcile(){
         var room=ClientRoomState.view();
-        if(view!=null && (room==null || !room.roomEpoch().equals(view.epoch()) || !room.capabilities().editSetup()
+        if(view!=null && (room==null || !room.roomEpoch().equals(view.epoch())
                 || !net.methanium.veiled.client.session.ClientRoomSession.owns(owner,source)))clear();
     }
     public static void receive(HostedMapProgressPayload incoming){
@@ -31,7 +30,7 @@ public final class ClientHostedMapProgress {
         var incomingSource=client.player.connection.getConnection();
         var incomingOwner=net.methanium.veiled.client.session.ClientRoomSession.token(incomingSource);
         if(!net.methanium.veiled.client.session.ClientRoomSession.owns(incomingOwner,incomingSource))return;
-        var room=ClientRoomState.view();if(room==null || !room.capabilities().editSetup() || !room.roomEpoch().equals(incoming.epoch()))return;
+        var room=ClientRoomState.view();if(room==null || !room.roomEpoch().equals(incoming.epoch()))return;
         if(view!=null && view.epoch().equals(incoming.epoch()) && view.revision()>=incoming.revision())return;
         if(view==null || view.phase()!=incoming.phase() || !java.util.Objects.equals(view.jobId(),incoming.jobId())) {
             boolean replaced=view!=null && !java.util.Objects.equals(view.jobId(),incoming.jobId());
@@ -51,12 +50,11 @@ public final class ClientHostedMapProgress {
         view=incoming; owner=incomingOwner; source=incomingSource;
     }
     public static boolean active(){reconcile();return view!=null && view.phase()!=PackageWorkPhase.IDLE && view.phase()!=PackageWorkPhase.COMPLETED && view.phase()!=PackageWorkPhase.FAILED && view.phase()!=PackageWorkPhase.CANCELLED;}
-    public static Component label(){
-        if(view==null)return Component.empty();
-        var text=Component.translatable("hosting.veiled.selection_phase."+view.phase().name().toLowerCase(java.util.Locale.ROOT));
-        if(!view.displayName().isEmpty())text.append(" · "+view.displayName());
-        if(view.phase()==PackageWorkPhase.DOWNLOADING && view.expected()>0)text.append(" · "+view.received()/1024+" / "+view.expected()/1024+" KiB");
-        return text;
+    /** The running map change, for everyone in the room. Only the host can cancel it. */
+    public static HostMapPage.Status status() {
+        if (!active()) return null;
+        boolean cancellable = view.cancellable() && ClientRoomState.view().capabilities().editSetup();
+        return HostMapPage.progress(view.phase(), view.displayName(), view.received(), view.expected(), cancellable ? ClientHostedMapProgress::cancel : null);
     }
     public static void cancel(){reconcile();if(view!=null && view.jobId()!=null && view.cancellable())net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(new HostedMapProgressPayload.Cancel(view.epoch(),view.jobId()));}
     private static net.methanium.veiled.debug.client.DiagnosticStage stage(PackageWorkPhase phase) {

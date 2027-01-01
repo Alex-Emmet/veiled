@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.UUID;
 
+import net.methanium.veiled.client.screen.widgets.UiRect;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
@@ -35,23 +36,20 @@ public final class PlayerDiagramRenderer {
         "veiled", "textures/gui/sprites/ui/seats/empty.png");
     private static final Identifier EXECUTION_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/execution.png");
-    private static final Identifier CLOCKWISE_TEXTURE = Identifier.fromNamespaceAndPath(
-        "veiled", "textures/gui/sprites/ui/clockwise.png");
     private static final Identifier BAD_SEAT_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/bad_seat.png");
     private static final Identifier THRONE_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/throne.png");
     private static final Identifier LUNATIC_TEXTURE = Identifier.fromNamespaceAndPath(
         "veiled", "textures/gui/sprites/ui/seats/lunatic.png");
-    private static final int NODE_TEXTURE_SIZE = 16;
     private static final int MARKER_TEXTURE_SIZE = 24;
     private static final int BADGE_TEXTURE_SIZE = 12;
-    private static final int CLOCKWISE_TEXTURE_WIDTH = 48;
-    private static final int CLOCKWISE_TEXTURE_HEIGHT = 16;
+    private static final DiagramTableRenderer TABLE = new DiagramTableRenderer();
 
     private final DiagramBaseRenderer base = new DiagramBaseRenderer();
     private PlayerDiagramFrame lastFrame;
     private DiagramViewport cachedViewport;
+    private int cachedSelfSeat;
     private DiagramLayout cachedLayout;
     private PlayerGameView cachedKnowledgeView;
     private net.methanium.veiled.network.view.reference.BookReferenceView cachedBook;
@@ -86,34 +84,27 @@ public final class PlayerDiagramRenderer {
         return markerCache.computeIfAbsent(player, id -> PlayerDiagramMarkerResolver.resolvePublic(view, id));
     }
 
-    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView table) {
-        if (!viewport.equals(cachedViewport) || cachedLayout == null || cachedLayout.seats().size() != table.seatCount()
+    private DiagramLayout layout(DiagramViewport viewport, net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView table, int selfSeat) {
+        if (!viewport.equals(cachedViewport) || cachedLayout == null || cachedSelfSeat != selfSeat
+                || cachedLayout.seats().size() != table.seatCount()
                 || cachedLayout.executionSlots().size() != table.executionSlotCount()) {
-            cachedLayout = PlayerDiagramLayout.calculate(viewport.left(), viewport.top(), viewport.right(), viewport.bottom(),
-                table.seatCount(), table.executionSlotCount());
+            cachedLayout = PlayerDiagramLayout.calculate(viewport, table.seatCount(), table.executionSlotCount(), selfSeat);
             cachedViewport = viewport;
+            cachedSelfSeat = selfSeat;
         }
         return cachedLayout;
     }
 
-    DiagramPoint center() {
-        if (lastFrame == null) return null;
-        DiagramLayout layout = lastFrame.layout();
-        return new DiagramPoint(layout.centerX(), layout.centerY());
-    }
-
     public void extract(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramViewport viewport,
             DiagramInteractionSnapshot interaction, double mouseX, double mouseY) {
-        DiagramLayout layout = layout(viewport, view.tableLayout());
-        PlayerDiagramModel model = ClientDiagramModels.participant(view);
         var self = view.players().stream().filter(player -> player.id().equals(view.selfId())).findFirst().orElse(null);
+        DiagramLayout layout = layout(viewport, view.tableLayout(), self == null ? -1 : self.seatIndex());
+        PlayerDiagramModel model = ClientDiagramModels.participant(view);
+        TABLE.extract(graphics, layout.table());
         if (self != null && self.seatIndex() >= 0 && self.seatIndex() < layout.seats().size()) {
-            var point = layout.seats().get(self.seatIndex());
-            int x = left(point, layout.nodeSize()), y = top(point, layout.nodeSize());
-            if (x >= viewport.left() && y >= viewport.top()
-                    && x + layout.nodeSize() <= viewport.right() && y + layout.nodeSize() <= viewport.bottom())
-                net.methanium.veiled.client.onboarding.ClientOnboarding.selfSeatAnchor(minecraft.gui.screen(),
-                    new net.methanium.veiled.client.screen.widgets.UiRect(x, y, x + layout.nodeSize(), y + layout.nodeSize()));
+            var bounds = node(layout, layout.seats().get(self.seatIndex()));
+            if (inside(viewport, bounds))
+                net.methanium.veiled.client.onboarding.ClientOnboarding.selfSeatAnchor(minecraft.gui.screen(), bounds);
         }
         if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
             lastFrame = new PlayerDiagramFrame(layout, model);
@@ -129,10 +120,12 @@ public final class PlayerDiagramRenderer {
         extractNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false, interaction, knownArchetypes);
         extractNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true, interaction,
             knownArchetypes);
-        extractClockwise(graphics, layout);
+        extractExecutionLabel(graphics, minecraft, layout, model);
         // Draw all badges last so neighboring seats and action markers cannot cover them.
         renderPlayerBadges(graphics, layout, model,
             player -> DiagramBadge.resolve(view, player, interaction, markers(view, player, interaction, hoveredPlayer)));
+        if (hovered != null && DiagramCoordinates.point(layout, hovered.location()) instanceof DiagramPoint point)
+            extractFocus(graphics, layout, point);
     }
 
     private void extractNodes(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view, DiagramLayout layout,
@@ -141,26 +134,106 @@ public final class PlayerDiagramRenderer {
         for (int index = 0; index < points.size(); index++) {
             DiagramPoint point = points.get(index);
             DiagramPlayer occupant = occupants.get(index);
-            int x = left(point, layout.nodeSize());
-            int y = top(point, layout.nodeSize());
+            var bounds = execution ? slot(layout, point) : node(layout, point);
             Identifier relationship = knownSeatTexture(view, occupant, knownArchetypes);
-            extractSeat(graphics, layout, point, occupant, execution, relationship);
-            if (occupant != null) {
-                base.face(graphics, minecraft, occupant, occupant.player().alive(), x, y, layout);
-                if (execution && cachedViewport != null && x >= cachedViewport.left() && y >= cachedViewport.top()
-                        && x + layout.nodeSize() <= cachedViewport.right() && y + layout.nodeSize() <= cachedViewport.bottom())
-                    net.methanium.veiled.client.onboarding.OnboardingExposure.executionBoardVisible(view.matchId());
-                List<DiagramMarker> markers = markers(view, occupant, interaction, hoveredPlayer);
-                for (var marker : markers) {
-                    if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker);
-                }
-                DiagramMarker marker = markers.stream().filter(candidate -> candidate.source() == DiagramMarkerSource.ACTIVE_SELECTION
-                    || candidate.source() == DiagramMarkerSource.HOVER_PREVIEW).findFirst().orElse(null);
-                if (marker != null) {
-                    renderMarker(graphics, layout, point, marker);
-                }
-            }
+            int color = occupant != null && unavailable(view, interaction, occupant.player().id()) ? UNAVAILABLE : 0xFFFFFFFF;
+            extractSeat(graphics, layout, point, occupant, execution, relationship, color);
+            if (occupant == null) continue;
+
+            base.face(graphics, minecraft, occupant, occupant.player().alive(), face(layout, point, execution), color);
+            if (execution && cachedViewport != null && inside(cachedViewport, bounds))
+                net.methanium.veiled.client.onboarding.OnboardingExposure.executionBoardVisible(view.matchId());
         }
+
+        // Markers frame the whole chair, so names follow them.
+        for (var entry : occupants.entrySet()) {
+            var occupant = entry.getValue();
+            if (entry.getKey() < 0 || entry.getKey() >= points.size()) continue;
+            var point = points.get(entry.getKey());
+            var markers = markers(view, occupant, interaction, hoveredPlayer);
+            for (var marker : markers) if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker, execution);
+            markers.stream().filter(marker -> marker.source() == DiagramMarkerSource.ACTIVE_SELECTION
+                || marker.source() == DiagramMarkerSource.HOVER_PREVIEW).findFirst()
+                .ifPresent(marker -> renderMarker(graphics, layout, point, marker, execution));
+
+            if (execution) continue;
+            var id = occupant.player().id();
+            extractLabel(graphics, minecraft.font, layout, point, occupant, id.equals(view.selfId()), unavailable(view, interaction, id), interaction.selected(id));
+        }
+    }
+
+    private static boolean unavailable(PlayerGameView view, DiagramInteractionSnapshot interaction, UUID id) {
+        return interaction.active() && !interaction.readOnly() && !interaction.selected(id)
+            && view.players().stream().anyMatch(player -> player.id().equals(id)
+                && !ClientTargetEligibility.evaluate(view, interaction, player).selectable());
+    }
+
+    private static final int UNAVAILABLE = 0x73FFFFFF;
+    private static final int PAPER = 0xFFFBF1DC, PAPER_EDGE = 0xFF2A1A0E, INK = 0xFF3B2A1E;
+
+    private static void extractLabel(GuiGraphicsExtractor graphics, net.minecraft.client.gui.Font font, DiagramLayout layout,
+            DiagramPoint point, DiagramPlayer occupant, boolean self, boolean unavailable, boolean selected) {
+        if (!layout.labelled() && !self) return;
+        int centerX = (int) Math.round(point.centerX()), top = (int) Math.round(point.centerY()) + layout.scaledSize(PlayerDiagramLayout.LABEL_TOP);
+        String name = self ? Component.translatable("gui.veiled.table.you").getString() : occupant.player().name();
+        int edge = (int) (2 * Math.min(centerX, graphics.guiWidth() - centerX)) - 4;
+        int limit = Math.min(edge, graphics.guiWidth() < 600 ? 62 : 84);
+        if (font.width(name) > limit) name = font.plainSubstrByWidth(name, limit - font.width("…")) + "…";
+        int width = font.width(name), left = centerX - width / 2;
+        if (self) {
+            graphics.fill(left - 4, top - 2, left + width + 3, top + 10, PAPER_EDGE);
+            graphics.fill(left - 3, top - 1, left + width + 2, top + 9, PAPER);
+            graphics.text(font, name, left, top, INK, false);
+        } else {
+            graphics.fill(left - 2, top - 1, left + width + 1, top + 9, 0x78000000);
+            graphics.text(font, name, left, top, selected ? 0xFF8EE07A : unavailable || !occupant.player().alive() ? 0xFF9A9A9A : 0xFFFFFFFF, true);
+        }
+        if (!occupant.player().alive()) graphics.fill(left - 1, top + 4, left + width, top + 5, self ? INK : 0xFF9A9A9A);
+    }
+
+    private static void extractExecutionLabel(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramLayout layout, PlayerDiagramModel model) {
+        if (layout.executionSlots().isEmpty() || !layout.labelled()) return;
+        var names = model.executionSlots().entrySet().stream().sorted(Map.Entry.comparingByKey()).map(entry -> entry.getValue().player().name()).toList();
+        String label = names.isEmpty() ? Component.translatable("gui.veiled.table.execution").getString() : String.join(", ", names);
+        int limit = Math.max(52, (int) (layout.executionSlots().size() * (PlayerDiagramLayout.SLOT_SIZE + PlayerDiagramLayout.SLOT_GAP) * layout.slotScale()) + 4);
+        var font = minecraft.font;
+        if (font.width(label) > limit) label = font.plainSubstrByWidth(label, limit - font.width("…")) + "…";
+        int top = (int) Math.round(layout.executionSlots().getFirst().centerY() + PlayerDiagramLayout.SLOT_SIZE * layout.slotScale() / 2) + 2;
+        graphics.text(font, label, (int) Math.round(layout.centerX()) - font.width(label) / 2, top, 0xFFFF8A7A, true);
+    }
+
+    private static void extractFocus(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point) {
+        int x = (int) Math.round(point.centerX()), y = (int) Math.round(point.centerY());
+        int half = layout.scaledSize(17), top = y - layout.scaledSize(18), bottom = y + layout.scaledSize(layout.labelled() ? 28 : 18);
+        for (int corner = 0; corner < 4; corner++) {
+            boolean right = (corner & 1) == 1, low = corner > 1;
+            int left = right ? x + half - 6 : x - half;
+            graphics.fill(left, low ? bottom - 1 : top, left + 6, low ? bottom : top + 1, 0xFFFFFFFF);
+            graphics.fill(right ? x + half - 1 : x - half, low ? bottom - 6 : top, right ? x + half : x - half + 1, low ? bottom : top + 6, 0xFFFFFFFF);
+        }
+    }
+
+    private static boolean inside(DiagramViewport viewport, UiRect bounds) {
+        return bounds.left() >= viewport.left() && bounds.top() >= viewport.top()
+            && bounds.right() <= viewport.right() && bounds.bottom() <= viewport.bottom();
+    }
+
+    private static UiRect node(DiagramLayout layout, DiagramPoint point) {
+        int width = layout.scaledSize(PlayerDiagramLayout.NODE_WIDTH), height = layout.scaledSize(PlayerDiagramLayout.NODE_HEIGHT);
+        int left = (int) Math.round(point.centerX() - width / 2.0), top = (int) Math.round(point.centerY() - PlayerDiagramLayout.NODE_ABOVE * layout.scale());
+        return new UiRect(left, top, left + width, top + height);
+    }
+
+    private static UiRect slot(DiagramLayout layout, DiagramPoint point) {
+        int size = Math.max(1, (int) Math.round(PlayerDiagramLayout.SLOT_SIZE * layout.slotScale()));
+        int left = (int) Math.round(point.centerX() - size / 2.0), top = (int) Math.round(point.centerY() - size / 2.0);
+        return new UiRect(left, top, left + size, top + size);
+    }
+
+    private static UiRect face(DiagramLayout layout, DiagramPoint point, boolean execution) {
+        int size = Math.max(1, (int) Math.round(PlayerDiagramLayout.FACE_SIZE * (execution ? layout.slotScale() : layout.scale())));
+        int left = (int) Math.round(point.centerX() - size / 2.0), top = (int) Math.round(point.centerY() - size / 2.0);
+        return new UiRect(left, top, left + size, top + size);
     }
 
     private UUID hoveredPlayer;
@@ -175,12 +248,14 @@ public final class PlayerDiagramRenderer {
             observerEntries = grimoire == null ? Map.of() : grimoire.entries().stream()
                 .collect(java.util.stream.Collectors.toMap(GrimoireEntry::player, entry -> entry));
         }
-        var layout = layout(viewport, view.tableLayout());
+        var layout = layout(viewport, view.tableLayout(), -1);
         var model = ClientDiagramModels.observer(view);
         if (lastFrame == null || lastFrame.layout() != layout || lastFrame.model() != model)
             lastFrame = new PlayerDiagramFrame(layout, model);
+        TABLE.extract(graphics, layout.table());
         extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);
         extractPublicNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true);
+        extractExecutionLabel(graphics, minecraft, layout, model);
         renderPlayerBadges(graphics, layout, model, player -> DiagramBadge.observerBadges(
             DiagramBadge.publicBadges(view.publicActionMarkers(), player.player().id()), observerEntries.get(player.player().id())));
         var hovered = playerAt(mouseX, mouseY);
@@ -205,41 +280,41 @@ public final class PlayerDiagramRenderer {
             List<DiagramPoint> points, Map<Integer, DiagramPlayer> occupants, boolean execution) {
         for (int index = 0; index < points.size(); index++) {
             var point = points.get(index);
-            int x = left(point, layout.nodeSize());
-            int y = top(point, layout.nodeSize());
             var occupant = occupants.get(index);
             var entry = occupant == null ? null : observerEntries.get(occupant.player().id());
             Identifier relationship = entry == null ? null : seatTexture(RoleArchetype.valueOf(entry.archetype()));
             if (relationship == null && entry != null && entry.team().equals("BAD")) relationship = BAD_SEAT_TEXTURE;
-            extractSeat(graphics, layout, point, occupant, execution, relationship);
+            extractSeat(graphics, layout, point, occupant, execution, relationship, 0xFFFFFFFF);
             if (occupant == null) continue;
 
-            base.face(graphics, minecraft, occupant, entry == null ? occupant.player().alive() : entry.alive(), x, y, layout);
+            base.face(graphics, minecraft, occupant, entry == null ? occupant.player().alive() : entry.alive(), face(layout, point, execution), 0xFFFFFFFF);
+            if (!execution) extractLabel(graphics, minecraft.font, layout, point, occupant, false, false, false);
             for (var marker : publicMarkers(view, occupant.player().id())) {
-                if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker);
+                if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker, execution);
             }
         }
     }
 
-    private void extractSeat(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point,
-            DiagramPlayer occupant, boolean execution, Identifier relationship) {
-        if (execution && relationship != null) {
-            int framePadding = Math.max(2, (int) Math.round(2.0 * layout.scale()));
-            int frameSize = layout.nodeSize() + framePadding * 2;
-            blitScaledTexture(graphics, relationship,
-                (int) Math.round(point.centerX() - frameSize / 2.0),
-                (int) Math.round(point.centerY() - frameSize / 2.0),
-                frameSize, frameSize, NODE_TEXTURE_SIZE, NODE_TEXTURE_SIZE);
+    private static void extractSeat(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point,
+            DiagramPlayer occupant, boolean execution, Identifier relationship, int color) {
+        if (execution) {
+            var bounds = slot(layout, point);
+            // The role color frames an occupied slot so moving to the board does not hide it.
+            if (relationship != null) graphics.outline(bounds.left() - 2, bounds.top() - 2, bounds.width() + 4, bounds.height() + 4,
+                relationship == BURDENER_TEXTURE ? 0xFFDEA422 : relationship == LUNATIC_TEXTURE ? 0xFF8C7AB8 : 0xFFBA3026);
+            blitScaledTexture(graphics, EXECUTION_TEXTURE, bounds.left(), bounds.top(), bounds.width(), bounds.height(),
+                PlayerDiagramLayout.SLOT_SIZE, PlayerDiagramLayout.SLOT_SIZE, color);
+            return;
         }
-
-        Identifier texture = execution ? EXECUTION_TEXTURE
-            : occupant == null ? EMPTY_SEAT_TEXTURE : relationship != null ? relationship : SEAT_TEXTURE;
-        base.seat(graphics, texture, left(point, layout.nodeSize()), top(point, layout.nodeSize()), layout.nodeSize());
+        var bounds = node(layout, point);
+        blitScaledTexture(graphics, occupant == null ? EMPTY_SEAT_TEXTURE : relationship != null ? relationship : SEAT_TEXTURE,
+            bounds.left(), bounds.top(), bounds.width(), bounds.height(), PlayerDiagramLayout.NODE_WIDTH, PlayerDiagramLayout.NODE_HEIGHT, color);
     }
 
     private static void renderMarker(GuiGraphicsExtractor graphics, DiagramLayout layout,
-            DiagramPoint point, DiagramMarker marker) {
-        int markerSize = (int) Math.round(MARKER_TEXTURE_SIZE * layout.scale());
+            DiagramPoint point, DiagramMarker marker, boolean execution) {
+        // Double size keeps the artwork's opening aligned with the 16-pixel face.
+        int markerSize = (int) Math.round(MARKER_TEXTURE_SIZE * 2 * (execution ? layout.slotScale() : layout.scale()));
         int color = marker.preview() && marker.type().fadePreview() ? 0x80FFFFFF : 0xFFFFFFFF;
         blitScaledTexture(graphics, marker.texture(),
             (int) Math.round(point.centerX() - markerSize / 2.0),
@@ -302,15 +377,6 @@ public final class PlayerDiagramRenderer {
         };
     }
 
-    private static void extractClockwise(GuiGraphicsExtractor graphics, DiagramLayout layout) {
-        int width = layout.clockwiseSize();
-        int height = Math.max(1, (int) Math.round(width * (double) CLOCKWISE_TEXTURE_HEIGHT / CLOCKWISE_TEXTURE_WIDTH));
-        blitScaledTexture(graphics, CLOCKWISE_TEXTURE,
-            (int) Math.round(layout.centerX() - width / 2.0),
-            (int) Math.round(layout.centerY() - layout.radius() + layout.nodeSize() / 2.0 + layout.scaledSize(4)),
-            width, height, CLOCKWISE_TEXTURE_WIDTH, CLOCKWISE_TEXTURE_HEIGHT);
-    }
-
     private static void blitScaledTexture(GuiGraphicsExtractor graphics, Identifier texture, int x, int y,
             int width, int height, int sourceWidth, int sourceHeight) {
         blitScaledTexture(graphics, texture, x, y, width, height, sourceWidth, sourceHeight, 0xFFFFFFFF);
@@ -322,10 +388,12 @@ public final class PlayerDiagramRenderer {
             width, height, sourceWidth, sourceHeight, sourceWidth, sourceHeight, color);
     }
 
-    public void extractTooltip(GuiGraphicsExtractor graphics, Minecraft minecraft, PlayerGameView view,
-            DiagramInteractionSnapshot interaction, int mouseX, int mouseY) {
+    /** Everything known about the hovered player: name, life and team first, then details. */
+    public record Notes(UUID player, boolean alive, List<Component> lines) {}
+
+    public Notes notes(PlayerGameView view, DiagramInteractionSnapshot interaction, int mouseX, int mouseY) {
         DiagramPlayer hovered = playerAt(mouseX, mouseY);
-        if (hovered == null) return;
+        if (hovered == null) return null;
         List<Component> lines = new ArrayList<>(PlayerDiagramTooltip.lines(view, hovered));
         for (var marker : markers(view, hovered, interaction, hovered.player().id()))
             lines.add(DiagramMarkerText.description(marker).copy().withStyle(net.minecraft.ChatFormatting.GRAY));
@@ -335,7 +403,7 @@ public final class PlayerDiagramRenderer {
                 ClientTargetEligibility eligibility = ClientTargetEligibility.evaluate(view, interaction, publicPlayer);
                 if (eligibility.selectable() && !interaction.pendingSubmission()) {
                     Component hint = switch (interaction.targetSpec().kind()) {
-                        case PLAYER -> Component.translatable("tooltip.veiled.target.click_select");
+                        case PLAYER -> interaction.selected(publicPlayer.id()) ? null : Component.translatable("tooltip.veiled.target.click_select");
                         case PLAYER_LIST -> Component.translatable(interaction.selected(publicPlayer.id())
                             ? "tooltip.veiled.target.click_remove" : "tooltip.veiled.target.click_select");
                         case PLAYER_ROLE_GUESS, GUESS_LIST -> Component.translatable("tooltip.veiled.target.click_role");
@@ -360,7 +428,16 @@ public final class PlayerDiagramRenderer {
                 if (reason != null) lines.add(reason);
             }
         }
-        graphics.setComponentTooltipForNextFrame(minecraft.font, lines, mouseX, mouseY);
+        var seats = lastFrame.model().players().stream().sorted(java.util.Comparator.comparingInt(player -> player.player().seatIndex())).toList();
+        int index = seats.indexOf(hovered);
+        if (seats.size() > 2) lines.add(2, Component.translatable("tooltip.veiled.neighbours",
+            seats.get(Math.floorMod(index - 1, seats.size())).player().name(), seats.get((index + 1) % seats.size()).player().name())
+            .withStyle(net.minecraft.ChatFormatting.GRAY));
+        return new Notes(hovered.player().id(), hovered.player().alive(), List.copyOf(lines));
+    }
+
+    public void extractFace(GuiGraphicsExtractor graphics, Minecraft minecraft, Notes notes, int x, int y) {
+        base.face(graphics, minecraft, notes.player(), notes.alive(), new UiRect(x, y, x + PlayerDiagramLayout.FACE_SIZE, y + PlayerDiagramLayout.FACE_SIZE), 0xFFFFFFFF);
     }
 
     private static void renderPlayerBadges(GuiGraphicsExtractor graphics, DiagramLayout layout, PlayerDiagramModel model,
@@ -373,11 +450,12 @@ public final class PlayerDiagramRenderer {
 
     private static void renderBadges(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point,
             List<DiagramBadge> badges) {
-        int size = layout.scaledSize(BADGE_TEXTURE_SIZE);
-        int overlap = layout.scaledSize(6);
+        int size = layout.scaledSize(BADGE_TEXTURE_SIZE * 2);
+        int overlap = layout.scaledSize(12);
         boolean right = point.centerX() >= layout.centerX();
-        int x = left(point, layout.nodeSize()) + (right ? layout.nodeSize() - overlap : overlap - size);
-        int y = top(point, layout.nodeSize()) + overlap - size;
+        int half = layout.scaledSize(PlayerDiagramLayout.NODE_WIDTH / 2.0);
+        int x = (int) Math.round(point.centerX()) + (right ? half - overlap : overlap - half - size);
+        int y = (int) Math.round(point.centerY()) - layout.scaledSize(12) + overlap - size;
         for (var badge : badges) {
             blitScaledTexture(graphics, badge.texture(), x, y, size, size, BADGE_TEXTURE_SIZE, BADGE_TEXTURE_SIZE);
             x += right ? overlap : -overlap;
@@ -391,7 +469,7 @@ public final class PlayerDiagramRenderer {
         PlayerDiagramModel model = lastFrame.model();
         DiagramPlayer best = null;
         double bestDistanceSquared = Double.POSITIVE_INFINITY;
-        double hitRadius = layout.hitSize() / 2.0;
+        double hitRadius = Math.min(layout.scaledSize(20), layout.pitch() / 2);
         double maxDistanceSquared = hitRadius * hitRadius;
         // Keep execution slots first, including ties with a nearby seat.
         for (var group : List.of(model.executionSlots(), model.seats())) {
@@ -414,8 +492,6 @@ public final class PlayerDiagramRenderer {
         return dx * dx + dy * dy;
     }
 
-    private static int left(DiagramPoint point, int size) { return (int) Math.round(point.centerX() - size / 2.0); }
-    private static int top(DiagramPoint point, int size) { return (int) Math.round(point.centerY() - size / 2.0); }
 }
 
 record PlayerDiagramFrame(DiagramLayout layout, PlayerDiagramModel model) {}

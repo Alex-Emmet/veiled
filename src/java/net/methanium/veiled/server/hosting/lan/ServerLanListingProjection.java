@@ -8,7 +8,6 @@ import java.util.function.Supplier;
 import net.methanium.veiled.hosting.protocol.HostingProtocol;
 import net.methanium.veiled.hosting.protocol.admission.JoinReadiness;
 import net.methanium.veiled.hosting.protocol.lan.*;
-import net.methanium.veiled.hosting.protocol.session.SharingMode;
 import net.methanium.veiled.mixin.hosting.HostingCommonConnectionAccess;
 import net.methanium.veiled.server.hosting.HostedAdmissions;
 import net.methanium.veiled.server.hosting.HostedServerContext;
@@ -63,7 +62,7 @@ public final class ServerLanListingProjection {
         name = listingName(name, "Server");
         var readiness = new JoinReadiness(true, true, true, hosted == null || advertisement != null,
             voice, false, false);
-        boolean accepting = destination && (load == null || !load.locked() && hosted.sharingMode() != SharingMode.INTERNET_ONLY);
+        boolean accepting = destination && (load == null || !load.locked());
         var arrival = lobby == null ? (privateMatch.getAsBoolean() ? LanArrivalHint.PRIVATE_MATCH : LanArrivalHint.WAITING_ROOM)
             : switch (lobby.destination()) {
                 case FALLBACK -> LanArrivalHint.SERVER_WAITING;

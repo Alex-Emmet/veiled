@@ -26,7 +26,7 @@ import net.minecraft.network.chat.Component;
 public final class SetupDashboardModel {
     private static SetupDashboardModel instance;
     private final UUID epoch;
-    private final GameSettingDraft settings = new GameSettingDraft(this::edited, () -> authorized() && !busy());
+    private final GameSettingDraft settings = new GameSettingDraft(this::edited, this::editable);
     private boolean revoked;
     private SetupSnapshotPayload base;
     private long rosterRevision = -1;
@@ -49,6 +49,15 @@ public final class SetupDashboardModel {
     private SetupPreviewProtocol.Result preview;
     private Component error;
     private net.methanium.veiled.network.payload.match.StartMatchPayload pendingStart;
+    private static final long APPLY_DELAY = 200_000_000L, APPLY_RETRY = 750_000_000L, ACKNOWLEDGEMENT_RETRY = 3_000_000_000L;
+    private static final int MAX_CONFLICTS = 5;
+    private final java.util.Set<String> held = new java.util.HashSet<>();
+    private boolean withoutHeld;
+    private long heldGeneration;
+    private long applyAt, acknowledgeAt;
+    private int conflicts;
+    private SetupPatch beforePreset;
+    private Runnable settle;
     private SetupDashboardModel(UUID epoch) { this.epoch = epoch; }
     public static SetupDashboardModel get() {
         var room = ClientRoomState.view(); UUID epoch = room == null ? null : room.roomEpoch();
@@ -63,7 +72,121 @@ public final class SetupDashboardModel {
         var room = ClientRoomState.view();
         return !revoked && room != null && room.capabilities().editSetup() && Objects.equals(epoch, room.roomEpoch());
     }
-    public static void tick() { if (instance != null) instance.previewIfDue(); }
+    /** A private lobby saves each edit as it is made. Dedicated setup keeps an explicit Apply. */
+    public boolean immediate() {
+        var room = ClientRoomState.view();
+        return authorized() && room.mode() == net.methanium.veiled.network.view.setup.room.WaitingMode.PRIVATE_ROOM;
+    }
+    private boolean editable() {
+        return immediate() ? !startPending() && ClientSetupSnapshotState.available() != null : authorized() && !busy();
+    }
+    /** Edits that can only be saved together with another change. */
+    public java.util.Set<String> held() { return java.util.Set.copyOf(held); }
+    public boolean saving() { return dirty() && !onlyHeld(); }
+    private boolean onlyHeld() {
+        return map == null && matchPreset == null && rosterPreset == null && counts == null && pool == null && roles.isEmpty()
+            && !resetAll && heldGeneration == generation && !held.isEmpty() && held.containsAll(settings.changedIds());
+    }
+    public static void tick() {
+        if (instance == null) return;
+        if (instance.immediate()) instance.applyImmediately();
+        else instance.previewIfDue();
+    }
+
+    private void applyImmediately() {
+        long now = System.nanoTime();
+        if (settle != null && !ClientSetupOperations.pending()) {
+            settle.run();
+            settle = null;
+            refreshScreen();
+        }
+        if (ClientSetupOperations.awaitingAcknowledgment()) {
+            if (now - acknowledgeAt >= 0) {
+                acknowledgeAt = now + ACKNOWLEDGEMENT_RETRY;
+                ClientSetupOperations.retry();
+            }
+            return;
+        }
+        if (!saving() || busy() || now - applyAt < 0 || !ClientSetupSnapshotState.revisionsCurrent()) return;
+
+        var snapshot = ClientSetupSnapshotState.current();
+        long sent = generation;
+        boolean partial = withoutHeld;
+        var attempted = java.util.Set.copyOf(settings.changedIds());
+        acknowledgeAt = now + ACKNOWLEDGEMENT_RETRY;
+        base = snapshot;
+        ClientSetupOperations.apply(patch(partial ? held : java.util.Set.of()), snapshot, snapshot.configRevision(),
+            result -> applied(result, sent, partial, attempted));
+    }
+
+    private void applied(SetupApplyResultPayload result, long sent, boolean partial, java.util.Set<String> attempted) {
+        applyAt = System.nanoTime() + APPLY_RETRY;
+        withoutHeld = false;
+        switch (result.status()) {
+            case APPLIED -> {
+                conflicts = 0;
+                applyAt = 0;
+                // Keep showing the edit until the snapshot that contains it arrives.
+                settle = () -> {
+                    if (sent != generation) return;
+                    if (partial) keepHeld();
+                    else {
+                        resetEdits();
+                        error = null;
+                    }
+                };
+            }
+            case CONFLICT -> {
+                if (++conflicts > MAX_CONFLICTS) rejectEdits(result);
+            }
+            case INVALID -> {
+                if (java.util.Set.of("error.veiled.setup.rate_limited", "error.veiled.setup.saving").contains(result.errorKey())) break;
+                var fresh = new java.util.HashSet<>(attempted);
+                fresh.removeAll(held);
+                if (!partial && !held.isEmpty() && (!fresh.isEmpty() || !onlySettings())) {
+                    withoutHeld = true;
+                    applyAt = 0;
+                } else if (attempted.isEmpty()) {
+                    rejectEdits(result);
+                } else {
+                    held.addAll(attempted);
+                    heldGeneration = sent;
+                    if (!onlySettings()) {
+                        withoutHeld = !partial;
+                        if (partial) dropAllButSettings();
+                        applyAt = 0;
+                    }
+                    error = Component.translatable(result.errorKey(), result.errorArguments().toArray());
+                }
+            }
+            default -> rejectEdits(result);
+        }
+        refreshScreen();
+    }
+
+    private boolean onlySettings() {
+        return map == null && matchPreset == null && rosterPreset == null && counts == null && pool == null && roles.isEmpty() && !resetAll;
+    }
+    private void dropAllButSettings() {
+        map = null; matchPreset = null; rosterPreset = null; counts = null; pool = null; roles.clear(); resetAll = false;
+    }
+    private void keepHeld() {
+        dropAllButSettings();
+        settings.retain(held);
+        heldGeneration = generation;
+    }
+    private void rejectEdits(SetupApplyResultPayload result) {
+        conflicts = 0;
+        resetEdits();
+        error = Component.translatable(result.errorKey(), result.errorArguments().toArray());
+    }
+    public void discardSetting(String id) {
+        settings.retain(settings.changedIds().stream().filter(changed -> !changed.equals(id)).collect(java.util.stream.Collectors.toSet()));
+        held.clear();
+        error = null;
+        generation++;
+        applyAt = 0;
+    }
     public boolean busy() { return pendingStart != null || ClientSetupOperations.pending() || net.methanium.veiled.client.hosting.ClientHostedMapSelection.get().busy(); }
     public boolean startPending() { return pendingStart != null; }
     public void start(RoomView reviewed) {
@@ -117,6 +240,7 @@ public final class SetupDashboardModel {
         if (!authorized()) {
             return Component.translatable("error.veiled.setup.unavailable");
         }
+        if (immediate()) return editable() ? null : Component.translatable("screen.veiled.setup.loading");
         if (busy()) {
             return Component.translatable(ClientSetupOperations.phase() == ClientSetupOperations.Phase.WAITING_FOR_SNAPSHOT
                 ? "screen.veiled.setup.synchronizing" : "screen.veiled.setup.operation_pending");
@@ -145,13 +269,16 @@ public final class SetupDashboardModel {
         var snapshot = ClientSetupSnapshotState.current(); return snapshot == null ? null : snapshot.matchSetup().selectedMapId();
     }
     public void stage(SetupPatch patch) {
-        if (!authorized() || busy()) return;
-        if (patch.matchPresetId() != null) {
+        if (immediate() ? !editable() : !authorized() || busy()) return;
+        if (immediate()) {
+            stagingPreset = patch.matchPresetId() != null || patch.rosterPresetId() != null;
+            if (stagingPreset) beforePreset = currentSetup();
+        } else if (patch.matchPresetId() != null) {
             presetUndo = new Checkpoint(base, rosterRevision, map, matchPreset, rosterPreset, counts, pool,
                 Map.copyOf(roles), resetAll, settings.snapshot());
             stagingPreset = true;
-            resetEdits(); matchPreset = patch.matchPresetId();
         }
+        if (patch.matchPresetId() != null) { resetEdits(); matchPreset = patch.matchPresetId(); }
         if (patch.rosterPresetId() != null) { rosterPreset = patch.rosterPresetId(); counts = null; pool = null; roles.clear(); }
         if (patch.map() != null) { map = patch.map(); if (map.clearOverrides()) settings.clear(); }
         if (patch.counts() != null) counts = patch.counts();
@@ -162,13 +289,32 @@ public final class SetupDashboardModel {
         edited(); stagingPreset = false; refreshScreen();
     }
     private void edited() {
-        if (!stagingPreset) presetUndo = null;
+        if (!stagingPreset) { presetUndo = null; beforePreset = null; }
         if (base == null) base = ClientSetupSnapshotState.current();
         if (base != null && rosterRevision < 0) rosterRevision = base.rosterRevision();
-        generation++; previewAt = System.nanoTime() + 250_000_000L; preview = null; error = null;
+        generation++; previewAt = System.nanoTime() + 250_000_000L; preview = null;
+        applyAt = System.nanoTime() + APPLY_DELAY;
+        if (held.isEmpty()) error = null;
+    }
+
+    /** The saved setup as one change, so that a preset can be undone after it was applied. */
+    private SetupPatch currentSetup() {
+        var roster = ClientSetupSnapshotState.roster();
+        var saved = ClientSetupSnapshotState.settings();
+        if (roster == null || saved == null || dirty()) return null;
+        return new SetupPatch(null, null, null, new net.methanium.veiled.game.content.role.roster.model.RosterCounts(
+                count(net.methanium.veiled.game.content.role.definition.RoleArchetype.VILLAGER),
+                count(net.methanium.veiled.game.content.role.definition.RoleArchetype.BURDENER),
+                count(net.methanium.veiled.game.content.role.definition.RoleArchetype.ACCOMPLICE),
+                count(net.methanium.veiled.game.content.role.definition.RoleArchetype.INSTIGATOR),
+                count(net.methanium.veiled.game.content.role.definition.RoleArchetype.NEUTRAL)), null,
+            roster.roles().stream().map(role -> new SetupPatch.RoleChange(role.role().id(), role.enabled())).toList(), true,
+            saved.settings().stream().filter(net.methanium.veiled.network.view.setup.settings.GameSettingEntryView::overridden)
+                .map(entry -> new net.methanium.veiled.network.payload.setup.settings.ApplyGameSettingOverridesPayload.Change(
+                    entry.id(), false, entry.inputValue())).toList());
     }
     public static void observe(SetupSnapshotPayload snapshot) {
-        if (instance == null || !Objects.equals(instance.epoch, snapshot.roomEpoch())) return;
+        if (instance == null || !Objects.equals(instance.epoch, snapshot.roomEpoch()) || instance.immediate()) return;
         if (instance.dirty() && snapshot.rosterRevision() != instance.rosterRevision) {
             instance.presetUndo = null;
             instance.rosterRevision = snapshot.rosterRevision();
@@ -182,9 +328,11 @@ public final class SetupDashboardModel {
             instance.generation++; instance.preview = null;
         }
     }
-    private SetupPatch patch() {
+    private SetupPatch patch() { return patch(java.util.Set.of()); }
+    private SetupPatch patch(java.util.Set<String> excluded) {
         return new SetupPatch(map, matchPreset, rosterPreset, counts, pool,
-            roles.entrySet().stream().map(e -> new SetupPatch.RoleChange(e.getKey(), e.getValue())).toList(), resetAll, settings.changes());
+            roles.entrySet().stream().map(e -> new SetupPatch.RoleChange(e.getKey(), e.getValue())).toList(), resetAll,
+            settings.changes().stream().filter(change -> !excluded.contains(change.setting())).toList());
     }
     private void previewIfDue() {
         if (!authorized() || !dirty() || busy() || base == null || System.nanoTime() - previewAt < 0 || !settings.valid()) return;
@@ -267,10 +415,19 @@ public final class SetupDashboardModel {
         presetUndo = null;
         resetEdits(); base = null; preview = null; error = null; generation++; refreshScreen();
     }
-    private void resetEdits() { map = null; matchPreset = null; rosterPreset = null; counts = null; pool = null; roles.clear(); resetAll = false; settings.clear(); rosterRevision = -1; }
-    public boolean canUndoPreset() { return presetUndo != null && authorized() && !busy(); }
+    private void resetEdits() { map = null; matchPreset = null; rosterPreset = null; counts = null; pool = null; roles.clear(); resetAll = false; settings.clear(); held.clear(); withoutHeld = false; rosterRevision = -1; }
+    public boolean canUndoPreset() {
+        return immediate() ? beforePreset != null && !busy() && !saving() : presetUndo != null && authorized() && !busy();
+    }
     public void undoPreset() {
         if (!canUndoPreset()) return;
+        if (immediate()) {
+            var restored = beforePreset;
+            beforePreset = null;
+            resetEdits();
+            stage(restored);
+            return;
+        }
         var saved = presetUndo; presetUndo = null;
         base = saved.base(); rosterRevision = saved.rosterRevision(); map = saved.map();
         matchPreset = saved.matchPreset(); rosterPreset = saved.rosterPreset(); counts = saved.counts();

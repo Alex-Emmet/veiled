@@ -27,17 +27,22 @@ public final class InventoryOpeningScreen extends Screen {
 
     @Override protected void init() {
         addRenderableWidget(Button.builder(Component.translatable("gui.cancel"), ignored -> onClose())
-            .bounds(Math.max(0, width / 2 - 50), 24, Math.min(100, width), 20).build());
+            .bounds(Math.max(0, width / 2 - 50), tableCenter() + 4, Math.min(100, width), 20).build());
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        graphics.centeredText(font, Component.translatable("screen.veiled.inventory.opening"), width / 2, 8, 0xFFF2E8D2);
         if (minecraft.player != null) {
             HotbarRenderer.extract(graphics, minecraft.player, HotbarLayout.x(width), HotbarLayout.y(height));
         }
-        diagram.extract(graphics, minecraft, view, VeiledScreenLayout.calculate(width, height, false).diagram(),
+        diagram.extract(graphics, minecraft, view, VeiledScreenLayout.calculate(width, height).diagram(),
             interaction.snapshot(), mouseX, mouseY);
+        graphics.centeredText(font, Component.translatable("screen.veiled.inventory.opening"), width / 2, tableCenter() - 12, 0xFFF2E8D2);
         super.extractRenderState(graphics, mouseX, mouseY, delta);
+    }
+
+    private int tableCenter() {
+        var table = VeiledScreenLayout.calculate(width, height).table();
+        return (table.top() + table.bottom()) / 2;
     }
 
     @Override public boolean keyPressed(KeyEvent event) {
