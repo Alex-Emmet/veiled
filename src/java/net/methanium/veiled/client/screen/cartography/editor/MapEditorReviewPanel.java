@@ -122,9 +122,13 @@ final class MapEditorReviewPanel {
                 : issue.target() != null || net.methanium.veiled.map.spatial.SpatialEditorTarget.fromPath(issue.path()) != null ? "open_location" : "inspect_definition";
             add.apply(Button.builder(Component.translatable("screen.veiled.map_editor." + action), ignored -> focusIssue.accept(issue))
                 .bounds(x, y, 145, 20).build());
-            if (issue.target() != null && choices.get().stream().anyMatch(choice -> choice.target().equals(issue.target()) && choice.region() != null)) {
+            boolean placed = issue.target() == null ? issue.location() != null
+                : choices.get().stream().anyMatch(choice -> choice.target().equals(issue.target()) && choice.region() != null);
+            if (placed) {
                 add.apply(Button.builder(Component.translatable("screen.veiled.map_editor.teleport"), ignored -> {
-                    MapEditorTools.send(new MapEditorAction.GotoIssue(issue.code(), issue.path(), issue.target())); close.run();
+                    if (issue.target() == null) ClientMapEditorState.focusIssue(issue);
+                    MapEditorTools.send(new MapEditorAction.GotoIssue(issue.code(), issue.path(), issue.target(), issue.location()));
+                    close.run();
                 }).bounds(x + 155, y, 145, 20).build());
             }
             y += 28;

@@ -75,7 +75,8 @@ public final class WorldConfigStore {
                 Integer.parseInt(values.getProperty("preparationChunkReleasesPerTick", "128")),
                 Integer.parseInt(values.getProperty("maxEditorWorkspaces", Integer.toString(PreparationLimits.DEFAULT.maxEditorWorkspaces()))),
                 Integer.parseInt(values.getProperty("preparationPortalUnitsPerTick", Integer.toString(PreparationLimits.DEFAULT.portalUnitsPerTick()))),
-                Long.parseLong(values.getProperty("preparationPortalNanosPerTick", Long.toString(PreparationLimits.DEFAULT.portalNanosPerTick()))));
+                Long.parseLong(values.getProperty("preparationPortalNanosPerTick", Long.toString(PreparationLimits.DEFAULT.portalNanosPerTick()))),
+                Integer.parseInt(values.getProperty("preparationCaptureColumns", "32")));
             net.methanium.veiled.debug.performance.PerformanceRegistry.shared.detailed(
                 Boolean.parseBoolean(values.getProperty("performanceDetailedTracing", "false")));
             boolean writeRecovery = installedSpawn == null && (!Files.exists(path) || !values.containsKey("recoveryLevelId"));
@@ -104,6 +105,7 @@ public final class WorldConfigStore {
                 values.setProperty("preparationChunkCompletionsPerTick", Integer.toString(limits.chunkCompletionsPerTick()));
                 values.setProperty("preparationChunkNanosPerTick", Long.toString(limits.chunkNanosPerTick()));
                 values.setProperty("preparationChunkReleasesPerTick", Integer.toString(limits.chunkReleasesPerTick()));
+                values.setProperty("preparationCaptureColumns", Integer.toString(limits.captureColumns()));
                 values.setProperty("preparationOutstandingChunks", Integer.toString(limits.outstandingChunks()));
                 values.setProperty("preparationParticipantsPerTick", Integer.toString(limits.participantsPerTick()));
                 values.setProperty("preparationParticipantNanosPerTick", Long.toString(limits.participantNanosPerTick()));

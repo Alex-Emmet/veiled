@@ -13,6 +13,7 @@ import net.methanium.veiled.map.model.position.PositionRegion;
 import net.methanium.veiled.map.model.position.PositionTarget;
 import net.methanium.veiled.map.runtime.EditorRuntimeRegistry;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.methanium.veiled.config.model.GameConfig;
 import net.methanium.veiled.config.validation.GameConfigValidator;
@@ -164,6 +165,13 @@ final class MapEditorGeometryCommands {
     void gotoMarker(ServerPlayer admin, EditorTarget target) {
         PositionRegion region = requireTarget(admin, target);
         net.methanium.veiled.server.connection.MinecraftPlayerAdapter.teleport(admin, editorWorlds.require(admin.getUUID()).level(), region);
+    }
+    void gotoPosition(ServerPlayer admin, BlockPos pos) {
+        var level = editorWorlds.require(admin.getUUID()).level();
+        // The floor of a slab or carpet lies inside its own block.
+        int y = level.getBlockState(pos).getCollisionShape(level, pos).isEmpty() ? pos.getY() : pos.getY() + 1;
+        net.methanium.veiled.server.connection.MinecraftPlayerAdapter.teleport(admin, level,
+            new PositionRegion(pos.getX() + .5, y, pos.getZ() + .5, admin.getYRot(), admin.getXRot(), 1));
     }
     PositionRegion fromPlayer(ServerPlayer player, double radius) {
         editorWorlds.requireCurrent(player);

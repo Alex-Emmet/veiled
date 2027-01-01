@@ -40,6 +40,7 @@ The following settings live in `config/veiled/world.properties`:
 | `geometryCacheSections` | `1024` | Maximum detached palettes retained per editor, including maps larger than the limit. This bounds entries, not heap bytes. |
 | `acousticSearchMode` | `ASYNCHRONOUS_INDEXED` | Run field searches on bounded workers. Set `SYNCHRONOUS_INDEXED` to search on the server thread. |
 | `preparationOutstandingChunks` | `8` | Maximum outstanding requests per preparation lease |
+| `preparationCaptureColumns` | `32` | Maximum chunk columns one editor capture holds until their storage has settled |
 | `preparationParticipantsPerTick` | `2` | Maximum participant initialization or release operations started per tick |
 | `preparationParticipantNanosPerTick` | `2000000` | Stop starting further participants after this execution budget |
 | `preparationBorderBlocksPerTick` | `128` | Maximum room-border positions examined per cleanup tick |
@@ -191,7 +192,17 @@ The first trace after starting the game takes 10 to 14 ms while Java warms up, a
 | Navigation part of publishing | 553 and 563 s | 28.2 and 25.6 s |
 | Match loading, start command to match world | 160 to 196 s | 3.5 to 4.7 s |
 
-Two thirds of the navigation part of publishing went into testing connections against the map border. `WalkGraphCompiler` now skips those tests where the border is out of reach. Compiling the walkable spots and connections of Pueblo with 8 threads, outside the game, took 30.6 s before and 6.0 s after, with identical pieces. A complete publish has not been timed again.
+Two thirds of the navigation part of publishing went into testing connections against the map border. `WalkGraphCompiler` now skips those tests where the border is out of reach. Compiling the walkable spots and connections of Pueblo with 8 threads, outside the game, took 30.6 s before and 6.0 s after, with identical pieces.
+On 1 January 2027, `navigation-baseline.mjs publish` timed complete publishes of Pueblo with clients rendering on the CPU and the project on an NTFS volume:
+
+| Part | First publish, before | First, after | Repeat, before | Repeat, after |
+| --- | ---: | ---: | ---: | ---: |
+| Complete publish | 77.5 s | 20.3 s | 71.5 s | 15.7 s |
+| Section capture | 24.0 s | 4.8 s | 23.9 s | 4.6 s |
+| Acoustic rooms | 44.4 s | 8.3 s | 41.7 s | 6.5 s |
+| Navigation | 6.9 s | 7.1 s | 5.4 s | 5.5 s |
+
+Both columns include the faster border checks. Capture used to copy at most 3 sections per tick, however little time that took. It now copies up to 16, and the time allowance per tick still applies. Merging acoustic rooms read and wrote a table on disk 8 bytes at a time. `AcousticPageValidation` now maps that table into memory, so it stays outside the Java heap without a system call for each entry.
 
 Publishing the same map twice gave the same pieces. The six-player results after the change were recorded on 31 December 2026 with commit `acc55030`. All six clients and the server shared one machine that was also in desktop use, so the frame times include that load. The longest single lookup was 23.6 ms, in the first guidance after starting the game. In `RETURN_HOME`, the six players had their first route after 0.001 to 0.008 s and saw the line after 0.06 to 0.52 s. A second match on the same map with the same houses downloaded nothing. On that commit, Pueblo took 59.2 s to publish and 50.2 s to publish again, and its navigation file has 2,991,552 bytes.
 

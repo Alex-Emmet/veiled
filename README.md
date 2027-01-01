@@ -12,7 +12,7 @@ hosting dependency boundary, runs service tests and builds the relay JAR at
 
 ## Local multiplayer
 
-Run `bash scripts/starteight.sh` inside `nix develop` to start a local server and seven clients. Use `-s` to skip the server or supply a different client count.
+Run `bash scripts/starteight.sh` inside `nix develop` to start a local server and seven clients. Use `-t` to skip tests and optional checks, `-s` to skip the server, or supply a different client count.
 
 Dedicated servers advertise a local join route by default. Set `enabled=false` in `config/veiled-lan.properties` to disable it. Set `interface=<network interface name>` in the same file to restrict multicast announcements to one interface. A server bound to a specific address advertises only on that address's interface.
 

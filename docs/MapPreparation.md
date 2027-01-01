@@ -52,7 +52,7 @@ The following `config/veiled/world.properties` settings are positive values. The
 | `preparationChunkLoadMillis` | 120000 | Required-chunk loading stall allowance |
 | `preparationAcousticMillis` | 600000 | Editor section capture stall allowance |
 | `preparationSessionMillis` | 60000 | Match startup stall allowance for participant initialization, client readiness, border cleanup, portal validation, and voice handoff |
-| `acousticScanCellsPerTick` | 10000 | Shared capture allowance per tick, rounded up to whole 4096-cell sections |
+| `acousticScanCellsPerTick` | 65536 | Shared capture allowance per tick, rounded up to whole 4096-cell sections |
 | `acousticScanNanosPerTick` | 10000000 | Shared capture execution-time allowance per tick |
 | `acousticScanMode` | `BUDGETED` | `FAST_BLOCKING` captures without a tick budget for development benchmarks |
 

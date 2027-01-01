@@ -1245,7 +1245,7 @@
   "validation.veiled.map.acoustic.invalid_entrance_boundary": "Dieser Eingang muss seinen zugeordneten Innenraum mit einem anderen Raum verbinden. Prüfe die gespeicherte Raumgrenze und die umliegende Geometrie.",
   "validation.veiled.map.acoustic.portal_geometry_missing": "Dieser Portalzelle fehlt veröffentlichte Geometrie. Ersetze den Eingang und verarbeite die Karte erneut.",
   "validation.veiled.map.navigation.destination_unreachable": "Das Ziel bei X: %s, Y: %s, Z: %s ist zu Fuß nicht erreichbar. Die Wegführung führt erst dorthin, wenn es einen begehbaren Weg gibt.",
-  "validation.veiled.map.navigation.dead_end": "Wer bei X: %s, Y: %s, Z: %s hinunterfällt, erreicht nicht mehr jedes Ziel. Schaffe einen Ausweg oder versperre den Absturz.",
+  "validation.veiled.map.navigation.dead_end": "Wer bei X: %s, Y: %s, Z: %s hinunterfällt, erreicht nicht mehr jedes Ziel. Schaffe einen Ausweg oder versperre den Absturz. Geführte Routen in der Nähe: %s. Ähnliche Stellen im Umkreis von 16 Blöcken: %s.",
   "validation.veiled.map.navigation.origin_invalid": "Der Navigationsursprung bei X: %s, Y: %s, Z: %s hat keinen gültigen Standplatz. Versetze den Anker auf begehbaren Boden.",
   "validation.veiled.map.paths.point_outside_bounds": "Dieser Wegpunkt liegt außerhalb des Spielbereichs. Verschiebe ihn so weit nach innen, dass dort ein Spieler stehen kann.",
   "validation.veiled.map.paths.unsupported_point": "An der genauen Höhe dieses Wegpunkts gibt es keinen begehbaren Boden. Setze ihn auf eine Stelle, an der ein Spieler stehen kann.",

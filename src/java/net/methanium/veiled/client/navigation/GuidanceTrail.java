@@ -13,9 +13,7 @@ import java.util.List;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.presentation.GuidanceAppearance;
 import net.methanium.veiled.client.presentation.GuidancePipelines;
-import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.MappableRingBuffer;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.server.level.ParticleStatus;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
@@ -26,13 +24,9 @@ import org.joml.Vector4f;
 /** Places and draws small arrowheads along the guidance line without keeping a particle simulation. */
 final class GuidanceTrail {
     static final GuidancePipelines PIPELINES = GuidancePipelines.create("guidance_trail",
-        RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
+        RenderPipeline.builder(GuidancePipelines.COLORED_QUADS)
             .withVertexShader(Veiled.id("core/guidance_trail"))
             .withFragmentShader(Veiled.id("core/guidance_trail"))
-            .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
-            .withCull(false)
-            .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
-            .withPrimitiveTopology(PrimitiveTopology.QUADS)
             .buildSnippet());
 
     private static final int LIMIT = 8;

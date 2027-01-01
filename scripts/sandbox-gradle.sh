@@ -12,8 +12,11 @@ fi
 
 jvm_args="-Xmx1G -XX:+UseSerialGC -XX:TrimNativeHeapInterval=5000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30"
 
+# This checkout's own daemon registry. Stopping its daemons leaves those of other checkouts running.
+registry="-Dorg.gradle.daemon.registry.base=$veiled_root/.gradle/sandbox-daemons"
+
 run_gradle() {
-    bash ./gradlew "-Dorg.gradle.jvmargs=$jvm_args" --max-workers=1 "$@"
+    bash ./gradlew "$registry" "-Dorg.gradle.jvmargs=$jvm_args" --max-workers=1 "$@"
 }
 
 for argument in "$@"; do
@@ -21,7 +24,7 @@ for argument in "$@"; do
         build|check|runGameTest|:build|:check|:runGameTest)
             # A cold compile leaves the daemon too large to run beside the GameTest JVM.
             run_gradle testClasses gametestClasses
-            bash ./gradlew --stop
+            bash ./gradlew "$registry" --stop
             break
             ;;
     esac

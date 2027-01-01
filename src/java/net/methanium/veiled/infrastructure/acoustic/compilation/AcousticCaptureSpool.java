@@ -19,7 +19,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class AcousticCaptureSpool {
-    static final int BATCH_SECTIONS = 8;
+    static final int BATCH_SECTIONS = 16;
     static final int CELLS = 4096;
     static final int RECORD_BYTES = Long.BYTES + CELLS * Integer.BYTES;
 

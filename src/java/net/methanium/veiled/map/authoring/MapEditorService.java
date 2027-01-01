@@ -318,10 +318,13 @@ public final class MapEditorService {
             case MapEditorAction.GotoIssue value -> {
                 var issues = status(admin.getUUID()).validation().issues().stream().filter(issue ->
                     issue.code().equals(value.code()) && issue.path().equals(value.path())
+                        && java.util.Objects.equals(issue.location(), value.location())
                         && java.util.Objects.equals(value.target(),
                             net.methanium.veiled.map.authoring.target.EditorTargetProjection.fromValidationPath(issue.path()))).count();
-                if (issues != 1) throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
-                gotoMarker(admin, value.target());
+                if (issues != 1 || value.target() == null && value.location() == null)
+                    throw VeiledOperationException.translated("error.veiled.map.editor_action_stale");
+                if (value.target() != null) gotoMarker(admin, value.target());
+                else geometry.gotoPosition(admin, value.location().toBlockPos());
             }
             case MapEditorAction.Resize value -> resize(admin, value.target(), value.radius());
             case MapEditorAction.SetVerticalTolerance value -> setVerticalTolerance(admin, value.target(), value.tolerance());

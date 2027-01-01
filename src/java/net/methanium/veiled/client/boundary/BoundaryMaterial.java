@@ -1,15 +1,12 @@
 package net.methanium.veiled.client.boundary;
 
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
-import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.presentation.GuidancePipelines;
 import net.methanium.veiled.position.boundary.BoundaryReason;
 import net.minecraft.client.renderer.BindGroupLayouts;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 // Texture, pipelines and proximity fade of the movement boundary. Collision never reads any of it.
@@ -23,15 +20,11 @@ final class BoundaryMaterial {
     private static final Identifier SHADER = Veiled.id("core/movement_boundary");
     private static final BindGroupLayout BOUNDARY_INFO = BindGroupLayout.builder()
         .withUniform("BoundaryInfo", UniformType.UNIFORM_BUFFER).build();
-    private static final RenderPipeline.Snippet SNIPPET = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
+    private static final RenderPipeline.Snippet SNIPPET = RenderPipeline.builder(GuidancePipelines.COLORED_QUADS)
         .withVertexShader(SHADER)
         .withFragmentShader(SHADER)
-        .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
         .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
         .withBindGroupLayout(BOUNDARY_INFO)
-        .withCull(false)
-        .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
-        .withPrimitiveTopology(PrimitiveTopology.QUADS)
         .buildSnippet();
     static final GuidancePipelines PIPELINES = GuidancePipelines.create("movement_boundary", SNIPPET);
 

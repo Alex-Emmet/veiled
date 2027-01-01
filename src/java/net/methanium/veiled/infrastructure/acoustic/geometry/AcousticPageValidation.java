@@ -9,7 +9,11 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,18 +23,17 @@ import java.util.Arrays;
 final class AcousticPageValidation {
     private static final int CELLS = AcousticPageKey.CELL_COUNT;
     private static final int PARENTS_BYTES = CELLS * Long.BYTES;
+    private static final ValueLayout.OfLong PARENT = ValueLayout.JAVA_LONG.withOrder(ByteOrder.BIG_ENDIAN);
     private static final Direction[] FORWARD = {Direction.EAST, Direction.UP, Direction.SOUTH};
     private static final long NO_ROOM = AcousticTopologyPage.NO_ROOM;
 
     private final PagedAcousticFile source;
-    private final FileChannel parents;
     private final Runnable checkpoint;
     private final boolean includeDoorways;
-    private final ByteBuffer parentBytes = ByteBuffer.allocate(Long.BYTES);
+    private MemorySegment parents;
 
-    private AcousticPageValidation(PagedAcousticFile source, FileChannel parents, Runnable checkpoint, boolean includeDoorways) {
+    private AcousticPageValidation(PagedAcousticFile source, Runnable checkpoint, boolean includeDoorways) {
         this.source = source;
-        this.parents = parents;
         this.checkpoint = checkpoint;
         this.includeDoorways = includeDoorways;
     }
@@ -58,19 +61,22 @@ final class AcousticPageValidation {
         }
         try (var reservation = PackageScratch.reserve(scratchDirectory, workspaceBytes)) {
             var scratch = Files.createTempFile(scratchDirectory, "acoustic-rooms-", ".tmp");
-            try (var parents = FileChannel.open(scratch, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE)) {
-                var validation = new AcousticPageValidation(source, parents, checkpoint, includeDoorways);
-                validation.indexLocalComponents(reservation);
+            try (var file = FileChannel.open(scratch, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE);
+                    var arena = Arena.ofConfined()) {
+                var validation = new AcousticPageValidation(source, checkpoint, includeDoorways);
+                validation.indexLocalComponents(file, reservation);
+                // Map only what has been written, so a full disk fails as an I/O error above.
+                validation.parents = file.map(FileChannel.MapMode.READ_WRITE, 0, workspaceBytes, arena);
                 validation.mergeSectionFaces();
                 return work.run(validation);
-            } catch (IOException | RuntimeException failure) {
+            } catch (IOException | RuntimeException | Error failure) {
                 ResourceCleanup.closeAfterFailure(() -> Files.deleteIfExists(scratch), failure);
                 throw failure;
             }
         }
     }
 
-    private void indexLocalComponents(PackageScratch reservation) throws IOException {
+    private void indexLocalComponents(FileChannel file, PackageScratch reservation) throws IOException {
         int[] localParents = new int[CELLS];
         var bytes = ByteBuffer.allocate(PARENTS_BYTES);
         long nonSolidCells = 0;
@@ -93,7 +99,7 @@ final class AcousticPageValidation {
             bytes.clear();
             for (int cell = 0; cell < CELLS; cell++)
                 bytes.putLong(localParents[cell] < 0 ? NO_ROOM : cellId(ordinal, localRoot(localParents, cell)));
-            PagedAcousticFile.writeFully(parents, bytes.flip(), ordinal * PARENTS_BYTES);
+            PagedAcousticFile.writeFully(file, bytes.flip(), ordinal * PARENTS_BYTES);
             reservation.wrote(PARENTS_BYTES);
         }
         if (nonSolidCells != source.descriptor().nonSolidCells())
@@ -157,14 +163,13 @@ final class AcousticPageValidation {
         }
     }
 
-    long[] canonicalLabels(long ordinal) throws IOException {
+    long[] canonicalLabels(long ordinal) {
         var roots = new long[CELLS];
         var labels = new long[CELLS];
-        var localParents = PagedAcousticFile.readFully(parents, ordinal * PARENTS_BYTES, PARENTS_BYTES);
         Arrays.fill(roots, NO_ROOM);
         long firstCell = cellId(ordinal, 0);
         for (int cell = 0; cell < CELLS; cell++) {
-            long parent = localParents.getLong();
+            long parent = readParent(firstCell + cell);
             if (parent >= firstCell && parent < firstCell + CELLS) {
                 int local = (int) (parent - firstCell);
                 if (roots[local] == NO_ROOM) roots[local] = root(parent);
@@ -209,13 +214,13 @@ final class AcousticPageValidation {
         return PagedAcousticFile.invalid("Invalid acoustic door pair at " + door.position());
     }
 
-    private void merge(long first, long second) throws IOException {
+    private void merge(long first, long second) {
         long firstRoot = root(first);
         long secondRoot = root(second);
         if (firstRoot != secondRoot) writeParent(Math.max(firstRoot, secondRoot), Math.min(firstRoot, secondRoot));
     }
 
-    private long root(long cell) throws IOException {
+    private long root(long cell) {
         long root = cell;
         long next = readParent(root);
         while (next != root) {
@@ -228,20 +233,9 @@ final class AcousticPageValidation {
         return root;
     }
 
-    private long readParent(long cell) throws IOException {
-        parentBytes.clear();
-        long offset = cell * Long.BYTES;
-        while (parentBytes.hasRemaining()) {
-            if (parents.read(parentBytes, offset + parentBytes.position()) < 0)
-                throw PagedAcousticFile.invalid("Truncated acoustic room workspace");
-        }
-        return parentBytes.flip().getLong();
-    }
+    private long readParent(long cell) { return parents.get(PARENT, cell * Long.BYTES); }
 
-    private void writeParent(long cell, long parent) throws IOException {
-        parentBytes.clear().putLong(parent).flip();
-        PagedAcousticFile.writeFully(parents, parentBytes, cell * Long.BYTES);
-    }
+    private void writeParent(long cell, long parent) { parents.set(PARENT, cell * Long.BYTES, parent); }
 
     private static void mergeLocal(int[] parents, int first, int second) {
         int firstRoot = localRoot(parents, first);

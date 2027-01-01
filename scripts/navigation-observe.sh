@@ -20,6 +20,7 @@ Without a scenario argument, all scenarios run.
 USAGE
 }
 
+arguments=("$@")
 capture="${VEILED_NAVIGATION_OBSERVE_CAPTURE:-1}"
 video=0
 list=0
@@ -41,23 +42,27 @@ if [ "$list" = 1 ]; then
     exit 0
 fi
 
+if [ -z "${VEILED_GRAPHICS_DRIVERS:-}" ]; then
+    exec nix develop .#capture -c bash scripts/navigation-observe.sh "${arguments[@]}"
+fi
+
 selection="$(IFS=,; echo "${*:-all}")"
 report_root="${VEILED_NAVIGATION_OBSERVE_DIR:-$veiled_root/build/navigation-observe}"
 [[ "$report_root" = /* ]] || report_root="$veiled_root/$report_root"
 export VEILED_NAVIGATION_OBSERVE_DIR="$report_root"
 
-command=(nix develop -c bash ./gradlew runClientGameTest
+command=(bash ./gradlew runClientGameTest
     -PclientGameTestClasses=net.methanium.veiled.spatial.observe.NavigationObserveClientGameTest --console=plain)
 weston_pid=
 runtime_dir=
-video_marker=
+started="$(mktemp)"
 cleanup() {
     if [ -n "$weston_pid" ]; then
         kill "$weston_pid" 2> /dev/null || true
         wait "$weston_pid" 2> /dev/null || true
     fi
     if [ -n "$runtime_dir" ]; then rm -rf -- "$runtime_dir"; fi
-    if [ -n "$video_marker" ]; then rm -f -- "$video_marker"; fi
+    rm -f -- "$started"
 }
 trap cleanup EXIT
 
@@ -69,9 +74,7 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
         export XDG_RUNTIME_DIR="$runtime_dir"
     fi
     socket="veiled-observe-$$"
-    weston=(weston)
-    command -v weston > /dev/null || weston=(nix shell nixpkgs#weston -c weston)
-    "${weston[@]}" --backend=headless --socket="$socket" --width=1280 --height=720 \
+    weston --backend=headless --socket="$socket" --width=1280 --height=720 \
         > "$veiled_root/build/navigation-observe-weston.log" 2>&1 &
     weston_pid=$!
     until [ -S "$XDG_RUNTIME_DIR/$socket" ]; do
@@ -79,17 +82,20 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
         sleep 1
     done
     export WAYLAND_DISPLAY="$socket" SDL_VIDEODRIVER=wayland
+    export __EGL_VENDOR_LIBRARY_DIRS="$VEILED_GRAPHICS_DRIVERS/share/glvnd/egl_vendor.d"
+    export LIBGL_DRIVERS_PATH="$VEILED_GRAPHICS_DRIVERS/lib/dri" GBM_BACKENDS_PATH="$VEILED_GRAPHICS_DRIVERS/lib/gbm"
+fi
+
+status=0
+VEILED_NAVIGATION_OBSERVE="$selection" VEILED_NAVIGATION_OBSERVE_CAPTURE="$capture" "${command[@]}" || status=$?
+if [ "$status" = 0 ] && ! [ "$report_root/summary.json" -nt "$started" ]; then
+    echo "The game closed without running a scenario. See build/run/clientGameTest/logs/latest.log" >&2
+    status=1
 fi
 
 if [ "$video" = 1 ] && [ "$capture" != 0 ]; then
-    video_marker="$(mktemp)"
-fi
-status=0
-VEILED_NAVIGATION_OBSERVE="$selection" VEILED_NAVIGATION_OBSERVE_CAPTURE="$capture" "${command[@]}" || status=$?
-
-if [ -n "$video_marker" ]; then
     for frame in "$report_root"/*/frames/frame-00000.png; do
-        [ "$frame" -nt "$video_marker" ] || continue
+        [ "$frame" -nt "$started" ] || continue
         scenario="$(basename -- "$(dirname -- "$(dirname -- "$frame")")")"
         bash scripts/navigation-observe-video.sh "$scenario" || { if [ "$status" = 0 ]; then status=1; fi; }
     done

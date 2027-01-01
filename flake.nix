@@ -18,8 +18,8 @@
         flite
         (lib.getLib stdenv.cc.cc)
       ];
-    in {
-      devShells.${system}.default = pkgs.mkShell {
+
+      shell = {
         packages = with pkgs; [
           jdk25
           git
@@ -31,6 +31,17 @@
 
         LD_LIBRARY_PATH =
           pkgs.lib.makeLibraryPath minecraftLibs;
+      };
+    in {
+      devShells.${system} = {
+        default = pkgs.mkShell shell;
+
+        # Runs the client without a display. The host's graphics drivers may need a newer glibc than this shell has.
+        capture = pkgs.mkShell (shell // {
+          packages = shell.packages ++ [ pkgs.weston pkgs.ffmpeg ];
+
+          VEILED_GRAPHICS_DRIVERS = pkgs.mesa;
+        });
       };
     };
 }

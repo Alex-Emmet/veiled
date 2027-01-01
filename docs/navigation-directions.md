@@ -52,9 +52,11 @@ Doors count as open, including iron doors.
 | --- | --- | --- |
 | `map.navigation.origin_invalid` | Error | A player cannot stand at the destination |
 | `map.navigation.destination_unreachable` | Warning | A destination cannot be reached from the rest of the map |
-| `map.navigation.dead_end` | Warning | A player can drop into a place and cannot leave it towards a destination |
+| `map.navigation.dead_end` | Warning | Players can drop into a place and cannot leave it towards every destination |
 
-The editor shows the warnings when publishing and still publishes the map. The compiler reports up to 64 issues and summarizes the rest.
+The editor shows the warnings when publishing and still publishes the map. The compiler reports up to 256 issues and summarizes the rest.
+
+One warning groups dead ends within 16 blocks horizontally and 8 vertically of the busiest drop. Busy areas come first. The score for a drop is the number of routes through the busiest nearby 8-block cube. Only routes that move from an origin toward a destination count. In the Validation tab, **Teleport to target** takes the author to the drop and marks it in the world.
 
 ## File and pieces
 

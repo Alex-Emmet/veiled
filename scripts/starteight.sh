@@ -9,7 +9,7 @@ usage() {
 Usage: bash scripts/starteight.sh [-t] [-s] [clients]
 
 Options:
-  -t  Skip tests. Tests do not need to pass because they are not run.
+  -t  Skip tests and optional checks.
   -s  Do not start the local server.
 
 Arguments:
@@ -18,13 +18,13 @@ Arguments:
 USAGE
 }
 
-skip_tests=0
+skip_checks=0
 start_server=1
 
 while getopts ":ts" opt; do
     case "$opt" in
         t)
-            skip_tests=1
+            skip_checks=1
             ;;
         s)
             start_server=0
@@ -304,20 +304,21 @@ trap cleanup EXIT
 
 starting "Building Veiled..."
 
-if (( skip_tests )); then
-    # Build everything, but exclude both normal JUnit tests and Fabric GameTests.
+verification_args=()
+if (( skip_checks )); then
+    # The H2 fixture check is also a dependency of the development launch tasks.
+    verification_args=(-x :h2:verifyH2PatchContracts)
     if ! ./gradlew \
         --console=plain \
-        build \
-        -x test \
-        -x runGameTest
+        :assemble \
+        "${verification_args[@]}"
     then
         crashing "Build failed. Nothing started."
         exit 1
     fi
 
     compile_finished "Compile finished."
-    printf 'Tests skipped (-t).\n'
+    printf 'Tests and optional checks skipped (-t).\n'
 else
     # One Gradle invocation.
     #
@@ -362,6 +363,7 @@ if (( start_server )); then
     setsid ./gradlew \
         --no-daemon \
         --console=plain \
+        "${verification_args[@]}" \
         runServer \
         --args="--port $server_port nogui" \
         <&"$server_input_fd" \
@@ -409,6 +411,7 @@ for ((i = 1; i <= clients; i++)); do
     setsid ./gradlew \
         --no-daemon \
         --console=plain \
+        "${verification_args[@]}" \
         runClient \
         --args="$client_args" \
         >/dev/null 2>&1 &
