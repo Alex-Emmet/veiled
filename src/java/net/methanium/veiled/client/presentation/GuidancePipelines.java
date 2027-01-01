@@ -1,9 +1,11 @@
 package net.methanium.veiled.client.presentation;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import net.methanium.veiled.Veiled;
 import net.methanium.veiled.client.atmosphere.temporal.GuidanceTemporalUniform;
@@ -13,6 +15,14 @@ import net.minecraft.client.renderer.oit.OitPipelineSet;
 
 public record GuidancePipelines(RenderPipeline classic, RenderPipeline temporal, RenderPipeline reactiveMask,
         OitPipelineSet oit) {
+    /** Shared state of materials drawn as double-sided, textured and colored quads. */
+    public static final RenderPipeline.Snippet COLORED_QUADS = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
+        .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+        .withCull(false)
+        .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+        .withPrimitiveTopology(PrimitiveTopology.QUADS)
+        .buildSnippet();
+
     public static GuidancePipelines create(String name, RenderPipeline.Snippet material) {
         var classic = RenderPipeline.builder(material)
             .withBindGroupLayout(BindGroupLayouts.PROJECTION)

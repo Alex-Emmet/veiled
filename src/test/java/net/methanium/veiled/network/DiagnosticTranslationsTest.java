@@ -45,7 +45,7 @@ class DiagnosticTranslationsTest {
             Map.entry("acoustic.ineffective_room_border", 0), Map.entry("acoustic.invalid_portal", 0),
             Map.entry("acoustic.orphan_portal", 0), Map.entry("acoustic.invalid_entrance_boundary", 0),
             Map.entry("acoustic.portal_geometry_missing", 0), Map.entry("navigation.destination_unreachable", 3),
-            Map.entry("navigation.origin_invalid", 3), Map.entry("navigation.dead_end", 3));
+            Map.entry("navigation.origin_invalid", 3), Map.entry("navigation.dead_end", 5));
         for (String language : new String[]{"en_us", "de_de"}) {
             var text = catalog(language);
             for (var entry : arguments.entrySet()) {

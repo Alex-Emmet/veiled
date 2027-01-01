@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Phaser;
@@ -52,7 +53,10 @@ import net.minecraft.world.phys.Vec3;
 /** Turns the walkable spots of a map into its published pieces: one direction map for every guidance destination. */
 public final class DirectionCompiler {
     private static final Allowance PAGE = new Allowance(64, 64 * 1024, 128);
-    private static final int MAX_ISSUES = 64;
+    private static final int MAX_ISSUES = 256;
+    /** Dead ends this close to a busier one are reported with it. */
+    private static final double DEAD_END_AREA = 16;
+    private static final double DEAD_END_HEIGHT = 8;
     /** Height counts more than distance, so routes end on the floor of the destination. */
     private static final int GOAL_HEIGHT_COST = 4;
     /** Every position lies this close to a column of spots, so an arrival area may be smaller than the grid. */
@@ -66,7 +70,8 @@ public final class DirectionCompiler {
     }
 
     private record Region(long key, int first, int end) {}
-    private record Directions(BitSet unreachable, List<Piece> pieces, List<byte[]> bytes) {}
+    private record Directions(BitSet unreachable, RouteTraffic traffic, List<Piece> pieces, List<byte[]> bytes) {}
+    private record DeadEndArea(Vec3 entry, int routes, int others) {}
 
     private final WalkGraph graph;
     private final MapDefinition map;
@@ -131,20 +136,24 @@ public final class DirectionCompiler {
         // Look up rooms here, so only the searches are shared between threads.
         var destinationHouses = destinations.stream().mapToInt(destination -> house(position(destination.target()))).toArray();
         var meetingExits = meetingExits();
+        var origins = destinations.stream().map(destination -> entrances.get(destination.id())).filter(Objects::nonNull).toList();
+        var traffic = new RouteTraffic(graph);
         for (var found : each(destinations.size(), worker, slots, index -> {
             var directions = search.directions(goals.get(index), destinationHouses[index],
                 destinations.get(index).destinationKind() == DestinationKind.EXECUTION ? meetingExits : null, checkpoint);
-            var result = new Directions(new BitSet(directions.length), new ArrayList<>(), new ArrayList<>());
+            var result = new Directions(new BitSet(directions.length), new RouteTraffic(graph), new ArrayList<>(), new ArrayList<>());
+            result.traffic().follow(directions, origins, checkpoint);
             for (int spot = 0; spot < directions.length; spot++) if (directions[spot] == DirectionSearch.UNREACHABLE) result.unreachable().set(spot);
             for (var region : regions)
                 add(result.pieces(), result.bytes(), index, region, Arrays.copyOfRange(directions, region.first(), region.end()));
             return result;
         })) {
             unreachable.add(found.unreachable());
+            traffic.add(found.traffic());
             pieces.addAll(found.pieces());
             bytes.addAll(found.bytes());
         }
-        warnAboutDeadEnds(destinations, goals, unreachable);
+        warnAboutDeadEnds(destinations, goals, unreachable, traffic);
 
         var table = new DirectionTable(destinations.stream()
             .map(destination -> new DirectionTable.Destination(destination.id(), DestinationKey.of(destination.target()))).toList(), pieces);
@@ -299,7 +308,7 @@ public final class DirectionCompiler {
         return inside;
     }
 
-    private void warnAboutDeadEnds(List<Destination> destinations, List<List<Goal>> goals, List<BitSet> unreachable) {
+    private void warnAboutDeadEnds(List<Destination> destinations, List<List<Goal>> goals, List<BitSet> unreachable, RouteTraffic traffic) {
         var spawn = map.daySpawn() == null ? List.<Goal>of() : spawnSpots();
         var starts = new ArrayList<Integer>();
         spawn.forEach(goal -> starts.add(goal.spot()));
@@ -328,11 +337,26 @@ public final class DirectionCompiler {
         var trapped = new BitSet(graph.size());
         wanted.forEach(trapped::or);
         trapped.and(reachable);
-        for (var deadEnd : DeadEnds.find(graph, reachable, trapped)) {
-            var entry = deadEnd.entry();
-            issue(IssueSeverity.WARNING, "navigation.dead_end", entry, null,
-                Double.toString(entry.x), Double.toString(entry.y), Double.toString(entry.z));
+        for (var area : areas(DeadEnds.find(graph, reachable, trapped, traffic::near), traffic)) {
+            var entry = area.entry();
+            issue(IssueSeverity.WARNING, "navigation.dead_end", entry, null, Double.toString(entry.x), Double.toString(entry.y),
+                Double.toString(entry.z), Integer.toString(area.routes()), Integer.toString(area.others()));
         }
+    }
+
+    /** Groups neighboring dead ends around the one most routes pass, busiest areas first. */
+    private static List<DeadEndArea> areas(List<DeadEnds.DeadEnd> deadEnds, RouteTraffic traffic) {
+        var waiting = new ArrayList<>(deadEnds);
+        waiting.sort(Comparator.comparingInt((DeadEnds.DeadEnd deadEnd) -> traffic.near(deadEnd.entry())).reversed());
+        var areas = new ArrayList<DeadEndArea>();
+        while (!waiting.isEmpty()) {
+            var entry = waiting.removeFirst().entry();
+            int before = waiting.size();
+            waiting.removeIf(other -> other.entry().subtract(entry).horizontalDistance() <= DEAD_END_AREA
+                && Math.abs(other.entry().y - entry.y) <= DEAD_END_HEIGHT);
+            areas.add(new DeadEndArea(entry, traffic.near(entry), before - waiting.size()));
+        }
+        return areas;
     }
 
     private List<Goal> spawnSpots() {

@@ -4,6 +4,7 @@ import net.methanium.veiled.map.cartography.editing.*;
 import net.methanium.veiled.map.cartography.model.*;
 import net.methanium.veiled.map.cartography.raster.*;
 import net.methanium.veiled.map.cartography.validation.*;
+import net.methanium.veiled.map.validation.IssueLocation;
 
 import net.methanium.veiled.map.authoring.target.EditorTarget;
 import net.methanium.veiled.map.model.geometry.PlayArea;
@@ -120,7 +121,8 @@ public sealed interface MapEditorAction {
     record Place(EditorTarget target) implements MapEditorAction {}
     record Clear(EditorTarget target) implements MapEditorAction {}
     record Goto(EditorTarget target) implements MapEditorAction {}
-    record GotoIssue(String code, String path, EditorTarget target) implements MapEditorAction {}
+    /** Goes to the marker an issue belongs to, or to its position if it has none. */
+    record GotoIssue(String code, String path, EditorTarget target, IssueLocation location) implements MapEditorAction {}
     record Resize(EditorTarget target, double radius) implements MapEditorAction {}
     record SetVerticalTolerance(EditorTarget target, double tolerance) implements MapEditorAction {}
     record Rotate(EditorTarget target, float yaw, float pitch) implements MapEditorAction {}

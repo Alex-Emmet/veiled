@@ -313,13 +313,15 @@ public final class ClientMapEditorState {
     private static EditorTarget selectedTarget;
     private record IssueSelection(String code, String path, EditorTarget target,
             net.methanium.veiled.map.cartography.editing.CartographyIssueTarget cartography,
-            net.methanium.veiled.map.validation.PathIssueSubject pathSubject, long positionalGeneration) {}
+            net.methanium.veiled.map.validation.PathIssueSubject pathSubject,
+            net.methanium.veiled.map.validation.IssueLocation location, long positionalGeneration) {}
     private static IssueSelection focusedIssue;
 
     public static void focusIssue(net.methanium.veiled.network.view.cartography.MapEditorIssueView issue) {
         focusedIssue = view != null && view.issues().contains(issue)
             ? new IssueSelection(issue.code(), issue.path(), issue.target(), issue.cartography(),
-                issue.pathSubject(), view.evidence().positionalGeneration()) : null;
+                issue.pathSubject(), issue.target() == null && issue.cartography() == null && issue.pathSubject() == null
+                    ? issue.location() : null, view.evidence().positionalGeneration()) : null;
     }
 
     public static net.methanium.veiled.map.validation.IssueLocation issueLocation() {
@@ -334,7 +336,9 @@ public final class ClientMapEditorState {
         var matches = view.issues().stream().filter(issue -> issue.code().equals(focusedIssue.code())
             && issue.path().equals(focusedIssue.path()) && java.util.Objects.equals(issue.target(), target)
             && java.util.Objects.equals(issue.cartography(), focusedIssue.cartography())
-            && java.util.Objects.equals(issue.pathSubject(), focusedIssue.pathSubject())).toList();
+            && java.util.Objects.equals(issue.pathSubject(), focusedIssue.pathSubject())
+            // Only the position tells issues apart that belong to nothing else.
+            && (focusedIssue.location() == null || focusedIssue.location().equals(issue.location()))).toList();
         return matches.size() == 1 ? matches.getFirst().location() : null;
     }
     private static net.methanium.veiled.client.screen.cartography.editor.MapEditorScreen panel;

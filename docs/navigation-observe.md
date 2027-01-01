@@ -16,7 +16,7 @@ bash scripts/navigation-observe.sh -l         # list scenario names
 bash scripts/navigation-observe.sh -v nearby-wall   # also encode observation.mp4
 ```
 
-With neither `DISPLAY` nor `WAYLAND_DISPLAY` set, the script starts headless Weston and selects SDL's Wayland backend. Minecraft needs an sRGB framebuffer, which the Xvfb GLX visuals lack. To run Gradle directly from a session with a display, use:
+The script runs in the flake's `capture` shell, which adds Weston, ffmpeg and graphics drivers. With neither `DISPLAY` nor `WAYLAND_DISPLAY` set, it starts headless Weston, selects SDL's Wayland backend and renders on the CPU with those drivers, because the host's drivers may need a newer glibc. Minecraft needs an sRGB framebuffer, which the Xvfb GLX visuals lack. The script fails if the game closes without running a scenario. To run Gradle directly from a session with a display, use:
 
 ```sh
 VEILED_NAVIGATION_OBSERVE=nearby-open nix develop -c bash ./gradlew runClientGameTest \

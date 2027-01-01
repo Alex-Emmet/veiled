@@ -1,10 +1,13 @@
 package net.methanium.veiled.infrastructure.navigation.direction;
 
+import it.unimi.dsi.fastutil.ints.Int2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.ToIntFunction;
 import net.minecraft.world.phys.Vec3;
 
 /** Finds places a player can drop into but not leave towards a destination. */
@@ -34,8 +37,11 @@ final class DeadEnds {
         return reached;
     }
 
-    /** @param trapped spots a player can reach, but that miss a way to some destination */
-    static List<DeadEnd> find(WalkGraph graph, BitSet reachable, BitSet trapped) {
+    /**
+     * @param trapped spots a player can reach, but that miss a way to some destination
+     * @param traffic decides which of several drops into the same place stands for it, the highest wins
+     */
+    static List<DeadEnd> find(WalkGraph graph, BitSet reachable, BitSet trapped, ToIntFunction<Vec3> traffic) {
         var parents = new int[graph.size()];
         for (int spot = 0; spot < parents.length; spot++) parents[spot] = spot;
         for (int spot = trapped.nextSetBit(0); spot >= 0; spot = trapped.nextSetBit(spot + 1)) {
@@ -45,17 +51,22 @@ final class DeadEnds {
         var sizes = new int[graph.size()];
         for (int spot = trapped.nextSetBit(0); spot >= 0; spot = trapped.nextSetBit(spot + 1)) sizes[root(parents, spot)]++;
 
-        var found = new ArrayList<DeadEnd>();
+        var entries = new Int2IntLinkedOpenHashMap();
+        var busiest = new Int2IntOpenHashMap();
+        busiest.defaultReturnValue(-1);
         for (int spot = reachable.nextSetBit(0); spot >= 0; spot = reachable.nextSetBit(spot + 1)) {
             if (trapped.get(spot)) continue;
             for (int arc = graph.firstArc[spot]; arc < graph.firstArc[spot + 1]; arc++) {
                 int target = graph.targets[arc];
-                int group = trapped.get(target) ? root(parents, target) : -1;
-                if (group < 0 || sizes[group] == 0) continue;
-                found.add(new DeadEnd(graph.position(target), sizes[group]));
-                sizes[group] = 0;
+                if (!trapped.get(target)) continue;
+                int group = root(parents, target), routes = traffic.applyAsInt(graph.position(target));
+                if (routes <= busiest.get(group)) continue;
+                busiest.put(group, routes);
+                entries.put(group, target);
             }
         }
+        var found = new ArrayList<DeadEnd>();
+        entries.int2IntEntrySet().forEach(entry -> found.add(new DeadEnd(graph.position(entry.getIntValue()), sizes[entry.getIntKey()])));
         found.sort(Comparator.comparingInt(DeadEnd::spots).reversed());
         return found;
     }

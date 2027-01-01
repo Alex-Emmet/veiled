@@ -366,8 +366,8 @@ public final class WorldPreparationService {
         CompletableFuture<Void> retirement() { return retirement.copy(); }
 
         @Override public Long poll() {
-            if (level.noSave() || admitted.size() >= limits.outstandingChunks()
-                    || captureColumns >= Math.max(limits.chunkPageSize(), limits.outstandingChunks())) return null;
+            if (level.noSave() || admitted.size() >= limits.captureColumns()
+                    || captureColumns >= Math.max(limits.chunkPageSize(), limits.captureColumns())) return null;
             Long chunk = source.poll();
             if (chunk != null) {
                 if (!admitted.add(chunk)) throw new IllegalStateException("Duplicate capture column: " + chunk);

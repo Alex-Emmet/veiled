@@ -63,7 +63,7 @@ public record VeiledWorldConfig(String lobbyLevelId, PositionRegion lobbySpawn, 
             acousticScanMode, preparationLimits, navigationGraphSharing, navigationPublicationMode, acousticSearchMode,
             geometryCacheSections, bytes, shutdownBudgetMillis);
     }
-    public static final int DEFAULT_SCAN_CELLS = 10_000;
+    public static final int DEFAULT_SCAN_CELLS = 65_536;
     public static final long DEFAULT_SCAN_NANOS = 10_000_000;
     public static final PreparationTimeouts DEFAULT_TIMEOUTS = new PreparationTimeouts(120000, 120000, 600000, 60000);
 

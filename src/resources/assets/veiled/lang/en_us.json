@@ -1359,7 +1359,7 @@
   "validation.veiled.map.acoustic.invalid_entrance_boundary": "This entrance must connect its assigned interior room to a distinct exterior room. Check its published boundary and the surrounding geometry.",
   "validation.veiled.map.acoustic.portal_geometry_missing": "This portal cell lacks published geometry. Replace the entrance and recompile the map.",
   "validation.veiled.map.navigation.destination_unreachable": "Destination at X: %s, Y: %s, Z: %s cannot be reached on foot. Guidance will not lead there until you open a walkable route.",
-  "validation.veiled.map.navigation.dead_end": "Players who drop in at X: %s, Y: %s, Z: %s cannot get back to every destination. Add a way out or close the drop.",
+  "validation.veiled.map.navigation.dead_end": "Players who drop in at X: %s, Y: %s, Z: %s cannot get back to every destination. Add a way out or close the drop. Guided routes nearby: %s. Similar drops within 16 blocks: %s.",
   "validation.veiled.map.navigation.origin_invalid": "Navigation origin at X: %s, Y: %s, Z: %s has no valid standing position. Move the anchor onto walkable ground.",
   "validation.veiled.map.paths.point_outside_bounds": "This path point is outside the playable area. Move it far enough inside for a player to stand.",
   "validation.veiled.map.paths.unsupported_point": "This path point has no walkable floor at its exact height. Place it on a floor where a player can stand.",

@@ -502,6 +502,12 @@ tasks.named("runClientGameTest", JavaExec) {
 		properties.setProperty("onboarding_finished", "true")
 		config.withOutputStream { properties.store(it, "Veiled client GameTest voice configuration") }
 	}
+	doLast {
+		// Minecraft exits normally when it cannot open a window.
+		def log = new File(file(loom.runs.named("clientGameTest").get().runDir), "logs/latest.log")
+		if (log.exists() && log.text.contains("Failed to create window"))
+			throw new GradleException("Minecraft could not open a window, so no client GameTest ran. See $log")
+	}
 }
 
 if (providers.gradleProperty("recoveryCheckpoint").isPresent()) {

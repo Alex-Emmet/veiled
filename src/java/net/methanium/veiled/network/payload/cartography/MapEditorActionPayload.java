@@ -17,6 +17,7 @@ import net.methanium.veiled.network.codec.cartography.MapWorldRegionCodec;
 import net.methanium.veiled.network.codec.cartography.PathNetworkViewCodec;
 import net.methanium.veiled.network.codec.cartography.PixelCodec;
 import net.methanium.veiled.network.codec.cartography.PlayAreaCodec;
+import net.methanium.veiled.network.codec.common.IssueLocationCodec;
 import net.methanium.veiled.network.codec.common.SpatialMetadataCodec;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -196,7 +197,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case MapEditorAction.Goto action -> { buffer.writeEnum(Kind.GOTO); EditorTargetCodec.write(buffer, action.target()); }
             case MapEditorAction.GotoIssue action -> {
                 buffer.writeEnum(Kind.GOTO_ISSUE); buffer.writeUtf(action.code(), 256); buffer.writeUtf(action.path(), 512);
-                EditorTargetCodec.write(buffer, action.target());
+                RegistryFriendlyByteBuf.writeNullable(buffer, action.target(), EditorTargetCodec::write);
+                IssueLocationCodec.write(buffer, action.location());
             }
             case MapEditorAction.Resize action -> { buffer.writeEnum(Kind.RESIZE); EditorTargetCodec.write(buffer, action.target()); buffer.writeDouble(action.radius()); }
             case MapEditorAction.SetVerticalTolerance action -> { buffer.writeEnum(Kind.VERTICAL_TOLERANCE); EditorTargetCodec.write(buffer, action.target()); buffer.writeDouble(action.tolerance()); }
@@ -290,7 +292,8 @@ public record MapEditorActionPayload(UUID sessionId, long revision, UUID operati
             case SET_DISPLAY_NAME -> new MapEditorAction.SetDisplayName(buffer.readUtf(256));
             case SET_GAME_DEFAULT -> new MapEditorAction.SetGameDefault(buffer.readUtf(64), buffer.readUtf(256));
             case GOTO -> new MapEditorAction.Goto(EditorTargetCodec.read(buffer));
-            case GOTO_ISSUE -> new MapEditorAction.GotoIssue(buffer.readUtf(256), buffer.readUtf(512), EditorTargetCodec.read(buffer));
+            case GOTO_ISSUE -> new MapEditorAction.GotoIssue(buffer.readUtf(256), buffer.readUtf(512),
+                RegistryFriendlyByteBuf.readNullable(buffer, EditorTargetCodec::read), IssueLocationCodec.read(buffer));
             case RESIZE -> new MapEditorAction.Resize(EditorTargetCodec.read(buffer), buffer.readDouble());
             case VERTICAL_TOLERANCE -> new MapEditorAction.SetVerticalTolerance(EditorTargetCodec.read(buffer), buffer.readDouble());
             case ROTATE -> new MapEditorAction.Rotate(EditorTargetCodec.read(buffer), buffer.readFloat(), buffer.readFloat());
