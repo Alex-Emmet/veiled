@@ -61,7 +61,6 @@ clone	250ad1a10e67af3710ad6df8ff62b0f0e49b4b45995caf8be20d7be8f898447c	2	Living-
 clone	2540b07c136fa268b5fec2e795630b76a9b434b899f33d8e7cf93cb303685bab	2	Shutdown test connections independently exercise normal departure and interrupted shutdown.
 clone	256727c4135149251238280cb9f21b28a2808cf076970d6e10b66687a6da2174	2	Single-message and list-message constructors intentionally retain distinct literal input while initializing identical optional metadata.
 clone	26015de3683167284e62fd3d4e7e58e55d5ce560e40ebdb188203e9a736f04da	3	Held information, Hostess protection and Shabaloth revival tests execute locked abilities after an advance but assert distinct effects and revival branches.
-clone	2ed69e2c3fd0575fc83097ed4f0b5468dee0be5cbb27c65724134bd782e36ed8	2	Drawn terrain and compiled collision both look for ladders at the feet, but read live cells and captured block states.
 clone	6b27c52b45724578533c82fe85fd6206157f139612f7babcffc53da9064d1d53	2	The validation receipt and the destination digest hash the same target tolerances inside different binary layouts.
 clone	710ee07576bf8a0d2b83f185fe3897da71c935e2cc3425587da9717050a537d9	2	The manifest and the piece address both begin with context and sequence, but are separate wire types that change on their own.
 clone	8f0cdaf12a728fd4a9f95f35a4e5bc3a21345b235e0af1718ba66c115b1b873b	2	The direction table and the spot region encoders each copy out and release their own buffer.

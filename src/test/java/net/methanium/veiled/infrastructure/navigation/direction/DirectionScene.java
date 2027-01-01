@@ -132,6 +132,7 @@ final class DirectionScene {
             @Override public List<AABB> collisions(AABB bounds) { return blocks.collisions(bounds); }
             @Override public boolean safeSupport(AABB bounds) { return blocks.safeSupport(bounds); }
             @Override public boolean climbable(Vec3 feet) { return blocks.climbable(feet); }
+            @Override public boolean wading(Vec3 feet) { return blocks.wading(feet); }
         };
         return new DisplayTerrain(world, pos -> false, null, field::house);
     }
@@ -140,7 +141,7 @@ final class DirectionScene {
         var geometry = geometry();
         var graph = WalkGraphCompiler.compile(geometry, Runnable::run, 1, () -> {}).join();
         var compiled = DirectionCompiler.compile(graph, geometry.definition(), new LegacySourceReader(geometry.definition(), new UUID(7, 1)),
-            this::room, () -> {});
+            this::room, java.util.concurrent.ForkJoinPool.commonPool(), 4, () -> {});
         return new Published(compiled, geometry.definition());
     }
 

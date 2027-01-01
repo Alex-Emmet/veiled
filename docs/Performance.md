@@ -191,6 +191,8 @@ The first trace after starting the game takes 10 to 14 ms while Java warms up, a
 | Navigation part of publishing | 553 and 563 s | 28.2 and 25.6 s |
 | Match loading, start command to match world | 160 to 196 s | 3.5 to 4.7 s |
 
+Two thirds of the navigation part of publishing went into testing connections against the map border. `WalkGraphCompiler` now skips those tests where the border is out of reach. Compiling the walkable spots and connections of Pueblo with 8 threads, outside the game, took 30.6 s before and 6.0 s after, with identical pieces. A complete publish has not been timed again.
+
 Publishing the same map twice gave the same pieces. The six-player results after the change were recorded on 31 December 2026 with commit `acc55030`. All six clients and the server shared one machine that was also in desktop use, so the frame times include that load. The longest single lookup was 23.6 ms, in the first guidance after starting the game. In `RETURN_HOME`, the six players had their first route after 0.001 to 0.008 s and saw the line after 0.06 to 0.52 s. A second match on the same map with the same houses downloaded nothing. On that commit, Pueblo took 59.2 s to publish and 50.2 s to publish again, and its navigation file has 2,991,552 bytes.
 
 On this revision, Pueblo has 318,270 walkable spots and 2.44 million connections in 34 regions. The core data takes 1.07 MB and each direction map about 90 KB. A client with the core data and both of its maps loaded holds about 10 MiB. Every house reached the meeting area except the vault behind an iron door. Iron doors still counted as walls when this was recorded, and count as open now.

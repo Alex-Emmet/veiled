@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import net.methanium.veiled.infrastructure.lifecycle.ResourceCleanup;
@@ -113,22 +114,26 @@ public final class NavigationArtifactStore {
         }
     }
 
-    /** Compiles on the calling thread. {@link WalkGraphCompiler} can spread the first half over several workers instead. */
+    /** Compiles on the calling thread. {@link WalkGraphCompiler} and {@link #seal} can spread the work over several workers instead. */
     public StagedNavigationArtifact prepare(CapturedMapGeometry geometry, NavigationCompileSource source,
             Function<BlockPos, AcousticRoomId> roomAt, Runnable checkpoint) throws IOException {
-        return seal(geometry.definition(), WalkGraphCompiler.compile(geometry, Runnable::run, 1, checkpoint).join(), source, roomAt, checkpoint);
+        return seal(geometry.definition(), WalkGraphCompiler.compile(geometry, Runnable::run, 1, checkpoint).join(), source, roomAt,
+            Runnable::run, 1, checkpoint);
     }
 
-    /** @param source the pinned path source, or null to use the paths stored with the map */
+    /**
+     * @param source the pinned path source, or null to use the paths stored with the map
+     * @param slots how many threads may compile this map at the same time, including the calling one
+     */
     public StagedNavigationArtifact seal(MapDefinition map, WalkGraph graph, NavigationCompileSource source,
-            Function<BlockPos, AcousticRoomId> roomAt, Runnable checkpoint) throws IOException {
+            Function<BlockPos, AcousticRoomId> roomAt, Executor worker, int slots, Runnable checkpoint) throws IOException {
         requireWritable();
         PinnedNavigationIdentity identity;
         DirectionCompiler.Compiled compiled;
         try (var view = source == null ? new LegacySourceReader(map, LegacySourceReader.identity("map/" + map.id())) : source.open()) {
             identity = source == null || source.legacyIdentity() ? PinnedNavigationIdentity.legacy(NavigationValidationInput.from(map))
                 : PinnedNavigationIdentity.capture(view, map, checkpoint);
-            compiled = DirectionCompiler.compile(graph, map, view, roomAt, checkpoint);
+            compiled = DirectionCompiler.compile(graph, map, view, roomAt, worker, slots, checkpoint);
         }
 
         var staging = root.resolve(".staging");

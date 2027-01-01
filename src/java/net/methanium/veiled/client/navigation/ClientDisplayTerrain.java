@@ -2,7 +2,6 @@ package net.methanium.veiled.client.navigation;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -16,20 +15,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.DoorBlock;
-import net.minecraft.world.level.block.TrapDoorBlock;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 
-/** Client-thread view of the blocks around a route. Remembers what it read so later changes can be detected. */
+/** Client-thread view of the blocks around a route. Remembers what it read, and which chunks it depends on. */
 final class ClientDisplayTerrain implements WorldCollisionAdapter {
-    private record Cell(List<AABB> boxes, boolean hazard, boolean door, boolean ladder) {}
-
-    private static final Comparator<AABB> BOX_ORDER = Comparator.comparingDouble((AABB box) -> box.minX)
-        .thenComparingDouble(box -> box.minY).thenComparingDouble(box -> box.minZ)
-        .thenComparingDouble(box -> box.maxX).thenComparingDouble(box -> box.maxY).thenComparingDouble(box -> box.maxZ);
+    private record Cell(List<AABB> boxes, boolean hazard, boolean door, boolean ladder, boolean water) {}
 
     private final ClientLevel level;
     private final Long2ObjectOpenHashMap<Cell> cells = new Long2ObjectOpenHashMap<>();
@@ -41,11 +32,6 @@ final class ClientDisplayTerrain implements WorldCollisionAdapter {
 
     DisplayTerrain checks(CompiledMovementPlan boundary, WalkField field) {
         return new DisplayTerrain(this, pos -> cell(pos).door(), boundary, field::house);
-    }
-
-    boolean changed(BlockPos pos) {
-        var seen = cells.get(pos.asLong());
-        return seen != null && !seen.equals(read(pos));
     }
 
     @Override public boolean loaded(AABB bounds) {
@@ -61,8 +47,7 @@ final class ClientDisplayTerrain implements WorldCollisionAdapter {
 
     @Override public List<AABB> collisions(AABB bounds) {
         var result = new ArrayList<AABB>();
-        // Fences and walls reach into the cell above them.
-        for (var pos : BlockPos.betweenClosed(bounds.expandTowards(0, -1, 0)))
+        for (var pos : WorldCollisionAdapter.collisionCells(bounds))
             for (var box : cell(pos).boxes()) if (box.intersects(bounds)) result.add(box);
         return result;
     }
@@ -77,6 +62,8 @@ final class ClientDisplayTerrain implements WorldCollisionAdapter {
                 BlockPos.containing(feet))) if (cell(pos).ladder()) return true;
         return false;
     }
+
+    @Override public boolean water(BlockPos pos) { return cell(pos).water(); }
 
     /** Whether nothing solid lies between two points. Doors count as open. */
     boolean open(Vec3 from, Vec3 to) {
@@ -101,25 +88,9 @@ final class ClientDisplayTerrain implements WorldCollisionAdapter {
     private Cell read(BlockPos pos) {
         var state = level.getBlockState(pos);
         var kind = NavigationBlockPolicy.classify(level, pos, state);
-        return new Cell(boxes(pos, state, kind),
+        return new Cell(NavigationBlockPolicy.collisionBoxes(level, pos, state, kind),
             kind == NavigationBlockPolicy.Kind.HAZARD,
             kind == NavigationBlockPolicy.Kind.DOOR || state.is(BlockTags.WOODEN_TRAPDOORS),
-            NavigationBlockPolicy.climbable(state, level.getBlockState(pos.below())));
-    }
-
-    // Doors players can open count as open.
-    private List<AABB> boxes(BlockPos pos, BlockState state, NavigationBlockPolicy.Kind kind) {
-        return switch (kind) {
-            case AIR, CARPET, LADDER -> List.of();
-            case HAZARD -> List.of(new AABB(pos));
-            default -> {
-                if (kind == NavigationBlockPolicy.Kind.DOOR) state = state.setValue(DoorBlock.OPEN, true);
-                if (kind == NavigationBlockPolicy.Kind.TRAPDOOR && state.is(BlockTags.WOODEN_TRAPDOORS))
-                    state = state.setValue(TrapDoorBlock.OPEN, true);
-                var origin = pos.immutable();
-                yield state.getCollisionShape(level, origin, CollisionContext.empty()).toAabbs().stream()
-                    .map(box -> box.move(origin)).distinct().sorted(BOX_ORDER).toList();
-            }
-        };
+            NavigationBlockPolicy.climbable(state, level.getBlockState(pos.below())), NavigationBlockPolicy.shallow(level, pos, state));
     }
 }

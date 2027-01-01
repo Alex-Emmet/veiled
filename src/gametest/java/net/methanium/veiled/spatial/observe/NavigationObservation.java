@@ -76,8 +76,6 @@ public final class NavigationObservation {
     public Route firstRoute;
     public Route route;
     public List<Route> routes = new ArrayList<>();
-    /** The settled route after the scenario's obstacle was placed. */
-    public Route rerouted;
     /** Every distinct corner-to-corner display route built for {@link #routes}. */
     public List<Route> displayRoutes = new ArrayList<>();
     public List<Sample> timeline = new ArrayList<>();

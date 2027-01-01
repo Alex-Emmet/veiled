@@ -8,7 +8,7 @@ All guidance uses the movement boundary's tint and reduced-motion setting. The r
 
 The line runs one block above the player's head (`GuidanceLine.HEIGHT`) along the display route. Where a ceiling or doorway leaves too little room over the head, it slopes down to 1.2 blocks above the ground, or lower if needed, but stays at least 0.4 blocks up. At a ledge it runs just past the edge, goes straight down, and continues to the landing.
 
-Only the part from the anchor to the next corner moves. Every later leg keeps its place in the world. The last line stays visible while the client straightens a replacement to the same destination. It ends at a blocked step.
+Only the part from the anchor to the next corner moves. Every later leg keeps its place in the world. The last line stays visible while the client straightens a replacement to the same destination.
 
 ### Anchor
 
@@ -36,7 +36,7 @@ Each leg is one quad that the vertex shader turns toward the camera. Its round c
 
 ## Arrival
 
-`DestinationHandover` fades the line out while the ring fades in. It starts when an unblocked route reaches the destination, less than 12 blocks remain, and the ring is visible from the camera. A ring hidden behind a wall or floor does not replace the line. If the ring becomes obscured, the line comes back.
+`DestinationHandover` fades the line out while the ring fades in. It starts when a route reaches the destination, less than 12 blocks remain, and the ring is visible from the camera. A ring hidden behind a wall or floor does not replace the line. If the ring becomes obscured, the line comes back.
 
 ## Off-screen arrow
 
@@ -44,11 +44,11 @@ Each leg is one quad that the vertex shader turns toward the camera. Its round c
 
 ## Display route
 
-`DisplayRouteBuilder` turns any path into straight legs between its corners. The client builds one for each accepted route, and the guidance line follows it. `NavigationPathRenderer.display()` returns it with the player's distance and the blocked distance along it.
+`DisplayRouteBuilder` turns any path into straight legs between its corners. The client builds one for each accepted route, and the guidance line follows it. `NavigationPathRenderer.display()` returns it with the player's distance along it.
 
-A shortcut walks a standing player's body along the leg in its travel direction. It is rejected if the body hits something, leaves the floor or the movement boundary, changes height differently from the path, or crosses a house or a door the path does not use. Stairs, slopes, ledges, doors, authored road bends, and every jump point stay corners. A gently curving road keeps a bend wherever the straight line would leave it by more than half a block. Straight ladder runs become one leg. Waypoints in unloaded chunks stay as they are until the chunk loads.
+A shortcut walks a standing player's body along the leg in its travel direction. It is rejected if the body hits something, leaves the floor or the movement boundary, changes height differently from the path, or crosses a house, water or a door the path does not use. Stairs, slopes, ledges, doors, authored road bends, and every jump point stay corners. A gently curving road keeps a bend wherever the straight line would leave it by more than half a block. Straight ladder runs become one leg. Waypoints in unloaded chunks stay as they are until the chunk loads.
 
-A replacement path to the same target keeps the shown corners if it starts within 2 blocks of the line and leads to the same upcoming corners. `CornerAlignment` pairs both sets of corners. Corners in between may differ, for example when the player can already see past a bend, as long as both routes stay within 2 blocks of each other, take the same steps up and down, and the new one is not clearly shorter. Required road bends, doors, ledges, and the destination on the new route must match exactly. The client spends up to 2 ms per tick on building display corners, and up to 4 ms while no line is visible yet. It then samples clearance for the raised line. The previous display route stays available until the next one is ready. Changes to a sampled block or chunk trigger a rebuild.
+A replacement path to the same target keeps the shown corners if it starts within 2 blocks of the line and leads to the same upcoming corners. `CornerAlignment` pairs both sets of corners. Corners in between may differ, for example when the player can already see past a bend, as long as both routes stay within 2 blocks of each other, take the same steps up and down, and the new one is not clearly shorter. Required road bends, doors, ledges, and the destination on the new route must match exactly. The client spends up to 2 ms per tick on building display corners, and up to 4 ms while no line is visible yet. It then samples clearance for the raised line. The previous display route stays available until the next one is ready. Loading or unloading a sampled chunk triggers a rebuild.
 
 `DisplayTerrain.house` tells whether a position lies in a house room. A leg may leave or enter a house once, which is what the path itself does at its ends. The client reads this from the downloaded map data, which marks house rooms without saying whose they are.
 

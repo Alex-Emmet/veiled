@@ -2,6 +2,7 @@ package net.methanium.veiled.infrastructure.navigation.direction;
 
 import it.unimi.dsi.fastutil.longs.LongHeapIndirectPriorityQueue;
 import java.util.Arrays;
+import java.util.BitSet;
 
 /** Searches backwards from one destination, following every connection against its direction. */
 public final class DirectionSearch {
@@ -41,7 +42,7 @@ public final class DirectionSearch {
     public record Goal(int spot, int cost) {}
 
     /** Cost from every spot to the closest goal. Unreachable spots keep {@link #UNKNOWN}. */
-    private long[] distances(Iterable<Goal> goals, int destinationHouse, Runnable checkpoint) {
+    private long[] distances(Iterable<Goal> goals, int destinationHouse, BitSet closed, Runnable checkpoint) {
         var distances = new long[graph.size()];
         Arrays.fill(distances, UNKNOWN);
         var frontier = new LongHeapIndirectPriorityQueue(distances);
@@ -58,6 +59,7 @@ public final class DirectionSearch {
             long distance = distances[spot];
             for (int slot = firstIncoming[spot]; slot < firstIncoming[spot + 1]; slot++) {
                 int source = sources[slot];
+                if (closed != null && closed.get(arcs[slot])) continue;
                 long cost = distance + cost(source, arcs[slot], destinationHouse);
                 long previous = distances[source];
                 if (cost >= previous) continue;
@@ -75,9 +77,13 @@ public final class DirectionSearch {
         return charged ? costs[arc] + HOUSE_ENTRY_BLOCKS * WalkGraph.COST_SCALE : costs[arc];
     }
 
-    /** One code per spot. Equal routes resolve to the lowest code, independent of search order. */
-    public byte[] directions(Iterable<Goal> goals, int destinationHouse, Runnable checkpoint) {
-        var distances = distances(goals, destinationHouse, checkpoint);
+    /**
+     * One code per spot. Equal routes resolve to the lowest code, independent of search order.
+     *
+     * @param closed connections a player cannot take on the way to this destination, or null
+     */
+    public byte[] directions(Iterable<Goal> goals, int destinationHouse, BitSet closed, Runnable checkpoint) {
+        var distances = distances(goals, destinationHouse, closed, checkpoint);
         var result = new byte[graph.size()];
         Arrays.fill(result, UNREACHABLE);
         for (int spot = 0; spot < result.length; spot++) {
@@ -86,6 +92,7 @@ public final class DirectionSearch {
             if (distance == UNKNOWN) continue;
             for (int arc = graph.firstArc[spot]; arc < graph.firstArc[spot + 1]; arc++) {
                 long remaining = distances[graph.targets[arc]];
+                if (closed != null && closed.get(arc)) continue;
                 if (remaining < distance && remaining + cost(spot, arc, destinationHouse) == distance) {
                     result[spot] = graph.codes[arc];
                     break;

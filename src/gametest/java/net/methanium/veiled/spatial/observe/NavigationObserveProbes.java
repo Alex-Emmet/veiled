@@ -71,7 +71,6 @@ public final class NavigationObserveProbes {
                 values.put("status", ClientNavigationService.status().name());
                 values.put("route", text(call(route, "status")));
                 values.put("revision", call(route, "revision"));
-                values.put("blockedSegment", call(route, "blockedSegment"));
                 values.put("pieces", call(downloads, "revision"));
                 values.put("complete", call(downloads, "complete"));
                 values.put("failing", call(downloads, "failing"));

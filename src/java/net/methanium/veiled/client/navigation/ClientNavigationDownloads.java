@@ -1,9 +1,9 @@
 package net.methanium.veiled.client.navigation;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -100,7 +100,7 @@ final class ClientNavigationDownloads {
         if (table == null || demanded == map && (demandRegion == region || urgent.isEmpty())) return;
         demanded = map;
         demandRegion = region;
-        urgent = sorted(position, DirectionTable.CORE, map);
+        urgent = sorted(position, List.of(DirectionTable.CORE, map));
     }
 
     /** Guidance ended, so the rest continues in the background. */
@@ -114,13 +114,17 @@ final class ClientNavigationDownloads {
     /** Whether something guidance needs has failed repeatedly. It is still retried from time to time. */
     boolean failing() { return urgent.stream().anyMatch(download -> download.state != State.READY && download.failures >= ATTEMPTS); }
 
-    private List<Download> sorted(Vec3 position, Integer... wanted) {
-        var chosen = Arrays.asList(wanted);
+    private List<Download> sorted(Vec3 position, List<Integer> wanted) {
+        var groups = new LinkedHashMap<Integer, List<Download>>();
+        for (int map : wanted) groups.computeIfAbsent(map, ignored -> new ArrayList<>());
+        for (var download : pieces) {
+            var group = groups.get(table.pieces().get(download.piece).map());
+            if (group != null) group.add(download);
+        }
         long here = WalkField.regionAt(position.x, position.z);
-        var found = new ArrayList<Download>();
-        for (var download : pieces) if (chosen.contains(table.pieces().get(download.piece).map())) found.add(download);
-        found.sort(Comparator.comparingInt(download -> distance(table.pieces().get(download.piece).region(), here)));
-        return found;
+        var closest = Comparator.comparingInt((Download download) -> distance(table.pieces().get(download.piece).region(), here));
+        for (var group : groups.values()) group.sort(closest);
+        return groups.values().stream().flatMap(List::stream).toList();
     }
 
     private static int distance(long region, long other) {
@@ -132,9 +136,10 @@ final class ClientNavigationDownloads {
         for (Runnable completion; (completion = completions.poll()) != null; ) completion.run();
         if (retired) return;
         if (table != null && background == null) {
-            var order = new LinkedHashSet<>(sorted(position, DirectionTable.CORE));
-            for (int map : manifest.preloads()) if (map < table.destinations().size()) order.addAll(sorted(position, map));
-            background = List.copyOf(order);
+            var order = new ArrayList<Integer>();
+            order.add(DirectionTable.CORE);
+            for (int map : manifest.preloads()) if (map < table.destinations().size()) order.add(map);
+            background = sorted(position, order);
         }
 
         for (var iterator = requested.iterator(); iterator.hasNext(); ) {

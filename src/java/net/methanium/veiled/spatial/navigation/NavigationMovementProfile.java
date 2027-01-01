@@ -15,6 +15,10 @@ public final class NavigationMovementProfile {
     public static final double JUMP_RISE = 1.25;
     /** The deepest fall a route may use, whether the player steps off a ledge or jumps down. */
     public static final double MAXIMUM_DROP = 8;
+    /** The highest ledge a player can climb onto out of shallow water. */
+    public static final double WADING_RISE = 1.01;
+    /** Wading is about half as fast as walking. */
+    public static final double WADING_COST = 2;
     public static final double JUMP_GRAVITY = 32;
     public static final double JUMP_LAUNCH_LIMIT = 8.5;
     public static final double SHORT_JUMP_HORIZONTAL_SPEED = 6;

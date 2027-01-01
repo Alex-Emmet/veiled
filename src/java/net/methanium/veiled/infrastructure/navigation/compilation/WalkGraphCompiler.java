@@ -19,6 +19,7 @@ import net.methanium.veiled.infrastructure.navigation.direction.WalkGraphBuilder
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBlockPolicy;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBoundaryClearance;
 import net.methanium.veiled.infrastructure.navigation.geometry.WalkabilityEvaluator;
+import net.methanium.veiled.position.boundary.BoundaryBox;
 import net.methanium.veiled.position.boundary.CompiledMovementPlan;
 import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.core.BlockPos;
@@ -31,6 +32,8 @@ import net.minecraft.world.phys.Vec3;
 /** Finds the walkable spots of a map, then every directed connection between them, one chunk column at a time. */
 public final class WalkGraphCompiler {
     private static final double SURFACE_MERGE = .00001;
+    /** No connection leads farther from its spot than this, including the body. */
+    private static final double REACH = JUMP_REACH + BODY_WIDTH;
 
     private final CapturedMapGeometry geometry;
     private final Runnable checkpoint;
@@ -93,11 +96,17 @@ public final class WalkGraphCompiler {
         return new CapturedMapGeometry(geometry.definition(), sections);
     }
 
+    /** The map border, or null if it is out of reach of this area. Most of a map then needs no border checks. */
+    private CompiledMovementPlan border(double minX, double minZ, double maxX, double maxZ) {
+        return boundary.contains(new BoundaryBox(minX - REACH, minZ - REACH, maxX + REACH, maxZ + REACH)) ? null : boundary;
+    }
+
     private WalkGraphBuilder.Spots spots(long chunk) {
         var local = around(chunk);
         var world = new NavigationCollisionSnapshot(local);
         var evaluator = new WalkabilityEvaluator(world, BODY_WIDTH, BODY_HEIGHT);
         int minX = ChunkPos.getX(chunk) << 4, minZ = ChunkPos.getZ(chunk) << 4;
+        var border = border(minX, minZ, minX + 16, minZ + 16);
         double highest = geometry.getMinY() + geometry.getHeight() - BODY_HEIGHT - .01;
         var surfaces = new HashMap<Long, TreeSet<Double>>();
         var ladders = new java.util.HashSet<Vec3>();
@@ -130,7 +139,7 @@ public final class WalkGraphCompiler {
         var result = new WalkGraphBuilder.Spots();
         surfaces.forEach((column, heights) -> {
             double x = ChunkPos.getX(column) / 2.0, z = ChunkPos.getZ(column) / 2.0;
-            if (!boundary.contains(NavigationBoundaryClearance.body(x, z))) return;
+            if (border != null && !border.contains(NavigationBoundaryClearance.body(x, z))) return;
             double previous = Double.NEGATIVE_INFINITY;
             for (double y : heights) {
                 if (y - previous < SURFACE_MERGE) continue;
@@ -140,7 +149,8 @@ public final class WalkGraphCompiler {
             }
         });
         for (var point : ladders) {
-            if (boundary.contains(NavigationBoundaryClearance.body(point.x, point.z)) && evaluator.climbing(point)) result.add(point, true);
+            if ((border == null || border.contains(NavigationBoundaryClearance.body(point.x, point.z))) && evaluator.climbing(point))
+                result.add(point, true);
         }
         return result;
     }
@@ -151,25 +161,32 @@ public final class WalkGraphCompiler {
 
     private Void connect(long chunk, WalkGraphBuilder builder) {
         var world = new NavigationCollisionSnapshot(around(chunk));
-        var connections = new Connections(new WalkabilityEvaluator(world, BODY_WIDTH, BODY_HEIGHT), builder);
+        int minX = ChunkPos.getX(chunk) << 4, minZ = ChunkPos.getZ(chunk) << 4;
+        var connections = new Connections(world, builder, border(minX, minZ, minX + 16, minZ + 16));
         builder.forEachIn(chunk, connections::from);
         return null;
     }
 
     private final class Connections {
+        private final NavigationCollisionSnapshot world;
         private final WalkabilityEvaluator evaluator;
         private final WalkGraphBuilder graph;
+        private final boolean nearBorder;
+        private CompiledMovementPlan border;
         private int visited;
 
-        Connections(WalkabilityEvaluator evaluator, WalkGraphBuilder graph) {
-            this.evaluator = evaluator;
+        Connections(NavigationCollisionSnapshot world, WalkGraphBuilder graph, CompiledMovementPlan border) {
+            this.world = world;
             this.graph = graph;
+            evaluator = new WalkabilityEvaluator(world, BODY_WIDTH, BODY_HEIGHT);
+            nearBorder = border != null;
         }
 
         void from(int spot) {
             if ((visited++ & 63) == 0) checkpoint.run();
             var arcs = graph.arcsOf(spot);
             var from = graph.position(spot);
+            if (nearBorder) border = WalkGraphCompiler.this.border(from.x, from.z, from.x, from.z);
             if (graph.ladder(spot)) {
                 climbs(spot, from, arcs, false);
                 return;
@@ -187,7 +204,7 @@ public final class WalkGraphCompiler {
             var to = graph.position(target);
             var passage = evaluator.level(from, to) ? Optional.of(List.of(to)) : evaluator.walk(from, to);
             if (passage.isEmpty() || !allowed(from, passage.get())) return false;
-            arcs.step(step, target, TraversalType.WALK.passageCost(from, passage.get()));
+            arcs.step(step, target, cost(TraversalType.WALK, from, passage.get()));
             return true;
         }
 
@@ -205,7 +222,7 @@ public final class WalkGraphCompiler {
                     if (accepted.stream().anyMatch(landing -> Math.abs(landing.y - to.y) <= WALK_LANDING_WINDOW)) continue;
                     Optional<List<Vec3>> passage = evaluator.jump(from, to);
                     if (passage.isEmpty() || !allowed(from, passage.get())) continue;
-                    arcs.other(target, TraversalType.JUMP, TraversalType.JUMP.passageCost(from, passage.get()));
+                    arcs.other(target, TraversalType.JUMP, cost(TraversalType.JUMP, from, passage.get()));
                     accepted.add(to);
                 }
             }
@@ -219,13 +236,18 @@ public final class WalkGraphCompiler {
                     if (Math.abs(to.y - from.y) > CLIMB_HEIGHT_LIMIT || Math.hypot(to.x - from.x, to.z - from.z) > CLIMB_REACH) continue;
                     var passage = evaluator.climb(from, to);
                     if (passage.isPresent() && allowed(from, passage.get()))
-                        arcs.other(target, TraversalType.CLIMB, TraversalType.CLIMB.passageCost(from, passage.get()));
+                        arcs.other(target, TraversalType.CLIMB, cost(TraversalType.CLIMB, from, passage.get()));
                 }
             }
         }
 
+        private double cost(TraversalType traversal, Vec3 from, List<Vec3> passage) {
+            double cost = traversal.passageCost(from, passage);
+            return world.wading(from) || world.wading(passage.getLast()) ? cost * WADING_COST : cost;
+        }
+
         private boolean allowed(Vec3 from, List<Vec3> passage) {
-            return NavigationBoundaryClearance.allows(boundary, from, passage);
+            return NavigationBoundaryClearance.allows(border, from, passage);
         }
     }
 }

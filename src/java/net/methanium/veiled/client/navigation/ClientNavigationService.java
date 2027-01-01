@@ -2,6 +2,7 @@ package net.methanium.veiled.client.navigation;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -17,6 +18,7 @@ import net.methanium.veiled.debug.client.DiagnosticFailurePoint;
 import net.methanium.veiled.debug.performance.PerformanceRegistry;
 import net.methanium.veiled.debug.performance.PerformanceStage;
 import net.methanium.veiled.infrastructure.navigation.direction.GuidedRoute;
+import net.methanium.veiled.infrastructure.navigation.direction.RoutePractice;
 import net.methanium.veiled.infrastructure.navigation.geometry.NavigationBlockPolicy;
 import net.methanium.veiled.infrastructure.navigation.runtime.NavigationSettings;
 import net.methanium.veiled.infrastructure.world.worker.WorldIoExecutor;
@@ -33,14 +35,13 @@ import net.methanium.veiled.spatial.navigation.TraversalType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 
 /** Guides the player along stored directions. Runs on the client thread, except for reading files. */
 public final class ClientNavigationService {
-    public enum Status { NONE, LOADING, REROUTING, BLOCKED, UNREACHABLE, UNAVAILABLE, ASCEND, DESCEND }
+    public enum Status { NONE, LOADING, UNREACHABLE, UNAVAILABLE, ASCEND, DESCEND }
 
-    /** The route to one target, together with the terrain it was last checked against. */
+    /** The route to one target, together with the terrain around it. */
     private static final class Guidance {
         final GuidanceTarget target;
         final ClientLevel level;
@@ -61,11 +62,6 @@ public final class ClientNavigationService {
             route = map < 0 ? null : new GuidedRoute(downloads.field(), downloads.directions(map), settings().visibilityDistance());
             terrain = new ClientDisplayTerrain(level);
         }
-
-        void changed() {
-            terrain = new ClientDisplayTerrain(level);
-            if (route != null) route.recheck();
-        }
     }
 
     private static final WorldIoExecutor worker = new WorldIoExecutor("Veiled-Client-Navigation", 8);
@@ -79,6 +75,7 @@ public final class ClientNavigationService {
     private static Guidance guidance;
     private static Status status = Status.NONE;
     private static long generation;
+    private static WorldIoExecutor.CancellableSubmission<Void> practice;
     private static CompletableFuture<Void> shutdown;
 
     private ClientNavigationService() {}
@@ -89,7 +86,14 @@ public final class ClientNavigationService {
 
     public static void register() {
         ClientPerformanceCommands.register(worker);
-        ClientLifecycleEvents.CLIENT_STARTED.register(client -> settings.requestReload());
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
+            settings.requestReload();
+            var stopping = new AtomicBoolean();
+            practice = worker.submitCancellable(() -> {
+                RoutePractice.run(stopping::get);
+                return null;
+            }, () -> stopping.set(true));
+        });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
         ClientPayloadDispatch.register(NavigationManifestPayload.TYPE, (payload, context) -> receive(payload));
         ClientPayloadDispatch.register(NavigationPieceFragmentPayload.TYPE, (payload, context) -> {
@@ -117,17 +121,10 @@ public final class ClientNavigationService {
         return ClientSpatialState.matches(new SpatialContextId(manifest.context()), manifest.sequence());
     }
 
-    public static void geometryChanged(ClientLevel level, BlockPos pos) {
-        var current = guidance;
-        if (current == null || current.level != level) return;
-        if (current.terrain.changed(pos)) current.changed();
-        current.display.geometryChanged(level, pos);
-    }
-
     private static void chunkChanged(ClientLevel level, ChunkPos pos) {
         var current = guidance;
         if (current == null || current.level != level) return;
-        if (current.terrain.covers(pos)) current.changed();
+        if (current.terrain.covers(pos)) current.terrain = new ClientDisplayTerrain(level);
         current.display.chunkChanged(level, pos);
     }
 
@@ -151,6 +148,7 @@ public final class ClientNavigationService {
     public static CompletableFuture<Void> shutdown() {
         if (shutdown == null) {
             shutdown = new CompletableFuture<>();
+            if (practice != null) practice.cancel();
             settings.stop();
             clear();
             CompletableFuture.allOf(worker.drain(), NavigationSurfaceRenderer.shutdown()).whenComplete((ignored, failure) -> {
@@ -216,7 +214,8 @@ public final class ClientNavigationService {
         boolean climbing = player.onClimbable()
             || NavigationBlockPolicy.climbable(guidance.level.getBlockState(feet), guidance.level.getBlockState(feet.below()));
         long started = System.nanoTime();
-        route.update(player.position(), !player.onGround() && !climbing, guidance.terrain.checks(guidance.boundary, downloads.field()),
+        boolean wading = player.isInWater() && guidance.terrain.wading(player.position());
+        route.update(player.position(), !player.onGround() && !climbing && !wading, guidance.terrain.checks(guidance.boundary, downloads.field()),
             guidance.display.shown());
         PerformanceRegistry.shared.recordWall(PerformanceStage.NAVIGATION_LOOKUP, System.nanoTime() - started);
 
@@ -224,10 +223,8 @@ public final class ClientNavigationService {
             guidance.shownRevision = route.revision();
             show(route);
         }
-        if (!route.route().waypoints().isEmpty()) {
+        if (!route.route().waypoints().isEmpty())
             NavigationPathRenderer.progress(route.progress().segmentIndex(), route.progress().fraction());
-            NavigationPathRenderer.clipAt(route.blockedSegment());
-        }
         guidance.display.tick();
         status = status(route);
     }
@@ -251,11 +248,10 @@ public final class ClientNavigationService {
 
     private static Status status(GuidedRoute route) {
         return switch (route.status()) {
-            case NO_START, UNREACHABLE -> downloads.failing() ? Status.UNAVAILABLE
-                : downloads.complete() ? Status.UNREACHABLE : Status.LOADING;
+            // Without a spot under the player, such as in the air or in deep water, nothing is known about the route yet.
+            case NO_START, UNREACHABLE -> downloads.failing() ? Status.UNAVAILABLE : !downloads.complete() ? Status.LOADING
+                : route.status() == GuidedRoute.Status.UNREACHABLE ? Status.UNREACHABLE : Status.NONE;
             case LOADING -> downloads.failing() ? Status.UNAVAILABLE : Status.LOADING;
-            case REROUTING -> Status.REROUTING;
-            case BLOCKED -> Status.BLOCKED;
             case FOLLOWING -> slope(route);
         };
     }

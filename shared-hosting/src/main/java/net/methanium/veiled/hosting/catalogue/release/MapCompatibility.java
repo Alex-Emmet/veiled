@@ -7,7 +7,7 @@ public record MapCompatibility(String minecraftVersion, int mapSchema, int acous
         String movementProfile, String veiledBuildFingerprint, String registryProfileFingerprint, List<String> requiredStemIds,
         Integer runtimePreparationFormat, Integer productRevisionFormat) {
     public static final int PRODUCT_REVISION_FORMAT = 1;
-    public static final String DIRECTION_MAP_MOVEMENT_PROFILE = "standing-player-0.6x1.8-v7";
+    public static final String DIRECTION_MAP_MOVEMENT_PROFILE = "standing-player-0.6x1.8-v8";
     public static final int DIRECTION_MAP_NAVIGATION_FORMAT = 19;
     public record Mismatch(String category,String required,String installed) {}
 

@@ -38,8 +38,8 @@ final class GuidanceAnchor {
         boolean walkable(Vec3 from, Vec3 to);
     }
 
-    /** The route to follow, how far along it the player is, and where it is cut off. */
-    record Guide(GuidanceLine line, double progress, double limit) {}
+    /** The route to follow and how far along it the player is. */
+    record Guide(GuidanceLine line, double progress) {}
     record Pose(Vec3 feet, Vec3 eyes, boolean grounded) {}
 
     private GuidanceLine line;
@@ -93,7 +93,7 @@ final class GuidanceAnchor {
         aim = Math.abs(target - aim) < .02 ? target : ease(aim, target, 6, seconds);
         hidden = Math.abs(wantedHidden - hidden) < .01 ? wantedHidden : ease(hidden, wantedHidden, 5, seconds);
 
-        var join = line.at(Math.min(aim, guide.limit()));
+        var join = line.at(aim);
         if (!stranded && !world.open(raisedAnchor, join.point())) {
             var body = new Vec3(feet.x, ground, feet.z);
             anchor = anchor.distanceTo(body) < .02 ? body : anchor.lerp(body, 1 - Math.exp(-5 * seconds));
@@ -176,7 +176,7 @@ final class GuidanceAnchor {
         if (reached != next) aimFor(reached);
         else turnBack(next, body, world);
 
-        preview(guide, pose, world);
+        preview(pose, world);
     }
 
     // At the top of a drop or ladder, the line must keep running to the edge until the player goes down.
@@ -226,9 +226,9 @@ final class GuidanceAnchor {
         returned = true;
     }
 
-    private void preview(Guide guide, Pose pose, Surroundings world) {
+    private void preview(Pose pose, Surroundings world) {
         double farthest = 0;
-        for (var point : upcoming(guide)) {
+        for (var point : upcoming()) {
             double distance = bodyDistance(point, feet);
             if (distance <= farthest || distance < SMALLEST_RADIUS) continue;
             if (!world.visible(pose.eyes(), point)) continue;
@@ -240,22 +240,15 @@ final class GuidanceAnchor {
         else if (farthest > 0) wantedHidden = Math.clamp((farthest - .5) / FADE, SMALLEST_RADIUS, HIDDEN_RADIUS);
     }
 
-    private List<Vec3> upcoming(Guide guide) {
-        double limit = Math.min(guide.limit(), line.knots().getLast().distance());
-        double join = Math.min(aim, limit);
-        var end = line.at(join).point();
+    private List<Vec3> upcoming() {
+        double end = line.knots().getLast().distance();
+        double join = Math.min(aim, end);
+        var joined = line.at(join).point();
         var corners = new ArrayList<Vec3>();
         if (!stranded)
-            corners.add(raisedAnchor.lerp(end, GuidanceLine.fraction(raisedAnchor, end, feet.add(0, GuidanceLine.HEIGHT, 0))));
-        corners.add(end);
-        for (int i = line.after(join); i < line.knots().size() && join < limit; i++) {
-            var knot = line.knots().get(i);
-            if (knot.distance() > limit) {
-                corners.add(line.at(limit).point());
-                break;
-            }
-            corners.add(knot.point());
-        }
+            corners.add(raisedAnchor.lerp(joined, GuidanceLine.fraction(raisedAnchor, joined, feet.add(0, GuidanceLine.HEIGHT, 0))));
+        corners.add(joined);
+        for (int i = line.after(join); i < line.knots().size() && join < end; i++) corners.add(line.knots().get(i).point());
 
         var points = new ArrayList<Vec3>();
         double travelled = 0;
