@@ -226,17 +226,17 @@ final class TablePanel {
             else if (open > 0) detail(rows, 2, ClientText.count((int) open, "gui.veiled.table.open"), AMBER);
             else if (allSaved(view, entries))
                 detail(rows, 2, Component.translatable("gui.veiled.table.all_saved"), CHOSEN);
-            if (any) detail(rows, details.isEmpty() ? 2 : 15, Component.translatable(open == 0 && entries.stream().anyMatch(entry -> entry.interactive() && entry.visualState() == ActionBarVisualState.SELECTED)
+            if (entries.stream().anyMatch(entry -> entry.interactive() && entry.targetSpec().kind() != TargetInputKind.NONE)) detail(rows, details.isEmpty() ? 2 : 15, Component.translatable(open == 0 && entries.stream().anyMatch(entry -> entry.interactive() && entry.visualState() == ActionBarVisualState.SELECTED)
                 ? "gui.veiled.table.pick_to_change" : "gui.veiled.table.pick_card"), SOFT);
         }
 
         // A card keeps its place when it is saved, skipped or used up.
         var cards = new ArrayList<ActionBarEntry>();
-        view.abilities().stream().filter(AbilityView::manual).map(AbilityActionBarEntry::new)
+        abilities(view).map(AbilityActionBarEntry::new)
             .filter(entry -> entry.ability().usesRemaining() == 0 || entries.contains(entry)).forEach(cards::add);
         entries.stream().filter(entry -> !(entry instanceof AbilityActionBarEntry)).forEach(cards::add);
         cards.sort(java.util.Comparator.comparing(entry -> !(entry instanceof PromptActionBarEntry)));
-        var observed = view.roleState().observedLunaticDecisions();
+        var observed = observed(view);
         int total = cards.size() + observed.size(), pages = Math.max(1, Math.ceilDiv(total, TableRows.CARDS));
         if (followActiveAction && active != null) actionPage = cards.indexOf(active) / TableRows.CARDS;
         followActiveAction = false;
@@ -640,7 +640,7 @@ final class TablePanel {
 
     private List<VeiledActionSelectorScreen.Control> observedControls(net.methanium.veiled.network.view.gameplay.PlayerGameView view) {
         var controls = new ArrayList<VeiledActionSelectorScreen.Control>();
-        for (var choice : view.roleState().observedLunaticDecisions()) {
+        for (var choice : observed(view)) {
             var summary = LunaticDecisionText.summary(view, choice);
             controls.add(new VeiledActionSelectorScreen.Control(summary, summary, false, () -> {}));
         }
@@ -696,9 +696,21 @@ final class TablePanel {
         return controls;
     }
 
+    private static java.util.stream.Stream<AbilityView> abilities(net.methanium.veiled.network.view.gameplay.PlayerGameView view) {
+        return view.abilities().stream().filter(AbilityView::manual).filter(ability -> !ClientNightInput.over(view, ability));
+    }
+
+    /** Choices a Lunatic's target sees, which also belong to the night only. */
+    private static List<net.methanium.veiled.network.view.gameplay.participant.LunaticDecisionView> observed(net.methanium.veiled.network.view.gameplay.PlayerGameView view) {
+        return switch (view.phase()) {
+            case NIGHT_SELECTION, NIGHT_RESOLUTION -> view.roleState().observedLunaticDecisions();
+            case STARTING, MORNING, FREE_DAY, MEETING, RETURN_HOME, GAME_END -> List.of();
+        };
+    }
+
     private List<ActionBarEntry> actionBarEntries(net.methanium.veiled.network.view.gameplay.PlayerGameView view) {
         List<ActionBarEntry> result = new ArrayList<>();
-        view.abilities().stream().filter(AbilityView::manual)
+        abilities(view)
             .filter(ability -> ability.availableNow() || ability.selectedTarget() != null
                 || ability.nightDecisionState() == NightDecisionState.PASSED
                 || ability.nightDecisionState() == NightDecisionState.UNRESOLVED)

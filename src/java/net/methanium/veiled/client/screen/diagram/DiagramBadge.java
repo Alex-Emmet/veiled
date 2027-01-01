@@ -148,7 +148,8 @@ enum DiagramBadge {
         else if (view.roleState().adderPoisonPlayers().contains(player.player().id())) badges.add(ADDER_POISON);
         var cartographerTargets = interaction.active() && "cartographer".equals(interaction.presentationId())
             ? interaction.orderedPlayers()
-            : view.abilities().stream().filter(action -> action.id().equals("cartographer_info") && action.selectedTarget() != null)
+            : view.abilities().stream().filter(action -> action.id().equals("cartographer_info") && action.selectedTarget() != null
+                    && !net.methanium.veiled.client.session.ClientNightInput.over(view, action))
                 .map(action -> action.selectedTarget().players()).findFirst().orElse(List.of());
         if (cartographerTargets.size() == 2 && player.player().alive()) {
             var first = view.players().stream().filter(candidate -> candidate.id().equals(cartographerTargets.getFirst())).findFirst();
