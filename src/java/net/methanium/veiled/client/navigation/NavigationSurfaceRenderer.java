@@ -23,6 +23,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
 import net.methanium.veiled.Veiled;
+import net.methanium.veiled.client.boundary.BoundaryCrossings;
 import net.methanium.veiled.client.boundary.BoundaryRenderer;
 import net.methanium.veiled.client.boundary.DestinationRingView;
 import net.methanium.veiled.client.photography.CapturePurpose;
@@ -128,7 +129,9 @@ public final class NavigationSurfaceRenderer {
         GuidanceTrail.PIPELINES.register();
         arrow.register();
         LevelExtractionEvents.END_EXTRACTION.register(context -> {
-            var frame = extractFrame(context, CapturePurpose.of(context.levelState()));
+            var purpose = CapturePurpose.of(context.levelState());
+            var frame = extractFrame(context, purpose);
+            if (frame == null) BoundaryRenderer.extract(context, purpose, 0, List.of());
             ((FabricRenderState) context.levelState()).setData(FRAME, frame);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -231,9 +234,6 @@ public final class NavigationSurfaceRenderer {
         double remaining = display.raised().line().knots().getLast().distance() - display.progress();
         var end = display.raised().line().knots().getLast().ground();
         if (!destination.contains(end.x, end.y, end.z)) remaining = Double.POSITIVE_INFINITY;
-        handover.update(elapsed, remaining,
-            () -> DestinationRingView.of(context.levelState(), player));
-        double opacity = 1 - handover.progress();
         anchor.update(elapsed,
             new GuidanceAnchor.Guide(display.raised().line(), display.progress()),
             new GuidanceAnchor.Pose(feet, feet.add(0, player.getEyeHeight(), 0),
@@ -245,12 +245,19 @@ public final class NavigationSurfaceRenderer {
         double visibility = ClientNavigationService.settings().visibilityDistance();
         double transitionRange = visibility + GuidanceTransition.FADE_MARGIN;
         var legs = legs(display.raised().line(), feet, transitionRange);
+        var drawn = transition.update(elapsed, display.raised().line(), legs, transitionRange);
+        BoundaryRenderer.extract(context, purpose, drawn.isEmpty() ? 0 : visibility, drawn.stream().map(leg ->
+            new BoundaryCrossings.Segment(leg.from(), leg.to(), (point, along) ->
+                along < leg.visibleFrom() ? 0 : shown(leg, along, point, feet, visibility))).toList());
+        handover.update(elapsed, remaining, () -> DestinationRingView.of(context.levelState(), player));
+        double opacity = 1 - handover.progress();
+        BoundaryRenderer.fadeMovementCrossings(context.levelState(), opacity);
         lookFor(legs, elapsed, feet, visibility, opacity,
             new Vec3(destination.anchor().x(), destination.anchor().y() + .5, destination.anchor().z()), camera,
             point -> level.clip(new ClipContext(camera.pos, point, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player))
                 .getType() == HitResult.Type.MISS);
 
-        legs = transition.update(elapsed, display.raised().line(), legs, transitionRange);
+        legs = drawn;
         var draws = new ArrayList<Draw>();
         boolean inRange = false;
         for (int i = 0; i < legs.size() && opacity > 0; i++) {
@@ -281,7 +288,6 @@ public final class NavigationSurfaceRenderer {
         var points = new ArrayList<Vec3>();
         Vec3 corner = null;
         if (opacity > SEEN) {
-            double hidden = anchor.hidden();
             for (var leg : legs) {
                 var delta = leg.delta();
                 double length = delta.length();
@@ -290,10 +296,7 @@ public final class NavigationSurfaceRenderer {
                 if (end <= start) continue;
                 for (double at = start; ; at = Math.min(at + .5, end)) {
                     var point = leg.from().add(delta.scale(at / length));
-                    double distance = GuidanceAnchor.bodyDistance(point, feet);
-                    double near = GuidanceAppearance.smoothstep(hidden, hidden * GuidanceAnchor.FADE, distance);
-                    double far = 1 - GuidanceAppearance.smoothstep(.75 * visibility, visibility, Math.max(distance, leg.travelled() + at));
-                    if (opacity * near * far > SEEN) {
+                    if (opacity * shown(leg, at, point, feet, visibility) > SEEN) {
                         points.add(point);
                         if (corner == null) corner = leg.to();
                     }
@@ -306,6 +309,13 @@ public final class NavigationSurfaceRenderer {
             if (corner == null) corner = destination;
         }
         arrow.update(elapsed, points, corner, camera, unobstructed);
+    }
+
+    /** How much of the line's own fade is left this many blocks into a leg. */
+    private static double shown(Leg leg, double along, Vec3 point, Vec3 feet, double visibility) {
+        double hidden = anchor.hidden(), distance = GuidanceAnchor.bodyDistance(point, feet);
+        double near = GuidanceAppearance.smoothstep(hidden, hidden * GuidanceAnchor.FADE, distance);
+        return near * (1 - GuidanceAppearance.smoothstep(.75 * visibility, visibility, Math.max(distance, leg.travelled() + along)));
     }
 
     /** The moving leg from the anchor, then the fixed line from where it joins. */

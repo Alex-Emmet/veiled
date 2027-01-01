@@ -22,7 +22,7 @@ public record DestinationRingView(double strength, List<Vec3> points) {
     public static DestinationRingView of(LevelRenderState state, LocalPlayer player) {
         var frame = BoundaryRenderer.destination(state);
         var target = ClientSpatialState.target();
-        if (frame == null || frame.presentation().opacity() == 0 || target == null) return NONE;
+        if (frame == null || frame.distant() || frame.presentation().opacity() == 0 || target == null) return NONE;
 
         var ring = target.destination();
         var anchor = ring.anchor();

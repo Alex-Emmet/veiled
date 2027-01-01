@@ -40,6 +40,12 @@ Each leg is one quad that the vertex shader turns toward the camera. Its round c
 
 `DestinationHandover` fades the line out while the ring fades in. It starts when a route reaches the destination, less than 12 blocks remain, and the ring is visible from the camera. A ring hidden behind a wall or floor does not replace the line. If the ring becomes obscured, the line comes back.
 
+## Boundary on terrain
+
+The movement boundary and the destination ring fold onto the blocks they touch. Their pattern continues over the surface for one block while it fades, and a glow marks the crease. `BoundaryFold` builds this from block shapes near the player, so all transparency pipelines and Iris draw the same geometry. It follows slabs, stairs, walls and ceilings, ignores blocks without collision, and is rebuilt when the player enters another block or a nearby block changes.
+
+Where the guidance line passes through a boundary, `BoundaryCrossings` shows the part around that point, even from beyond the boundary's own range and through the clear center of the screen. Seat and meeting borders keep their usual fade above the player's legs, with a smaller separate patch where the line crosses them. Above any other low ring, it shows the closest part of the ring. A crossing is as visible as the line is there. The ring keeps its crossing while the line hands over to it.
+
 ## Off-screen arrow
 
 `GuidanceArrow` points from the edge of the screen to the next corner after all visible guidance has been out of view for 3 seconds. It leaves once guidance is clearly inside the view, not when it touches the edge, so it does not flicker there. After the handover it points to the ring. It pulses slowly unless reduced motion is on. The arrow clears when guidance ends, the target changes, or the player changes world.

@@ -17,6 +17,8 @@ final class BoundaryMaterial {
     static final float FAR_DISTANCE_SCALE = 8.0f;
     // The destination ring shows early enough to replace the guidance line before the line's hidden area reaches it.
     static final float DESTINATION_FAR_DISTANCE = FAR_DISTANCE_SCALE;
+    // Tall enough to show where the guidance line passes through above the player. The rest fades out near the feet.
+    static final float SEAT_RING_HEIGHT = 4;
     private static final Identifier SHADER = Veiled.id("core/movement_boundary");
     private static final BindGroupLayout BOUNDARY_INFO = BindGroupLayout.builder()
         .withUniform("BoundaryInfo", UniformType.UNIFORM_BUFFER).build();

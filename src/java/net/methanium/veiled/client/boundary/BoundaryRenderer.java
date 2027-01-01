@@ -10,10 +10,11 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import java.util.List;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.FabricRenderState;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionContext;
 import net.methanium.veiled.client.photography.CapturePurpose;
 import net.methanium.veiled.client.presentation.GuidanceAppearance;
 import net.methanium.veiled.client.atmosphere.temporal.GuidanceTemporalUniform;
@@ -30,7 +31,8 @@ import org.joml.Vector4f;
 public final class BoundaryRenderer {
     private static final RenderStateDataKey<BoundaryRenderFrame> FRAME = RenderStateDataKey.create(() -> "veiled boundary frame");
     private static final RenderStateDataKey<BoundaryRenderFrame> DESTINATION = RenderStateDataKey.create(() -> "veiled destination boundary frame");
-    private static final int INFO_SIZE = new Std140SizeCalculator().putVec4().putVec4().putVec4().putVec4().putVec4().get();
+    private static final int INFO_SIZE = new Std140SizeCalculator().putVec4().putVec4().putVec4().putVec4().putVec4()
+        .putVec4().putVec4().putVec4().putVec4().get();
     private static final BoundaryRenderer MOVEMENT = new BoundaryRenderer(false);
     private static final BoundaryRenderer GUIDANCE = new BoundaryRenderer(true);
 
@@ -44,17 +46,27 @@ public final class BoundaryRenderer {
 
     public static void register() {
         BoundaryMaterial.PIPELINES.register();
-        LevelExtractionEvents.END_EXTRACTION.register(context -> {
-            var state = (FabricRenderState) context.levelState();
-            var purpose = CapturePurpose.of(context.levelState());
-            state.setData(FRAME, BoundaryRenderExtractor.extract(context, purpose));
-            state.setData(DESTINATION, BoundaryRenderExtractor.extractDestination(context, purpose));
-        });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             MOVEMENT.close();
             GUIDANCE.close();
             GuidanceTemporalUniform.close();
         });
+    }
+
+    public static void extract(LevelExtractionContext context, CapturePurpose purpose, double reach,
+            List<BoundaryCrossings.Segment> line) {
+        var state = (FabricRenderState) context.levelState();
+        state.setData(FRAME, BoundaryRenderExtractor.extract(context, purpose, reach, line));
+        state.setData(DESTINATION, BoundaryRenderExtractor.extractDestination(context, purpose, reach, line));
+    }
+
+    // The destination ring keeps its crossing while it takes over from the line.
+    public static void fadeMovementCrossings(LevelRenderState state, double opacity) {
+        var frame = frame(state);
+        if (frame == null || frame.crossings().isEmpty() || opacity == 1) return;
+        var crossings = opacity == 0 ? List.<BoundaryCrossings.Crossing>of() : frame.crossings().stream()
+            .map(crossing -> new BoundaryCrossings.Crossing(crossing.point(), (float) (opacity * crossing.strength()))).toList();
+        ((FabricRenderState) state).setData(FRAME, frame.withCrossings(crossings));
     }
 
     public static BoundaryRenderFrame frame(LevelRenderState state) {
@@ -87,7 +99,7 @@ public final class BoundaryRenderer {
                 var builder = new BufferBuilder(bytes, PrimitiveTopology.QUADS, format);
                 var data = mesh.vertices();
                 for (int i = 0; i < data.length; i += BoundaryMeshCache.FLOATS_PER_VERTEX) builder.addVertex(data[i], data[i + 1], data[i + 2])
-                    .setUv(data[i + 3], data[i + 4]).setColor(prepared.fadeFromFeet() ? 1f : data[i + 6], 1f, 1f,
+                    .setUv(data[i + 3], data[i + 4]).setColor(((int) data[i + 6] | (prepared.fadeFromFeet() ? 1 : 0)) / 255f, data[i + 7], data[i + 8],
                         (guidance ? BoundaryMaterial.DESTINATION_FAR_DISTANCE : data[i + 5]) / BoundaryMaterial.FAR_DISTANCE_SCALE);
                 try (var built = builder.buildOrThrow()) {
                     vertices = RenderSystem.getDevice().createBuffer(() -> "Veiled boundary vertices", GpuBuffer.USAGE_VERTEX, built.vertexBuffer());
@@ -102,7 +114,7 @@ public final class BoundaryRenderer {
         try (var view = info.currentBuffer().map(false, true)) {
             int tint = presentation.tintRgb();
             // The main target's viewport starts at its origin; the symmetric mask is independent of the fragment Y convention.
-            Std140Builder.intoBuffer(view.data())
+            var builder = Std140Builder.intoBuffer(view.data())
                 .putVec4(ARGB.red(tint) / 255f, ARGB.green(tint) / 255f, ARGB.blue(tint) / 255f, (float) presentation.opacity())
                 .putVec4(0, 0, prepared.viewportWidth(), prepared.viewportHeight())
                 .putVec4(prepared.bodyMinX(), prepared.bodyMinY(), prepared.bodyMinZ(), BoundaryMaterial.NEAR_DISTANCE)
@@ -110,6 +122,14 @@ public final class BoundaryRenderer {
                 // The clear center would hide a destination the player looks at, or the wall by the body in third person
                 .putVec4(clearCenter ? (float) presentation.innerRadius() : -1, clearCenter ? (float) presentation.outerRadius() : 0,
                     guidance ? 1 : 0, (float) presentation.contrast());
+            for (int i = 0; i < BoundaryCrossings.LIMIT; i++) {
+                if (i >= prepared.crossings().size()) builder.putVec4(0, 0, 0, 0);
+                else {
+                    var crossing = prepared.crossings().get(i);
+                    var point = crossing.point();
+                    builder.putVec4((float) (point.x - mesh.originX()), (float) (point.y - mesh.originY()), (float) (point.z - mesh.originZ()), crossing.strength());
+                }
+            }
         }
         RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * mesh.quads());
     }
