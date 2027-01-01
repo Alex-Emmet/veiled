@@ -5,7 +5,7 @@ import net.methanium.veiled.client.screen.widgets.UiRect;
 public final class InventoryGameTestAccess {
     private InventoryGameTestAccess() {}
     public static net.methanium.veiled.client.screen.diagram.DiagramViewport diagram(VeiledScreen screen) {
-        return VeiledScreenLayout.calculate(screen.width, screen.height).diagram();
+        return VeiledScreenLayout.calculate(screen.width, screen.height, 0).diagram();
     }
 
     public static net.methanium.veiled.client.screen.diagram.DiagramInteractionSnapshot interaction(VeiledScreen screen) {

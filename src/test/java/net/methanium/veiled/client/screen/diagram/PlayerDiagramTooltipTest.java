@@ -36,7 +36,7 @@ import net.methanium.veiled.network.view.gameplay.publicview.TableLayoutView;
 
 final class PlayerDiagramTooltipTest {
     @Test
-    void grimoireSnapshotsKeepSeparateNightSections() {
+    void onlyTheCurrentGrimoireIsShown() {
         UUID alice = UUID.randomUUID();
         PlayerPublicView player = new PlayerPublicView(alice, "Alice", true, HandState.DOWN, 0);
         KnowledgeView firstNight = observation(alice, 0, GrimoireMark.protectedPlayer());
@@ -45,9 +45,8 @@ final class PlayerDiagramTooltipTest {
         DiagramPlayer diagramPlayer = new DiagramPlayer(player, new DiagramLocation.Seat(0), List.of());
 
         PlayerTooltipModel tooltip = PlayerDiagramTooltip.model(view, diagramPlayer);
-        assertEquals(2, tooltip.knowledge().size());
-        assertEquals(2, tooltip.knowledge().get(0).lines().size());
-        assertEquals(2, tooltip.knowledge().get(1).lines().size());
+        assertEquals(1, tooltip.knowledge().size());
+        assertEquals(2, tooltip.knowledge().getFirst().lines().size());
     }
 
     @Test

@@ -99,7 +99,8 @@ public final class ClientUiState {
             // New input takes precedence over a stale completion acknowledgement.
             timedActionBar = null;
         }
-        if (before.pending() && !after.pending() && isNightPhase(current)) {
+        // The seating table says this itself.
+        if (before.pending() && !after.pending() && isNightPhase(current) && !(Minecraft.getInstance().gui.screen() instanceof VeiledScreen)) {
             timedActionBar = new TimedActionBar(Component.translatable("hud.veiled.night_decisions_complete"),
                 net.methanium.veiled.game.session.random.TickMath.deadline(clientTick, current.clientTiming().eventSplashTicks()));
         }

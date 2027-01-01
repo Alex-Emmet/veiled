@@ -51,6 +51,7 @@ public final class HostController implements AutoCloseable {
     private volatile State state=State.INSTALLING;
     private volatile long downloaded;
     private String error;
+    private boolean worldStarted;
     private HostedServerContext context;
     private Minecraft263HostingAdapter platform;
     private IntegratedServer server;
@@ -96,6 +97,8 @@ public final class HostController implements AutoCloseable {
     public long downloaded() { return downloaded; }
     public MapRelease release() { return release; }
     public String error() { return error; }
+    /** True once the map was ready, so another map would not help. */
+    public boolean worldStarted() { return worldStarted; }
     public HostedServerContext context() { return context; }
     public IntegratedServer server() { return server; }
     public HostedMapAdvertisement committedAdvertisement() {
@@ -226,7 +229,7 @@ public final class HostController implements AutoCloseable {
                 fail(cause instanceof PreparationFailure problem?problem.key:"hosting.veiled.start_failed",failure); return;
             }
             context=prepared;
-            platform=new Minecraft263HostingAdapter(context); state=State.OPENING_WORLD;
+            platform=new Minecraft263HostingAdapter(context); state=State.OPENING_WORLD; worldStarted=true;
             var launchPlatform=platform;
             try { launchPlatform.start(parent).whenComplete((running,startFailure) -> Minecraft.getInstance().execute(() -> {
                 if (cancelled.get()) { launchPlatform.cancel(); return; }

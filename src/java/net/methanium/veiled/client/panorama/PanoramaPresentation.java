@@ -58,7 +58,8 @@ public final class PanoramaPresentation implements AutoCloseable {
         if (textures != null) textures.release();
         textures = null;
         preserveHeading = true;
-        veil = 255;
+        // Without a panorama nothing would load and lift the veil again.
+        veil = displayed == null ? 0 : 255;
         lastNanos = 0;
     }
     @Override public void close() {

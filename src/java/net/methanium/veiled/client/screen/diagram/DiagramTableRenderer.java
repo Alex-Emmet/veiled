@@ -17,8 +17,11 @@ import org.joml.Matrix3x2f;
 final class DiagramTableRenderer {
     private static final Identifier PLANKS = Identifier.withDefaultNamespace("textures/block/dark_oak_planks.png");
     private static final int EDGE_HEIGHT = 6;
+    static final int RIM_WIDTH = 6;
     private static final int OUTLINE = 0xFF0C0703, SIDE = 0xFF2E1D0E, RIM = 0xFF704C2A, RIM_SHADE = 0xFF462D17, INNER_LINE = 0xFF140C06;
-    private static final int MARK = 0xFFF3E3C3;
+    private static final int MARK = 0xFFF3D9A0;
+    // Calmer planks keep the text on them readable.
+    private static final double GRAIN = 0.45, SHADE = 0.62;
 
     private DynamicTexture texture;
     private GuiTextureLease lease;
@@ -34,22 +37,25 @@ final class DiagramTableRenderer {
             new MapPoint(table.right(), bottom), null, new Matrix3x2f(graphics.pose()), graphics.scissorStack.peek(),
             new ScreenRectangle(table.left(), table.top(), table.width(), bottom - table.top())));
 
-        // Chevrons on the rim point clockwise: up on the left, down on the right.
-        int middle = (table.top() + table.bottom()) / 2;
-        for (int step = 0; step < 5; step++) {
-            for (int side : new int[] {-step, step}) {
-                graphics.fill(table.left() + 9 + side, middle + step, table.left() + 10 + side, middle + step + 2, MARK);
-                graphics.fill(table.right() - 10 + side, middle - step, table.right() - 9 + side, middle - step + 2, MARK);
-            }
+        // Marks carved into the rim point clockwise.
+        int centerX = (table.left() + table.right()) / 2, centerY = (table.top() + table.bottom()) / 2;
+        for (int offset = -10; offset <= 10; offset += 5) for (int side = -1; side <= 1; side++) {
+            int tip = side == 0 ? 1 : 0;
+            mark(graphics, centerX + offset + tip, table.top() + 2 + side);
+            mark(graphics, centerX + offset - tip, table.bottom() - 4 + side);
+            mark(graphics, table.left() + 2 + side, centerY + offset - tip);
+            mark(graphics, table.right() - 4 + side, centerY + offset + tip);
         }
     }
+    private static void mark(GuiGraphicsExtractor graphics, int x, int y) { graphics.fill(x, y, x + 1, y + 1, MARK); }
 
     private void paint(int nextWidth, int nextHeight) {
         var image = new NativeImage(nextWidth, nextHeight + EDGE_HEIGHT, true);
         DynamicTexture next;
         try (var input = Minecraft.getInstance().getResourceManager().open(PLANKS); var planks = NativeImage.read(input)) {
+            int average = average(planks);
             for (int y = 0; y < nextHeight + EDGE_HEIGHT; y++) for (int x = 0; x < nextWidth; x++) {
-                int color = color(planks, x, y, nextWidth, nextHeight);
+                int color = color(planks, average, x, y, nextWidth, nextHeight);
                 if (color != 0) image.setPixel(x, y, color);
             }
             next = new DynamicTexture(() -> "Veiled seating table", image);
@@ -68,11 +74,21 @@ final class DiagramTableRenderer {
         height = nextHeight;
     }
 
-    private static int color(NativeImage planks, int x, int y, int width, int height) {
-        if (inside(x, y, width, height, 6)) {
+    private static int average(NativeImage image) {
+        int color = 0;
+        for (int shift = 0; shift < 24; shift += 8) {
+            long sum = 0;
+            for (int y = 0; y < image.getWidth(); y++) for (int x = 0; x < image.getWidth(); x++) sum += image.getPixel(x, y) >> shift & 255;
+            color |= (int) (sum / ((long) image.getWidth() * image.getWidth())) << shift;
+        }
+        return color;
+    }
+
+    private static int color(NativeImage planks, int average, int x, int y, int width, int height) {
+        if (inside(x, y, width, height, RIM_WIDTH)) {
             int plank = planks.getPixel(x % 16 * planks.getWidth() / 16, y % 16 * planks.getWidth() / 16);
             int color = 0xFF000000;
-            for (int shift = 0; shift < 24; shift += 8) color |= (int) ((plank >> shift & 255) * 0.62) << shift;
+            for (int shift = 0; shift < 24; shift += 8) color |= (int) (((plank >> shift & 255) * GRAIN + (average >> shift & 255) * (1 - GRAIN)) * SHADE) << shift;
             return color;
         }
         if (inside(x, y, width, height, 5)) return INNER_LINE;

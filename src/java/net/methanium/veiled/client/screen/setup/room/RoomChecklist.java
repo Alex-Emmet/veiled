@@ -58,7 +58,8 @@ final class RoomChecklist {
         for (var issue : issues) {
             if (issue.code().equals("map.capacity.players") || issue.code().equals("map.selection.missing")
                     || changingMap && issue.code().startsWith("game.setup.")) continue;
-            var text = MatchSetupIssueText.message(issue);
+            var text = issue.code().equals("roster.player_count") ? Component.translatable("lobby.veiled.roles.slots", issue.arguments().toArray())
+                : MatchSetupIssueText.message(issue);
             if (!shown.add(text.getString())) continue;
             boolean error = issue.severity() == IssueSeverity.ERROR;
             setupFine = false;
@@ -83,6 +84,9 @@ final class RoomChecklist {
     }
 
     private static Entry issue(PrivateRoomScreen screen, MatchSetupIssueView issue, Kind kind, Component text) {
+        if (issue.code().equals("roster.player_count")) return RoomRolesPage.suggestionFits()
+            ? new Entry(kind, text, null, Component.translatable("lobby.veiled.roles.suggested"), RoomRolesPage::suggest)
+            : new Entry(kind, text, RoomRolesPage.suggestionNeeds(), Component.translatable("lobby.veiled.start.see_roles"), screen::showRoles);
         return switch (issue.destination()) {
             case MAP_SELECTION -> new Entry(kind, text, null, Component.translatable("lobby.veiled.start.see_map"), screen::showMaps);
             case ROLES -> new Entry(kind, text, null, Component.translatable("lobby.veiled.start.see_roles"), screen::showRoles);

@@ -84,6 +84,7 @@ public final class PrivateHosting {
         ClientHostedVoiceBridge.install(event -> { GuestAttempt active=guest; if (active!=null) active.initializing(event); });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (host!=null) host.tick();
+            HostOpeningScreen.returnAfterFailure(client);
             net.methanium.veiled.client.hosting.admission.HostAdmissionPresenter.tick();
             GuestAttempt active=guest;
             if (active!=null && active.handedOff() && !active.bound() && !(client.gui.screen() instanceof ConnectScreen)

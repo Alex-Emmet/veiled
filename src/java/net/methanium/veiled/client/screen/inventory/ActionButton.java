@@ -10,7 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
-final class ActionButton extends Button {
+class ActionButton extends Button {
     private static final int PROGRESS_SIZE = 16;
     private final ActionButtonSpec spec;
     private final Identifier icon;

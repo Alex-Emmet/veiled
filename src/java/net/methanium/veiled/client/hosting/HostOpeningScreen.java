@@ -18,6 +18,7 @@ import net.methanium.veiled.server.hosting.HostedRoomStateStore;
 import net.methanium.veiled.server.hosting.RoomProfileRepository;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
 import net.minecraft.client.gui.screens.LevelLoadingScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -33,6 +34,7 @@ public final class HostOpeningScreen extends RoomBookScreen {
     private View view = View.LOOKING;
     private Saved saved;
     private HostController launch;
+    private HostLaunchRequest request;
     private HostMapPage maps;
     private boolean chosen;
     private String notice;
@@ -76,6 +78,7 @@ public final class HostOpeningScreen extends RoomBookScreen {
     private void open(HostLaunchRequest request) {
         notice = null;
         view = View.OPENING;
+        this.request = request;
         PrivateHosting.startHost(request, this);
         launch = PrivateHosting.host();
         if (launch == null || launch.state() == HostController.State.FAILED || launch.state() == HostController.State.CLOSED) fail("hosting.veiled.start_failed");
@@ -89,8 +92,9 @@ public final class HostOpeningScreen extends RoomBookScreen {
                 if (PrivateHosting.busy()) return;
                 chosen = true;
                 notice = null;
-                PrivateHosting.startHost(new HostLaunchRequest(saved.profile(), LaunchMode.HOST_SELECTED, release,
-                    clearRules ? OverridePolicy.CLEAR : OverridePolicy.PRESERVE), HostOpeningScreen.this);
+                request = new HostLaunchRequest(saved.profile(), LaunchMode.HOST_SELECTED, release,
+                    clearRules ? OverridePolicy.CLEAR : OverridePolicy.PRESERVE);
+                PrivateHosting.startHost(request, HostOpeningScreen.this);
                 launch = PrivateHosting.host();
             }
             @Override public HostMapPage.Status status() {
@@ -120,8 +124,9 @@ public final class HostOpeningScreen extends RoomBookScreen {
     @Override public void tick() {
         if (launch != null && (launch.state() == HostController.State.FAILED || launch.state() == HostController.State.CLOSED)) {
             String error = launch.error() == null ? "hosting.veiled.start_failed" : launch.error();
+            boolean worldStarted = launch.worldStarted();
             launch = null;
-            if (chosen || HostController.MAP_UNUSABLE.equals(error)) choose(error);
+            if (chosen && !worldStarted || HostController.MAP_UNUSABLE.equals(error)) choose(error);
             else fail(error);
         }
         super.tick();
@@ -153,8 +158,8 @@ public final class HostOpeningScreen extends RoomBookScreen {
                 ui.wrapped(left.left(), y + 60, left.width(), 6, Component.translatable(notice), BookUi.RED);
                 if (saved != null) {
                     ui.button("again", new UiRect(left.left(), footer - 42, left.right(), footer - 22), Component.translatable("lobby.veiled.code.retry"), true, null,
-                        () -> open(new HostLaunchRequest(saved.profile(), LaunchMode.RESUME_PROFILE, null, OverridePolicy.PRESERVE)));
-                    ui.linkRight("other_map", left.right(), left.bottom() - 12, Component.translatable("lobby.veiled.opening.other_map"), BookUi.RED, () -> choose(null));
+                        () -> open(request));
+                    ui.linkRight("other_map", left.right(), footer - 16, Component.translatable("lobby.veiled.opening.other_map"), BookUi.RED, () -> choose(null));
                 }
             } else ui.center(left, footer - 30, Component.translatable("lobby.veiled.opening.wait"), BookUi.FADE);
         }
@@ -194,11 +199,16 @@ public final class HostOpeningScreen extends RoomBookScreen {
         super.extractBackground(graphics, mouseX, mouseY, delta);
     }
 
+    /** True while the book hides this screen, so its own controls must not react. */
+    public static boolean covers(Screen screen) {
+        return current != null && current.opening() && (screen instanceof LevelLoadingScreen || screen instanceof GenericMessageScreen
+            || net.methanium.veiled.client.screen.setup.room.RoomNavigation.joining(screen));
+    }
+
     /** Draws the book over the vanilla loading screens, which keep doing their work underneath. */
     public static boolean coverLoading(Screen screen, GuiGraphicsExtractor graphics) {
+        if (!covers(screen)) return false;
         var opening = current;
-        if (opening == null || !opening.opening() || !(screen instanceof LevelLoadingScreen || screen instanceof GenericMessageScreen
-                || net.methanium.veiled.client.screen.setup.room.RoomNavigation.joining(screen))) return false;
         if (opening.view == View.CHOOSING) opening.view = View.OPENING;
         if (opening.width != screen.width || opening.height != screen.height) opening.resize(screen.width, screen.height);
         else opening.rebuild();
@@ -207,10 +217,30 @@ public final class HostOpeningScreen extends RoomBookScreen {
         return true;
     }
 
+    /** A start that fails inside the world ends on the title screen. This brings back the page that says why. */
+    static void returnAfterFailure(Minecraft client) {
+        var opening = current;
+        if (opening == null || opening.launch == null) return;
+        switch (opening.launch.state()) {
+            case RUNNING -> forget();
+            case FAILED, CLOSED -> {
+                if (client.gui.screen() instanceof ConnectScreen) forget();
+                else if (client.gui.screen() != opening && client.player == null && client.level == null && client.getSingleplayerServer() == null)
+                    client.gui.setScreen(opening);
+            }
+            case INSTALLING, OPENING_WORLD, PREPARING, STOPPING -> { }
+        }
+    }
+
+    /** Ends this page for good, once its lobby is open or the player has left on purpose. */
+    public static void forget() {
+        if (current != null && current.maps != null) current.maps.close();
+        current = null;
+    }
+
     private void leave() {
         stop();
-        if (maps != null) maps.close();
-        current = null;
+        forget();
         minecraft.gui.setScreen(parent);
     }
     @Override public void onClose() {

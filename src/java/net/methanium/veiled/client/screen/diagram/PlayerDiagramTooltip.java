@@ -30,17 +30,6 @@ final class PlayerDiagramTooltip {
         List<Component> ownActions = new ArrayList<>(player.ownActions().stream()
             .<Component>map(action -> Component.translatable("tooltip.veiled.your_action", Component.translatable(action.name())))
             .toList());
-        var history = net.methanium.veiled.client.history.ClientMatchHistory.status(view.matchId());
-        if (history != net.methanium.veiled.client.history.ClientMatchHistory.Status.CURRENT) {
-            ownActions.add(Component.translatable(history == net.methanium.veiled.client.history.ClientMatchHistory.Status.LOADING
-                ? "tooltip.veiled.history.loading" : "tooltip.veiled.history.unavailable"));
-        }
-        for (var action : view.publicActions()) {
-            if (!action.target().players().contains(player.player().id())) continue;
-            String key = net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry.byId(action.presentationId()).publicSentenceKey();
-            if (key.isBlank()) continue;
-            ownActions.add(Component.translatable(key, KnowledgeTextFormatter.player(view, player.player().id())));
-        }
         List<PlayerTooltipSection> knowledge = new ArrayList<>();
         for (var belief : LunaticDiagramProjection.instigatorBeliefsForTarget(view, player.player().id())) {
             ownActions.add(Component.translatable("tooltip.veiled.lunatic_instigator",
@@ -52,13 +41,11 @@ final class PlayerDiagramTooltip {
         if (view.roleState().hostessNeighbours().contains(player.player().id())) {
             ownActions.add(Component.translatable("ability.veiled.hostess_protection.name"));
         }
+        // Only what is true now. Players have to remember earlier events themselves.
         for (KnowledgeView entry : view.knowledge()) {
-            if (!referencesPlayer(entry, player.player().id())) continue;
-            List<Component> entryLines = entry.value().type() == InformationValueType.GRIMOIRE
-                ? entry.value().grimoire().stream().filter(detail -> detail.player().equals(player.player().id()))
-                    .findFirst().map(PlayerDiagramTooltip::grimoireLines).orElseGet(List::of)
-                : List.of(KnowledgeTextFormatter.format(view, entry));
-            if (!entryLines.isEmpty()) knowledge.add(new PlayerTooltipSection(KnowledgeTextFormatter.timing(entry), entryLines));
+            if (!currentGrimoire(view, entry)) continue;
+            entry.value().grimoire().stream().filter(detail -> detail.player().equals(player.player().id())).findFirst()
+                .ifPresent(detail -> knowledge.add(new PlayerTooltipSection(KnowledgeTextFormatter.timing(entry), grimoireLines(detail))));
         }
         var observed = LunaticDiagramProjection.choicesForTarget(view, player.player().id());
         if (!observed.isEmpty()) knowledge.add(new PlayerTooltipSection(Component.translatable("tooltip.veiled.lunatic_choices"),
@@ -73,6 +60,15 @@ final class PlayerDiagramTooltip {
             ownActions,
             knowledge
         );
+    }
+
+    /** A Grimoire seen at night counts until the next night. The round already advances in the morning. */
+    static boolean currentGrimoire(PlayerGameView view, KnowledgeView entry) {
+        if (entry.value().type() != InformationValueType.GRIMOIRE) return false;
+        return switch (view.phase()) {
+            case NIGHT_SELECTION, NIGHT_RESOLUTION -> entry.round() == view.round();
+            case STARTING, MORNING, FREE_DAY, MEETING, RETURN_HOME, GAME_END -> entry.round() >= view.round() - 1;
+        };
     }
 
     private static Component badTeamRelationship(PlayerGameView view, UUID playerId) {
@@ -107,18 +103,5 @@ final class PlayerDiagramTooltip {
             });
         }
         return List.copyOf(lines);
-    }
-
-    private static boolean referencesPlayer(KnowledgeView entry, UUID playerId) {
-        if (entry.subject().players().contains(playerId)) return true;
-        var value = entry.value();
-        return switch (value.type()) {
-            case PLAYER -> playerId.equals(value.player());
-            case PLAYERS -> value.players().contains(playerId);
-            case PLAYER_ROLE_PAIRS -> value.playerRoles().stream().anyMatch(pair -> pair.player().equals(playerId));
-            case CANDIDATE_ROLE -> !value.candidateRole().noMatchingRegistration() && value.candidateRole().players().contains(playerId);
-            case GRIMOIRE -> value.grimoire().stream().anyMatch(mark -> mark.player().equals(playerId));
-            default -> false;
-        };
     }
 }

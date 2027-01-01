@@ -23,6 +23,15 @@ public final class RoleBookText {
         return parse(Component.translatable(key).getString());
     }
 
+    /** The first two sentences, for tooltips that must not hide the screen behind them. */
+    public static Component summary(String key) {
+        String full = Component.translatable(key).getString();
+        var sentences = full.split("(?<=[.!?])\\s+(?=[\\p{Lu}\\[])", 3);
+        if (sentences.length < 3) return parse(full);
+        return parse(sentences[0] + " " + sentences[1]).copy().append("\n")
+            .append(Component.translatable("gui.veiled.table.more_in_book").withStyle(ChatFormatting.GRAY));
+    }
+
     public static String termAt(Font font, Component text, int width, double x, double y) {
         var target = targetAt(font, text, width, x, y);
         return target instanceof Target.Term term ? term.id() : null;

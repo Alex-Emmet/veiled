@@ -66,7 +66,7 @@ final class PlayerDiagramMarkerResolver {
 
     private static void addPreviewMarker(List<DiagramMarker> markers, PlayerGameView view, DiagramPlayer occupant,
             DiagramInteractionSnapshot interaction, UUID hoveredPlayer) {
-        if (!interaction.active() || interaction.readOnly() || !interactionEditable(view, interaction)) return;
+        if (!interaction.active() || interaction.readOnly() || interaction.targetSpec().maximumPlayers() == 0 || !interactionEditable(view, interaction)) return;
         UUID playerId = occupant.player().id();
         if (!playerId.equals(hoveredPlayer)) return;
         var publicPlayer = view.players().stream().filter(player -> player.id().equals(playerId)).findFirst().orElse(null);

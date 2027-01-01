@@ -13,7 +13,6 @@ import java.util.UUID;
 
 import net.minecraft.resources.Identifier;
 import net.methanium.veiled.game.knowledge.information.grimoire.GrimoireEntry;
-import net.methanium.veiled.game.knowledge.information.value.InformationValueType;
 import net.methanium.veiled.game.knowledge.presentation.ActionPresentationRegistry;
 import net.methanium.veiled.network.view.gameplay.PlayerGameView;
 import net.methanium.veiled.network.view.gameplay.publicview.PublicActionKind;
@@ -168,7 +167,7 @@ enum DiagramBadge {
             badges.add(fromId(ActionPresentationRegistry.badgeIdForAbility(action.id())));
         }
         var latestGrimoire = view.knowledge().stream()
-            .filter(knowledge -> knowledge.value().type() == InformationValueType.GRIMOIRE)
+            .filter(knowledge -> PlayerDiagramTooltip.currentGrimoire(view, knowledge))
             .reduce((previous, current) -> current);
         latestGrimoire.ifPresent(knowledge -> knowledge.value().grimoire().stream()
             .filter(entry -> entry.player().equals(player.player().id())).forEach(entry -> addGrimoireBadges(badges, entry)));

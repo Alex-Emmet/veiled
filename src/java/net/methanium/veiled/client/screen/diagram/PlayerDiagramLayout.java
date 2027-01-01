@@ -21,13 +21,21 @@ public final class PlayerDiagramLayout {
     private static final int MAX_RADIUS_X = 420;
     private static final int MAX_RADIUS_Y = 200;
     private static final double MAX_ASPECT = 2.15;
-    private static final int ARC_SAMPLES = 1440;
+    private static final int ARC_SAMPLES = 2880;
+    private static final int ROOMY_WIDTH = 400;
+    private static final int WIDE_TABLE_SEATS = 12;
 
     private PlayerDiagramLayout() {}
 
-    private record Ring(double centerX, double centerY, double radiusX, double radiusY) {
+    // A roundness above 2 pushes the corner seats outward, so their names clear the table.
+    private record Ring(double centerX, double centerY, double radiusX, double radiusY, double roundness) {
         DiagramPoint at(double clockwiseFromTop) {
-            return new DiagramPoint(centerX + Math.sin(clockwiseFromTop) * radiusX, centerY - Math.cos(clockwiseFromTop) * radiusY);
+            double x = Math.sin(clockwiseFromTop), y = Math.cos(clockwiseFromTop);
+            return new DiagramPoint(centerX + Math.copySign(Math.pow(Math.abs(x), 2 / roundness), x) * radiusX,
+                centerY - Math.copySign(Math.pow(Math.abs(y), 2 / roundness), y) * radiusY);
+        }
+        double angleAt(double distanceFromCenter) {
+            return Math.asin(Math.pow(Math.min(0.95, distanceFromCenter / radiusX), roundness / 2));
         }
     }
 
@@ -36,25 +44,34 @@ public final class PlayerDiagramLayout {
         double top = viewport.top() + NODE_ABOVE + 3;
         double bottom = viewport.bottom() - LABEL_BOTTOM - 2;
         double radiusY = Math.clamp((bottom - top) / 2, 8, MAX_RADIUS_Y);
-        double edge = width >= 400 ? 38 : 28;
+        double edge = width >= ROOMY_WIDTH ? 38 : 28;
         double radiusX = Math.clamp(width / 2.0 - edge, 8, Math.min(MAX_RADIUS_X, Math.max(8, radiusY * MAX_ASPECT)));
-        return new Ring((viewport.left() + viewport.right()) / 2.0, (top + bottom) / 2, radiusX, radiusY);
+        return new Ring((viewport.left() + viewport.right()) / 2.0, (top + bottom) / 2, radiusX, radiusY, width >= ROOMY_WIDTH ? 2.8 : 2);
     }
 
-    // The table depends only on the viewport, so its content never moves when players join or leave.
-    public static UiRect table(DiagramViewport viewport) {
+    // Depends only on the window and the fixed number of seats, so its content never moves during a match.
+    public static UiRect table(DiagramViewport viewport, int seatCount) {
         var ring = ring(viewport);
-        int radiusX = (int) Math.max(0, ring.radiusX() - (viewport.right() - viewport.left() >= 400 ? 54 : 44));
-        int radiusY = (int) Math.max(0, ring.radiusY() - (ring.radiusY() < 110 ? 30 : 38));
-        int centerX = (int) Math.round(ring.centerX()), centerY = (int) Math.round(ring.centerY()) + 4;
+        int radiusX = (int) Math.max(0, ring.radiusX() - (ring.roundness() == 2 ? 44 : seatCount <= WIDE_TABLE_SEATS ? 42 : 54));
+        int radiusY = (int) Math.max(0, ring.radiusY() - (ring.roundness() == 2 ? 30 : ring.radiusY() < 110 ? 28 : 34));
+        int centerX = (int) Math.round(ring.centerX()), centerY = (int) Math.round(ring.centerY()) + (ring.roundness() == 2 ? 4 : 2);
         return new UiRect(centerX - radiusX, centerY - radiusY, centerX + radiusX, centerY + radiusY);
     }
 
     // The largest useful rectangle inside the table's rounded outline.
-    public static UiRect tableContent(DiagramViewport viewport) {
-        var table = table(viewport);
+    public static UiRect tableContent(UiRect table) {
         int insetX = (int) Math.round(table.width() * 0.13), insetY = (int) Math.round(table.height() * 0.11);
         return new UiRect(table.left() + insetX, table.top() + insetY, table.right() - insetX, table.bottom() - insetY);
+    }
+
+    /** Half the width that stays clear of the rim for a row between these heights. */
+    public static int tableReach(UiRect table, int top, int bottom) {
+        double centerY = (table.top() + table.bottom()) / 2.0;
+        double dy = Math.max(Math.abs(top - centerY), Math.abs(bottom - centerY)) / (table.height() / 2.0 - DiagramTableRenderer.RIM_WIDTH);
+        double rest = 1 - (0.35 * Math.pow(dy, 4) + 0.65 * dy * dy);
+        if (rest <= 0) return 0;
+        double dx = Math.sqrt((Math.sqrt(0.2025 + 2.2 * rest) - 0.45) / 1.1);
+        return (int) Math.max(0, dx * (table.width() / 2.0 - DiagramTableRenderer.RIM_WIDTH) - 4);
     }
 
     // A negative self seat keeps seat zero first after the execution gap.
@@ -62,7 +79,7 @@ public final class PlayerDiagramLayout {
         var ring = ring(viewport);
         double slotRow = executionSlotCount == 0 ? 0 : executionSlotCount * SLOT_SIZE + (executionSlotCount - 1) * SLOT_GAP;
         double slotScale = slotRow == 0 ? 1 : Math.min(1, ring.radiusX() * 1.4 / slotRow);
-        double gap = slotRow == 0 ? 0 : Math.asin(Math.min(0.95, (Math.max(MIN_LABEL_WIDTH, slotRow * slotScale) / 2 + 20) / ring.radiusX()));
+        double gap = slotRow == 0 ? 0 : ring.angleAt(Math.max(MIN_LABEL_WIDTH, slotRow * slotScale) / 2 + 20);
 
         var seats = new ArrayList<DiagramPoint>(seatCount);
         double pitch;
@@ -90,7 +107,7 @@ public final class PlayerDiagramLayout {
             ring.centerX() + (index - (executionSlotCount - 1) / 2.0) * (SLOT_SIZE + SLOT_GAP) * slotScale,
             viewport.top() + slotSize / 2));
         return new DiagramLayout(scale, slotScale, pitch >= LABELLED_PITCH, pitch, ring.centerX(), ring.centerY(),
-            table(viewport), List.copyOf(seats), List.copyOf(slots));
+            table(viewport, seatCount), List.copyOf(seats), List.copyOf(slots));
     }
 
     // Adds evenly spaced points along the ellipse and returns their spacing.

@@ -11,12 +11,24 @@ import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(IntegratedServer.class)
 public abstract class ManagedIntegratedServerMixin {
+    @Shadow private void updatePermissions() {}
+
+    // Publishing runs on the client thread, but the command list it resends checks live match state.
+    @Inject(method = "updatePermissions", at = @At("HEAD"), cancellable = true)
+    private void veiled$permissionsOnServerThread(CallbackInfo ci) {
+        var server = (IntegratedServer) (Object) this;
+        if (server.isSameThread()) return;
+        ci.cancel();
+        server.execute(this::updatePermissions);
+    }
+
     @Inject(method = "<init>", at = @At("RETURN"))
     private void veiled$associate(Thread thread, Minecraft client, LevelStorageAccess access, PackRepository packs,
             WorldStem stem, Optional<GameRules> rules, Services services, LevelLoadListener listener, CallbackInfo ci) {

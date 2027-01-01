@@ -272,7 +272,8 @@ public final class SetupDashboardModel {
         if (immediate() ? !editable() : !authorized() || busy()) return;
         if (immediate()) {
             stagingPreset = patch.matchPresetId() != null || patch.rosterPresetId() != null;
-            if (stagingPreset) beforePreset = currentSetup();
+            // A second click before the first was saved keeps the setup from before both.
+            if (stagingPreset && (beforePreset == null || !dirty())) beforePreset = currentSetup();
         } else if (patch.matchPresetId() != null) {
             presetUndo = new Checkpoint(base, rosterRevision, map, matchPreset, rosterPreset, counts, pool,
                 Map.copyOf(roles), resetAll, settings.snapshot());

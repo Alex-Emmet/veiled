@@ -90,18 +90,16 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
                 for (int[] size : new int[][] { {320, 240}, {426, 240}, {640, 360}, {854, 480} }) {
                     screen.resize(size[0], size[1]);
                     net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
-                    var action = screen.children().stream().filter(child -> child.getClass().getSimpleName().equals("ActionButton"))
+                    var action = screen.children().stream().filter(child -> java.util.Set.of("ActionButton", "ActionCard").contains(child.getClass().getSimpleName()))
                         .map(AbstractWidget.class::cast).filter(widget -> widget.active).findFirst().orElseThrow();
                     click(screen, action);
-                    if (screen.children().stream().noneMatch(child -> child instanceof Button button
-                            && button.getMessage().getString().equals(Component.translatable("gui.veiled.back").getString())))
+                    if (screen.children().stream().noneMatch(child -> child instanceof Button button && closes(button)))
                         throw new AssertionError("Ability selection did not expose context controls at " + screen.width + "x" + screen.height
                             + ", action " + action.active + "/" + action.visible + "@" + action.getX() + "," + action.getY() + ": "
                             + screen.children().stream().filter(AbstractWidget.class::isInstance).map(AbstractWidget.class::cast)
                                 .map(widget -> widget.getMessage().getString() + "@" + widget.getX() + "," + widget.getY()).toList());
                     net.methanium.veiled.client.ScreenBoundsTestAccess.assertBounds(screen, "Action widget outside viewport");
-                    click(screen, screen.children().stream().filter(child -> child instanceof Button button
-                        && button.getMessage().getString().equals(Component.translatable("gui.veiled.back").getString()))
+                    click(screen, screen.children().stream().filter(child -> child instanceof Button button && closes(button))
                         .map(AbstractWidget.class::cast).findFirst().orElseThrow());
                     var pager = screen.children().stream().filter(child -> child instanceof Button button
                         && List.of(Component.translatable("gui.veiled.previous").getString(), Component.translatable("gui.veiled.next").getString())
@@ -236,6 +234,10 @@ public final class InputForwardingClientGameTest implements FabricClientGameTest
         } catch (ReflectiveOperationException failure) { throw new AssertionError(failure); }
     }
 
+    private static boolean closes(Button button) {
+        return List.of(Component.translatable("gui.veiled.cancel").getString(), Component.translatable("gui.veiled.table.close").getString())
+            .contains(button.getMessage().getString());
+    }
     private static void click(Screen screen, AbstractWidget widget) {
         screen.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(widget.getX() + widget.getWidth() / 2.0,
             widget.getY() + widget.getHeight() / 2.0,

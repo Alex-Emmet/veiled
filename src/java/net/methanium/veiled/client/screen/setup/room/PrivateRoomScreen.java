@@ -248,7 +248,7 @@ public final class PrivateRoomScreen extends RoomBookScreen implements VeiledScr
                 text = Component.translatable(hosting ? "lobby.veiled.letter.stop_question.help" : "lobby.veiled.letter.leave_question.help");
                 choices.add(new Choice("leave_confirmed", Component.translatable(hosting ? "lobby.veiled.letter.stop" : "lobby.veiled.letter.leave"), true, () -> {
                     letter = Letter.NONE;
-                    RoomExitActions.leave();
+                    RoomExitActions.leave(Component.translatable("lobby.veiled.letter.leave"));
                 }));
                 choices.add(new Choice("back_to_lobby", Component.translatable(hosting ? "lobby.veiled.letter.keep" : "lobby.veiled.letter.stay"), true, () -> letter = Letter.NONE));
             }

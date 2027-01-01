@@ -145,7 +145,9 @@ public final class VeiledScreen
     @Override
     protected void containerTick() {
         super.containerTick();
+        var completed = interaction.completed();
         interaction.tick();
+        if (completed != interaction.completed() && !pickingRecipient()) rebuildWidgets();
         popup.tick();
     }
 
@@ -189,7 +191,8 @@ public final class VeiledScreen
     @Override public void actionRejected(String action) { interaction.actionRejected(action); rebuildWidgets(); }
 
     private VeiledScreenLayout screenLayout() {
-        return VeiledScreenLayout.calculate(width, height);
+        var view = ClientGameState.view();
+        return VeiledScreenLayout.calculate(width, height, view == null ? 0 : view.tableLayout().seatCount());
     }
 
     @Override
@@ -405,7 +408,7 @@ public final class VeiledScreen
         renderSummary(graphics);
         if (view != null) {
             // A button's own tooltip runs off the screen when the description is long.
-            if (getChildAt(mouseX, mouseY).orElse(null) instanceof ActionButton button)
+            if (getChildAt(mouseX, mouseY).orElse(null) instanceof ActionButton button && button.details() != null)
                 graphics.setTooltipForNextFrame(font, font.split(button.details(), 230),
                     net.minecraft.client.gui.screens.inventory.tooltip.DefaultTooltipPositioner.INSTANCE, mouseX, mouseY, true);
             var notes = diagram.notes(view, interaction.snapshot(), mouseX, mouseY);

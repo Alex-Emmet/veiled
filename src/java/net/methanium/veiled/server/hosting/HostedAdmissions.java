@@ -25,7 +25,7 @@ import net.minecraft.server.network.*;
 import net.minecraft.server.players.PlayerList;
 
 public final class HostedAdmissions {
-    public record Pending(UUID id, UUID accountId, String name) {}
+    public record Pending(UUID id, UUID accountId, String name, boolean verified) {}
     public record LanAdmissionLoad(int occupiedActiveConnections, int activeExternalConnections, boolean locked) {}
 
     public static synchronized LanAdmissionLoad lanLoad(MinecraftServer server) {
@@ -264,7 +264,7 @@ public final class HostedAdmissions {
         var connections = CONNECTIONS.get(server);
         return connections == null ? List.of() : connections.pending.values().stream().filter(entry -> entry.listener != null && entry.acknowledged && !entry.approved && entry.verified != null)
             .sorted(Comparator.comparingLong(entry -> entry.sequence))
-            .map(entry -> new Pending(entry.id, entry.verified.id(), entry.verified.name())).toList();
+            .map(entry -> new Pending(entry.id, entry.verified.id(), entry.verified.name(), !entry.offline)).toList();
     }
 
     public static CompletableFuture<DecisionResult> decide(MinecraftServer server, UUID admission, Decision decision) {

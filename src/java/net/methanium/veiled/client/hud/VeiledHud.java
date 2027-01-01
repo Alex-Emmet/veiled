@@ -76,18 +76,11 @@ public final class VeiledHud {
         renderThrowCharge(graphics);
     }
 
-    /** Phase, decisions and the current message, for the seating table's upper right corner. */
+    /** Phase and the current message, for the seating table's upper right corner. The table itself lists the open choices. */
     public static void renderTableStatus(GuiGraphicsExtractor graphics, PlayerGameView view) {
         renderTimer(graphics, view);
         var font = Minecraft.getInstance().font;
         int y = 24;
-        long remaining = view.phase() == MatchPhase.NIGHT_SELECTION ? net.methanium.veiled.client.session.ClientNightInput.from(view).total() : 0;
-        var label = Component.translatable("hud.veiled.decisions_remaining", remaining);
-        // Narrow windows have a seat here, and the table already lists the open choices.
-        if (remaining > 0 && font.width(label) < graphics.guiWidth() / 2 - 80) {
-            graphics.text(font, label, graphics.guiWidth() - font.width(label) - 8, y, 0xFFFFFFAA, true);
-            y += font.lineHeight + 2;
-        }
         if (ClientUiState.tableMessage() == null) return;
         for (var line : font.split(ClientUiState.tableMessage(), Math.max(60, graphics.guiWidth() / 4))) {
             graphics.text(font, line, graphics.guiWidth() - font.width(line) - 8, y, 0xFFFFFFFF, true);

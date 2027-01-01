@@ -47,6 +47,9 @@ public final class PlayerDiagramRenderer {
     private static final DiagramTableRenderer TABLE = new DiagramTableRenderer();
 
     private final DiagramBaseRenderer base = new DiagramBaseRenderer();
+
+    /** Paints the table again from the wood of the new resource packs. */
+    public static void resourcesChanged() { TABLE.close(); }
     private PlayerDiagramFrame lastFrame;
     private DiagramViewport cachedViewport;
     private int cachedSelfSeat;
@@ -120,7 +123,7 @@ public final class PlayerDiagramRenderer {
         extractNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false, interaction, knownArchetypes);
         extractNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true, interaction,
             knownArchetypes);
-        extractExecutionLabel(graphics, minecraft, layout, model);
+        extractExecutionLabel(graphics, minecraft, layout, model, executionsPossible(view));
         // Draw all badges last so neighboring seats and action markers cannot cover them.
         renderPlayerBadges(graphics, layout, model,
             player -> DiagramBadge.resolve(view, player, interaction, markers(view, player, interaction, hoveredPlayer)));
@@ -136,7 +139,8 @@ public final class PlayerDiagramRenderer {
             DiagramPlayer occupant = occupants.get(index);
             var bounds = execution ? slot(layout, point) : node(layout, point);
             Identifier relationship = knownSeatTexture(view, occupant, knownArchetypes);
-            int color = occupant != null && unavailable(view, interaction, occupant.player().id()) ? UNAVAILABLE : 0xFFFFFFFF;
+            int color = occupant != null && unavailable(view, interaction, occupant.player().id())
+                || execution && occupant == null && !executionsPossible(view) ? UNAVAILABLE : 0xFFFFFFFF;
             extractSeat(graphics, layout, point, occupant, execution, relationship, color);
             if (occupant == null) continue;
 
@@ -158,26 +162,34 @@ public final class PlayerDiagramRenderer {
 
             if (execution) continue;
             var id = occupant.player().id();
-            extractLabel(graphics, minecraft.font, layout, point, occupant, id.equals(view.selfId()), unavailable(view, interaction, id), interaction.selected(id));
+            extractLabel(graphics, minecraft.font, layout, point, occupant, id.equals(view.selfId()), unavailable(view, interaction, id),
+                !interaction.selected(id) ? 0 : interaction.draft() ? 0xFFFFC44D : 0xFF8EE07A);
         }
     }
 
     private static boolean unavailable(PlayerGameView view, DiagramInteractionSnapshot interaction, UUID id) {
-        return interaction.active() && !interaction.readOnly() && !interaction.selected(id)
+        return interaction.active() && !interaction.readOnly() && interaction.targetSpec().maximumPlayers() > 0 && !interaction.selected(id)
             && view.players().stream().anyMatch(player -> player.id().equals(id)
                 && !ClientTargetEligibility.evaluate(view, interaction, player).selectable());
+    }
+
+    private static boolean executionsPossible(PlayerGameView view) {
+        return switch (view.phase()) {
+            case STARTING, MORNING, FREE_DAY, MEETING, GAME_END -> true;
+            case RETURN_HOME, NIGHT_SELECTION, NIGHT_RESOLUTION -> false;
+        };
     }
 
     private static final int UNAVAILABLE = 0x73FFFFFF;
     private static final int PAPER = 0xFFFBF1DC, PAPER_EDGE = 0xFF2A1A0E, INK = 0xFF3B2A1E;
 
     private static void extractLabel(GuiGraphicsExtractor graphics, net.minecraft.client.gui.Font font, DiagramLayout layout,
-            DiagramPoint point, DiagramPlayer occupant, boolean self, boolean unavailable, boolean selected) {
+            DiagramPoint point, DiagramPlayer occupant, boolean self, boolean unavailable, int chosenColor) {
         if (!layout.labelled() && !self) return;
         int centerX = (int) Math.round(point.centerX()), top = (int) Math.round(point.centerY()) + layout.scaledSize(PlayerDiagramLayout.LABEL_TOP);
         String name = self ? Component.translatable("gui.veiled.table.you").getString() : occupant.player().name();
         int edge = (int) (2 * Math.min(centerX, graphics.guiWidth() - centerX)) - 4;
-        int limit = Math.min(edge, graphics.guiWidth() < 600 ? 62 : 84);
+        int limit = Math.min(edge, graphics.guiWidth() >= 600 ? 84 : layout.seats().size() <= 12 ? 54 : 62);
         if (font.width(name) > limit) name = font.plainSubstrByWidth(name, limit - font.width("…")) + "…";
         int width = font.width(name), left = centerX - width / 2;
         if (self) {
@@ -186,12 +198,12 @@ public final class PlayerDiagramRenderer {
             graphics.text(font, name, left, top, INK, false);
         } else {
             graphics.fill(left - 2, top - 1, left + width + 1, top + 9, 0x78000000);
-            graphics.text(font, name, left, top, selected ? 0xFF8EE07A : unavailable || !occupant.player().alive() ? 0xFF9A9A9A : 0xFFFFFFFF, true);
+            graphics.text(font, name, left, top, chosenColor != 0 ? chosenColor : unavailable || !occupant.player().alive() ? 0xFF9A9A9A : 0xFFFFFFFF, true);
         }
         if (!occupant.player().alive()) graphics.fill(left - 1, top + 4, left + width, top + 5, self ? INK : 0xFF9A9A9A);
     }
 
-    private static void extractExecutionLabel(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramLayout layout, PlayerDiagramModel model) {
+    private static void extractExecutionLabel(GuiGraphicsExtractor graphics, Minecraft minecraft, DiagramLayout layout, PlayerDiagramModel model, boolean possible) {
         if (layout.executionSlots().isEmpty() || !layout.labelled()) return;
         var names = model.executionSlots().entrySet().stream().sorted(Map.Entry.comparingByKey()).map(entry -> entry.getValue().player().name()).toList();
         String label = names.isEmpty() ? Component.translatable("gui.veiled.table.execution").getString() : String.join(", ", names);
@@ -199,7 +211,7 @@ public final class PlayerDiagramRenderer {
         var font = minecraft.font;
         if (font.width(label) > limit) label = font.plainSubstrByWidth(label, limit - font.width("…")) + "…";
         int top = (int) Math.round(layout.executionSlots().getFirst().centerY() + PlayerDiagramLayout.SLOT_SIZE * layout.slotScale() / 2) + 2;
-        graphics.text(font, label, (int) Math.round(layout.centerX()) - font.width(label) / 2, top, 0xFFFF8A7A, true);
+        graphics.text(font, label, (int) Math.round(layout.centerX()) - font.width(label) / 2, top, possible || !names.isEmpty() ? 0xFFFF8A7A : 0xFF80605A, true);
     }
 
     private static void extractFocus(GuiGraphicsExtractor graphics, DiagramLayout layout, DiagramPoint point) {
@@ -255,7 +267,7 @@ public final class PlayerDiagramRenderer {
         TABLE.extract(graphics, layout.table());
         extractPublicNodes(graphics, minecraft, view, layout, layout.seats(), model.seats(), false);
         extractPublicNodes(graphics, minecraft, view, layout, layout.executionSlots(), model.executionSlots(), true);
-        extractExecutionLabel(graphics, minecraft, layout, model);
+        extractExecutionLabel(graphics, minecraft, layout, model, true);
         renderPlayerBadges(graphics, layout, model, player -> DiagramBadge.observerBadges(
             DiagramBadge.publicBadges(view.publicActionMarkers(), player.player().id()), observerEntries.get(player.player().id())));
         var hovered = playerAt(mouseX, mouseY);
@@ -288,7 +300,7 @@ public final class PlayerDiagramRenderer {
             if (occupant == null) continue;
 
             base.face(graphics, minecraft, occupant, entry == null ? occupant.player().alive() : entry.alive(), face(layout, point, execution), 0xFFFFFFFF);
-            if (!execution) extractLabel(graphics, minecraft.font, layout, point, occupant, false, false, false);
+            if (!execution) extractLabel(graphics, minecraft.font, layout, point, occupant, false, false, 0);
             for (var marker : publicMarkers(view, occupant.player().id())) {
                 if (marker.type() == DiagramMarkerType.NOMINATED) renderMarker(graphics, layout, point, marker, execution);
             }
@@ -388,56 +400,62 @@ public final class PlayerDiagramRenderer {
             width, height, sourceWidth, sourceHeight, sourceWidth, sourceHeight, color);
     }
 
-    /** Everything known about the hovered player: name, life and team first, then details. */
-    public record Notes(UUID player, boolean alive, List<Component> lines) {}
+    /** What is true about the hovered player right now. A reason says why they cannot be chosen. */
+    public record Notes(UUID player, Component name, boolean alive, Component neighbours, List<Component> details,
+            boolean selectable, boolean selected, Component reason) {
+        public List<Component> lines() {
+            var lines = new ArrayList<Component>();
+            lines.add(name);
+            lines.add(Component.translatable(alive ? "status.veiled.alive" : "status.veiled.dead"));
+            if (neighbours != null) lines.add(neighbours.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
+            lines.addAll(details);
+            if (reason != null) lines.add(reason);
+            return lines;
+        }
+    }
 
     public Notes notes(PlayerGameView view, DiagramInteractionSnapshot interaction, int mouseX, int mouseY) {
         DiagramPlayer hovered = playerAt(mouseX, mouseY);
         if (hovered == null) return null;
-        List<Component> lines = new ArrayList<>(PlayerDiagramTooltip.lines(view, hovered));
+        var model = PlayerDiagramTooltip.lines(view, hovered);
+        var details = new ArrayList<>(model.subList(2, model.size()).stream().filter(line -> !line.getString().isEmpty()).toList());
         for (var marker : markers(view, hovered, interaction, hovered.player().id()))
-            lines.add(DiagramMarkerText.description(marker).copy().withStyle(net.minecraft.ChatFormatting.GRAY));
-        if (interaction.active() && !interaction.readOnly()) {
-            var publicPlayer = view.players().stream().filter(player -> player.id().equals(hovered.player().id())).findFirst().orElse(null);
-            if (publicPlayer != null) {
-                ClientTargetEligibility eligibility = ClientTargetEligibility.evaluate(view, interaction, publicPlayer);
-                if (eligibility.selectable() && !interaction.pendingSubmission()) {
-                    Component hint = switch (interaction.targetSpec().kind()) {
-                        case PLAYER -> interaction.selected(publicPlayer.id()) ? null : Component.translatable("tooltip.veiled.target.click_select");
-                        case PLAYER_LIST -> Component.translatable(interaction.selected(publicPlayer.id())
-                            ? "tooltip.veiled.target.click_remove" : "tooltip.veiled.target.click_select");
-                        case PLAYER_ROLE_GUESS, GUESS_LIST -> Component.translatable("tooltip.veiled.target.click_role");
-                        case NONE, TEXT -> null;
-                        case ROLE -> Component.translatable("tooltip.veiled.target.click_role");
-                        case PLAYER_DIRECTION -> Component.translatable("tooltip.veiled.target.click_select");
-                    };
-                    if (hint != null) lines.add(hint.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
-                }
-                Component reason = switch (eligibility.block()) {
-                    case NONE -> null;
-                    case SELF_NOT_ALLOWED -> Component.translatable("tooltip.veiled.target.self_not_allowed");
-                    case PUBLICLY_DEAD -> Component.translatable("tooltip.veiled.target.must_be_living");
-                    case PUBLICLY_ALIVE -> Component.translatable("tooltip.veiled.target.must_be_dead");
-                    case EXCLUDED -> Component.translatable(interaction.targetSpec().exclusions().stream()
-                        .filter(exclusion -> exclusion.player().equals(publicPlayer.id()))
-                        .map(net.methanium.veiled.game.mechanics.ability.target.TargetExclusion::reasonTranslationKey)
-                        .findFirst().orElse("tooltip.veiled.target.excluded"));
-                    case ALREADY_ON_EXECUTION_BOARD -> Component.translatable("tooltip.veiled.target.already_on_board");
-                    case NOMINATION_RULE_BLOCKED -> Component.translatable("tooltip.veiled.target.cannot_nominate_now");
-                };
-                if (reason != null) lines.add(reason);
-            }
+            if (marker.source() == DiagramMarkerSource.PUBLIC_NOMINATION) details.add(DiagramMarkerText.description(marker));
+
+        boolean selectable = false;
+        Component reason = null;
+        var publicPlayer = !interaction.active() || interaction.readOnly() || interaction.targetSpec().maximumPlayers() == 0 ? null
+            : view.players().stream().filter(player -> player.id().equals(hovered.player().id())).findFirst().orElse(null);
+        if (publicPlayer != null) {
+            var eligibility = ClientTargetEligibility.evaluate(view, interaction, publicPlayer);
+            selectable = eligibility.selectable() && !interaction.pendingSubmission();
+            reason = switch (eligibility.block()) {
+                case NONE -> null;
+                case SELF_NOT_ALLOWED -> Component.translatable("tooltip.veiled.target.self_not_allowed");
+                case PUBLICLY_DEAD -> Component.translatable("tooltip.veiled.target.must_be_living");
+                case PUBLICLY_ALIVE -> Component.translatable("tooltip.veiled.target.must_be_dead");
+                case EXCLUDED -> Component.translatable(interaction.targetSpec().exclusions().stream()
+                    .filter(exclusion -> exclusion.player().equals(publicPlayer.id()))
+                    .map(net.methanium.veiled.game.mechanics.ability.target.TargetExclusion::reasonTranslationKey)
+                    .findFirst().orElse("tooltip.veiled.target.excluded"));
+                case ALREADY_ON_EXECUTION_BOARD -> Component.translatable("tooltip.veiled.target.already_on_board");
+                case NOMINATION_RULE_BLOCKED -> Component.translatable("tooltip.veiled.target.cannot_nominate_now");
+            };
         }
         var seats = lastFrame.model().players().stream().sorted(java.util.Comparator.comparingInt(player -> player.player().seatIndex())).toList();
         int index = seats.indexOf(hovered);
-        if (seats.size() > 2) lines.add(2, Component.translatable("tooltip.veiled.neighbours",
-            seats.get(Math.floorMod(index - 1, seats.size())).player().name(), seats.get((index + 1) % seats.size()).player().name())
-            .withStyle(net.minecraft.ChatFormatting.GRAY));
-        return new Notes(hovered.player().id(), hovered.player().alive(), List.copyOf(lines));
+        var neighbours = seats.size() <= 2 ? null : Component.translatable("tooltip.veiled.neighbours",
+            displayName(view, seats.get(Math.floorMod(index - 1, seats.size()))), displayName(view, seats.get((index + 1) % seats.size())));
+        return new Notes(hovered.player().id(), displayName(view, hovered), hovered.player().alive(), neighbours,
+            List.copyOf(details), selectable, interaction.selected(hovered.player().id()), reason);
     }
 
-    public void extractFace(GuiGraphicsExtractor graphics, Minecraft minecraft, Notes notes, int x, int y) {
-        base.face(graphics, minecraft, notes.player(), notes.alive(), new UiRect(x, y, x + PlayerDiagramLayout.FACE_SIZE, y + PlayerDiagramLayout.FACE_SIZE), 0xFFFFFFFF);
+    private static Component displayName(PlayerGameView view, DiagramPlayer player) {
+        return player.player().id().equals(view.selfId()) ? Component.translatable("gui.veiled.table.you") : Component.literal(player.player().name());
+    }
+
+    public void extractFace(GuiGraphicsExtractor graphics, Minecraft minecraft, UUID player, boolean alive, int x, int y, int size) {
+        base.face(graphics, minecraft, player, alive, new UiRect(x, y, x + size, y + size), 0xFFFFFFFF);
     }
 
     private static void renderPlayerBadges(GuiGraphicsExtractor graphics, DiagramLayout layout, PlayerDiagramModel model,

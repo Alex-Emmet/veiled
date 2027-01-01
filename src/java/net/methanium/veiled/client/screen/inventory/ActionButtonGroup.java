@@ -53,7 +53,7 @@ record ActionButtonGroup(ActionBarEntry entry, List<ActionButtonSpec> buttons) {
         if (viewAccepted) name = Component.translatable(promptStatus((PromptActionBarEntry) entry), name);
         buttons.add(new ActionButtonSpec(confirm ? ActionButtonOperation.CONFIRM : ActionButtonOperation.USE,
             confirm ? Component.translatable("gui.veiled.confirm") : name,
-            viewAccepted || enabled && !passed && !charged && (!confirm || interaction.canSubmit()), progress));
+            viewAccepted || enabled && !passed && (!charged || confirm) && (!confirm || interaction.canSubmit()), progress));
         if (charge) buttons.add(new ActionButtonSpec(ActionButtonOperation.CHARGE,
             Component.translatable("gui.veiled.charge"), enabled && (!activeEntry || charged)
                 && (!decisionSelected || charged), null));

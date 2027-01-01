@@ -28,6 +28,7 @@ import net.methanium.veiled.network.payload.setup.roster.RolePoolOperationPayloa
 import net.methanium.veiled.network.payload.setup.snapshot.ApplyMatchPresetPayload;
 import net.methanium.veiled.network.view.gameplay.publicview.RolePublicView;
 import net.methanium.veiled.network.view.setup.roster.RoleSetupEntryView;
+import net.methanium.veiled.network.view.setup.roster.RosterPresetOptionView;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.locale.Language;
@@ -139,7 +140,8 @@ final class RoomRolesPage implements RoomBookPage {
         var roster = editable ? SetupDashboardModel.get().rosterView() : null;
         int y = area.top() + 12;
         if (!tight) {
-            ui.text(area.left(), y, area.width(), editable ? Component.translatable("lobby.veiled.roles.slots", slots, roster == null ? 0 : roster.playerCount())
+            if (slots == 0 && suggestionFits()) ui.link("suggested", area.left(), y, ui.label("lobby.veiled.roles.suggested", area.width(), false), BookUi.RED, RoomRolesPage::suggest);
+            else ui.text(area.left(), y, area.width(), editable ? Component.translatable("lobby.veiled.roles.slots", slots, roster == null ? 0 : roster.playerCount())
                 : Component.translatable("lobby.veiled.roles.for_players", slots), BookUi.FADE);
             y += 12;
         }
@@ -309,6 +311,24 @@ final class RoomRolesPage implements RoomBookPage {
         if (book != null) for (var rule : LetterModelFactory.roleRules(book, role.id())) lines.addAll(font.split(paper(rule, BookUi.INK), width));
         return lines;
     }
+    private static RosterPresetOptionView suggestion() {
+        var roster = SetupDashboardModel.get().rosterView();
+        return roster == null ? null : roster.presets().stream().filter(preset -> preset.id().equals("auto_standard")).findFirst().orElse(null);
+    }
+    static boolean suggestionFits() {
+        var model = SetupDashboardModel.get();
+        var suggestion = suggestion();
+        return suggestion != null && suggestion.supportsCurrentPlayerCount() && model.editBlockedReason() == null && !model.busy();
+    }
+    /** From how many players there are suggested roles, or null when too few is not the problem. */
+    static Component suggestionNeeds() {
+        var suggestion = suggestion();
+        if (suggestion == null || suggestion.supportedPlayerCounts().isEmpty()) return null;
+        int fewest = suggestion.supportedPlayerCounts().getFirst();
+        return SetupDashboardModel.get().rosterView().playerCount() >= fewest ? null : Component.translatable("lobby.veiled.roles.suggested.needs", fewest);
+    }
+    static void suggest() { ClientSetupOperations.send(new ApplyRosterPresetPayload("auto_standard")); }
+
     private static Component paper(Component text, int color) { return text.copy().withStyle(style -> style.withColor(color & 0xFFFFFF).withoutShadow()); }
 
     private void lines(BookUi ui, UiRect area, int top, List<FormattedCharSequence> lines) {

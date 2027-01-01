@@ -88,7 +88,7 @@ final class RoomPlayersPage {
             var status = status(person, room);
             var text = Component.translatable("lobby.veiled.person." + status);
             int left = right - ui.font().width(text);
-            var toggle = room.capabilities().editSetup() ? nextState(person) : null;
+            var toggle = room.capabilities().editSetup() && !person.justLetIn() ? nextState(person) : null;
             int color = status.equals("ready") ? BookUi.GREEN : BookUi.FADE;
             if (toggle == null) ui.text(left, y + 1, text, color);
             else ui.hit("take_part/" + person.id, new UiRect(left, y, right, y + ROW - 2), text, true,
@@ -104,6 +104,15 @@ final class RoomPlayersPage {
         var player = Minecraft.getInstance().player;
         boolean own = player != null && player.getUUID().equals(person.id);
         int x = area.left() + FACE + 5;
+        if (person.request != null && person.unverified) {
+            var mark = Component.translatable("lobby.veiled.book.unverified");
+            if (ui.font().width(person.name) + ui.font().width(mark) + 5 > right - x) mark = Component.literal("?");
+            right -= ui.font().width(mark);
+            ui.text(right, y + 1, mark, BookUi.AMBER);
+            ui.hint(new UiRect(x, y, right + ui.font().width(mark), y + ROW - 2), Component.literal(person.name).append("\n")
+                .append(Component.translatable("lobby.veiled.book.unverified.help")));
+            right -= 5;
+        }
         ui.text(x, y + 1, right - x, own ? BookUi.bold(Component.translatable("lobby.veiled.book.you")) : Component.literal(person.name),
             person.gone ? BookUi.FADE : BookUi.INK);
     }

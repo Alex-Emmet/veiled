@@ -35,7 +35,7 @@ enum ActionBarVisualState { AVAILABLE, UNRESOLVED, SELECTED, PASSED, BLOCKING_PR
 
 record AbilityActionBarEntry(AbilityView ability) implements ActionBarEntry {
     @Override public Component name() { return Component.translatable(ability.name()); }
-    @Override public Component description() { return RoleBookText.translated(ability.description()); }
+    @Override public Component description() { return RoleBookText.summary(ability.description()); }
     @Override public String presentationId() { return ability.presentationId(); }
     @Override public TargetSpec targetSpec() { return ability.targetSpec(); }
     @Override public ActionBarVisualState visualState() {
@@ -55,7 +55,7 @@ record PromptActionBarEntry(PendingPromptView prompt) implements ActionBarEntry 
         return prompt.abilityName() == null ? Component.literal("?") : Component.translatable(prompt.abilityName());
     }
     @Override public Component description() {
-        return prompt.abilityDescription() == null ? Component.empty() : RoleBookText.translated(prompt.abilityDescription());
+        return prompt.abilityDescription() == null ? Component.empty() : RoleBookText.summary(prompt.abilityDescription());
     }
     @Override public String presentationId() { return prompt.presentationId(); }
     @Override public TargetSpec targetSpec() { return prompt.targetSpec(); }

@@ -105,6 +105,7 @@ public final class VeiledClient
                 @Override public net.minecraft.resources.Identifier getFabricId() { return net.methanium.veiled.Veiled.id("recap_layout"); }
                 @Override public void onResourceManagerReload(net.minecraft.server.packs.resources.ResourceManager resources) {
                     net.minecraft.client.Minecraft.getInstance().execute(() -> {
+                        net.methanium.veiled.client.screen.diagram.PlayerDiagramRenderer.resourcesChanged();
                         net.methanium.veiled.client.recap.ClientMatchRecapStore.resourcesChanged();
                         net.methanium.veiled.client.screen.book.workspace.ClientLetterInbox.referencesChanged();
                         ClientUiRefresh.request(net.minecraft.client.Minecraft.getInstance(), java.util.Set.of(UiDomain.REFERENCE));

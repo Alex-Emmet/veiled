@@ -1,5 +1,6 @@
 package net.methanium.veiled.client.screen.setup.room;
 
+import net.methanium.veiled.client.hosting.HostOpeningScreen;
 import net.methanium.veiled.client.session.ClientRoomSession;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -22,11 +23,10 @@ final class RoomJoiningScreen extends Screen {
             .bounds(width / 2 - 100, height / 2 + 24, 200, 20).build());
     }
 
-    private static void cancelWaiting(WaitingTarget target) {
-        if (target == null || !ClientRoomSession.owns(target.token(), target.connection())
+    private void cancelWaiting(WaitingTarget target) {
+        if (HostOpeningScreen.covers(this) || target == null || !ClientRoomSession.owns(target.token(), target.connection())
                 || ClientRoomSession.phase() != ClientRoomSession.Phase.AWAITING_ROOM) return;
-        ClientRoomSession.beginClosing(target.token());
-        Minecraft.getInstance().disconnectFromWorld(Component.translatable("screen.veiled.room.join_cancelled"));
+        RoomExitActions.leave(Component.translatable("screen.veiled.room.join_cancelled"));
     }
 
     @Override public void extractRenderState(GuiGraphicsExtractor graphics, int x, int y, float delta) {

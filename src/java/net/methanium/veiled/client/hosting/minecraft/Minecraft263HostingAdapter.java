@@ -90,6 +90,10 @@ public final class Minecraft263HostingAdapter {
             return;
         }
         if (server!=null && HostedServerContexts.failure(server)!=null) { fail(HostedServerContexts.failure(server)); return; }
+        if (!ready.isDone() && server != null && client.getSingleplayerServer() != server) {
+            fail(new IllegalStateException("Managed world closed before it was ready"));
+            return;
+        }
         if (!ready.isDone() && System.nanoTime() - started > Duration.ofMinutes(3).toNanos()) {
             fail(new IllegalStateException("Managed world startup timed out"));
             return;

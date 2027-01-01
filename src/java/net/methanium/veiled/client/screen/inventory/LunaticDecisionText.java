@@ -18,15 +18,18 @@ final class LunaticDecisionText {
     private LunaticDecisionText() {}
 
     static Component summary(PlayerGameView view, LunaticDecisionView choice) {
-        var target = choice.target() == null
-            ? Component.translatable("gui.veiled.lunatic_state." + choice.state().name().toLowerCase(java.util.Locale.ROOT))
-            : target(view, choice.target());
         return Component.translatable("tooltip.veiled.lunatic_choice", KnowledgeTextFormatter.player(view, choice.sourcePlayer()),
-            Component.translatable(choice.actionNameKey()), target, Component.translatable(choice.locked()
+            Component.translatable(choice.actionNameKey()), target(view, choice), Component.translatable(choice.locked()
                 ? "tooltip.veiled.lunatic_choice.locked" : "tooltip.veiled.lunatic_choice.selected"));
     }
 
-    private static Component target(PlayerGameView view, AbilityTargetData target) {
+    static Component target(PlayerGameView view, LunaticDecisionView choice) {
+        return choice.target() == null
+            ? Component.translatable("gui.veiled.lunatic_state." + choice.state().name().toLowerCase(java.util.Locale.ROOT))
+            : target(view, choice.target());
+    }
+
+    static Component target(PlayerGameView view, AbilityTargetData target) {
         var players = Component.literal(String.join(", ", target.players().stream()
             .map(id -> KnowledgeTextFormatter.player(view, id).getString()).toList()));
         return switch (target.kind()) {

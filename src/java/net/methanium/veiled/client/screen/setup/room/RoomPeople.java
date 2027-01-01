@@ -20,11 +20,16 @@ final class RoomPeople {
         String name;
         RoomPlayerView player;
         UUID request;
-        boolean gone;
-        private long joiningUntil;
+        boolean gone, unverified;
+        private long joiningUntil, letInAt;
 
         Person(UUID id) { this.id = id; }
-        void letIn() { joiningUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(20); }
+        void letIn() {
+            letInAt = System.nanoTime();
+            joiningUntil = letInAt + TimeUnit.SECONDS.toNanos(20);
+        }
+        /** The take-part control replaces Let in, so the second half of a double click must not reach it. */
+        boolean justLetIn() { return letInAt != 0 && System.nanoTime() - letInAt < TimeUnit.SECONDS.toNanos(1); }
         boolean joining() { return player == null && request == null && !gone; }
     }
 
@@ -65,6 +70,7 @@ final class RoomPeople {
             if (person == null) people.add(person = new Person(request.accountId()));
             person.name = request.name();
             person.request = request.id();
+            person.unverified = !request.verified();
             person.player = null;
             person.gone = false;
         }
