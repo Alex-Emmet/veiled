@@ -53,10 +53,15 @@ fi
 readonly server_host="127.0.0.1"
 readonly server_port=25565
 readonly server_log="server.log"
+readonly client_root="run/starteight"
+
+if ! mkdir -p -- "$client_root"; then
+    exit 1
+fi
 
 # Each client Gradle invocation is started with setsid. The PID stored here is
 # therefore also the session ID inherited by the Java processes it launches.
-declare -A client_by_pid
+declare -A client_by_pid=()
 
 server_pid=""
 server_input_pid=""
@@ -135,6 +140,10 @@ stream_server_logs() {
 
         # Display the same output in the terminal with a colored prefix.
         server_log_line "$line"
+
+        if [[ "$line" == *'Done ('*')! For help, type "help"' ]]; then
+            : >"$runtime_dir/server.ready"
+        fi
     done
 }
 
@@ -380,13 +389,34 @@ if (( start_server )); then
     #   list
     #   op VeiledDev1
     #   say hello
+    exec {terminal_input_fd}<&0
     (
         while IFS= read -r line; do
             printf '%s\n' "$line" >&"$server_input_fd" || break
         done
-    ) &
+    ) <&"$terminal_input_fd" &
+    exec {terminal_input_fd}<&-
 
     server_input_pid=$!
+
+    ready_deadline=$((SECONDS + 180))
+    until [[ -f "$runtime_dir/server.ready" ]]; do
+        if (( interrupted )); then
+            wait "$server_pid" 2>/dev/null || true
+            exit 130
+        fi
+        if ! kill -0 "$server_pid" 2>/dev/null; then
+            crashing "Server exited before it was ready. See $server_log."
+            exit 1
+        fi
+        if (( SECONDS >= ready_deadline )); then
+            crashing "Server startup timed out. See $server_log."
+            stop_all
+            wait "$server_pid" 2>/dev/null || true
+            exit 1
+        fi
+        sleep 0.25
+    done
 else
     starting "Server disabled (-s)."
 fi
@@ -395,31 +425,33 @@ fi
 # Clients
 # ---------------------------------------------------------------------------
 
-if (( start_server )); then
-    starting "Starting $clients clients in parallel with the server..."
-else
-    starting "Starting $clients clients..."
-fi
+starting "Starting $clients clients..."
 
 for ((i = 1; i <= clients; i++)); do
+    if (( interrupted )); then
+        break
+    fi
+
     client_args="--username VeiledDev$i"
 
     if (( start_server )); then
-        client_args+=" --server $server_host --port $server_port"
+        client_args+=" --quickPlayMultiplayer $server_host:$server_port"
     fi
 
+    client_log="$client_root/client-$i.log"
     setsid ./gradlew \
         --no-daemon \
         --console=plain \
+        "-PveiledClientRunDir=$client_root/client-$i" \
         "${verification_args[@]}" \
         runClient \
         --args="$client_args" \
-        >/dev/null 2>&1 &
+        >"$client_log" 2>&1 &
 
     pid=$!
     client_by_pid["$pid"]=$i
 
-    starting "Client $i started."
+    starting "Launching client $i. Log: $client_log"
 done
 
 if running_on_hyprland; then
@@ -446,8 +478,19 @@ while ((${#client_by_pid[@]} > 0)); do
         )
     fi
 
-    wait -n -p finished_pid "${wait_pids[@]}"
-    status=$?
+    # wait -n only waits for jobs that Bash has not already reaped.
+    for pid in "${wait_pids[@]}"; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            finished_pid="$pid"
+            wait "$pid"
+            status=$?
+            break
+        fi
+    done
+    if [[ -z "$finished_pid" ]]; then
+        wait -n -p finished_pid "${wait_pids[@]}"
+        status=$?
+    fi
 
     # wait may return because SIGINT or SIGTERM interrupted it.
     if [[ -z "${finished_pid-}" ]]; then
@@ -486,13 +529,17 @@ while ((${#client_by_pid[@]} > 0)); do
 
     client="${client_by_pid[$finished_pid]}"
     unset 'client_by_pid[$finished_pid]'
+    client_log="$client_root/client-$client.log"
 
     if (( stopping )); then
         stopping "Client $client stopped."
+    elif grep -Fq 'Failed to create window:' "$client_log"; then
+        crashing "Client $client could not create a window. See $client_log."
+        exit_code=1
     elif (( status == 0 )); then
         printf 'Client %s shut down correctly.\n' "$client"
     else
-        crashing "Client $client crashed with exit code $status."
+        crashing "Client $client crashed with exit code $status. See $client_log."
         exit_code=1
     fi
 done

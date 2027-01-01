@@ -9,14 +9,14 @@ layout(location = 0) in vec3 Position;
 layout(location = 1) in vec2 UV0;
 layout(location = 2) in vec4 Color;
 
-layout(location = 0) out vec2 dartCoord;
-layout(location = 1) out vec4 dartColor;
+layout(location = 0) out vec2 particleCoord;
+layout(location = 1) out vec4 particleColor;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
 #ifdef VEILED_GUIDANCE_TEMPORAL
     gl_Position.xy += 2.0 * TemporalJitter.xy * gl_Position.w;
 #endif
-    dartCoord = UV0;
-    dartColor = Color;
+    particleCoord = UV0;
+    particleColor = Color;
 }

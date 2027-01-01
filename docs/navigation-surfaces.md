@@ -1,14 +1,16 @@
 # Navigation surfaces
 
-The client draws accepted routes as a raised guidance line with arrowheads drifting along it, and destinations as low ring-shaped walls. The client uses the target's radius and vertical tolerance to detect arrival. A target keeps its ring while its data is downloading or unavailable. Editor path and marker tools use their existing renderers. Update the client and server together for current guidance payloads. How the route itself is found: [Direction maps](navigation-directions.md).
+The client draws accepted routes as a raised guidance line with small particles flying around it, and destinations as low ring-shaped walls. The client uses the target's radius and vertical tolerance to detect arrival. A target keeps its ring while its data is downloading or unavailable. Editor path and marker tools use their existing renderers. Update the client and server together for current guidance payloads. How the route itself is found: [Direction maps](navigation-directions.md).
 
-All guidance uses the movement boundary's tint and reduced-motion setting. The ring also uses its texture, opacity, contrast, and animation. The line is a solid, opaque band 0.11 blocks wide. Photographs and panoramas omit the line, arrowheads, ring, and off-screen arrow. The ring follows the target radius and is as tall as the target's vertical tolerance allows.
+All guidance uses the movement boundary's tint and reduced-motion setting. The ring also uses its texture, opacity, contrast, and animation. The line is a solid, opaque band 0.11 blocks wide. Photographs and panoramas omit the line, particles, ring, and off-screen arrow. The ring follows the target radius and is as tall as the target's vertical tolerance allows.
 
 ## Guidance line
 
-The line runs one block above the player's head (`GuidanceLine.HEIGHT`) along the display route. Where a ceiling or doorway leaves too little room over the head, it slopes down to 1.2 blocks above the ground, or lower if needed, but stays at least 0.4 blocks up. At a ledge it runs just past the edge, goes straight down, and continues to the landing.
+The line runs one block above the player's head (`GuidanceLine.HEIGHT`) along the display route. Where a ceiling or doorway leaves too little room over the head, it slopes down to 1.2 blocks above the ground, or lower if needed, but stays at least 0.4 blocks up. At a drop of more than 2.5 blocks, it runs just past the edge, goes straight down, and continues to the landing.
 
-Only the part from the anchor to the next corner moves. Every later leg keeps its place in the world. The last line stays visible while the client straightens a replacement to the same destination.
+Smaller steps and drops become slopes. Steps with at most 6 blocks of level ground between them share one straight slope, as long as it stays within a block of the usual height and clear of blocks. A lone step is spread over 1.5 blocks of level ground on both sides.
+
+While following a route, only the part from the anchor to the next corner moves. The last line stays visible while the client straightens a replacement to the same destination. The line then eases toward the replacement over 0.8 seconds, keeping shared stretches in place. New destinations and teleports skip the transition.
 
 ### Anchor
 
@@ -32,7 +34,7 @@ Each leg is one quad that the vertex shader turns toward the camera. Its round c
 
 ## Trail
 
-`GuidanceTrail` draws up to eight arrowheads that lie on the line and drift toward the destination. Their places follow from the line and the time, so they turn corners with it without a persistent particle simulation. They appear within 12 blocks of the player and stay outside the hidden area. Seen almost end-on, they stretch along the line to stay readable. With Minecraft's particles set to Decreased, half of them remain. Minimal removes them. Reduced motion stops the drift.
+`GuidanceTrail` draws up to 64 small glowing particles in a deeper shade of the guidance tint. They appear at random places around the line within 16 blocks of the player, fly along it toward the destination with a slight sway, and fade out after a few seconds. They turn corners with the line, move with it when it changes, and stay outside the hidden area. With Minecraft's particles set to Decreased, half of them remain. Minimal removes them. With reduced motion they only fade in and out.
 
 ## Arrival
 

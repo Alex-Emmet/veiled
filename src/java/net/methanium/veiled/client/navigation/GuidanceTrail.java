@@ -16,12 +16,14 @@ import net.methanium.veiled.client.presentation.GuidancePipelines;
 import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.server.level.ParticleStatus;
 import net.minecraft.util.ARGB;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 
-/** Places and draws small arrowheads along the guidance line without keeping a particle simulation. */
+/** Small glowing particles that fly around the guidance line towards the destination. */
 final class GuidanceTrail {
     static final GuidancePipelines PIPELINES = GuidancePipelines.create("guidance_trail",
         RenderPipeline.builder(GuidancePipelines.COLORED_QUADS)
@@ -29,58 +31,111 @@ final class GuidanceTrail {
             .withFragmentShader(Veiled.id("core/guidance_trail"))
             .buildSnippet());
 
-    private static final int LIMIT = 8;
-    private static final double SPACING = 1.75;
-    private static final double RANGE = 12, FULL_RANGE = 8;
-    private static final double SPEED = 1.4;
-    private static final double LENGTH = .36, HALF_WIDTH = .15;
-    // Seen almost end-on, a particle grows along the line by up to this much, so its shape stays readable.
-    private static final double STRETCH = 3.5;
+    private static final int LIMIT = 64;
+    private static final double RANGE = 16, FULL_RANGE = 10;
+    private static final double SHORTEST_LIFE = 1.6, LONGEST_LIFE = 3.2;
+    private static final double SPEED = .9;
+    private static final double SPREAD = .5;
+    private static final double SWAY = .12, SWAY_RATE = 2.5;
+    private static final double SMALLEST = .04, LARGEST = .09;
 
-    record Particle(Vec3 tail, Vec3 tip, double alpha) {}
+    record Particle(Vec3 position, double size, double alpha) {}
 
+    /** Flies beside a point that moves along the line. */
+    private static final class Mote {
+        final Vec3 side, velocity, sway;
+        final double speed, phase, size, born, life;
+        double along;
+        // The point on the drawn line, and how far it was from the current line when that replaced another.
+        Vec3 point, lag;
+
+        Mote(Vec3 side, Vec3 velocity, Vec3 sway, double speed, double phase, double size, double born, double life) {
+            this.side = side;
+            this.velocity = velocity;
+            this.sway = sway;
+            this.speed = speed;
+            this.phase = phase;
+            this.size = size;
+            this.born = born;
+            this.life = life;
+        }
+
+        void attach(Vec3 drawn, GuidanceTransition line) {
+            point = drawn;
+            along = line.along(drawn);
+            double remaining = line.remaining();
+            lag = remaining == 0 ? Vec3.ZERO : drawn.subtract(line.at(along)).scale(1 / remaining);
+        }
+
+        Vec3 position(double time) {
+            double age = time - born;
+            return point.add(side).add(velocity.scale(age)).add(sway.scale(Math.sin(phase + SWAY_RATE * age)));
+        }
+    }
+
+    private final RandomSource random = RandomSource.create();
+    private final List<Mote> motes = new ArrayList<>();
+    private boolean still;
+    private double time, due;
     private MappableRingBuffer vertices;
     private GpuBufferSlice transform;
     private int count;
 
-    static double drift(long millis) { return (millis / 1000. * SPEED) % (2 * SPACING); }
+    /** Moves the particles with the line and adds new ones beside the drawn legs. */
+    List<Particle> update(double seconds, GuidanceTransition line, List<NavigationSurfaceRenderer.Leg> legs, Vec3 feet, double hidden, double visibility,
+            boolean still, ParticleStatus setting) {
+        if (this.still != still || legs.isEmpty()) reset();
+        this.still = still;
+        time += seconds;
+        motes.removeIf(mote -> time - mote.born >= mote.life);
+        int limit = switch (setting) {
+            case ALL -> LIMIT;
+            case DECREASED -> LIMIT / 2;
+            case MINIMAL -> 0;
+        };
+        if (motes.size() > limit) motes.subList(limit, motes.size()).clear();
+        for (var mote : motes) {
+            if (line.replaced()) mote.attach(mote.point, line);
+            mote.along += mote.speed * seconds;
+            mote.point = line.at(mote.along).add(mote.lag.scale(line.remaining()));
+        }
+        double range = Math.min(visibility, RANGE);
+        due = Math.min(limit, due + seconds * limit / LONGEST_LIFE);
+        for (; due >= 1; due--) if (motes.size() < limit) spawn(line, legs, range, still);
 
-    /** Places the particles on the legs, from the player onwards and outside the hidden radius. */
-    static List<Particle> along(List<NavigationSurfaceRenderer.Leg> legs, Vec3 feet, Vec3 camera, double hidden, double visibility, double drift,
-            ParticleStatus setting) {
-        if (setting == ParticleStatus.MINIMAL) return List.of();
-        int every = setting == ParticleStatus.DECREASED ? 2 : 1;
         var particles = new ArrayList<Particle>();
-        for (int i = 0; i < legs.size() && particles.size() < LIMIT; i++) {
-            var leg = legs.get(i);
-            double length = leg.delta().length();
-            var direction = leg.delta().scale(1 / length);
-            double start = Math.max(0, leg.visibleFrom());
-            double end = Math.min(length, Math.min(visibility, RANGE) - leg.travelled());
-            for (long index = (long) Math.ceil((leg.along() + start - drift) / SPACING);; index++) {
-                double place = index * SPACING + drift - leg.along();
-                if (place >= end || particles.size() == LIMIT) break;
-                if (index % every != 0) continue;
-                double turned = direction.cross(leg.from().add(direction.scale(place)).subtract(camera).normalize()).length();
-                double reach = LENGTH / 2 * Math.min(STRETCH, 1 / turned);
-                // Cut off at the ends of the leg, so nothing sticks out past a corner.
-                var tail = leg.from().add(direction.scale(Math.max(start, place - reach)));
-                var tip = leg.from().add(direction.scale(Math.min(end, place + reach)));
-                var middle = tail.lerp(tip, .5);
-                // Bound the entire quad, not just its endpoints, against the body's hidden area.
-                double extent = Math.hypot(HALF_WIDTH, tail.distanceTo(tip) / 2);
-                double separation = GuidanceAnchor.bodyDistance(middle, feet);
-                double distance = Math.max(separation, leg.travelled() + place);
-                double alpha = GuidanceAppearance.smoothstep(hidden, hidden * GuidanceAnchor.FADE, separation - extent)
-                    * (1 - GuidanceAppearance.smoothstep(.75 * visibility, visibility, distance + extent))
-                    * (1 - GuidanceAppearance.smoothstep(FULL_RANGE, RANGE, distance + extent))
-                    // Seen exactly end-on there is no direction to show.
-                    * GuidanceAppearance.smoothstep(.02, .06, turned)
-                    * (i == legs.size() - 1 ? GuidanceAppearance.smoothstep(0, LENGTH, length - place) : 1);
-                if (alpha > .01) particles.add(new Particle(tail, tip, alpha));
-            }
+        for (var mote : motes) {
+            var position = mote.position(time);
+            double distance = GuidanceAnchor.bodyDistance(position, feet);
+            double alpha = Math.sin(Math.PI * (time - mote.born) / mote.life)
+                * GuidanceAppearance.smoothstep(hidden, hidden * GuidanceAnchor.FADE, distance - mote.size)
+                * (1 - GuidanceAppearance.smoothstep(Math.min(FULL_RANGE, .75 * range), range, distance));
+            if (alpha > .01) particles.add(new Particle(position, mote.size, alpha));
         }
         return particles;
+    }
+
+    private void spawn(GuidanceTransition line, List<NavigationSurfaceRenderer.Leg> legs, double range, boolean still) {
+        double place = random.nextDouble() * range;
+        for (var leg : legs) {
+            double length = leg.delta().length(), at = place - leg.travelled();
+            if (at < Math.max(0, leg.visibleFrom()) || at >= length) continue;
+            var direction = leg.delta().scale(1 / length);
+            var side = direction.cross(scatter()).scale(SPREAD);
+            var mote = new Mote(side, still ? Vec3.ZERO : scatter().scale(.15), still ? Vec3.ZERO : scatter().scale(SWAY),
+                still ? 0 : SPEED * (.5 + random.nextDouble()), 2 * Math.PI * random.nextDouble(), Mth.lerp(random.nextDouble(), SMALLEST, LARGEST), time,
+                Mth.lerp(random.nextDouble(), SHORTEST_LIFE, LONGEST_LIFE));
+            mote.attach(leg.from().add(direction.scale(at)), line);
+            motes.add(mote);
+            return;
+        }
+    }
+
+    private Vec3 scatter() { return new Vec3(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1); }
+
+    void reset() {
+        motes.clear();
+        due = 0;
     }
 
     void prepare(List<Particle> particles, Vec3 camera, int tint, double opacity, Matrix4f modelView) {
@@ -90,7 +145,8 @@ final class GuidanceTrail {
         if (vertices == null) vertices = new MappableRingBuffer(() -> "Veiled guidance trail vertices",
             GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE, LIMIT * 4 * stride);
         vertices.rotate();
-        int color = ARGB.srgbLerp(.65f, tint, 0xFFFFFF);
+        // A deeper shade than the line, so small particles do not look white.
+        int color = ARGB.multiply(tint, tint);
         try (var view = vertices.currentBuffer().map(false, true)) {
             for (var particle : particles) write(view.data(), particle, camera, color, opacity);
         }
@@ -99,15 +155,14 @@ final class GuidanceTrail {
         RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(6 * count);
     }
 
-    /** Lies along the line and turns around it to face the camera. */
     private static void write(ByteBuffer bytes, Particle particle, Vec3 camera, int color, double opacity) {
-        var tail = particle.tail().subtract(camera);
-        var tip = particle.tip().subtract(camera);
-        var side = tip.subtract(tail).cross(tail).normalize().scale(HALF_WIDTH);
+        var center = particle.position().subtract(camera);
+        var right = center.cross(Math.abs(center.y) < .99 * center.length() ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0)).normalize();
+        var up = right.cross(center).normalize();
         for (int corner : new int[] {0, 1, 3, 2}) {
-            int end = corner >> 1, edge = 2 * (corner & 1) - 1;
-            var point = (end == 0 ? tail : tip).add(side.scale(edge));
-            bytes.putFloat((float) point.x).putFloat((float) point.y).putFloat((float) point.z).putFloat(end).putFloat(edge)
+            int x = 2 * (corner & 1) - 1, y = 2 * (corner >> 1) - 1;
+            var point = center.add(right.scale(x * particle.size())).add(up.scale(y * particle.size()));
+            bytes.putFloat((float) point.x).putFloat((float) point.y).putFloat((float) point.z).putFloat(x).putFloat(y)
                 .put((byte) ARGB.red(color)).put((byte) ARGB.green(color)).put((byte) ARGB.blue(color))
                 .put((byte) (255 * particle.alpha() * opacity));
         }

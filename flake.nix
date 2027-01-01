@@ -29,6 +29,8 @@
 
         JAVA_HOME = pkgs.jdk25.home;
 
+        VEILED_DEV_MESA = pkgs.mesa;
+
         LD_LIBRARY_PATH =
           pkgs.lib.makeLibraryPath minecraftLibs;
       };
@@ -40,7 +42,7 @@
         capture = pkgs.mkShell (shell // {
           packages = shell.packages ++ [ pkgs.weston pkgs.ffmpeg ];
 
-          VEILED_GRAPHICS_DRIVERS = pkgs.mesa;
+          VEILED_GRAPHICS_DRIVERS = shell.VEILED_DEV_MESA;
         });
       };
     };

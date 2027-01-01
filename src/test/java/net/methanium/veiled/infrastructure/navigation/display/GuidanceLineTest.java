@@ -31,18 +31,18 @@ class GuidanceLineTest {
     @Test void landsBetweenConsecutiveJumps() {
         var jump = TraversalType.JUMP;
         var line = GuidanceLine.raise(DisplayRoute.of(new NavigationRoute(
-            List.of(new Vec3(1, 4, 1), new Vec3(4, 2, 1), new Vec3(8, 0, 1)), List.of(jump, jump))),
-            world(new AABB(0, 0, 0, 1.5, 4, 4), new AABB(3, 0, 0, 5, 2, 4)));
-        assertTrue(points(line).contains(new Vec3(4, 2 + HEIGHT, 1)), points(line).toString());
+            List.of(new Vec3(1, 6, 1), new Vec3(4, 3, 1), new Vec3(8, 0, 1)), List.of(jump, jump))),
+            world(new AABB(0, 0, 0, 1.5, 6, 4), new AABB(3, 0, 0, 5, 3, 4)));
+        assertTrue(points(line).contains(new Vec3(4, 3 + HEIGHT, 1)), points(line).toString());
     }
 
-    @Test void jumpArcsBecomeOneTurnAndKeepTheirDistances() {
+    @Test void jumpArcsBecomeOneSlopeAndKeepTheirDistances() {
         var jump = TraversalType.JUMP;
         var display = DisplayRoute.of(new NavigationRoute(List.of(new Vec3(1, 0, 1), new Vec3(1.5, 1.2, 1), new Vec3(2, 1, 1), new Vec3(6, 1, 1)),
             List.of(jump, jump, TraversalType.WALK)));
         var line = GuidanceLine.raise(display, world());
-        assertEquals(List.of(new Vec3(1, HEIGHT, 1), new Vec3(1, 1 + HEIGHT, 1), new Vec3(2, 1 + HEIGHT, 1), new Vec3(6, 1 + HEIGHT, 1)), points(line));
-        assertEquals(display.distance(2, 0), line.knots().get(2).distance(), 1e-9);
+        assertEquals(List.of(new Vec3(1, HEIGHT, 1), new Vec3(2, .4 + HEIGHT, 1), new Vec3(3.5, 1 + HEIGHT, 1), new Vec3(6, 1 + HEIGHT, 1)), points(line));
+        assertEquals(display.distance(2, 0), line.knots().get(1).distance(), 1e-9);
         assertEquals(new Vec3(4, 1 + HEIGHT, 1), line.at(display.distance(2, .5)).point());
     }
 

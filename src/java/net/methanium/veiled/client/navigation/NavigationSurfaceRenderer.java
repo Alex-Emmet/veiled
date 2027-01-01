@@ -43,7 +43,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.ARGB;
-import net.minecraft.util.Util;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
@@ -63,6 +62,7 @@ public final class NavigationSurfaceRenderer {
     private static final double SEEN = .3;
     private static final GuidanceAnchor anchor = new GuidanceAnchor();
     private static final DestinationHandover handover = new DestinationHandover();
+    private static final GuidanceTransition transition = new GuidanceTransition();
     private static final GuidanceTrail trail = new GuidanceTrail();
     private static final GuidanceArrow arrow = new GuidanceArrow();
     private static long updatedAt, anchorRevision;
@@ -156,6 +156,8 @@ public final class NavigationSurfaceRenderer {
 
     private static void stopCues() {
         handover.reset();
+        transition.reset();
+        trail.reset();
         arrow.clear();
     }
 
@@ -241,12 +243,14 @@ public final class NavigationSurfaceRenderer {
 
         var camera = context.levelState().cameraRenderState;
         double visibility = ClientNavigationService.settings().visibilityDistance();
-        var legs = legs(display.raised().line(), feet, visibility);
+        double transitionRange = visibility + GuidanceTransition.FADE_MARGIN;
+        var legs = legs(display.raised().line(), feet, transitionRange);
         lookFor(legs, elapsed, feet, visibility, opacity,
             new Vec3(destination.anchor().x(), destination.anchor().y() + .5, destination.anchor().z()), camera,
             point -> level.clip(new ClipContext(camera.pos, point, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player))
                 .getType() == HitResult.Type.MISS);
 
+        legs = transition.update(elapsed, display.raised().line(), legs, transitionRange);
         var draws = new ArrayList<Draw>();
         boolean inRange = false;
         for (int i = 0; i < legs.size() && opacity > 0; i++) {
@@ -254,6 +258,7 @@ public final class NavigationSurfaceRenderer {
             var bounds = new AABB(leg.from(), leg.to()).inflate(GuidanceLine.HALF_WIDTH);
             double bodyY = Math.clamp(bounds.getCenter().y, feet.y, feet.y + NavigationMovementProfile.BODY_HEIGHT);
             if (bounds.distanceToSqr(new Vec3(feet.x, bodyY, feet.z)) > visibility * visibility) continue;
+            if (leg.travelled() >= visibility) continue;
             inRange = true;
             if (camera.cullFrustum != null && !camera.cullFrustum.isVisible(bounds)) continue;
             var before = i == 0 ? null : legs.get(i - 1).delta();
@@ -265,8 +270,7 @@ public final class NavigationSurfaceRenderer {
         routeStatus = opacity == 0 ? "handed over" : !draws.isEmpty() ? "visible" : inRange ? "culled" : "distance clipped";
 
         var settings = GuidanceAppearance.SETTINGS;
-        var particles = draws.isEmpty() ? List.<GuidanceTrail.Particle>of() : GuidanceTrail.along(legs, feet, camera.pos,
-            anchor.hidden(), visibility, settings.reducedMotion() ? 0 : GuidanceTrail.drift(Util.getMillis()), client.options.particles().get());
+        var particles = trail.update(elapsed, transition, legs, feet, anchor.hidden(), visibility, settings.reducedMotion(), client.options.particles().get());
         return new Frame(resources, accepted, settings.tintRgb(), camera.pos, feet, anchor.hidden(), visibility, opacity,
             List.copyOf(draws), particles);
     }
@@ -352,7 +356,10 @@ public final class NavigationSurfaceRenderer {
         trail.clear();
         preparedFrame = frame;
         if (uniforms != null) uniforms.endFrame();
-        if (stopping || frame == null || frame.resources != resources || frame.draws.isEmpty()) return;
+        if (stopping || frame == null || frame.resources != resources) return;
+        Matrix4f modelView = RenderSystem.getModelViewMatrixCopy();
+        trail.prepare(frame.particles, frame.camera, frame.tint, frame.opacity, modelView);
+        if (frame.draws.isEmpty()) return;
 
         if (uniforms == null)
             uniforms = new DynamicGpuDataStorageMapped<>("Veiled navigation uniforms", INFO_SIZE, GpuBuffer.USAGE_UNIFORM, 32);
@@ -360,7 +367,6 @@ public final class NavigationSurfaceRenderer {
 
         var next = new ArrayList<PreparedDraw>();
         var color = new Vector4f(ARGB.red(frame.tint) / 255f, ARGB.green(frame.tint) / 255f, ARGB.blue(frame.tint) / 255f, (float) frame.opacity);
-        Matrix4f modelView = RenderSystem.getModelViewMatrixCopy();
         for (var draw : frame.draws) {
             var leg = draw.leg;
             var transform = RenderSystem.getDynamicUniforms().writeTransform(modelView, new Vector4f(1, 1, 1, 1),
@@ -371,7 +377,6 @@ public final class NavigationSurfaceRenderer {
                 (float) leg.visibleFrom, draw.startJoin.toVector3f(), draw.endJoin.toVector3f()))));
         }
         prepared = List.copyOf(next);
-        trail.prepare(frame.particles, frame.camera, frame.tint, frame.opacity, modelView);
     }
 
     private static void uploadQuad() {

@@ -50,6 +50,13 @@ configurations.configureEach {
 loom {
 	splitEnvironmentSourceSets()
 
+	def clientRunDir = providers.gradleProperty('veiledClientRunDir')
+	if (clientRunDir.isPresent()) {
+		runs.named('client') {
+			runDir clientRunDir.get()
+		}
+	}
+
 	// Loom runs legacy processors after its built-in transformations.
 	addJarProcessor(new VeiledMinecraftJarNormalization())
 
@@ -444,6 +451,16 @@ def shaderTimings = providers.gradleProperty('shaderTimings').map { it.toBoolean
 tasks.named('runClient') {
 	systemProperty 'veiled.shader.timings', shaderTimings.get().toString()
 	dependsOn installVeiledShaderpack
+
+	def mesa = providers.environmentVariable('VEILED_DEV_MESA').orNull
+	if (mesa != null && file('/run/opengl-driver/lib/libEGL_mesa.so.0').exists()
+		&& !file('/run/opengl-driver/lib/libEGL_nvidia.so.0').exists()) {
+		// Host Mesa can require a newer glibc than the development JDK uses.
+		environment '__EGL_VENDOR_LIBRARY_DIRS', "${mesa}/share/glvnd/egl_vendor.d"
+		environment 'LIBGL_DRIVERS_PATH', "${mesa}/lib/dri"
+		environment 'GBM_BACKENDS_PATH', "${mesa}/lib/gbm"
+		environment 'VK_DRIVER_FILES', "${mesa}/share/vulkan/icd.d"
+	}
 }
 
 // Development servers use the same required proximity-only configuration as deployment.
