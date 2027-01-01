@@ -28,7 +28,7 @@ record PlayerDiagramModel(List<DiagramPlayer> players, Map<Integer, DiagramPlaye
         Map<UUID, List<AbilityView>> actions = new HashMap<>();
         for (AbilityView ability : view.abilities()) {
             AbilityTargetData target = ability.selectedTarget();
-            if (target == null || net.methanium.veiled.client.session.ClientNightInput.over(view, ability)) continue;
+            if (target == null) continue;
             for (UUID id : targetedPlayers(target)) actions.computeIfAbsent(id, ignored -> new ArrayList<>()).add(ability);
         }
         actions.replaceAll((ignored, values) -> List.copyOf(values));

@@ -28,6 +28,7 @@ final class PlayerDiagramTooltip {
 
     static PlayerTooltipModel model(PlayerGameView view, DiagramPlayer player) {
         List<Component> ownActions = new ArrayList<>(player.ownActions().stream()
+            .filter(action -> !net.methanium.veiled.client.session.ClientNightInput.over(view, action))
             .<Component>map(action -> Component.translatable("tooltip.veiled.your_action", Component.translatable(action.name())))
             .toList());
         List<PlayerTooltipSection> knowledge = new ArrayList<>();

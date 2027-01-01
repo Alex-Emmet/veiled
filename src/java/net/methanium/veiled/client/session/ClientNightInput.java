@@ -60,7 +60,7 @@ public record ClientNightInput(
         return total() > 0;
     }
 
-    /** Last night's own choice. Players have to remember it, so the table forgets it in the morning. */
+    /** Last night's own choice. Players have to remember it, so only its badge stays on the seat in the morning. */
     public static boolean over(PlayerGameView view, AbilityView ability) {
         return view.phase() != MatchPhase.NIGHT_SELECTION && view.phase() != MatchPhase.NIGHT_RESOLUTION
             && ability.nightDecisionState() != NightDecisionState.NOT_APPLICABLE && !ability.availableNow();

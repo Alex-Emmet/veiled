@@ -37,7 +37,7 @@ Adder uses `adder_poison.png` for its locked living target and active poison eff
 
 Editable night choices use markers rather than selection badges, including saved choices that can still be changed. Locked choices use badges. A seat can show an action marker alongside unrelated badges, but the badge corresponding to the currently drawn marker is suppressed.
 
-Grimoire snapshots include badge information as well as statuses. The Spy's diagram uses only the last night's Grimoire for these reports, until the next night begins, because players have to remember earlier rounds themselves. It does not merge old snapshots or reconstruct hidden badge state from live players. Cartographer areas, Hostess neighbours, and Adder poison/kill phases are captured in the snapshot.
+Grimoire snapshots include badge information as well as statuses. The Spy's diagram uses only the latest received Grimoire for these reports, even during a later round. It does not merge old snapshots or reconstruct hidden badge state from live players. Cartographer areas, Hostess neighbours, and Adder poison/kill phases are captured in the snapshot.
 
 All currently supported badge paths have PNGs. Where artwork did not exist, an existing 12×12 badge was copied as a placeholder. Marker artwork is never loaded as badge artwork.
 
