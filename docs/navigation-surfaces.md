@@ -42,7 +42,7 @@ Each leg is one quad that the vertex shader turns toward the camera. Its round c
 
 ## Boundary on terrain
 
-The movement boundary and the destination ring fold onto the blocks they touch. Their pattern continues over the surface for one block while it fades, and a glow marks the crease. `BoundaryFold` builds this from block shapes near the player, so all transparency pipelines and Iris draw the same geometry. It follows slabs, stairs, walls and ceilings, ignores blocks without collision, and is rebuilt when the player enters another block or a nearby block changes.
+The movement boundary and the destination ring fold onto the blocks they touch. Each wall curves into the surface, and its pattern fades out along the curve, 0.4 blocks from the wall. The curve gets tighter where a block ends sooner. Only the side facing the camera folds, so no second fold shows through the wall. `BoundaryFold` builds this from block shapes near the player, so all transparency pipelines and Iris draw the same geometry. It follows slabs, stairs, walls and ceilings, ignores blocks without collision, and is rebuilt when the player enters another block, the camera passes to a wall's other side, or a nearby block changes.
 
 Where the guidance line passes through a boundary, `BoundaryCrossings` shows the part around that point, even from beyond the boundary's own range and through the clear center of the screen. Seat and meeting borders keep their usual fade above the player's legs, with a smaller separate patch where the line crosses them. Above any other low ring, it shows the closest part of the ring. A crossing is as visible as the line is there. The ring keeps its crossing while the line hands over to it.
 

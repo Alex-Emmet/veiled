@@ -27,10 +27,8 @@ layout(location = 1) in vec3 surfaceLocal;
 layout(location = 2) in float farFraction;
 // One for walls that fade upward from the player's feet.
 layout(location = 3) in float heightFade;
-// The wall itself, the crease glow on it, or the fold on the terrain it touches.
-layout(location = 4) flat in int part;
-// Offset from the crease in crease widths. A fold has its distance in fold widths, then how squarely it faces along the wall.
-layout(location = 5) in vec2 creaseOffset;
+// How far the pattern has faded along the fold, then how squarely the surface faces along the wall.
+layout(location = 4) in vec2 fold;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -65,17 +63,7 @@ void main() {
     }
 
     vec4 surface = veiledGuidancePattern(Sampler0, texCoord0, BoundaryTint, MaskShape.w);
-    float glow = 0.0;
-    if (part == BOUNDARY_CREASE) {
-        surface.a = 0.0;
-        glow = veiledCreaseGlow(length(creaseOffset) * CREASE_WIDTH, CREASE_WIDTH);
-    } else if (part == BOUNDARY_FOLD) {
-        surface.a *= 0.65 * pow(max(1.0 - creaseOffset.x, 0.0), 1.5) * creaseOffset.y;
-        glow = veiledCreaseGlow(creaseOffset.x * FOLD_WIDTH, FOLD_WIDTH) * creaseOffset.y;
-    }
-    glow *= BoundaryTint.a;
-    surface.rgb = mix(surface.rgb, BoundaryTint.rgb, glow);
-    surface.a += glow * (1.0 - surface.a);
+    surface.a *= veiledFoldFade(fold.x) * fold.y;
 
     surface.a *= shown;
     if (surface.a <= 0.0) {
